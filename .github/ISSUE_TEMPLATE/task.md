@@ -1,12 +1,12 @@
 ---
 name: Task
-about: A numbered task from the implementation plan
+about: A numbered task from docs/IMPLEMENTATION.md
 title: "WSx.y · "
 labels: ["type: task"]
 ---
 
 > **WSx · task x.y**: <workstream name>
-> Gated by: none · Plan: [§5 task table](https://github.com/NinjaGoldfinch/ninja-recorder-v2-plan/blob/main/docs/implementation/v2-implementation-plan.md#5-workstreams-and-task-breakdown)
+> Gated by: none · Plan: [the task list](https://github.com/NinjaGoldfinch/kage-recorder/blob/main/docs/IMPLEMENTATION.md)
 
 ## What
 

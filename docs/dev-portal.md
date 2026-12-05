@@ -30,7 +30,7 @@ flowchart TB
         F --> D2["dev_* commands in generate_handler!"]
     end
     subgraph Frontend
-        E["env NINJA_DEVTOOLS"] --> D3["vite.config.ts second rollup input"]
+        E["env KAGE_DEVTOOLS"] --> D3["vite.config.ts second rollup input"]
         D3 --> D4["dist/dev.html"]
     end
     N["npm run tauri:dev"] --> F
@@ -161,13 +161,13 @@ Two changes leaked usefully out of it:
   standing bug where a recording that just finished stayed invisible until the
   user pressed Refresh.
 - **Runtime fixture toggling.** `fixtures::enabled()` is now an `AtomicBool`
-  seeded from `NINJA_RECORDER_RECORD_FIXTURES` rather than a per-call env
+  seeded from `KAGE_RECORD_FIXTURES` rather than a per-call env
   read, so capture can be flipped without relaunching.
 
 ## Getting a build with it, without building from source
 
 CI bundles a second Windows installer with `--features devtools`, uploaded as
-the workflow artifact `ninja-recorder-devtools-windows-latest-<sha>`. A push to
+the workflow artifact `kage-devtools-windows-latest-<sha>`. A push to
 `main` produces one, and so does a manual dispatch on any branch:
 
 ```bash
@@ -178,7 +178,7 @@ Pull requests skip it: it is a second full Windows bundle and dispatching a
 run is cheap.
 
 `tauri.devtools.conf.json` renames the product and binary to
-`ninja-recorder-dev` so Windows treats it as a separate application. NSIS keys
+`kage-dev` so Windows treats it as a separate application. NSIS keys
 the uninstall entry, default install directory and shortcut off `productName`,
 so while the two shared one, this installer treated the real install as an
 older version of *itself* and tried to uninstall it first: a step that aborts
@@ -190,15 +190,15 @@ running app" check reaches across at the other.
 ## It has its own library
 
 **The devtools build does not see the release build's recordings** (#222).
-`tauri.devtools.conf.json` sets `identifier` to `com.ninjarecorder.app.devtools`,
+`tauri.devtools.conf.json` sets `identifier` to `gg.kagerec.devtools`,
 and `daemon::IDENTIFIER` follows it under `--features devtools`, so everything
 under the app data folder is the devtools build's own:
 
 | | Release | Devtools |
 |---|---|---|
-| Data folder | `%APPDATA%\com.ninjarecorder.app` | `%APPDATA%\com.ninjarecorder.app.devtools` |
+| Data folder | `%APPDATA%\gg.kagerec` | `%APPDATA%\gg.kagerec.devtools` |
 | Library, recordings, fixtures, Data Dragon cache, logs | under it | under it |
-| Pipe | `ninja-recorder.com.ninjarecorder.app.release` | `ninja-recorder.com.ninjarecorder.app.devtools` |
+| Pipe | `kage.gg.kagerec.release` | `kage.gg.kagerec.devtools` |
 
 Until then both builds used `com.ninjarecorder.app` on purpose, so the portal
 would inspect the real library. The cost of that turned out to be two daemons

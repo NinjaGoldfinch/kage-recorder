@@ -83,7 +83,7 @@ function onClose() {
     <p>
       A game is being recorded right now. Quitting finishes and saves that
       recording first, which takes a few seconds, and then nothing is recorded
-      in the background until you open ninja-recorder again.
+      in the background until you open Kage again.
     </p>
     <div class="quit-dialog-actions">
       <button type="button" class="ghost" onclick={() => choose(false)}>Keep recording</button>

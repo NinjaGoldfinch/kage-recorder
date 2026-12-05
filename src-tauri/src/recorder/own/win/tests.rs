@@ -71,7 +71,7 @@ fn report(line: &str) {
 }
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("ninja-own-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kage-own-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir
@@ -651,14 +651,14 @@ fn own_backend_records_a_window() {
     });
 
     let dir = scratch_dir("wgc");
-    // The capture runs in the worker, which is `ninja-recorder.exe` itself:
+    // The capture runs in the worker, which is `kage.exe` itself:
     // this test's own executable is the harness, so name the built binary
     // beside it (`target/<profile>/deps/..`). `cargo build` first.
     let exe = std::env::current_exe()
         .ok()
-        .and_then(|harness| Some(harness.parent()?.parent()?.join("ninja-recorder.exe")))
+        .and_then(|harness| Some(harness.parent()?.parent()?.join("kage.exe")))
         .filter(|exe| exe.exists())
-        .expect("no ninja-recorder.exe beside the test harness: run `cargo build` first");
+        .expect("no kage.exe beside the test harness: run `cargo build` first");
     let mut recorder = super::OwnRecorder::with_worker(Some(exe), None);
     recorder.prepare().expect("prepare");
     report(&format!("prepared: {}", recorder.backend_name()));

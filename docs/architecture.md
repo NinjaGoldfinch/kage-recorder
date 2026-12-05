@@ -22,7 +22,7 @@ flowchart TB
         LIVE["Live Client Data API<br/>127.0.0.1:2999<br/>no auth, in-game only"]
     end
 
-    subgraph App["ninja-recorder (single Tauri v2 process)"]
+    subgraph App["Kage (single Tauri v2 process)"]
         direction TB
         subgraph Rust["Rust core"]
             SUP["state_machine::Supervisor<br/><small>async orchestration</small>"]
@@ -95,7 +95,7 @@ flowchart TB
 | `recorder/own/stats.rs` | The session summary, logged by the worker in `worker.log` and copied into `daemon.log` from its `Started`/`Stopped` replies: one line at start (size, adapter, encoder and whether it is the software fallback, each source's root, or why it was left out or failed, the tracks), one at stop (ticks, repeated ticks, the worst late tick, each source's clock, raw ppm, slips, gaps and holds, clipping, size, fragments, finalize), and one for the repair and the remux, rendered from plain counters (DEVELOPMENT.md §13) | `render_start`, `render_stop`, `render_remux`, `Cadence` |
 | `recorder/own/status.rs` | The even frame size, whether the encoder that was activated is the one `rank` chose, and the backend's name (`own (ready: …)`, `own (software encoding: …)`, `own (unavailable: …)`) | `even_size`, `check_loaded`, `Status` |
 | `recorder/own/win/` | Everything that calls Windows, and the only part of `own/` gated to it: the adapters and D3D11 device, the WGC capture with its border off, `scale` (frames into the fixed-size slots: a copy, or the D3D11 video processor when the window has been resized; the same processor, told BT.709 studio range, does `convert`'s BGRA → NV12), the process table, one thread per audio source (the game and applications by process loopback, include mode; the microphone and the desktop from their endpoints, the desktop with a silent keep-alive; all 48 kHz stereo float), every track's mix (`audio::AudioTracks`), the encoders driven directly (`h264`: the H.264 MFT, asynchronous or synchronous as it declares, 8 Mbps CBR, GOP 120, low latency, no B-frames, textures in where it is D3D11-aware; `aac`: an AAC MFT per track, 160 kbps), `output` (frames, encoders and the `own::mux` file together), and the session thread that owns them, which runs in the capture worker (`host`: the session as the worker's `Host`). `OwnRecorder` is the daemon's thin client of that worker, and repairs the file of a worker that died | `OwnRecorder`, `session::run`, `host::SessionHost`, `audio::start`, `audio::AudioTracks`, `h264::VideoEncoder`, `aac::AacEncoder`, `convert::Frames`, `output::Output`, `scale::Processor`, `scale::Fitter` |
-| `recorder/own/worker/` | The capture worker, `ninja-recorder --capture-worker` (#241): the process the session thread runs in, spawned only while League runs. The line protocol both sides share, the worker's loop (EOF is a shutdown), the pure lifetime rule, and the daemon's client with its timeouts, which puts the worker in a `recorder::job` | `run`, `protocol::{Request, Reply}`, `serve::serve`, `lifetime::Lifetime`, `client::Worker` |
+| `recorder/own/worker/` | The capture worker, `kage --capture-worker` (#241): the process the session thread runs in, spawned only while League runs. The line protocol both sides share, the worker's loop (EOF is a shutdown), the pure lifetime rule, and the daemon's client with its timeouts, which puts the worker in a `recorder::job` | `run`, `protocol::{Request, Reply}`, `serve::serve`, `lifetime::Lifetime`, `client::Worker` |
 | `recorder/job.rs` | The kill-on-close job object the backend puts its capture worker in, so a daemon that dies takes it along (#241, #307). The backend hands over its `Child` | `Job::contain` |
 | `recorder/problem.rs` | What a recording lost to a capture failure, backend-agnostic: the `CaptureProblem` enum that crosses the worker's pipe, `RecordingOutput`, the `captureProblems` event and `diagnostics_json`, and the words of the daemon's notification for it (DEVELOPMENT.md §2.6) | `CaptureProblem`, `notification`, `refused_message`, `windows_build` |
 | `recorder/stub.rs` | Non-Windows dev backend that copies a fixture MP4 | `StubRecorder` |
@@ -194,7 +194,7 @@ to no-ops, so `StubRecorder` ignores them entirely.
 
 `OwnRecorder` holds the capture worker's child process, its job object and its
 pipes, and nothing else; the session thread runs in the worker
-(`ninja-recorder --capture-worker`, #241) and owns the D3D11 device, the WGC
+(`kage --capture-worker`, #241) and owns the D3D11 device, the WGC
 capture and the encoders, so the recorder stays `Send` under the
 supervisor's mutex and a driver fault in an encoder ends the worker rather than
 the daemon. `prepare` spawns the worker and warms the thread (COM, Media
@@ -416,7 +416,7 @@ flowchart LR
   `Recorder::unavailable` carries the reason to `get_capture_status`, and
   Settings and the client card show it. Whether the machine has an encoder is
   the backend's own answer, in its name, once `prepare` has run. A
-  **devtools** build started with `NINJA_OWN_IGNORE_OS_FLOOR=1` builds the
+  **devtools** build started with `KAGE_IGNORE_OS_FLOOR=1` builds the
   backend below the floor too, with a warning in `daemon.log`, for #237's
   Windows 10 test; a release build never reads the variable.
 
@@ -457,7 +457,7 @@ flush leaves a playable file on disk.
 
 Which H.264 encoder is `select::choose`'s answer: `select::rank`'s hardware
 first order, or, in a **devtools** build whose daemon was started with
-`NINJA_OWN_FORCE_SOFTWARE_ENCODER=1`, the software MFT as a marked fallback
+`KAGE_FORCE_SOFTWARE_ENCODER=1`, the software MFT as a marked fallback
 ([DEVELOPMENT.md §2.4](../DEVELOPMENT.md#24-encoding-defaults)). The daemon
 decides whether the override holds and passes that to the capture worker
 explicitly, setting the variable or removing it from the worker's environment;
@@ -501,15 +501,15 @@ surface.
 
 ```mermaid
 flowchart LR
-    subgraph U["ninja-recorder.exe (UI)"]
+    subgraph U["kage.exe (UI)"]
         W1["Main window<br/>index.html"]
         W2["Dev portal window<br/>dev.html<br/><small>devtools feature only</small>"]
         LINK["ui::link<br/><small>rpc_call · snapshot · events</small>"]
     end
-    subgraph D["ninja-recorder.exe --daemon"]
+    subgraph D["kage.exe --daemon"]
         SUP["Supervisor · Recorder · SQLite writer"]
     end
-    subgraph C["ninja-recorder.exe --capture-worker<br/><small>own backend only; only while League runs</small>"]
+    subgraph C["kage.exe --capture-worker<br/><small>own backend only; only while League runs</small>"]
         SES["session thread<br/><small>WGC · D3D11 · Media Foundation</small>"]
     end
     W1 -. invoke rpc .-> LINK
@@ -521,7 +521,7 @@ flowchart LR
 ```
 
 The daemon may have a third process under it. With the own capture backend
-selected, it spawns `ninja-recorder.exe --capture-worker` when the League client
+selected, it spawns `kage.exe --capture-worker` when the League client
 opens and ends it when the client closes, so the session thread that holds the
 capture's COM objects runs outside the daemon: a driver fault in an encoder
 costs the worker and the recording keeps what reached the disk, but the daemon
@@ -580,7 +580,7 @@ in flight, because that is the one thing quitting can lose.
 
 ```mermaid
 flowchart LR
-    subgraph D["ninja-recorder --daemon"]
+    subgraph D["kage --daemon"]
         SUP["Supervisor · Recorder · SQLite writer"]
         ST["snapshot::Stream<br/><small>seq · last LCU status</small>"]
         EV["Events<br/><small>bounded broadcast, 512</small>"]
@@ -616,8 +616,8 @@ is also what happens to a worker when the daemon crashes (#293).
 on Windows, and on Unix a failed `bind` followed by a probe distinguishes a live
 daemon from a socket file its owner left behind. The address itself is
 `rpc::endpoint`, scoped by build identity, because a devtools build and a
-release build must not share a pipe. It is `ninja-recorder.com.ninjarecorder.app.release`
-or `...devtools`, the same names every shipped build has bound.
+release build must not share a pipe. It is `kage.gg.kagerec.release`
+or `...devtools`.
 
 **No Tauri in the daemon.** It builds no `App`, so `daemon::Paths::resolve`
 answers what the UI would ask an `AppHandle`: `dirs::data_dir()` joined with the
@@ -627,7 +627,7 @@ same function**, not through `app.path()`, so one build's two processes cannot
 disagree about where the library is.
 
 **Each build has its own data folder** (#222). `daemon::IDENTIFIER` is
-`com.ninjarecorder.app` in a release build and `com.ninjarecorder.app.devtools`
+`gg.kagerec` in a release build and `gg.kagerec.devtools`
 under `--features devtools`, matching `identifier` in `tauri.conf.json` and in
 the `tauri.devtools.conf.json` overlay. A test pins both, because a mismatch
 would not crash: the asset-protocol scope (`$APPDATA/recordings/*`) would name
@@ -678,7 +678,7 @@ and every launch of the bundled ffmpeg goes through `lib.rs`'s
 ([DEVELOPMENT.md §2.2](../DEVELOPMENT.md#22-the-recorder-trait)).
 
 Both windows talk to the same Rust state and the same database. The dev
-portal is a second Vite entry point gated on the `NINJA_DEVTOOLS` env var and
+portal is a second Vite entry point gated on the `KAGE_DEVTOOLS` env var and
 a second command set gated on the `devtools` Cargo feature: a plain
 `npm run build` cannot emit it, and a default `cargo build` cannot register
 its commands. See [dev-portal.md](dev-portal.md).

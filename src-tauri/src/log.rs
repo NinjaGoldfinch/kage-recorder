@@ -179,7 +179,7 @@ pub fn init(dir: &Path, process: Process) -> Option<PathBuf> {
     // the race here as well as at `SINK` below, and both are caller bugs.
     let _ = PROCESS.set(process);
 
-    if let Some(level) = std::env::var("NINJA_RECORDER_LOG_LEVEL")
+    if let Some(level) = std::env::var("KAGE_LOG_LEVEL")
         .ok()
         .and_then(|v| Level::from_env_value(&v))
     {
@@ -648,7 +648,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-log-{}-{}-{name}",
+            "kage-log-{}-{}-{name}",
             std::process::id(),
             now_millis()
         ));
@@ -659,12 +659,12 @@ mod tests {
     #[test]
     fn lines_land_in_the_file() {
         let dir = temp_dir("writes");
-        let mut sink = Sink::open(&dir, "ninja-recorder").expect("a fresh temp dir is writable");
+        let mut sink = Sink::open(&dir, "kage").expect("a fresh temp dir is writable");
         sink.write_line("first");
         sink.write_line("second");
         drop(sink);
 
-        let body = fs::read_to_string(dir.join("ninja-recorder.log")).unwrap();
+        let body = fs::read_to_string(dir.join("kage.log")).unwrap();
         assert_eq!(body, "first\nsecond\n");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -674,15 +674,15 @@ mod tests {
     #[test]
     fn reopening_keeps_what_was_already_there() {
         let dir = temp_dir("append");
-        let mut sink = Sink::open(&dir, "ninja-recorder").unwrap();
+        let mut sink = Sink::open(&dir, "kage").unwrap();
         sink.write_line("before the restart");
         drop(sink);
 
-        let mut sink = Sink::open(&dir, "ninja-recorder").unwrap();
+        let mut sink = Sink::open(&dir, "kage").unwrap();
         sink.write_line("after it");
         drop(sink);
 
-        let body = fs::read_to_string(dir.join("ninja-recorder.log")).unwrap();
+        let body = fs::read_to_string(dir.join("kage.log")).unwrap();
         assert_eq!(body, "before the restart\nafter it\n");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn rotating_rolls_the_file_and_keeps_the_cap() {
         let dir = temp_dir("rotate");
-        let mut sink = Sink::open(&dir, "ninja-recorder").unwrap();
+        let mut sink = Sink::open(&dir, "kage").unwrap();
 
         sink.write_line("oldest");
         sink.rotate();
@@ -700,26 +700,26 @@ mod tests {
         drop(sink);
 
         assert_eq!(
-            fs::read_to_string(dir.join("ninja-recorder.log")).unwrap(),
+            fs::read_to_string(dir.join("kage.log")).unwrap(),
             "newest\n"
         );
         assert_eq!(
-            fs::read_to_string(dir.join("ninja-recorder.1.log")).unwrap(),
+            fs::read_to_string(dir.join("kage.1.log")).unwrap(),
             "middle\n"
         );
         assert_eq!(
-            fs::read_to_string(dir.join("ninja-recorder.2.log")).unwrap(),
+            fs::read_to_string(dir.join("kage.2.log")).unwrap(),
             "oldest\n"
         );
 
         // And the oldest falls off rather than accumulating forever.
-        let mut sink = Sink::open(&dir, "ninja-recorder").unwrap();
+        let mut sink = Sink::open(&dir, "kage").unwrap();
         sink.write_line("newer still");
         sink.rotate();
         drop(sink);
-        assert!(!dir.join("ninja-recorder.3.log").exists());
+        assert!(!dir.join("kage.3.log").exists());
         assert_eq!(
-            fs::read_to_string(dir.join("ninja-recorder.2.log")).unwrap(),
+            fs::read_to_string(dir.join("kage.2.log")).unwrap(),
             "middle\n",
             "the oldest file should have been dropped, not shuffled"
         );
@@ -739,7 +739,7 @@ mod tests {
         let blocked = dir.join("blocked");
         fs::write(&blocked, b"not a directory").unwrap();
 
-        assert!(Sink::open(&blocked, "ninja-recorder").is_none());
+        assert!(Sink::open(&blocked, "kage").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -338,7 +338,7 @@ const MOCKS: Record<string, unknown> = {
         "- fix(lcu): show the Riot ID as the summoner name",
         "- fix(recorder): stop the worker leaking a handle per game",
         "",
-        "**Full changelog**: https://github.com/NinjaGoldfinch/ninja-recorder/compare/v0.8.0...v0.9.0",
+        "**Full changelog**: https://github.com/NinjaGoldfinch/kage-recorder/compare/v0.8.0...v0.9.0",
       ].join("\n"),
       pub_date: null,
     },

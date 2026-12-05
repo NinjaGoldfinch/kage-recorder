@@ -39,19 +39,19 @@ use crate::{info, warn};
 /// **An on-disk contract, and not ours to choose freely.**
 /// `tauri-plugin-autostart` defaulted `app_name` to
 /// `app.package_info().name`, which Tauri fills from `productName`. Every user
-/// who turned start-on-login on before this change has an entry under that
-/// exact string, and `AutoLaunch::is_enabled` looks a value up by name without
-/// checking the path, so matching it is the whole of what makes an old entry
-/// visible to this code.
+/// who turns start-on-login on has an entry under that exact string, and
+/// `AutoLaunch::is_enabled` looks a value up by name without checking the
+/// path, so matching it is the whole of what makes an entry visible to this
+/// code.
 ///
 /// Scoped by build for the same reason the endpoint is: the devtools bundle
 /// overrides `productName`, installs beside the release build and would
 /// otherwise share one login entry with it, so whichever was toggled last
 /// would decide what login started.
 const APP_NAME: &str = if cfg!(feature = "devtools") {
-    "ninja-recorder-dev"
+    "kage-dev"
 } else {
-    "ninja-recorder"
+    "Kage"
 };
 
 /// The daemon's `Autostart`, over the registry entry Windows actually reads.
@@ -139,7 +139,7 @@ impl Autostart for RegistryAutostart {
 mod tests {
     use super::*;
 
-    /// The name is what makes an entry written by an older build findable, so
+    /// The name is what makes an entry written by an earlier build findable, so
     /// it is pinned against the config Tauri would have taken it from rather
     /// than left as a literal someone could tidy.
     #[test]
@@ -159,7 +159,7 @@ mod tests {
             Some(APP_NAME),
             expected,
             "the login entry's name must match the product name, or an entry \
-             written before #151 becomes invisible"
+             written by an earlier build becomes invisible"
         );
     }
 

@@ -11,7 +11,7 @@
 
     It exists because of a report this could not have been diagnosed without:
     "a console window appears and instantly closes", with `%APPDATA%\
-    com.ninjarecorder.app` not existing at all, which means the UI died before
+    gg.kagerec` not existing at all, which means the UI died before
     `log::init` and left nothing behind. A process that exits before it can
     write a log is exactly what CI should be catching, because CI can read an
     exit code and a redirected stderr that a windowed build throws away.
@@ -27,9 +27,9 @@
     Which build `Exe` is: `devtools` (the default, because that is what CI
     compiles) or `release`. Each build has its own data folder, and its log
     files carry the build too: a devtools build writes `ui-devtools.log` and
-    `daemon-devtools.log` under `%APPDATA%\com.ninjarecorder.app.devtools\logs`,
+    `daemon-devtools.log` under `%APPDATA%\gg.kagerec.devtools\logs`,
     a release build `ui.log` and `daemon.log` under
-    `%APPDATA%\com.ninjarecorder.app\logs`.
+    `%APPDATA%\gg.kagerec\logs`.
 
 .NOTES
     A headless runner is not a desktop. What this can assert is that the
@@ -39,7 +39,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Exe = "src-tauri/target/debug/ninja-recorder.exe",
+    [string]$Exe = "src-tauri/target/debug/kage.exe",
     [ValidateSet('devtools', 'release')]
     [string]$Build = 'devtools',
     [int]$TimeoutSeconds = 45
@@ -52,7 +52,7 @@ function Fail($m) { $script:failures += $m; Write-Host "  FAIL: $m" }
 
 # Each build has its own data folder since #222 (daemon::IDENTIFIER), and
 # the log names still carry the build too (#202).
-$dataDir = if ($Build -eq 'devtools') { "com.ninjarecorder.app.devtools" } else { "com.ninjarecorder.app" }
+$dataDir = if ($Build -eq 'devtools') { "gg.kagerec.devtools" } else { "gg.kagerec" }
 $logDir = Join-Path $env:APPDATA "$dataDir\logs"
 $suffix = if ($Build -eq 'devtools') { "-devtools" } else { "" }
 $uiLogName = "ui$suffix.log"
@@ -65,7 +65,7 @@ $stderr = Join-Path $env:TEMP "ui-stderr.txt"
 # Both logs, because the UI is expected to start a daemon and that daemon's log
 # is half the evidence when it does not.
 foreach ($f in @($uiLog, $daemonLog)) { if (Test-Path $f) { Remove-Item $f -Force } }
-Get-Process ninja-recorder -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
+Get-Process kage -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
 
 if (-not (Test-Path $Exe)) { throw "no binary at $Exe" }
 Write-Host "Starting $Exe (no arguments: a normal UI start)"
@@ -97,12 +97,12 @@ while ((Get-Date) -lt $deadline) {
 if ($ui.HasExited -and -not $reached) {
     Write-Host "The UI exited with code $($ui.ExitCode) before writing a log."
     Show-Everything
-    Get-Process ninja-recorder -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
+    Get-Process kage -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
     throw "the UI process died before reaching setup"
 }
 if (-not $reached) {
     Show-Everything
-    Get-Process ninja-recorder -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
+    Get-Process kage -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
     throw "no $uiLogName after $TimeoutSeconds seconds, and the process is still running"
 }
 Note "the UI reached setup and opened $uiLogName"
@@ -149,10 +149,10 @@ if (-not $connected) {
     # this same executable with `--capture-worker`, so by name alone it would
     # pass for the daemon. It only exists while a League client does, so CI
     # never has one, but a hand run on a machine with League open would.
-    $workerIds = @(Get-CimInstance Win32_Process -Filter "Name = 'ninja-recorder.exe'" -EA SilentlyContinue |
+    $workerIds = @(Get-CimInstance Win32_Process -Filter "Name = 'kage.exe'" -EA SilentlyContinue |
         Where-Object { $_.CommandLine -match '--capture-worker' } |
         ForEach-Object { $_.ProcessId })
-    $daemon = Get-Process ninja-recorder -EA SilentlyContinue |
+    $daemon = Get-Process kage -EA SilentlyContinue |
         Where-Object { $_.Id -ne $ui.Id -and $workerIds -notcontains $_.Id }
     if (-not $daemon) {
         Fail "no daemon process to kill; the UI reported connected without one"
@@ -185,7 +185,7 @@ if (-not $connected) {
 }
 
 Show-Everything
-Get-Process ninja-recorder -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
+Get-Process kage -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
 
 if ($failures.Count -gt 0) {
     Write-Host ""

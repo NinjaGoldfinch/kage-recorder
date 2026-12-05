@@ -17,7 +17,7 @@
 ; `${MAINBINARYNAME}.exe` and the template's by-name kill ends it with the app
 ; and the daemon, before the executable they all run is replaced. It also lives
 ; in a kill-on-close job object the daemon owns, so the daemon dying ends it.
-; The devtools build's worker is `ninja-recorder-dev.exe`, so the kill cannot
+; The devtools build's worker is `kage-dev.exe`, so the kill cannot
 ; reach across builds.
 ;
 ; ## Why it retries
@@ -39,14 +39,14 @@
 ; docs/windows-verification.md section 10 says how to check it on a box.
 
 ; How many times to try removing the folder, and how long to wait between tries.
-!define NR_RMDIR_TRIES 20
-!define NR_RMDIR_WAIT_MS 500
+!define KAGE_RMDIR_TRIES 20
+!define KAGE_RMDIR_WAIT_MS 500
 
 ; Removes $INSTDIR\libobs and everything in it (#308), if it is there.
 ;
 ; The folder was this application's alone, and nothing in it is user data: app
 ; data lives under %APPDATA%\<identifier>, not $INSTDIR, and is untouched.
-!macro NR_REMOVE_EARLIER_CAPTURE_DIR
+!macro KAGE_REMOVE_EARLIER_CAPTURE_DIR
   Push $R5
 
   ${If} $INSTDIR != ""
@@ -60,11 +60,11 @@
         ${Break}
       ${EndIf}
       IntOp $R5 $R5 + 1
-      ${If} $R5 >= ${NR_RMDIR_TRIES}
+      ${If} $R5 >= ${KAGE_RMDIR_TRIES}
         DetailPrint "Could not remove $INSTDIR\libobs; a file in it is still in use"
         ${Break}
       ${EndIf}
-      Sleep ${NR_RMDIR_WAIT_MS}
+      Sleep ${KAGE_RMDIR_WAIT_MS}
     ${Loop}
   ${EndIf}
 
@@ -72,11 +72,11 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  !insertmacro NR_REMOVE_EARLIER_CAPTURE_DIR
+  !insertmacro KAGE_REMOVE_EARLIER_CAPTURE_DIR
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  !insertmacro NR_REMOVE_EARLIER_CAPTURE_DIR
+  !insertmacro KAGE_REMOVE_EARLIER_CAPTURE_DIR
   ; The template's own `RMDir "$INSTDIR"` ran while libobs\ was still there,
   ; so it failed. Non-recursive: this only removes an empty folder.
   RMDir "$INSTDIR"

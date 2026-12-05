@@ -6,7 +6,7 @@
       that CI stamps at build time, after this file has been checked. --}}
 RUST CRATES
 
-The ninja-recorder binary links the Rust crates below. They are grouped by
+The kage binary links the Rust crates below. They are grouped by
 licence text: each text is printed once, after the crates it covers.
 
 Licences in use:
@@ -20,8 +20,8 @@ Licences in use:
 
 Used by:
 {{#each used_by}}
-{{#if (eq crate.name "ninja-recorder")}}
-  ninja-recorder (this program)
+{{#if (eq crate.name "kage")}}
+  kage (this program)
 {{else}}
   {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
 {{/if}}

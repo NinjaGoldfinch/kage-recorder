@@ -139,7 +139,7 @@ pub(crate) mod fixtures {
     /// A fresh directory for one test's files.
     pub(crate) fn dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join(format!("ninja-recorder-media-{name}-{}", std::process::id()));
+            .join(format!("kage-media-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

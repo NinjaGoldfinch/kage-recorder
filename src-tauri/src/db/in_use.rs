@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_file_nobody_has_open_is_free() {
         let path = std::env::temp_dir()
-            .join(format!("ninja-recorder-in-use-{}", std::process::id()));
+            .join(format!("kage-in-use-{}", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         assert!(is_free(&path));
         std::fs::remove_file(&path).ok();
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn a_file_open_for_writing_is_in_use_until_it_closes() {
         let path = std::env::temp_dir()
-            .join(format!("ninja-recorder-in-use-open-{}", std::process::id()));
+            .join(format!("kage-in-use-open-{}", std::process::id()));
         let writer = std::fs::File::create(&path).unwrap();
         assert!(!is_free(&path));
         drop(writer);

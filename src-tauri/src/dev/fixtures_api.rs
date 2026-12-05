@@ -233,7 +233,7 @@ pub fn dev_fixture_write(group: String, name: String, contents: String) -> Resul
 }
 
 /// Turns fixture capture on or off for the running process. Previously
-/// only settable by launching with `NINJA_RECORDER_RECORD_FIXTURES` set,
+/// only settable by launching with `KAGE_RECORD_FIXTURES` set,
 /// which meant deciding to capture a game before starting the app.
 pub fn dev_set_fixture_recording(enabled: bool) -> bool {
     crate::fixtures::set_enabled(enabled);

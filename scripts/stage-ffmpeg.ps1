@@ -110,7 +110,7 @@ function Get-SourceText {
     return @(
         'ffmpeg.exe in this folder is FFmpeg, licensed under the GNU Lesser General'
         'Public License, version 3 or later (LGPL-3.0-or-later). It is an unmodified'
-        'build that ninja-recorder runs as a separate program; ninja-recorder does'
+        'build that Kage runs as a separate program; Kage does'
         'not link to it and never modifies it.'
         ''
         "FFmpeg version      $($P.version) (branch $($P.branch))"
@@ -189,7 +189,7 @@ if ($Verify) {
     exit 0
 }
 
-$work = Join-Path ([IO.Path]::GetTempPath()) "ninja-ffmpeg-$([guid]::NewGuid().ToString('N'))"
+$work = Join-Path ([IO.Path]::GetTempPath()) "kage-ffmpeg-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 try {
     $zip = Join-Path $work $p.asset

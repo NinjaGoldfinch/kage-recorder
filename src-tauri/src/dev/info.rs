@@ -50,7 +50,7 @@ pub fn dev_env_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> Res
             .is_some_and(|d| d.join("sample.mp4").exists()),
         repo_fixtures_dir: repo_fixtures.map(|d| d.display().to_string()),
         app_data_dir: paths.data.display().to_string(),
-        lockfile_override: std::env::var("NINJA_RECORDER_LOCKFILE_PATH").ok(),
+        lockfile_override: std::env::var("KAGE_LOCKFILE_PATH").ok(),
         fixture_recording: crate::fixtures::enabled(),
     })
 }

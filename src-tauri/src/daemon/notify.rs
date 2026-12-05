@@ -102,7 +102,7 @@ pub fn on_supervisor_event(ctx: &Ctx, event: SupervisorEvent) {
             ctx,
             NotifyKind::RecordingStarted,
             "Recording started",
-            "ninja-recorder is capturing this game.",
+            "Kage is capturing this game.",
         ),
         SupervisorEvent::Finalized(finalized, problems) => {
             let name = std::path::Path::new(&finalized.path)

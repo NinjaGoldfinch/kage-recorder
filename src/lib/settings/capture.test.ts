@@ -58,7 +58,7 @@ describe("softwareNote", () => {
   // #296: forced on a devtools build, the notice blamed "no usable hardware
   // encoder" under an "In use now" line that said it was forced.
   it("gives the daemon's reason, the one the In use now line gives, not a fixed one", () => {
-    const forced = "forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools)";
+    const forced = "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)";
     const note = softwareNote(
       today({
         active: `own (software encoding: H264 Encoder MFT, because ${forced})`,

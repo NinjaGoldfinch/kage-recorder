@@ -1,10 +1,10 @@
 THIRD-PARTY NOTICES
 
-ninja-recorder is built from its own code and from the third-party software
+Kage is built from its own code and from the third-party software
 listed below. Each entry names its licence and reproduces the licence text and
 notices that licence asks to be kept with a copy.
 
-The ffmpeg folder installed beside ninja-recorder holds a separate program
+The ffmpeg folder installed beside Kage holds a separate program
 under its own licence, which is not listed here: ffmpeg.exe
 (LGPL-3.0-or-later). Its licence texts are in that folder.
 
@@ -14,7 +14,7 @@ Do not edit it by hand: run `node scripts/notices.mjs` instead.
 ==============================================================================
 RUST CRATES
 
-The ninja-recorder binary links the Rust crates below. They are grouped by
+The kage binary links the Rust crates below. They are grouped by
 licence text: each text is printed once, after the crates it covers.
 
 Licences in use:
@@ -4916,7 +4916,7 @@ developed by Chen Jiaju, licensed under the MIT License and the Apache License 2
 MIT License
 
 Used by:
-  ninja-recorder (this program)
+  kage (this program)
   brotli-decompressor 5.0.3 <https://github.com/dropbox/rust-brotli-decompressor>
   dpi 0.1.2 <https://github.com/rust-windowing/winit>
   minisign-verify 0.2.5 <https://github.com/jedisct1/rust-minisign-verify>

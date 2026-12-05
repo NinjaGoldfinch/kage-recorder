@@ -28,7 +28,7 @@ export default defineConfig(async () => ({
   build: {
     rollupOptions: {
       // @ts-expect-error process is a nodejs global
-      input: process.env.NINJA_DEVTOOLS
+      input: process.env.KAGE_DEVTOOLS
         ? { main: "index.html", dev: "dev.html" }
         : { main: "index.html" },
     },

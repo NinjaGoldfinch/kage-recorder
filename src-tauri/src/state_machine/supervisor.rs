@@ -2382,7 +2382,7 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-supervisor-test-{}-{}",
+            "kage-supervisor-test-{}-{}",
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
@@ -2738,7 +2738,7 @@ mod tests {
     /// id after the stop, and handed to the notifier with the finalize.
     #[test]
     fn a_recording_that_lost_a_source_stores_publishes_and_tells_it_once() {
-        let dir = std::env::temp_dir().join(format!("ninja-lossy-{}", timestamp_millis()));
+        let dir = std::env::temp_dir().join(format!("kage-lossy-{}", timestamp_millis()));
         let (sup, seen, told) =
             supervisor_recording_with(Box::new(LossyRecorder { dir: dir.clone(), recording: false }));
         sup.start_recording();
@@ -2881,7 +2881,7 @@ mod tests {
     /// told and published, and the next poll records the rest of the game.
     #[test]
     fn a_capture_lost_mid_game_is_finished_at_once_and_the_game_recorded_on() {
-        let dir = std::env::temp_dir().join(format!("ninja-dying-{}", timestamp_millis()));
+        let dir = std::env::temp_dir().join(format!("kage-dying-{}", timestamp_millis()));
         let starts = Arc::new(Mutex::new(0));
         let watch = Arc::new(Mutex::new(None));
         let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3213,7 +3213,7 @@ mod tests {
     /// startup recovery can finish with its stems intact.
     #[test]
     fn a_killed_daemon_leaves_the_audio_layout_on_the_row() {
-        let dir = std::env::temp_dir().join(format!("ninja-shrinking-{}", timestamp_millis()));
+        let dir = std::env::temp_dir().join(format!("kage-shrinking-{}", timestamp_millis()));
         let (sup, _, _) =
             supervisor_recording_with(Box::new(ShrinkingRecorder { dir: dir.clone(), recording: false }));
         sup.start_recording();
@@ -3230,7 +3230,7 @@ mod tests {
     /// file holds, and it replaces what the start said.
     #[test]
     fn the_finalize_rewrites_the_audio_layout_the_start_stored() {
-        let dir = std::env::temp_dir().join(format!("ninja-shrinking-fin-{}", timestamp_millis()));
+        let dir = std::env::temp_dir().join(format!("kage-shrinking-fin-{}", timestamp_millis()));
         let (sup, _, _) =
             supervisor_recording_with(Box::new(ShrinkingRecorder { dir: dir.clone(), recording: false }));
         sup.start_recording();

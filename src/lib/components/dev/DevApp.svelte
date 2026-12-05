@@ -100,7 +100,7 @@ setDevContext({
 });
 
 $effect(() => {
-  document.title = `${route.panel.title} — ninja-recorder dev portal`;
+  document.title = `${route.panel.title} — Kage dev portal`;
 });
 
 $effect(() => {

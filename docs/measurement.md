@@ -68,7 +68,7 @@ In v2 these become four, because the process model changes:
 
 | v2 state | What is running |
 |---|---|
-| **Daemon only** | `ninja-recorder.exe --daemon`, no UI, no League client |
+| **Daemon only** | `kage.exe --daemon`, no UI, no League client |
 | **Daemon + UI** | Both processes, window showing |
 | **Daemon + League client** | Daemon with the capture backend warm |
 | **Daemon + UI + League client** | All of it |
@@ -132,7 +132,7 @@ Every run lands as a row in [windows-verification.md](windows-verification.md)
 directly so the transcription step cannot introduce a typo:
 
 ```powershell
-.\scripts\measure.ps1 -ProcessName ninja-recorder -Label "v1 0.8.0, window closed"
+.\scripts\measure.ps1 -ProcessName kage -Label "v1 0.8.0, window closed"
 ```
 
 State what was measured, not just the number: the version, the state from §1.3,
@@ -179,8 +179,8 @@ Each is reported two ways:
 
 **Why not `Get-Counter '\Process(*)\% Processor Time'`.** Its instances are
 named by image, so the daemon, the UI and the own backend's worker, all
-`ninja-recorder.exe`, are `ninja-recorder`, `ninja-recorder#1` and
-`ninja-recorder#2`, and which is which is not stable: the suffixes are
+`kage.exe`, are `kage`, `kage#1` and
+`kage#2`, and which is which is not stable: the suffixes are
 reassigned when one of them exits. That is the collision §1.1 avoids for
 memory. `TotalProcessorTime` is read by process id, so it has no such
 ambiguity, and it needs no performance-counter permissions.
@@ -218,7 +218,7 @@ there would show as game frame rate, not in these rows.
 ### 4.3 How to take it
 
 ```powershell
-.\scripts\measure.ps1 -Cpu -ProcessName ninja-recorder-dev `
+.\scripts\measure.ps1 -Cpu -ProcessName kage-dev `
     -Role daemon,ui,worker -Label 'own (hardware) - recording'
 ```
 
@@ -227,9 +227,9 @@ the same as the memory run, then prints one row per role that matched and the
 total:
 
 ```text
-| own (hardware) - recording | ninja-recorder-dev --daemon | <mean>% | <peak>% | <mean>% | <peak>% | <logical CPUs> | 60 @ 1 Hz |
-| own (hardware) - recording | ninja-recorder-dev --capture-worker | … |
-| own (hardware) - recording | total: ninja-recorder-dev --daemon + ninja-recorder-dev --capture-worker | … |
+| own (hardware) - recording | kage-dev --daemon | <mean>% | <peak>% | <mean>% | <peak>% | <logical CPUs> | 60 @ 1 Hz |
+| own (hardware) - recording | kage-dev --capture-worker | … |
+| own (hardware) - recording | total: kage-dev --daemon + kage-dev --capture-worker | … |
 ```
 
 The rows go under this header:
@@ -281,7 +281,7 @@ The states:
   worker of its own: install that release, and measure its worker by image
   name with `-ProcessName`, since `-Role` only knows this release's processes.
 - **The software encoder** is an arm of its own: a devtools daemon started
-  with `NINJA_OWN_FORCE_SOFTWARE_ENCODER=1`, which
+  with `KAGE_FORCE_SOFTWARE_ENCODER=1`, which
   takes [DEVELOPMENT.md §2.4](../DEVELOPMENT.md#24-encoding-defaults)'s
   fallback on a machine that has a hardware encoder. Its label should say
   `own (software)`, and its `diagnostics_json.backend` should confirm it.

@@ -50,12 +50,12 @@
     whole machine (all logical processors) and of one core.
 
 .PARAMETER ProcessName
-    Process name without .exe. Defaults to ninja-recorder. The devtools bundle
-    is ninja-recorder-dev.
+    Process name without .exe. Defaults to kage. The devtools bundle
+    is kage-dev.
 
 .PARAMETER ArgumentFilter
     Only count processes whose command line contains this string. This is what
-    separates the v2 daemon from the UI: both are ninja-recorder.exe and only
+    separates the v2 daemon from the UI: both are kage.exe and only
     argv tells them apart.
 
         -ArgumentFilter '--daemon'
@@ -102,13 +102,13 @@
 
 .EXAMPLE
     .\scripts\measure.ps1 -Label 'v1 0.8.0 - window closed' `
-        -InstallPath "$env:LOCALAPPDATA\ninja-recorder"
+        -InstallPath "$env:LOCALAPPDATA\Kage"
 
 .EXAMPLE
     .\scripts\measure.ps1 -Label 'v2.0.0 - daemon only' -ArgumentFilter '--daemon'
 
 .EXAMPLE
-    .\scripts\measure.ps1 -Cpu -ProcessName ninja-recorder-dev `
+    .\scripts\measure.ps1 -Cpu -ProcessName kage-dev `
         -Role daemon,ui,worker -Label 'own (hardware) - recording'
 #>
 [CmdletBinding(DefaultParameterSetName = 'Measure')]
@@ -116,7 +116,7 @@
     'PSAvoidUsingWriteHost', '',
     Justification = 'The progress and summary lines are for a human at a console and are not data. The one thing that *is* data -- the markdown row -- goes to Write-Output, so it can still be piped or captured.')]
 param(
-    [string] $ProcessName = 'ninja-recorder',
+    [string] $ProcessName = 'kage',
     [string] $ArgumentFilter,
     [int]    $Seconds = 60,
     [int]    $IntervalMs = 1000,
@@ -486,13 +486,13 @@ function Invoke-SelfTest {
     $row = Format-CpuRow 'own - idle' 'x --daemon' (Get-CpuStats @(0, 1000) @(0, 500) 4) 1000
     Assert-True ($row -eq '| own - idle | x --daemon | 12.50% | 12.50% | 50.00% | 50.00% | 4 | 1 @ 1 Hz |') "row: $row"
 
-    $exe = 'ninja-recorder-dev'
+    $exe = 'kage-dev'
     $daemon = Get-RoleSpec 'daemon' $exe
     $ui = Get-RoleSpec 'ui' $exe
     $worker = Get-RoleSpec 'worker' $exe
-    $daemonLine = '"C:\Users\me\AppData\Local\ninja-recorder-dev\ninja-recorder-dev.exe" --daemon'
-    $workerLine = '"C:\Users\me\AppData\Local\ninja-recorder-dev\ninja-recorder-dev.exe" --capture-worker'
-    $uiLine = '"C:\Users\me\AppData\Local\ninja-recorder-dev\ninja-recorder-dev.exe"'
+    $daemonLine = '"C:\Users\me\AppData\Local\kage-dev\kage-dev.exe" --daemon'
+    $workerLine = '"C:\Users\me\AppData\Local\kage-dev\kage-dev.exe" --capture-worker'
+    $uiLine = '"C:\Users\me\AppData\Local\kage-dev\kage-dev.exe"'
     Assert-True (Test-CommandLine $daemonLine $daemon.Include $daemon.Exclude) 'role: the daemon is the daemon'
     Assert-True (-not (Test-CommandLine $uiLine $daemon.Include $daemon.Exclude)) 'role: the UI is not the daemon'
     Assert-True (Test-CommandLine $uiLine $ui.Include $ui.Exclude) 'role: the UI is the UI'

@@ -5,7 +5,7 @@
 //!
 //! ## On by default, temporarily
 //!
-//! This used to be opt-in via `NINJA_RECORDER_RECORD_FIXTURES`. It is now
+//! This used to be opt-in via `KAGE_RECORD_FIXTURES`. It is now
 //! **on unless that variable says otherwise**, because almost every shape
 //! this app parses was written by hand and has never been checked against
 //! a real client — and the cost of that came due in #74, where a payload
@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 
 static BASE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Seeded from `NINJA_RECORDER_RECORD_FIXTURES` at startup, then owned by
+/// Seeded from `KAGE_RECORD_FIXTURES` at startup, then owned by
 /// this flag. Reading the env var on every call would make the setting
 /// immutable for the process lifetime (and mutating the environment at
 /// runtime is process-global and racy with any other reader), so the env
@@ -60,7 +60,7 @@ pub fn set_base_dir(dir: PathBuf) {
 /// capture off. That inversion is deliberate and temporary — see the
 /// module header.
 pub fn init_from_env() {
-    let enabled = match std::env::var("NINJA_RECORDER_RECORD_FIXTURES") {
+    let enabled = match std::env::var("KAGE_RECORD_FIXTURES") {
         Ok(value) => is_truthy(&value),
         // Unset, or not valid UTF-8 — neither is somebody asking for it off.
         Err(_) => DEFAULT_ENABLED,

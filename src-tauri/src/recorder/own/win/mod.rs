@@ -29,7 +29,7 @@
 //!
 //! [`OwnRecorder`] is the `Recorder` the daemon builds. It owns no COM object
 //! and no capture thread: it is a client of the capture worker
-//! (`ninja-recorder.exe --capture-worker`, `own::worker`), and the session
+//! (`kage.exe --capture-worker`, `own::worker`), and the session
 //! thread runs in that process.
 //!
 //! [`Host`]: crate::recorder::own::worker::serve::Host
@@ -104,7 +104,7 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(30);
 /// and each stem, in one file. Reachable only from a devtools build that selects it
 /// (DEVELOPMENT.md §16, "The switch, and when it applies").
 pub struct OwnRecorder {
-    /// `ninja-recorder.exe` itself, or `None` if the process cannot name its
+    /// `kage.exe` itself, or `None` if the process cannot name its
     /// own executable, in which case nothing can be recorded and `start`
     /// says so.
     exe: Option<PathBuf>,
@@ -155,7 +155,7 @@ impl OwnRecorder {
     }
 
     /// With the worker executable named, for a test whose own executable is
-    /// the test harness rather than `ninja-recorder.exe`.
+    /// the test harness rather than `kage.exe`.
     pub fn with_worker(exe: Option<PathBuf>, ffmpeg_path: Option<PathBuf>) -> Self {
         Self {
             exe,

@@ -472,7 +472,7 @@ mod tests {
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-dispatch-test-{}",
+            "kage-dispatch-test-{}",
             std::process::id()
         ));
         let supervisor =

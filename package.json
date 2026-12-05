@@ -1,5 +1,5 @@
 {
-  "name": "ninja-recorder",
+  "name": "kage-recorder",
   "private": true,
   "version": "2.0.0",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "test:layout": "vitest run --config vitest.layout.config.ts",
     "preview": "vite preview",
     "tauri": "tauri",
-    "build:devtools": "npm run typecheck && npm run check:svelte && NINJA_DEVTOOLS=1 vite build",
+    "build:devtools": "npm run typecheck && npm run check:svelte && KAGE_DEVTOOLS=1 vite build",
     "tauri:dev": "tauri dev --features devtools --config src-tauri/tauri.devtools.conf.json",
     "release": "node scripts/release.mjs"
   },

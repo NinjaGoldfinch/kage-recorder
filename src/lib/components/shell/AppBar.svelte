@@ -56,7 +56,7 @@ function openDevPortal() {
           <circle cx="12" cy="12" r="3.6" fill="currentColor" />
         </svg>
       </span>
-      <span class="brand-name">ninja&#8209;recorder</span>
+      <span class="brand-name">Kage</span>
       <span class="brand-version selectable">v{settings.version}</span>
     </div>
 

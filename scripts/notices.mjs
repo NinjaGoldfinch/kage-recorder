@@ -85,7 +85,7 @@ function packageDir(id) {
 
 async function bundledPackages() {
   // The shipped bundle, never the devtools one.
-  delete process.env.NINJA_DEVTOOLS;
+  delete process.env.KAGE_DEVTOOLS;
   const { build } = await import("vite");
   const dirs = new Set();
   await build({
@@ -171,11 +171,11 @@ function jsNotices(dirs, allowed) {
 
 const header = `THIRD-PARTY NOTICES
 
-ninja-recorder is built from its own code and from the third-party software
+Kage is built from its own code and from the third-party software
 listed below. Each entry names its licence and reproduces the licence text and
 notices that licence asks to be kept with a copy.
 
-The ffmpeg folder installed beside ninja-recorder holds a separate program
+The ffmpeg folder installed beside Kage holds a separate program
 under its own licence, which is not listed here: ffmpeg.exe
 (LGPL-3.0-or-later). Its licence texts are in that folder.
 

@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ninja-recorder",
-  "mainBinaryName": "ninja-recorder",
+  "productName": "Kage",
+  "mainBinaryName": "kage",
   "version": "0.8.0",
-  "identifier": "com.ninjarecorder.app",
+  "identifier": "gg.kagerec",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -41,7 +41,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/NinjaGoldfinch/ninja-recorder/releases/latest/download/latest.json"
+        "https://github.com/NinjaGoldfinch/kage-recorder/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc2NjJDRkY2QjdCRTlBNUQKUldSZG1yNjM5czlpZHNBTFRqNHFTRkZpUW1zRm1LOHJzVU5NaytkbXFSMGFmNHNVSkNxQUxKckIK",
       "windows": {

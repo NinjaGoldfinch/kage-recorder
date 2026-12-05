@@ -405,7 +405,7 @@ that is what fixture capture is for
 v1.0.
 
 It is written at `debug`, which is **off** unless
-`NINJA_RECORDER_LOG_LEVEL=debug` asks for it: at 1 Hz it would otherwise
+`KAGE_LOG_LEVEL=debug` asks for it: at 1 Hz it would otherwise
 rotate a session's real errors out of the file within a single game.
 
 A poll that **fails** is logged too, and that one is not at `debug`. The

@@ -27,7 +27,7 @@
 .PARAMETER Build
     Which build `Exe` is: `devtools` (the default, because that is what CI
     compiles here) or `release`. It decides the pipe name, the data folder
-    (`com.ninjarecorder.app.devtools` or `com.ninjarecorder.app`) and the log
+    (`gg.kagerec.devtools` or `gg.kagerec`) and the log
     file: `daemon-devtools.log` or `daemon.log`.
 
 .PARAMETER PipeName
@@ -42,10 +42,10 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Exe = "src-tauri/target/debug/ninja-recorder.exe",
+    [string]$Exe = "src-tauri/target/debug/kage.exe",
     [ValidateSet('devtools', 'release')]
     [string]$Build = 'devtools',
-    [string]$PipeName = "ninja-recorder.com.ninjarecorder.app.$Build",
+    [string]$PipeName = "kage.gg.kagerec.$Build",
     [int]$StartTimeoutSeconds = 30
 )
 
@@ -57,7 +57,7 @@ function Fail($message) { $script:failures += $message; Write-Host "  FAIL: $mes
 
 # Each build has its own data folder since #222 (daemon::IDENTIFIER), and
 # the log names still carry the build too (#202).
-$dataDir = if ($Build -eq 'devtools') { "com.ninjarecorder.app.devtools" } else { "com.ninjarecorder.app" }
+$dataDir = if ($Build -eq 'devtools') { "gg.kagerec.devtools" } else { "gg.kagerec" }
 $logDir = Join-Path $env:APPDATA "$dataDir\logs"
 $logName = if ($Build -eq 'devtools') { "daemon-devtools.log" } else { "daemon.log" }
 $logFile = Join-Path $logDir $logName

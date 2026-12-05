@@ -211,7 +211,7 @@ mod tests {
     /// than written whole from a loop that runs every second.
     #[test]
     fn an_unreadable_response_is_saved_whole_up_to_the_cap() {
-        let dir = std::env::temp_dir().join(format!("nr-unreadable-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-unreadable-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let path = save_unreadable(&dir, r#"{"allPlayers":[{"items":{}}]}"#).unwrap();

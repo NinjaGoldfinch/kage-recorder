@@ -407,7 +407,7 @@ mod tests {
         let recorder: Arc<StdMutex<Box<dyn Recorder>>> =
             Arc::new(StdMutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let dir = std::env::temp_dir().join(format!("nr-client-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-client-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
         Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))

@@ -5,7 +5,7 @@ truth: a row without its file is dropped on scan, and a file without a row is
 imported. The library must survive the user rearranging their own folder.
 
 One database per build, `library.sqlite3` in the app data directory
-(`%APPDATA%\com.ninjarecorder.app`, or `com.ninjarecorder.app.devtools` for a
+(`%APPDATA%\gg.kagerec`, or `gg.kagerec.devtools` for a
 devtools build, #222), opened via `rusqlite` with the
 `bundled` feature so no system SQLite is required. The recordings folder sits
 beside it, so the files-as-truth rules below apply per build: the devtools

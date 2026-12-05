@@ -2,7 +2,7 @@
 # be built out of.
 #
 # The licence half is not hygiene here — it is the mechanism of the licence
-# exit. ninja-recorder, which this repository was seeded from, was GPL-2.0
+# exit. The project this repository was seeded from, was GPL-2.0
 # because libobs is, and only because its releases linked it. That backend
 # was deleted before the seed, and what proves no other copyleft dependency
 # crept in is this file: GPL and AGPL are denied outright, with no exception.
@@ -88,7 +88,7 @@ allow = [
 # statement of intent about GPL specifically. That is what this comment is.
 
 # There is no exception. There were two, for the GPL-2.0 capture backend
-# earlier releases of ninja-recorder linked and for that crate itself, and
+# earlier releases of that project linked and for that crate itself, and
 # both are gone. **Do not add one without asking.**
 
 [advisories]

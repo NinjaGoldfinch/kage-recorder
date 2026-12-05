@@ -27,14 +27,14 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const EXE: &str = env!("CARGO_BIN_EXE_ninja-recorder");
+const EXE: &str = env!("CARGO_BIN_EXE_kage");
 
 fn spawn() -> (Child, BufReader<ChildStdout>) {
-    let logs = std::env::temp_dir().join(format!("ninja-capture-worker-test-{}", std::process::id()));
+    let logs = std::env::temp_dir().join(format!("kage-capture-worker-test-{}", std::process::id()));
     let mut child = Command::new(EXE)
         .arg("--capture-worker")
         // Its log goes here rather than into the user's data folder.
-        .env("NINJA_CAPTURE_WORKER_LOG_DIR", &logs)
+        .env("KAGE_CAPTURE_WORKER_LOG_DIR", &logs)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

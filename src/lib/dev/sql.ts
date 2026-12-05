@@ -32,7 +32,7 @@ export function parseCell(raw: string): unknown {
 
 export type Snippet = [name: string, sql: string];
 
-export const SNIPPET_KEY = "ninja-dev-sql-snippets";
+export const SNIPPET_KEY = "kage-dev-sql-snippets";
 
 export const DEFAULT_SNIPPETS: Snippet[] = [
   [
