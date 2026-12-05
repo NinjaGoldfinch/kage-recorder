@@ -204,7 +204,7 @@ muda = { version = "0.20", default-features = false }
 # gates `IPropertyStore::GetValue` on it, because the method returns a
 # `PROPVARIANT`. Drop the feature and the method silently stops existing —
 # a "no method named GetValue" error at the call site, nowhere near here.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Media_Audio",
