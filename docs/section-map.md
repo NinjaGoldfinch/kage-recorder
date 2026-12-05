@@ -157,3 +157,4 @@ The sections code cites by number. All other sections are deleted.
 | `docs/provenance.md` | deleted; [history.md](history.md#where-kage-came-from) |
 | `docs/workstreams.md` | deleted; [history.md](history.md#the-v1-to-v2-rewrite-and-its-workstreams) keeps its permalinks |
 | `docs/licensing.md` §1 to §5, `docs/measurement.md` §1 to §4 | unchanged numbers and headings |
+| `docs/frontend.md` "The Svelte seam", cited at `src/lib/index.ts:7` | the heading never existed; [frontend.md, "The root, and how it mounts"](frontend.md#the-root-and-how-it-mounts) is what the citation means |

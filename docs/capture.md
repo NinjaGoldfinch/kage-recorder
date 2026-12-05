@@ -61,8 +61,6 @@ Startup recovery runs the same remux on a recovered file, after `mp4::write::rep
 
 ## Audio tracks
 
-### 2.5 Multi-track audio
-
 The user picks *what* to capture; the recorder writes each source to its own
 MP4 audio track.
 
