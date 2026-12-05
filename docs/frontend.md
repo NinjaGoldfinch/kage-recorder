@@ -1,6 +1,6 @@
 # Frontend
 
-Svelte 5, under `src/lib/`. Since WS4.6 the app renders **every** element it
+Svelte 5, under `src/lib/`. The app renders **every** element it
 has: `index.html`'s body is one `<div id="app-root">`, and what remains in its
 head cannot move into a component, being the anti-flash boot script and the
 stylesheet that script depends on.
@@ -186,7 +186,7 @@ its own stylesheet and its own entry point, and
 
 ### How a command reaches the backend
 
-Since WS2.6 `bridge.ts` is a composition root rather than an implementation. It
+`bridge.ts` is a composition root rather than an implementation. It
 picks a transport and exposes the generated client over it.
 
 ```
@@ -195,8 +195,7 @@ view  ->  client (generated)  ->  Transport  ->  invoke("rpc_call", …)  ->  da
 ```
 
 **The transport is an interface with three implementations, and the live one
-changed under every caller without one of them noticing.** `pipe.ts` is what a
-Tauri session uses since WS3.4: commands go to `rpc_call`, which forwards them
+changed under every caller without one of them noticing.** `pipe.ts` is what a Tauri session uses: commands go to `rpc_call`, which forwards them
 over the pipe to the daemon, and the short direct-command list stays here for
 the ones that drive the desktop shell. `mock.ts` is in-memory. `invoke.ts` is
 the old Tauri transport, which ran commands in the process hosting the webview;
@@ -215,7 +214,7 @@ its own message and no button, since a UI and a daemon from different builds
 cannot be made to agree by waiting, and the one thing the window must not do is
 tell the daemon to quit while it may be recording.
 
-**A capture failure gets a strip of its own** (#10, DEVELOPMENT.md §2.6).
+**A capture failure gets a strip of its own** (#10, [decision 0011](decisions/0011-failure-shown-absence-not.md)).
 `stores/capture.svelte.ts` subscribes to the `captureProblems` event and
 `shell/CaptureStrip.svelte` shows it under the recorder strip, in the same
 shape: "The last recording was saved without game audio (the failing call and
@@ -266,10 +265,9 @@ WebView2 behind it. It still tree-shakes out of a production build, because
 `import.meta.env.DEV` is statically false there.
 
 **`call` survives, deliberately.** The nine view modules are written against
-it, and WS2.6's exit criterion is that frontend behaviour does not move, so
-rewriting all of them was not this task. New code should prefer `client`, whose
+it, and rewriting all of them has not been done. New code should prefer `client`, whose
 method names, arguments and return types come from the Rust declaration; `call`
-is what WS4 strangles as each view is rewritten.
+is what each view moves off as it is rewritten.
 
 ### Suppressed browser behaviour
 
@@ -296,7 +294,7 @@ surface: log output and query results are there to be selected and copied, and
 "Inspect element" is a feature of the window.
 
 The reasoning behind all of it is in
-[DEVELOPMENT.md §5.1](../DEVELOPMENT.md).
+[frontend.md](frontend.md#theming).
 
 ### The library is a list, not a grid
 
@@ -466,7 +464,7 @@ something watching *during* the game could have seen.
 | Items, spells, runes, the ten champions | fills | The scoreboard is rebuilt from the same document, so it arrives as champion *ids* rather than display names |
 | The gold curve | fills **only if the recording already has samples** | The curve has to be placed in the video, and the offset for that is read off an existing sample (`sample_alignment_offset`). A recording that never had a live poller has no offset, and a guessed one would draw the right curve at the wrong times |
 | Kill diff, CS diff curves | **never** | The advantage curve's other two metrics are the live poller's own arithmetic. Match history has no per-second series but gold |
-| The marker timeline | **never** | Live Client Data is gone the moment the game ends, and it was the only thing that saw the events. See [DEVELOPMENT.md §3.2](../DEVELOPMENT.md) |
+| The marker timeline | **never** | Live Client Data is gone the moment the game ends, and it was the only thing that saw the events. See [league-client.md](league-client.md#live-client-data) |
 
 The last two are the ones worth knowing before running it. A backfilled
 recording gets a row that reads completely and a review view that is still
@@ -678,7 +676,7 @@ flowchart LR
   `reviewform/autofill.ts` sets the game rating to the result and deaths to
   the end-of-game stats, in the draft only. Nothing is written until a real
   edit, and each answer is tagged "auto" until it is changed
-  ([DEVELOPMENT.md §20](../DEVELOPMENT.md#20-vod-review-ws9-the-provisional-p0-defaults)).
+  ([decision 0027](decisions/0027-review-belongs-to-a-game.md)).
 - **The clear time can be taken from the footage.** Pause on the clear and
   press ⏱: `review/clock.ts` turns the playhead into game time, using the
   nearest sample or marker because both carry both clocks. The form asks for
@@ -737,7 +735,7 @@ of the recording's own shape that fits, so there is nothing to letterbox.
 Capping the height directly is the version that looks right and is wrong: the
 element keeps its full width, `object-fit: contain` letterboxes inside it, and
 resizing the window grows and shrinks black bars, which is why the original
-`max-height: 60vh` was removed ([DEVELOPMENT.md §5.1](../DEVELOPMENT.md)).
+`max-height: 60vh` was removed ([frontend.md](frontend.md#theming)).
 `Review.svelte` publishes the ratio on `.review-body` at `loadedmetadata`,
 falling back to the 16/9 placeholder the video already uses, because the
 column widths and the timeline's growth are worked out from it too.
@@ -817,15 +815,15 @@ the file rather than to a guess:
 |---|---|
 | No samples | A rescan import, or a game whose poller never came up. Nothing knows where its game ended |
 | The diagnostics say `unreadable_at_end` | The Live Client poll answered with something unreadable after the last sample (#305), so what follows it is game, not the post-game screen. `review.svelte.ts` passes no game end at all (`unreadableAtEnd` in `timeline/window.ts`). A row that does not say keeps the old window |
-| Tail shorter than `MIN_TRIM_S` (3 s) | Not worth rewriting a gigabyte for. The tail margin is zero (DEVELOPMENT.md §5.4), so this is the only thing that keeps a short one |
+| Tail shorter than `MIN_TRIM_S` (3 s) | Not worth rewriting a gigabyte for. The tail margin is zero ([decision 0021](decisions/0021-dead-ends-skipped-not-cut.md)), so this is the only thing that keeps a short one |
 | Gap wider than `MAX_TAIL_CLIP_S` (60 s) | Not a post-game tail. A stretch of unreadable Live Client Data responses keeps recording and produces *no samples*, so real gameplay would sit after the last one, and cutting there would hide the game |
 
 Playback is stopped at the window end from both the rAF loop and
 `timeupdate`: the loop is smooth but only runs while frames are produced,
 `timeupdate` fires at ~4 Hz regardless. Whichever arrives first wins.
 
-See [DEVELOPMENT.md §5.4](../DEVELOPMENT.md) for why the file is not cut, and
-[#120](../../issues/120) for cutting the tail out of it.
+See [decision 0021](decisions/0021-dead-ends-skipped-not-cut.md) for why the file is not cut, and
+ninja-recorder#120 for cutting the tail out of it.
 
 ### Where each kind of art comes from
 
@@ -850,7 +848,7 @@ name onto the standard version, and maps every variant's id onto it as well, so
 a live-captured scoreboard and one rebuilt from match history draw the same
 picture from one cache file. Smite is folded the same way, since the jungle item
 renames it `Primal Smite` mid-game and Data Dragon has no such entry. See
-[DEVELOPMENT.md §5.3](../DEVELOPMENT.md).
+[decision 0020](decisions/0020-art-from-a-cdn-nothing-bundled.md).
 
 ### Art is asked for once per page, not once per icon
 
@@ -879,7 +877,7 @@ Dragon has never heard of must not be asked about again on every render.
 `fillInArt` walks the rows eight at a time and paints each chunk as it lands,
 so the top of the list fills in while the bottom is still resolving. The
 backend fans out within a chunk as well, six icons at a time; see
-[DEVELOPMENT.md §5.3](../DEVELOPMENT.md).
+[decision 0020](decisions/0020-art-from-a-cdn-nothing-bundled.md).
 
 **The row is correct before any of it arrives.** Slots render empty and are
 filled in afterwards, which is also exactly what an offline session gets
@@ -1033,7 +1031,7 @@ after a deletion. Polling `list_recordings` instead would rebuild the grid
 every few seconds and fight scroll and focus.
 
 **Push for updates.** `update-status-changed` is the other. The background
-check runs every six hours ([DEVELOPMENT.md §14](../DEVELOPMENT.md)), which is
+check runs every six hours ([daemon.md](daemon.md#updates)), which is
 far too slow to poll for. But *whether the offered update can be installed*
 depends on game state, which changes constantly. So `status.ts` also nudges
 `update.ts` on a state **edge** and not every tick: without it the Install
@@ -1061,7 +1059,7 @@ The names and arguments below are the IPC contract and have not changed, but
 how they reach Rust has. `bridge.ts` sends all but three of them through a
 single `rpc` command, `invoke("rpc", { command, args })`, which `core`'s
 dispatch table routes by name
-([DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)).
+([daemon.md](daemon.md#process-model)).
 Callers are unaffected: `call()` takes the same name and the same args object,
 and forwards the args untouched.
 
@@ -1071,19 +1069,19 @@ stay in the UI process; `dev_registered_commands` must stay direct because
 `devportal.ts` detects the portal's existence by watching that call *reject* in
 a shipped build.
 
-> **`src/types.ts` is no longer the source of truth either.** Since WS2.2 all
+> **`src/types.ts` is no longer the source of truth either.** All
 > 57 types crossing the boundary derive `ts_rs::TS` beside their serde derives,
-> and WS2.5's generator emits the TypeScript from those. The hand-written
+> and the generator emits the TypeScript from those. The hand-written
 > interfaces in `src/types.ts` are what that replaces.
 >
 > They agree today, checked rather than assumed: the generated `RecordingRow` uses
-> `number` for every `i64`, which is what this file has said since v1 and what
+> `number` for every `i64`, which is what
 > `JSON.parse` actually produces. ts-rs's *default* would have said `bigint`,
 > which JSON cannot carry at all; `contract::types::config()` is where that is
 > corrected and a test pins it.
 
 > **This whole table is now generated, and `src/lib/contract/` is the output.**
-> Since WS2.5 `cargo run --features contract-gen --bin gen-contract` emits
+> `cargo run --features contract-gen --bin gen-contract` emits
 > `types.ts`, `client.ts`, `events.ts` and a barrel from the Rust declaration,
 > and CI runs the same binary with `--check`, so a command added without
 > regenerating cannot merge.
@@ -1096,23 +1094,23 @@ a shipped build.
 > The macros resolve the names where they still hold the real types, so
 > `dispatch_table!` emits a manifest whose types are already rendered and every
 > boundary type answers `ts_rs::TS::decl`. A third list able to disagree with
-> the other two is the thing this workstream exists to delete.
+> the other two is the thing the design avoids.
 >
 > The generated client's **method name is the wire name**, `list_recordings`
 > rather than `listRecordings`. Only the *arguments* are camelCased, because
 > that is the only rename serde actually performs, and camel-casing the method
 > too would add a second mapping to keep in step.
 
-> **The `Returns` column is no longer the source of truth.** Since WS2.1 every
+> **The `Returns` column is no longer the source of truth.** Every
 > row of `dispatch_table!` declares its own return type, and the compiler checks
 > the declaration against the function, so a wrong one is an `E0308` at the `?`,
 > not a silent disagreement. `core::dispatch::contract_manifest()` is where that
-> lives now, and WS2.5's generator emits the TypeScript from it.
+> lives now, and the generator emits the TypeScript from it.
 >
 > This table survives because it carries the one thing the manifest does not:
 > **which part of the UI uses each command.** Keep that column accurate. If the
 > `Returns` column and the manifest ever disagree, the manifest is right, and
-> WS2.5 deletes this column rather than fixing it.
+> the column should be corrected to match.
 
 | Command | Returns | Used by |
 |---|---|---|
@@ -1155,7 +1153,7 @@ platform's own store (`HKCU\…\Run` on Windows) which the user can also edit
 from Task Manager, so `settings.ts` reads it from `get_autostart` when the view
 loads instead of from the `prefs.ts` cache, and applies whatever
 `set_autostart` reports *back* rather than the value it just sent
-([DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)).
+([daemon.md](daemon.md#process-model)).
 It is one of two rows in the settings form that can come back disabled, when
 the build has no autostart control or the read failed.
 
@@ -1176,7 +1174,7 @@ shows a warning callout: "Nothing will be recorded", with the daemon's reason
 `software_encoding` set, the row shows a warning callout
 (`settings/capture.ts`'s `softwareNote`) that recording is encoding in
 software, because of the reason that field carries (the one "In use now"
-gives, #296), and costs more CPU: the UI's third of DEVELOPMENT.md §2.4's rule that
+gives, #296), and costs more CPU: the UI's third of [capture.md](capture.md#encoders-and-defaults)'s rule that
 the own backend's software fallback is never silent. The own backend only
 learns its encoder when the League client opens, long after the view first
 reads the status, so `status.svelte.ts` calls `refreshCaptureStatus` on every
@@ -1188,8 +1186,8 @@ as markup.
 
 ### Event surface
 
-The other half of the contract, and the half v1 never declared. Commands are
-the UI asking; events are the daemon telling. Until WS2.3 the second kind
+The other half of the contract. Commands are
+the UI asking; events are the daemon telling. Before, the second kind
 existed only as string constants at each `Emitter::emit` call site
 (`LIBRARY_CHANGED_EVENT`, `UPDATE_STATUS_EVENT`), mirrored by hand in
 TypeScript.
@@ -1241,8 +1239,7 @@ Three details are load-bearing:
   with no id when there is no recording (`notStarted`, `notSaved`). It carries
   the Windows build and a list of tagged `CaptureProblem`s whose `reason` is a
   Windows call's own message: untrusted text. A source the preset names that
-  was simply not there is not a failure and is never in it (DEVELOPMENT.md
-  §2.6). It is the fourteenth event; the other addition past Appendix B's
+  was simply not there is not a failure and is never in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). It is the fourteenth event; the other addition past Appendix B's
   twelve is `ShowUi`.
 
 **Q7 is answered by the code rather than left open.** Issue #73 asks whether
@@ -1265,9 +1262,7 @@ comment records what happens when that rule is broken: the test binary died at
 load with `STATUS_ENTRYPOINT_NOT_FOUND` before running a single test).
 
 Everything goes out on one Tauri event, `event`, because the contract's own
-discriminant is `type` and that is what a client switches on. The v1 channels
-(`library-changed`, `update-status-changed`) still fire beside it; WS2.7 deletes
-them.
+discriminant is `type` and that is what a client switches on. The older channels (`library-changed`, `update-status-changed`) still fire beside it.
 
 | Event | Emitted from | Wired |
 |---|---|---|
@@ -1278,20 +1273,20 @@ them.
 | `LibraryChanged` | `emit_library_changed` | yes, `Finalized` and `Edited` |
 | `RetentionRan` | the post-finalize enforcement pass | yes |
 | `UpdateStatus` | `record_update_result` in `lib.rs` | yes |
-| `SampleBatch` | nothing yet | no: the 5 s window needs a *subscriber* to batch for (WS2.6) |
-| `MatchSummaryPatched` | nothing yet | no: published from the `library-changed` site still in `lib.rs` |
-| `DaemonShuttingDown`, `Lagged` | nothing yet | no: they describe a daemon and a broadcast buffer WS3 builds |
+| `SampleBatch` | nothing yet | no: the 5 s window needs a *subscriber* to batch for |
+| `MatchSummaryPatched` | `daemon/mod.rs`, when the deferred patch lands | yes |
+| `DaemonShuttingDown` | `daemon/mod.rs` and `daemon/update.rs`, as the daemon goes away | yes |
+| `Lagged` | `daemon/rpc.rs`, when a subscriber fell behind the broadcast | yes |
 
-Declaring the unwired four is the point rather than an oversight: the contract
+Declaring an event nothing emits yet is the point rather than an oversight: the contract
 is what the surface *is*, not what happens to be connected. They carry
 `cfg_attr(not(test), allow(dead_code))` meanwhile, as `CLAUDE.md` describes.
 
 **`SupervisorEvent` is not a second declaration of the wire.** It is internal:
-it triggers desktop notifications and the v1 `library-changed` push, it carries
+it triggers the `library-changed` push, it carries
 what a toast needs to describe itself, and it is deliberately absent from
 `contract::types`' boundary list because it never crosses IPC. One declaration
-of what crosses, one internal callback for what does not. WS3 folds them
-together when notifications move into the daemon.
+of what crosses, one internal callback for what does not. Notifications are raised by the daemon.
 
 **A marker published live is provisional.** `video_time_s` comes from the
 alignment known at that poll, and a later poll can improve it, so a marker on
@@ -1324,8 +1319,7 @@ field would leave a reconnecting client with no baseline to apply it to.
 **`seq` positions it in the stream.** An event numbered at or below it is
 already reflected in the snapshot and is dropped; the first event a client
 applies is `seq + 1`. Without that, a snapshot assembled while events were in
-flight would be applied over newer state. The counter belongs to the transport
-(WS3.1), so `assemble` is handed one rather than inventing it.
+flight would be applied over newer state. The counter belongs to the transport, so `assemble` is handed one rather than inventing it.
 
 **`lcu` is handed in for a sharper reason.** `core::lcu_status` is async,
 discovers the lockfile itself and makes two HTTPS round trips; its own doc calls
@@ -1342,14 +1336,12 @@ rather than stored is in `currentRecording`, which carries the file stem, the
 running marker and sample counts, and the alignment offset (`null` until the
 game clock is first seen to advance, which is not the same as `0`).
 
-Nothing sends one yet: WS3.1 is where a pipe exists to send it down. The type is
-declared now for the same reason the four unwired events are, which the table
-above records.
+The type is declared for the same reason an event nothing emits yet is, which the table above records.
 
 ## The title bar
 
 The main window has no native title bar (`lib.rs::create_main_window` builds it
-with `decorations(false)`; [DEVELOPMENT.md §5.5](../DEVELOPMENT.md) has why).
+with `decorations(false)`; [decision 0022](decisions/0022-window-draws-its-title-bar.md) has why).
 `shell/AppBar.svelte` is the title bar instead, the full width of the window
 and 44px tall:
 
@@ -1428,10 +1420,7 @@ like any other unknown fragment; `#objectives` opens that list.
 
 ## The root, and how it mounts
 
-WS4 was a strangler rather than a rewrite, so for its length the window ran two
-frontends at once: the sections `index.html` still held, and one Svelte root
-mounted beside them. There is one frontend now, and the arrangement that made
-the crossing safe is the arrangement that remains.
+One Svelte root is mounted beside the static shell in `index.html`, and the arrangement below is how the two agree on what is showing.
 
 `router.ts` owns the join, because it already owned the only question the two
 halves had to agree on, which is **which view is showing**. A second module
@@ -1462,80 +1451,11 @@ mounting is reversible, which is what makes the root testable; nothing calls it
 in normal use.
 
 `main.ts` mounts last, after every `init*` has run, so a component throwing on
-the way up cannot take a working frontend down with it.
+the way up cannot take a working frontend down with it. `src/main.boot.test.ts` loads the shipped `index.html` and the real `main.ts` together, dispatches `DOMContentLoaded` and asserts nothing threw and the Svelte root mounted, because no other gate looks at whether the frontend boots.
 
-### What the library looks like now
+### What is not a component
 
-`library.ts` is gone. 777 lines of it, plus the `#library-view` markup, are
-ten components, a store and the pure modules WS4.2 extracted.
-
-```
-lib/stores/library.svelte.ts   the row set, the disk figure, every control
-lib/stores/icons.svelte.ts     when art has arrived
-lib/components/library/
-  Library.svelte               the view: stats, toolbar, grid, empty states
-  StatsBar.svelte              the four numbers
-  Toolbar.svelte               search, facets, outcome, pinned, sort, actions
-  Row.svelte                   one recording
-  Perks.svelte                 spells and runes, for either player
-  Build.svelte                 the 4×2 build, for either player
-  StatLine.svelte              K/D/A, ratio, CS: the same three lines for both
-  Matchup.svelte               the lane opponent
-  RowActions.svelte            pin, delete, inspect
-  Slot.svelte                  one art box
-  RoleIcon.svelte              the lane badge on our portrait
-```
-
-**Four things went away rather than being ported.**
-
-`render()` and `pendingRender`. The old module recomputed the visible rows and
-rebuilt the grid with `innerHTML` whenever anything changed, and had to defer
-that by hand while another view was showing, because rebuilding a hidden grid
-is wasted work and doing it as the user navigated back would yank the card they
-came from out from under them. Svelte does not render a component that is not
-mounted.
-
-`paintArt` and `paintAll`. Art is a second pass, still, for the reason it
-always was: the first sighting of any icon is a CDN round trip, and the whole
-thing has to work with no network at all. But `innerHTML` used to throw away
-every image on every re-render, so the old code re-queried the grid by
-`data-id` and re-inserted `<img>` tags by hand. Now `Slot` reads the cache and
-`icons.svelte.ts` publishes a version counter when it grows.
-
-`revealRowInspectors`. The dev-portal probe resolves once and the grid was
-rebuilt many times, so its answer had to be remembered and re-applied by
-querying every `[data-inspect]` button. `Library.svelte` asks `hasDevCommands`
-itself and passes the answer down, so the button is not rendered rather than
-rendered and hidden.
-
-`escapeHtml` / `escapeAttr` on this path. Every one of the row's values used to
-be concatenated into a template string with an escape applied by hand at each
-site, and `vodTitle` falls back to a filename, which is untrusted input.
-Default interpolation replaces both. **`{@html}` anywhere would opt straight
-back out of it**, which is what `Row.test.ts`'s last two tests and
-`markup-guard.test.ts` exist to catch. See
-[Escaping](#escaping-and-why-there-is-nothing-left-to-call).
-
-One thing deliberately did not change: a row is a focusable, clickable
-`role="listitem"`, which is what v1's markup did and what the a11y warnings in
-`Row.svelte` are suppressed for. ARIA has no good role for an activatable list
-item, and making every row contain a real button is a UX change rather than a
-migration. It is flagged in the component and worth its own issue.
-
-### What stayed vanilla, and why
-
-WS4.6 deleted the last modules that owned an element. `index.html`'s body is
-one `<div id="app-root">`; `App.svelte` renders the app bar, the daemon strip,
-the three views, the quit dialog and the toast.
-
-| Was | Is |
-|---|---|
-| `toast.ts` | `stores/toast.svelte.ts` + `shell/Toast.svelte` |
-| `daemon.ts` | `stores/daemon.svelte.ts` + `shell/DaemonStrip.svelte` (and, new in #10, `stores/capture.svelte.ts` + `shell/CaptureStrip.svelte` beside it) |
-| `quit.ts` | `stores/quit.svelte.ts` + `shell/QuitDialog.svelte` |
-| `status.ts` | `stores/status.svelte.ts` (the poll kept; the pills go to a store) |
-| `appbar.svelte.ts`, `devportal.ts` | `shell/AppBar.svelte` |
-| `dom.ts` | deleted; its escape helpers moved to `src/dev/ui.ts` and went with that in #72 |
+`index.html`'s body is one `<div id="app-root">`; `App.svelte` renders the app bar, the daemon and capture strips, the three views, the quit dialog and the toast. State lives in `stores/`, and the shell components are under `shell/`.
 
 Three modules stay vanilla and are meant to: `main.ts` composes, `theme.ts`
 owns `html[data-theme]`, and `desktop.ts` suppresses browser behaviours at the
@@ -1549,27 +1469,13 @@ run before first paint, and so does the stylesheet whose tokens it depends on,
 so both stay a plain `<script>` and a plain `<link>`. A stylesheet that arrived
 over a JS import would be the flash the script exists to prevent.
 
-#### The stylesheet moved; it did not scatter
+#### The stylesheet is one global sheet
 
-`src/styles.css` is `src/lib/styles/app.css` and is still one global sheet.
-**The remaining half of WS4.6 is not done and should not be assumed done.**
-
-Svelte scopes a component's `<style>` to that component's own template, so a
-rule written in one component and matching an element another renders silently
-stops applying. `.vod-items .vod-slot` is the shape of the problem: the
-positioning belongs to `Build`, the box belongs to `Slot`, and distributing
-them needs `:global()` in exactly the places where it is easy to be wrong. With
-1,900 lines of that, no visual test anywhere in this repo, and no way to look
-at the result, it is a change whose failure mode is invisible to whoever makes
-it.
-
-Doing it component by component, each verified against a running window, is the
-way it should happen.
+`src/lib/styles/app.css` is one global sheet, on purpose. Svelte scopes a component's `<style>` to that component's own template, so a rule written in one component and matching an element another renders silently stops applying. `.vod-items .vod-slot` is the shape of the problem: the positioning belongs to `Build`, the box belongs to `Slot`, and distributing them needs `:global()` in exactly the places where it is easy to be wrong. A change that splits it is verified component by component against a running window.
 
 ### The player is an island, and the island has a coastline
 
-WS4.5 deleted `review.ts`. What replaced it is not the same shape as the other
-views, and that is the point of migrating it last.
+The player is not the same shape as the other views.
 
 **A `<video>`'s position is not state.** `currentTime` changes sixty times a
 second while playing, the element is its own source of truth, and every seek is
@@ -1613,28 +1519,11 @@ glyph leaves one focused.
 
 ### Settings, and the three things that outlived it
 
-WS4.4 deleted `settings.ts` and `update.ts`. What made it more than a second
-helping of WS4.3 is that the settings markup had **four** owners, not one.
+Settings is eight components under `lib/components/settings/`, and `Update.svelte` and `UpdateNotes.svelte` over `lib/stores/update.svelte.ts`. Three things sit beside it that are not part of the view:
 
-| Wrote into `#settings-view` | Now |
-|---|---|
-| `settings.ts` | `lib/components/settings/`, eight components |
-| `update.ts` | `Update.svelte` and `UpdateNotes.svelte`, over `lib/stores/update.svelte.ts` |
-| `status.ts` | still polls; publishes three lines to `lib/stores/about.svelte.ts` |
-| `index.html`'s app bar | `appbar.svelte.ts`, which is not a view |
+**`status.ts` owns the poll timer and the app bar's two pills.** It also publishes three lines to `lib/stores/about.svelte.ts`; the wording lives in `lib/settings/about.ts`, where it can be tested.
 
-**`status.ts` only lost its element references.** It owns the poll timer and
-the app bar's two pills, and always has; what it had also acquired was three
-rows of a view it has nothing to do with, written by reaching into
-`#about-lcu` and friends. The wording moved to `lib/settings/about.ts` where it
-can be tested, and the values now go to a store. The poll is untouched.
-
-**`appbar.svelte.ts` exists because the header is not a view.** The settings
-button and the update dot live in `index.html`, which WS4.6 deletes and WS4.4
-does not. The alternative was keeping `update.ts` alive to toggle one
-element's `hidden`. It uses `$effect.root`, which is what lets a plain module
-read a rune; the root is never torn down, which is right for elements that
-live as long as the window.
+**`appbar.svelte.ts` exists because the header is not a view.** The settings button and the update dot belong to the app bar, so a plain module toggles them. It uses `$effect.root`, which is what lets a plain module read a rune; the root is never torn down, which is right for elements that live as long as the window.
 
 **Preferences are mirrored, not moved.** `prefs.ts` still owns them, still
 writes through `savePref`, and still keeps the localStorage cache the boot
@@ -1673,71 +1562,6 @@ also what makes the marker glyphs reachable at all: `clusterMarkers` measures
 in pixels and correctly returns nothing at zero width, so before it there was
 no way to test the cluster tooltip through the component.
 
-### The pure logic comes out first
-
-WS4.2 moved the decisions out of `review.ts` and `library.ts` ahead of the
-views that replaced them, and every view after it did the same on the way
-across. Nothing changed behaviour; what changed is that all of it is reachable
-without a DOM.
-
-| Module | What it owns |
-|---|---|
-| `timeline/window.ts` | which slice of the file is the game: the lead-in skip, the tail clip and its four refusals (one of them a recording whose polls were unreadable at the end, #305), and every fraction drawn along the timeline |
-| `timeline/clusters.ts` | markers too close together to draw separately, and which icon a cluster shows |
-| `timeline/graph.ts` | the advantage curve's max-abs downsampling, and the ruler's tick spacing |
-| `timeline/stem.ts` | whether a drifting audio stem is nudged back or seeked |
-| `timeline/markers.ts`, `timeline/navigate.ts` | what a marker is labelled, and which one a jump lands on |
-| `library/filters.ts` | which recordings the library shows, and whether anything is narrowing it |
-| `library/sort.ts` | facet ordering, and the row order the sort control picks |
-| `library/stats.ts`, `library/scoreboard.ts` | the header totals, and the lane opponent a row can name |
-| `review/hotkeys.ts`, `review/playback.ts` | which key means what, and the seek and rate arithmetic |
-| `settings/` | the release-note parse, the backfill and retention wording, the audio device list, and every About line |
-| `dev/` | the portal's routing, formatting, argument coercion, log filtering, cell parsing and seed presets |
-
-These were not untested by oversight. Every one of them read module-level
-mutable state or a form control, so asking "does a pinned-only filter hide an
-unpinned row" meant building a settings form, and exercising the tail clip
-meant constructing a review view with a loaded video. Taking that state as
-arguments is the whole of the change.
-
-Two things the extraction is careful about. `library.ts` still owns the
-controls: it reads them into a `LibraryFilters` and hands that over, so
-nothing under `lib/` knows an element exists. And `vodTitle` is injected into
-the filter predicate rather than imported, so the champion box can be tested
-against a title that says what the test means instead of against the
-fallback-to-filename rules, which have tests of their own.
-
-**Coverage is scoped to `src/lib/`** and floored at 80% by
-`npm run coverage`. It was scoped that way while the number would otherwise
-have been dominated by the DOM wiring being strangled; it stays that way
-because `src/` outside `lib/` is now four composition modules and a mount,
-and `main.boot.test.ts` covers the only claim they make.
-
-### What has moved across
-
-| View | Lands in | State |
-|---|---|---|
-| `App.svelte` | WS4.1 | landed |
-| `Library.svelte` and children | WS4.3 | **landed**; `library.ts` deleted |
-| `Settings.svelte`, `Update.svelte` | WS4.4 | **landed**; `settings.ts` and `update.ts` deleted |
-| `Review.svelte`, `Timeline.svelte` | WS4.5 | **landed**; `review.ts` deleted |
-| the shell, and `index.html`'s body | WS4.6 | **landed**; `dom.ts`, `toast.ts`, `daemon.ts`, `devportal.ts` and `appbar.svelte.ts` deleted |
-| `DevApp.svelte` and eleven panels | #72 | **landed**; `src/dev/main.ts` rewritten to a mount, `src/dev/ui.ts` and `src/dev/panels/` deleted |
-
-Each of those deleted its vanilla counterpart and the markup `index.html` held
-for it in the same commit, so no view was ever owned by both. The player went
-last and stays an imperative island: it owns real DOM nodes, because
-`<video>` `currentTime` is not state anything should be diffing.
-
-WS4.7 closed the workstream with the three things that only make sense once
-everything has landed: the structural `{@html}` guard, a Biome-clean tree, and
-this document rewritten around the component tree rather than the crossing.
-
-The dev portal (`dev.html`, `src/dev/`) was out of scope under plan §9, Q6,
-which offered retiring it. It was reworked instead (#72): it is eleven Svelte
-panels now, and the last hand-built markup in the repo went with it. See
-[docs/dev-portal.md](dev-portal.md).
-
 ### Two type gates, not one
 
 `tsc` does not look inside `.svelte` files at all. `npm run check:svelte` is
@@ -1757,9 +1581,7 @@ the component.
 ## Theming
 
 Every custom property lives in `src/lib/styles/tokens.css`, which `styles.css`
-pulls in with an `@import` on its first line. WS4.1 moved them there unchanged,
-values, selectors and cascade order alike, so that the components have a token
-source that does not disappear when WS4.6 deletes the stylesheet. **Nothing
+pulls in with an `@import` on its first line. They are in their own file, values, selectors and cascade order alike, so that the components have a token source independent of the stylesheet. **Nothing
 else should load that file.** A second `<link>`, or a JS `import` inside a
 component, arrives after first paint, which is the theme flash the inline boot
 script exists to prevent.
@@ -1831,7 +1653,7 @@ truth and wins any disagreement.
   calls `extract_audio_track`, then plays the returned sidecar through a
   hidden `<audio>` synced against the muted video, since WebView2 offers no way
   to switch tracks within one element
-  ([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#25-multi-track-audio)).
+  ([capture.md](capture.md#audio-tracks)).
 - Because of that, **volume and mute are held as state, not read off the video
   element** (`userVolume` / `userMuted` → `applyAudioOutput`). The video is
   muted whenever a stem is playing, and controls that read `video.muted` would
@@ -1853,16 +1675,9 @@ truth and wins any disagreement.
 so a displayed recording name is **not necessarily ours**, and `vodTitle`
 falls back to a filename.
 
-v1 answered that with two functions. `escapeHtml` was for text nodes and did
-not handle quotes; `escapeAttr` was the one for attribute values; and every
-interpolation site had to pick the right one. Using the wrong one was an
-injection bug with a plausible trigger, and getting it right forty times in a
-row was the only thing standing between a filename and the DOM.
+An earlier design answered that with two functions, one for text nodes and one for attribute values, and every interpolation site had to pick the right one. Getting it right forty times in a row was the only thing standing between a filename and the DOM.
 
-**Both are gone, and so is the choice.** Svelte's default interpolation escapes
-what it renders, `dom.ts` went with the vanilla shell in WS4.6, and `src/dev/ui.ts`
-went with the portal rewrite in #72. There is no escape helper left to reach
-for, which is the point: the way to render an untrusted string is to
+**There are no escape helpers, and so no choice.** Svelte's default interpolation escapes what it renders. There is no escape helper to reach for, which is the point: the way to render an untrusted string is to
 interpolate it.
 
 Three tests hold the line, and they answer different questions:

@@ -73,28 +73,6 @@ Panels get their arguments two ways, and the distinction is load-bearing:
   Simulate, and the captured `eog-stats-block` is 99 KB of nested JSON, which
   is not something to put in a URL.
 
-### What the rewrite removed
-
-Panels used to be plain objects with `mount(root, ctx)` and an optional
-`unmount`, and `mount` ran again on every navigation and every `refresh()`.
-They bound delegated handlers to the element they were handed and had no way to
-unbind them, since `unmount` was not given a reference to it. Mounting onto the
-same element therefore stacked one handler per mount, and two live handlers
-turn a single click into two toggles: a no-op that renders once on the way
-through, which is what made the Log panel's tag chips light up and revert
-inside a frame. Handlers left behind by *other* panels were the worse half:
-`[data-reload]` and `[data-copy]` were not unique across the panel set. The
-workaround was to replace `#dev-main` with a shallow clone of itself on every
-navigation, so each panel got a listener-free element.
-
-Svelte removes a component's handlers with the component, so there is nothing
-to clone and nothing to explain.
-
-The `onHealth` hook went the same way. A panel could opt into the 1 Hz
-`dev_health` tick so it could patch one element in place, because a full redraw
-would have wiped whatever was typed into a textarea. Form values are component
-state now, so Simulate's state strip simply reads the shared poll.
-
 ### The parts that are not components
 
 Pure decisions live in `src/lib/dev/` and are unit-tested: the panel registry
@@ -117,7 +95,7 @@ mounts.
 | **Database** | Schema browse, paged table reads, row insert/update/delete, raw SQL, full reset |
 | **Commands** | Every registered command, invocable by hand, with a drift banner (below). Also the only home of `dev_trim_lead_in` (below), which is a one-off per recording rather than a workflow worth a panel |
 | **Recorder** | The **daemon's** capture backend, which nothing else in the portal named: its `backend_name()` (`own (ready: <encoder>)`, or why it is unavailable), whether it is capturing, the file it is writing, and whether its capture worker process is up. All of it from `dev_health`, answered by the daemon (#282). No manual start or stop; see below |
-| **Fixtures** | Read/write `fixtures/`, toggle live capture at runtime: the replay mode the fixture strategy always called for. Capture is **on by default until v1.0** (DEVELOPMENT.md §3.3), so this panel is now mostly for turning it *off*. Also home to the **LCU event recorder**: `dev_event_capture_start` writes every WebSocket frame the client emits to a JSONL file, unfiltered, and `dev_event_uris` says which endpoints appeared so a capture can be searched rather than read. Unfiltered is the point \u2014 a URI filter presupposes knowing which endpoint carries what you are hunting, and it was built for the opposite case: #149 needs an LP change that the end-of-game block does not carry and neither ranked endpoint reports, while the client plainly knows it. A listed fixture opens into a textarea, and from there into the OS's own editor \u2014 the captured `eog-stats-block` is 99 KB of nested JSON and a 16-row textarea is not a way to read it. Also home to `dev_shape_report`, which reads those captures back and says what the parser did *not* understand: event names with no `classify_event` arm, events it could not deserialize at all: reported with the JSON that broke them, which is the thing the `debug!` line used to throw away: fields that arrived as the wrong JSON type, keys on events that nothing reads, and files that are not JSON at all. The mistyped-field check earned itself on the first real capture: `Stolen` arrives as the string `"False"` six times, absorbed by `flexible_bool` and reported nowhere until now. Those first two are the whole diagnosis between them: an event that parsed and classified to nothing and an event that never parsed both show up as a missing marker and want opposite fixes. Capture had been write-only: every shape bug so far (`HordeKill`, the payload behind #74) was sitting in a captured file before anyone knew, because nothing ever looked. A **report, not a validator**: the parser's leniency is deliberate and nothing here changes what it accepts |
+| **Fixtures** | Read/write `fixtures/`, toggle live capture at runtime: the replay mode the fixture strategy always called for. Capture is **on by default until v1.0** ([league-client.md](league-client.md#fixtures)), so this panel is now mostly for turning it *off*. Also home to the **LCU event recorder**: `dev_event_capture_start` writes every WebSocket frame the client emits to a JSONL file, unfiltered, and `dev_event_uris` says which endpoints appeared so a capture can be searched rather than read. Unfiltered is the point \u2014 a URI filter presupposes knowing which endpoint carries what you are hunting, and it was built for the opposite case: #149 needs an LP change that the end-of-game block does not carry and neither ranked endpoint reports, while the client plainly knows it. A listed fixture opens into a textarea, and from there into the OS's own editor \u2014 the captured `eog-stats-block` is 99 KB of nested JSON and a 16-row textarea is not a way to read it. Also home to `dev_shape_report`, which reads those captures back and says what the parser did *not* understand: event names with no `classify_event` arm, events it could not deserialize at all: reported with the JSON that broke them, which is the thing the `debug!` line used to throw away: fields that arrived as the wrong JSON type, keys on events that nothing reads, and files that are not JSON at all. The mistyped-field check earned itself on the first real capture: `Stolen` arrives as the string `"False"` six times, absorbed by `flexible_bool` and reported nowhere until now. Those first two are the whole diagnosis between them: an event that parsed and classified to nothing and an event that never parsed both show up as a missing marker and want opposite fixes. Capture had been write-only: every shape bug so far (`HordeKill`, the payload behind #74) was sitting in a captured file before anyone knew, because nothing ever looked. A **report, not a validator**: the parser's leniency is deliberate and nothing here changes what it accepts |
 | **Library** | One recording from every source that knows something about it (#99). The row including columns the UI never renders, **where each value came from**, marker and sample counts with gold counted apart, the alignment offset, and the scoreboard and diagnostics parsed. Also asks the client, on demand: `dev_recording_vs_lcu` runs the same one-shot `fetch_match_summary` the deferred patch uses and lays its answer beside the row, field by field, leading with a count of what disagrees. Two views of one match should never differ, so a disagreement almost always means the wrong `game_id` was matched: the thing that silently mislabels a library. It is fetched on demand rather than with the report because it needs a running client, and a panel that would not open without one is useless for the offline half of what it shows. **And it acts.** An Act-on-it block runs the deferred patch, the backfill against this row alone, the loading-screen trim, and opens the file or shows it in the file manager: every one an existing command pointed at the row in front of you, which is why #99 could describe this half as wiring. The report itself stays a pure read and lives in a separate module from the actions, so opening the inspector still cannot change what it describes; only a press can. Every action re-reads the report when it finishes, because an inspector showing pre-write values would be worse than one showing nothing. Also carries the ranked probes for #149: `dev_ranked_stats` for one player's standing and `dev_lobby_rank` for a whole lobby's median, both reading the same document the two ranked endpoints return. Reachable two ways: from the panel's own list, and from the 🔎 on any row in the main window, which opens the portal *on* that recording via `#/library/<id>`. That affordance is revealed by the same probe as the portal button (asked for, never configured) and re-applied after every grid render, since the library rebuilds on `library-changed` and the probe resolves once |
 | **Diagnostics** | A recording's card tells you what it contains; nothing told you what the finalize *observed*. Reads `recordings.diagnostics_json` (migration 7) for the 25 most recent and leads with what is wrong or missing, never matched in `allPlayers`, no game id, an alignment that was never proven, or polling that stopped well before the recorder did (the #74 fingerprint). A row of eleven numbers is not an answer |
 | **Log** | Two logs: the backend's own file (the one a release build writes too, since a shipped app has no console) and the portal's IPC calls. Filter by level and tag, search, switch between rotated files. `live-poll` is hidden by default: at 1 Hz it buries everything else. Filtering runs in Rust because the file is capped at 5 MiB. It also lists any other file in the directory; the lines of one this app did not write carry no level, so the level filter lets level-less lines through rather than emptying the view |
@@ -125,7 +103,7 @@ mounts.
 ## The Recorder panel has no manual controls
 
 It used to have Start and Stop buttons that called `start_recording` and
-`stop_recording`. Since WS3 those reach the **daemon's** recorder, over `rpc`,
+`stop_recording`. Those reach the **daemon's** recorder, over `rpc`,
 and they reach it **around the supervisor**: the state machine does not know
 about either call. With the recorder in the UI process that was a way to watch
 the stub write a file; with it in the daemon it is a way to break a recording:
@@ -147,8 +125,7 @@ first does not know about. So the buttons are gone, and the panel sends you to
 recorder is started and stopped by the path a real game takes, and the
 recording is finalized into a row.
 
-The two commands themselves are still production commands (DEVELOPMENT.md
-§5.1 says why they stay), so the Commands panel can still invoke them by hand,
+The two commands themselves are still production commands ([frontend.md](frontend.md#theming) says why they stay), so the Commands panel can still invoke them by hand,
 with that panel's usual lack of guard rails.
 
 ## What the portal drove back into the app
@@ -200,12 +177,8 @@ under the app data folder is the devtools build's own:
 | Library, recordings, fixtures, Data Dragon cache, logs | under it | under it |
 | Pipe | `kage.gg.kagerec.release` | `kage.gg.kagerec.devtools` |
 
-Until then both builds used `com.ninjarecorder.app` on purpose, so the portal
-would inspect the real library. The cost of that turned out to be two daemons
-recording every game into **one file**, one `recordings` table and one resume
-sweep, which corrupted both builds' copy of each game. Why the folder split
-rather than a per-build file name is in
-[DEVELOPMENT.md §17](../DEVELOPMENT.md), "Each build has its own data folder".
+Sharing one folder would put two daemons recording every game into **one file**, one `recordings` table and one resume sweep, which corrupts both builds' copy of each game. Why the folder is split rather than given a per-build file name is in
+[daemon.md](daemon.md#the-pipe), "Each build has its own data folder".
 
 A devtools install therefore starts with an **empty library**, including one
 upgraded from a build that shared the release folder. To get data into it:
@@ -231,7 +204,7 @@ library you are looking at.
 `dev_trim_lead_in` rewrites one recording's video in place, cutting the loading
 screen off the front and rebasing its markers and samples onto what is left.
 
-**Finalize already does this** ([DEVELOPMENT.md §5.4](../DEVELOPMENT.md)). The
+**Finalize already does this** ([decision 0021](decisions/0021-dead-ends-skipped-not-cut.md)). The
 command is for the recordings made before it did, and for re-running one by
 hand where the finalize skipped it: a build with no ffmpeg, or a file still
 being written when it reached for it. It is a no-op on anything already
@@ -258,7 +231,7 @@ What keeps the shared path from being reckless:
 
 ## Where a command runs
 
-Since WS3.2 there are two processes, and the portal's commands are split
+There are two processes, and the portal's commands are split
 between them by what they need to reach.
 
 | | Runs in | Reached by | Why |
@@ -275,7 +248,7 @@ decision. `lib.rs` registers the first, `dev::dispatch` expands the second into
 entry `overRpc`.
 
 **The portal drives the daemon.** Its `invoke('rpc', ...)` reaches `lib.rs`'s
-`rpc`, which since WS3.4 forwards over the pipe rather than dispatching in the
+`rpc`, which forwards over the pipe rather than dispatching in the
 UI process. So Overview's counts and recorder, Recorder's backend, Database's tables, Simulate's state injection
 and Log's files all describe the daemon: the process that owns the library, the
 supervisor and the recorder. The Log panel's active file is
@@ -299,13 +272,13 @@ act on *this* process, which is the one with a window.
   `core::command_names()`, generated by the same `dispatch_table!` invocation
   that generates the dispatch `match` arms, plus `open_recordings_folder`
   which is a real Tauri command rather than a table entry because it drives the
-  desktop shell ([DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)).
+  desktop shell ([daemon.md](daemon.md#process-model)).
   `generate_handler!` still cannot host a `#[cfg]`, so `lib.rs` still has two
   lists, but they are `rpc` + `open_recordings_folder` and the `dev_*` set
   the production surface is no longer spelled out in them at all.
 - **Almost every command is invoked through `rpc`, not by name.** The portal's
   invoke layer (`src/dev/ipc.ts`) routes through the passthrough, and since
-  WS3.7 that includes forty of the `dev_*` commands, which are reached by name
+  that includes forty of the `dev_*` commands, which are reached by name
   through `dev::dispatch` rather than registered individually. The IPC log
   still records the logical command name rather than `rpc`, so the Commands
   panel reads the same as before.
@@ -324,7 +297,7 @@ act on *this* process, which is the one with a window.
   `unsupported` and the other two return "updates are not available in this
   build". They are listed because they are production commands, not because
   the portal can drive them
-  ([DEVELOPMENT.md §14](../DEVELOPMENT.md#14-updates)).
+  ([daemon.md](daemon.md#updates)).
 - **Seeded placeholder files are sparse and will not decode.** The
   Review-ready preset copies `fixtures/sample.mp4` instead: a synthetic
   6-second clip checked in for this purpose (see `fixtures/README.md`). It has

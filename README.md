@@ -25,9 +25,7 @@ logs, lives in `%APPDATA%\gg.kagerec`. It needs Windows 10 version 2004 or later
 | Wondering how it fits together | [docs/architecture.md](docs/architecture.md), then [docs/recording-pipeline.md](docs/recording-pipeline.md) |
 | Looking for a particular document | [docs/README.md](docs/README.md) |
 
-The documents under `docs/`, and `DEVELOPMENT.md`, were written for
-the project this one was seeded from and still describe it, its history
-included. Task R0-05 cuts them down.
+The documents under `docs/` describe the system as it is; [docs/README.md](docs/README.md) says which covers what, and [docs/history.md](docs/history.md) says where Kage came from.
 
 ## Development
 

@@ -1,0 +1,969 @@
+# Daemon
+
+What the daemon process is and does: the process model, the tray, start on login, notifications, the capture worker, logging, updates and the pipe a window reaches it through. Why it is built this way is in [decision 0024](decisions/0024-one-binary-three-processes.md) and [0009](decisions/0009-capture-worker-only-while-league-runs.md). Which process owns which concern is the table in [CLAUDE.md](../CLAUDE.md).
+
+## Process model
+
+The app records unattended, so its natural resting state is running with no window. One binary runs as three processes: `kage --daemon` owns the supervisor, the database, the recorder and the tray with no windows at all; `kage` with no arguments is the window, a client of the daemon over a local pipe that can exit without stopping a recording; and `kage --capture-worker` is the capture worker ([The capture worker](#the-capture-worker)).
+
+**What this buys is not memory.** A *hidden* window keeps WebView2 fully resident, so "minimise to tray" reclaims nothing on its own, and while the window is open two processes cost *more*, by a second host process. What the split buys is **crash isolation**: a WebView2 crash, or the WebView2 Runtime auto-updating underneath the app, cannot take down an in-progress recording. It also lets the window be genuinely absent rather than merely invisible. The idle-RAM win that matters comes from the capture worker running only while League does.
+
+### The `core` module is the precondition
+
+Tauri v2 has no way to invoke a registered command by name from Rust, since
+`generate_handler!` only dispatches from a webview's IPC. A daemon therefore
+cannot reuse `#[tauri::command]` functions at all.
+
+So the logic moved into `src-tauri/src/core/`, as free functions over a plain
+`Ctx { recorder, supervisor, db, recordings_dir, ffmpeg }`, and `lib.rs` keeps
+only thin wrappers. Three commands used to take an `AppHandle` purely to
+re-derive `recordings_dir` / `ffmpeg_path` on every call; both are now resolved
+once at startup into `Ctx`.
+
+**`core` must never name a `tauri` type.** Same rule, and the same reason, as
+`Supervisor::on_library_changed`: this module is unit-testable, and
+making Wry reachable from a module with tests drags the Win32 GUI stack into the
+`cargo test` binary, which carries no application manifest, so `comctl32`
+resolves to v5 and the binary dies at load with `STATUS_ENTRYPOINT_NOT_FOUND`.
+The one command that emits a Tauri event does it through a type-erased closure
+handed in at startup.
+
+`AppState` is consequently a newtype that `Deref`s to `Ctx`, which is what keeps
+the dev portal's many `state.db` / `state.supervisor` field reads compiling
+unchanged.
+
+**Two commands deliberately did not move**: `open_recordings_folder` and
+`dev_open_portal`. Both drive the desktop shell, one an opener call and one a
+window, and an Explorer window launched from a background daemon can open
+behind the foreground app. They stay in the UI process, which only needs
+`recordings_dir` to do its job.
+
+### The `rpc` passthrough
+
+Built. `bridge.ts` sends every production command through one Tauri command,
+`invoke("rpc", { command, args })`, and `core::dispatch` routes it by name. The
+UI now registers two commands instead of twenty-three, and
+`dev_registered_commands` derives its list from `core::command_names()`, the
+same macro invocation that generates the `match` arms, so the Rust half of the
+drift check cannot go stale. Adding a command is two edits (a table row and
+`src/dev/registry.ts`) rather than four.
+
+Three commands stay directly registered: `open_recordings_folder` and
+`dev_open_portal` drive the desktop shell, and `dev_registered_commands` has to,
+because `devportal.ts` detects whether the portal exists by watching that call
+reject in a shipped build. Routing it through `rpc` would make it reject in
+*every* build and permanently hide the button.
+
+**The cost, stated plainly.** `#[tauri::command]` used to generate argument
+deserialization, camelCase→snake_case mapping included. The passthrough owns
+that now, and a wrong name or type is a runtime failure rather than a compile
+error. Two things hold it down: the table is the only place it's written, and
+`every_command_round_trips` exercises every entry with the payload the frontend
+really sends. Note the rename applies to *argument names* only; types nested
+inside an argument keep their own serde attributes, and because those fields are
+usually `Option`, a mis-cased nested key is silently dropped rather than
+rejected. That was equally true of the Tauri macro, but it is worth knowing when
+adding a nested argument type.
+
+`dispatch` is async because `lcu_status` is; everything else is blocking work,
+so `rpc` sends it to `spawn_blocking` and only awaits the one command that needs
+it. `core` itself still names no async runtime, so callers choose the thread.
+
+### Launch modes and the window
+
+`main.rs` reads a `Launch` mode out of argv before anything else: `--daemon`,
+or nothing. Parsing lives in `src-tauri/src/launch.rs`, pure and unit-tested, and names no `tauri` type. `--hidden` is not a flag: an unknown argument is ignored.
+
+**The flags are an on-disk contract.** `auto-launch` writes the flag into `HKCU\…\Run` once, at enable time; a flag that changes meaning later silently strands every user who turned autostart on before the change. See [Start on login](#start-on-login).
+
+**The main window is created in Rust, not by `tauri.conf.json`.** `app.windows`
+is now `[]`. Tauri creates entries in that array automatically, before `setup`
+runs, so there was no way to *not* have a window, and `"visible": false` is
+not a substitute: it still constructs the WebView2 instance and pays its full
+cost, which is exactly what starting in the tray is meant to avoid. The label
+stays `"main"` so `capabilities/default.json` matches unchanged.
+
+Building it from `setup` is safe. The hazard `dev_open_portal` documents,
+building a window re-entrantly from inside a WebView2 IPC callback and getting a
+blank window, applies to windows created from a command, which `setup` is not.
+A window created later from a tray click will have to respect it.
+
+**The default size is derived from the frontend, not picked by eye.** At
+1340×850 the content column (`--content-max: 1120px`) opens at full width with
+a margin either side, and the height leaves room for the taskbar and the title
+bar on a 1080p desktop . It is also the size the review view is laid out
+for: the player, its timeline and the review rail beside them all fit with
+nothing below the fold, and the marker list is a tab in that rail rather than a
+list under the player ([frontend.md](frontend.md)).
+
+
+### The tray, and what the close button does
+
+The tray is the app's resting state, with three items: Open Kage,
+Settings, Quit. A "Start/Stop recording" item was considered and rejected,
+because `start_recording` races the state machine, which doesn't know about the
+call (`Supervisor::start_recording` spells out the divergence); promoting a
+known-broken dev affordance into the product is not a feature.
+
+**Close is a preference, defaulting to "close the window".** The three values
+are `close-window`, `hide` and `quit`, in `settings_kv` under `closeAction`,
+parsed by `core::CloseAction`, which falls back to the default on anything it
+doesn't recognise, because that table is schemaless and shared across versions,
+so a downgrade will one day read a value written by a newer build.
+
+The default is `close-window`, not `hide`, and the difference is the whole
+point: a *hidden* window keeps WebView2 fully resident and reclaims nothing.
+Destroying the webview while the process lives on is what actually gets the
+footprint down, and the recording is unaffected either way. `hide` stays
+available for instant reopening. Measured on macOS: a window costs 4 WebKit
+handles, and a start that builds none costs 0.
+
+Keeping the process alive after its last window closes is
+`RunEvent::ExitRequested`. The discriminator is the exit code: `None` means
+user interaction, which here is the last window closing, and gets vetoed with
+`api.prevent_exit()`; `Some(_)` means a programmatic `AppHandle::exit`, which
+is how the tray's Quit gets out. No "am I quitting?" flag is needed.
+
+**Quit finalizes first.** `Supervisor::finalize_for_shutdown` runs the same
+finalize the state machine does, so quitting mid-match writes the row and its
+markers instead of leaving a fragmented MP4 for the next startup's `reconcile`
+to adopt without them. It runs on a blocking thread, never the main one: tray
+menu handlers run on the main thread, and that finalize includes an ffmpeg
+remux and a retention sweep, so inline it would freeze the tray and every window
+for seconds.
+
+**The tray's "Settings" has two paths** because the window may not exist. A
+live window gets a `navigate` event; a cold one is created at
+`index.html#settings`, since a frontend that hasn't loaded cannot be listening
+for an event yet. `router.ts`'s `initRouting` handles both, and deliberately
+ignores a `#review` fragment, because the review view with no recording loaded
+is not a state worth restoring into.
+
+`tray.rs` has **no tests and must not grow any**, for the reason
+`state_machine::supervisor::on_library_changed` documents: it is reachable only
+from `run()`, which is dead code in a test build and gets stripped, keeping the
+Win32 GUI import stack out of the test binary. The one testable thing,
+`CloseAction` parsing, lives in `core`, which names no `tauri` type.
+
+### Start on login
+
+Recording unattended is worth very little if the user has to remember to launch
+the recorder first. `daemon::autostart` registers the app under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `--daemon`, so a
+login start is the recorder and nothing else: no window, no WebView2, nothing
+that costs anything until it is asked for.
+
+`tauri-plugin-autostart` could not be the fix because its API hangs off an
+`AppHandle` and the daemon builds no Tauri app. `auto-launch`, the crate that
+plugin wraps, was already in the tree through it, so the daemon uses that
+directly and the plugin is gone. That keeps the behaviour rather than
+reimplementing it, and one part of that behaviour is worth naming: `is_enabled`
+consults Task Manager's `StartupApproved\Run` override, so an entry that exists
+but has been switched off from the Startup tab reads as disabled, which is
+exactly what "the registry is the source of truth" has to mean.
+
+**The entry's *name* is as much a contract as its value.** The plugin filed it
+under `productName`, and `is_enabled` looks a value up by name without checking
+the path, so the daemon uses the same string or every entry written before this
+becomes invisible and the checkbox silently unticks itself. It is scoped by
+build for the reason the pipe is: the devtools bundle overrides `productName`,
+installs beside the release build, and would otherwise share one login entry
+with it.
+
+**Off until asked for, and never written by the installer.** Nothing registers
+at install or first run; the entry appears only when the settings toggle is
+turned on. An app that quietly adds itself to startup is one the user finds in
+Task Manager and uninstalls.
+
+**The registry is the source of truth, and this is the one setting not mirrored
+into `settings_kv`.** Every other preference is ours alone, but this one has a
+second owner: the user can delete the entry from Task Manager's Startup tab, and
+policy or another install can remove it. A cached copy in SQLite would be a
+checkbox confidently describing a login start that will never happen, so
+`get_autostart` reads the platform live and `set_autostart` **re-reads after
+writing** and returns that, not what was asked for. A `Run` write can be
+overruled; reporting success on "the call didn't error" is how the checkbox
+starts lying.
+
+**The arguments are kept current.** The argument list is an on-disk contract. `auto-launch` writes it once, when the box is ticked, and Windows hands it back to whatever build is installed years later. So `RegistryAutostart::refresh_if_enabled`, called when the daemon starts, rewrites an **already enabled** entry with the current arguments. It only touches an entry that is already enabled, because start-on-login is the user's choice: it changes what an entry says, never whether one exists. It writes unconditionally rather than reading first and comparing, because `enable()` on an enabled entry is a plain overwrite. It is not unit tested, because it writes to the real `Run` key of whoever runs the suite; what is tested is that the arguments it writes parse back to a daemon start, so it cannot replace one broken entry with another. An unknown argument is ignored, so an entry with arguments this build does not know is an ordinary start and opens a window, which starts a daemon, which corrects the entry.
+
+`core` can't name an `AppHandle`, so the plugin sits behind a `core::Autostart`
+trait implemented by `daemon::autostart::RegistryAutostart` and set by `daemon::start`, the same seam shape as
+`set_library_changed_notifier`. `Ctx::new` leaves it `None`, which does double
+duty: the commands are unit-testable against a fake, and **`cargo test` cannot
+reach a real registry**. A test that ran `set_autostart` for real on a
+developer's Windows box would leave that machine launching the app on every
+login, so `None` refuses the write rather than defaulting to the live one.
+
+### Notifications
+
+The window is closed most of the time, so a recording that saved, or failed,
+has nowhere to show up. Four kinds, in `settings_kv`, all defaulting sensibly
+so none needs a migration: **finished** and **failed** on, **started** off (the
+user is about to be in a game and does not want a popup over it), plus a
+one-time "still running in the tray" notice the first time the window is
+closed. A master switch silences everything including that notice, because off
+has to mean off.
+
+"Reset one-time notices" **blanks** the key rather than deleting it: `set_ui_pref`
+only writes, and adding a delete command would mean editing the dispatch table
+and the dev registry for one button. So an empty value counts as unseen. There
+is a test pinning that, because getting it backwards makes the reset button do
+nothing.
+
+The notice is marked seen *before* it is shown, not after; otherwise a broken
+notification backend would retry on every close forever.
+
+**Where this actually works.** The plugin sets the notification's
+`System.AppUserModel.ID` to the bundle identifier only for an installed build;
+it detects an exe under `target/debug` or `target/release` and skips it, so a
+Windows dev run may show nothing. Windows resolves that AUMID through the
+Start-menu shortcut NSIS creates, which is why real presentation can only be
+checked on an installed build. On macOS in dev the plugin attributes
+notifications to `com.apple.Terminal`, so the wiring is exercisable here even
+though the Windows presentation is not.
+
+**Display-only, deliberately.** Nothing promises that clicking a toast does
+anything, and the tray icon is the way back in.
+
+This was first written down as "a clickable toast needs a registered COM
+notification activator CLSID", which is only half right, and the half it gets
+wrong is the interesting one. Investigated properly against
+`tauri-plugin-notification` 2.4.0:
+
+- A **COM activator CLSID** (`System.AppUserModel.ToastActivatorCLSID` on the
+  Start-menu shortcut) is needed to activate an app that is *not running*:
+  the cold-start case, and a toast clicked out of the Action Center after the
+  process has exited. It is **not** needed for a toast clicked while the app
+  is alive: `ToastNotification.Activated` is an in-process event handler and
+  works without one. This app lives in the tray, so the running case is the
+  normal case, and that route was assumed closed when it isn't.
+- **The plugin is the real blocker, and it closes both routes.** Its Actions
+  API (`registerActionTypes` / `onAction`) is documented mobile-only and
+  exists only in the crate's `mobile.rs`. Its desktop path builds a
+  `notify_rust::Notification` and calls `.show()` inside
+  `tauri::async_runtime::spawn`, discarding the returned `NotificationHandle`,
+  which is precisely the object carrying the activation-event receiver.
+  `notify-rust`'s Windows backend *does* wire `on_activated`; the plugin
+  simply throws the result away, and exposes no hook to get at it.
+
+So activation is unreachable through the plugin at any currently shipping
+version, CLSID or not. Reaching it means bypassing the plugin on Windows and
+driving `tauri-winrt-notification` directly, holding each handle alive and
+pumping its receiver, a block of Windows-only code that neither this
+development machine nor a dev build can verify (the plugin's own AUMID skip
+under `target/debug` is a symptom of the same problem). That was judged not
+worth it for the payoff, which is saving one tray-icon click. Recorded here
+so the question is not re-opened from the same wrong premise.
+
+Everything in `notify.rs` is best-effort: a notification that fails to show is
+a logged warning, never an error that propagates. It is feedback *about* a
+recording and must never be able to affect one. Like `tray.rs`, it carries no
+tests; the decisions live in `core::NotificationPrefs`, which is tested.
+
+**A recording that lost something gets one toast, not two** ([0011](decisions/0011-failure-shown-absence-not.md)). The
+finalize hands its capture problems to the notifier with the recording, and
+`daemon::notify` shows the problem notification instead of "Recording saved",
+under the *failed* preference; the wording is `recorder::problem`'s, and
+tested there. A start the backend refuses was already a "Recording problem"
+toast, and now names the Windows build as well.
+
+### One notifier, one seam
+
+`Supervisor` now has a single `set_event_notifier` over a `SupervisorEvent`
+enum of `LibraryChanged`, `RecordingStarted`, `Finalized` and `RecordingFailed`,
+rather than a callback per signal. The finalize toast needed to know *what* was
+written, which a bare "something changed" callback cannot say, and adding a
+second one-off notifier would have meant a third later. `Finalized` carries the
+recording's capture problems beside it, for the same reason. When the recorder moves
+into its own process this seam becomes a socket write, and there should be
+exactly one place to change it.
+
+### The window is a client of the daemon
+
+The daemon runs, serves clients, and owns the recording ([The pipe](#the-pipe)). The window is a client: `invoke('rpc', ...)` forwards over the pipe rather than dispatching in the window's process, and the window builds no capture backend, starts no supervisor, and runs no startup reconcile or retention pass. Killing it stops nothing.
+
+The window starts a daemon when none answers (`daemon::spawn`), so a first launch on a machine where start-on-login was never enabled still works. `connect_or_start` is the connect factory the reconnect loop calls again on every backoff round, so it is rate limited: at most one daemon is started every fifteen seconds, so a daemon that cannot start is one console flash and not a strobe, and a daemon killed mid-game still comes back quickly. The spawned child's handle is kept long enough to ask `try_wait()` when nothing ever answers, because a daemon that *exited* is a different problem from one that is slow; the error names the exit code and points at `daemon.log`, where the reason is.
+
+### The seams the daemon has to set
+
+`Ctx` carries type-erased seams for what `core` may not name itself: the library-changed notifier, the autostart implementation, the update requester and the quit requester. Each is set by the process that can provide it, and `core` refuses when one is absent. `daemon::start` is the single place that fills them. They are `Option`s by design, because `None` is a legitimate state in the window, in the tests and off Windows, so an unset seam refuses with a *message* and does not fail to compile: a command whose seam the daemon forgot ships as a feature that politely says it is unavailable. The compiler cannot catch that. A test that the daemon sets every seam any command it dispatches can reach would, and does not exist yet; the seams are a short list, the commands are a generated table and `daemon::start` is one place, so all three facts it needs exist. The quit requester matters most: the window's Quit has to end the daemon, and the tray's `request_quit` finalises through the daemon's supervisor, which is the one that holds the recording.
+
+### The tray owns the main thread
+
+A tray icon is a window-station object: its messages arrive on the thread that
+created it, and that thread must be pumping a message queue or nothing ever
+fires. So the daemon's main thread runs `GetMessage`/`DispatchMessage` and the
+tokio runtime lives beside it. That is the concrete reason `daemon::run` is not
+a `#[tokio::main]`, and it is why startup is split into `start`, which sets
+everything up on the runtime, and a main thread that then waits.
+
+`tray-icon` and `muda` rather than Tauri's wrappers around them, because the
+daemon has no Tauri. They are the same crates by the same authors, already in
+the tree through Tauri, so this adds no dependency.
+
+**Menu handlers must not block.** They run on the pump's thread, inside
+`DispatchMessage`, so each one sends a `TrayCommand` and returns. The exception
+is the quit confirmation, which is a `MessageBoxW` and is supposed to block:
+that is what a modal is, and the question it asks decides whether a game is
+lost.
+
+**Open and Settings cross a process boundary.** The tray is the daemon's and cannot show a window directly. The daemon publishes `Event::ShowUi` instead,
+which a connected UI answers by showing itself, and starts a UI when none is
+connected. It knows which case it is in by asking whether anything is subscribed
+to its events, because a UI that is running is by definition connected.
+
+It is not a state change like everything else on the wire; it is a request. The alternative was a second channel between the two processes, which
+is a worse answer to "how does one process ask another for a window" than the
+channel that already exists.
+
+**Notifications took two commits to land, and the gap between them is worth
+recording.** They were raised from the supervisor's event notifier, which went
+
+### The tray icon is the daemon's, and only the daemon's
+
+Two processes each building an identical icon would mean two icons in the notification area whenever both run, which is whenever the window is open at all. What stays in `tray.rs` is what the window still needs: showing itself, and the close button's Quit. Those are still the tray's requests; they arrive from another process as an `Event::ShowUi` off the pipe.
+
+### The capture worker
+
+The own backend's capture does not run in the daemon. `kage.exe
+--capture-worker` is a third mode of the same binary, and the session thread
+that holds every D3D11, Media Foundation and WinRT object runs in it.
+`OwnRecorder`, in the daemon, is a thin client: the child process, the job
+object it sits in, and its stdin and stdout.
+
+**Why a process.** Not responsiveness: capture was already on threads of its
+own, so it never blocked the daemon. The reason is **crash isolation**. A driver fault inside an encoder MFT takes down whatever process the MFT is loaded in, and that
+process should not be the one holding the supervisor, the library and a game's
+markers. In the worker it costs the worker. The recording it was writing is
+fragmented, so it plays up to its last complete fragment, and the daemon keeps
+it.
+
+**Why a flag and not a bin target.** Tauri's bundler installs every bin target
+the package builds, which is how a helper binary once ended up behind the Start Menu shortcut. A second
+binary would be a second executable in every install, with its own installer
+and updater story. A flag on the one binary has neither: `main.rs` dispatches
+`--capture-worker` before anything else is built, and the worker takes no
+single-instance lock, builds no tray, opens no database and binds no pipe. It
+writes `worker.log` (`worker-devtools.log` in a devtools build) beside the
+other two.
+
+**Only while League runs.** The worker is spawned when needed and is never permanently running. So it follows the pre-warm exactly (`recorder::own::worker::lifetime`, pure and
+unit-tested):
+
+- `prepare`, which the supervisor calls when the League client opens, spawns
+  it; `start` spawns it if it is not up.
+- `release`, which the supervisor calls when the client closes, ends it. During
+  a recording the release is remembered and carried out after `stop` has
+  finalized. A `prepare` or `start` in between (the client came back) forgets
+  it.
+- With no League client there is no worker, and idle RAM is what it was.
+
+**The protocol** is the session thread's own `Command`s and their answers, one
+JSON value per line on the worker's stdin and stdout, after a `Hello` that
+carries a protocol version (`own::worker::protocol`, shared by both sides). The
+session thread did not change: it still receives `Command`s on a channel, and
+the worker's loop (`own::worker::serve`) holds the other end. `Start` takes two
+lines from the daemon, the path and then the origin, because the file's t = 0
+is still the last thing the daemon's `start` reads: QPC is one clock for the
+whole machine, so the instant the daemon reads is the one the worker places
+tick 0 at.
+
+**Nothing else may write to the worker's stdout.** The worker takes the handle
+for itself before it does anything else and points the process's standard
+output at stderr, so a stray `println!` or a library that logs to stdout lands
+in stderr instead of in the channel. The daemon drains the worker's stderr into `daemon.log` on a thread,
+which is where a panic's report ends up too. So `collect_output` has nothing to
+do for this backend: nothing waits in a pipe for a command to fetch it.
+
+**EOF is a shutdown, never a panic.** The worker's loop treats the end of stdin
+as `Release`: a recording in flight is finalized, and the worker exits 0. An `unwrap` on a closed pipe would take the worker down mid-file.
+
+**A dead daemon leaves no worker.** The daemon puts each worker in a job object
+with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and holds the only handle, so however
+the daemon ends (a crash, Task Manager, the installer), the handle closes and
+Windows ends the worker. There is a moment between the spawn and the assignment
+when the worker is not yet in the job; EOF covers it, because a dead daemon's
+end of the stdin pipe closes too. The worker is spawned with `CREATE_NO_WINDOW`.
+
+**A dead worker never takes the daemon with it.** Every call has a timeout
+(replies are read on a thread and handed over on a channel), and every failure
+ends the same way: the worker is killed if it is still there, reaped, and
+logged with its exit code. Then:
+
+- mid-recording, `stop` hands over the file on disk rather than an error, with
+  a warning, and runs the same faststart remux a clean stop does. Only a worker
+  that died before writing a byte is an error;
+- the next `prepare` or `start` spawns a fresh worker. A worker found dead
+  between calls is noticed at the next one and replaced, so a worker that died
+  idle does not cost the next game.
+
+**A worker that dies mid-recording is noticed at once, not at the stop** . Discovering it at the next call meant the next call was the end of the
+game: the header said Recording for the rest of it, the notice came when the
+game ended, and the card's length was the game's rather than the file's. The
+reply thread already sees EOF the moment the worker's stdout closes, which it
+only does by exiting, so it now says so (`Recorder::watch_capture`), and the
+supervisor asks the recorder (`Recorder::capture_lost`, once per recording) and
+sends `StateEvent::CaptureLost`. That is a transition of its own, `Recording →
+WaitingForGame` with a stop, rather than a reuse of `Finalizing`, because the
+game has not ended: the gameflow watch and the Live Client poll stay up, and
+the next poll starts a fresh worker and a second recording of the rest of the
+game, the way a daemon restarted mid-game resumes one. The first recording is
+repaired and finished by id at once, with the file's own length
+(`RecordingOutput::duration_s`) and an `EndedEarly` problem naming where it
+stopped.
+
+That finalize runs on the async runtime's blocking pool, not on a thread of
+its own. The first build ran it on a plain thread: the daemon's trim and
+summary callbacks called `tokio::spawn`, which panics with no runtime, under
+the recorder lock, and the poisoned lock stopped the resume dead with nothing
+in the log. The callbacks now spawn through a handle captured at startup, the
+daemon logs panics to `daemon.log`, and the check logs whether it is resuming.
+
+The restart is bounded, three per game (`machine::MAX_CAPTURE_RESTARTS`): a
+worker that dies on every first frame would otherwise cost a short file and a
+notification a second for the rest of the game. After the third the poll is
+stopped as well, and the game is waited out in `WaitingForGame`. The two
+recordings of one game share its gameflow identity (game id, queue) and are
+otherwise separate library entries, exactly as the daemon-restart case leaves
+them; how the library should show a game recorded in two parts is not decided
+yet.
+
+**The installer and the updater.** The worker's image name is the main
+executable's, so Tauri's template, which kills `${MAINBINARYNAME}.exe` by name
+before it replaces anything, ends it with the app and the daemon; the devtools
+build's worker is `kage-dev.exe`, so the kill cannot reach across
+builds. The updater's `Recorder::release` before install sends it `Release` and waits for it.
+
+**What CI covers.** CI spawns the real binary in this mode on
+`windows-latest` (`tests/capture_worker.rs`): the handshake, a `prepare`, a
+clean exit on `Release` and on EOF. The worker appearing and going with the client, a killed worker mid-game and a killed daemon have been run on hardware ([measurement.md](measurement.md#63-the-exit-run)).
+
+---
+
+
+## Logging
+
+`main.rs` sets `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`, which is what stops a console window flashing over the game. It also means a **release build has no console at all**, so the ~50 `eprintln!`/`println!` calls this app used to make were writing to a closed handle on the one machine where capture problems actually happen. The dev portal's Log panel recorded only the portal's own IPC calls, and said so in its header. In practice the app could not tell you why anything went wrong.
+
+`log.rs` is the fix: a file under `app_data_dir()/logs/`, **written in release builds**, plus one way to write to it.
+
+- **The log ships; the viewers do not.** CLAUDE.md forbids attaching the devtools build to a release, so a devtools-only log could never observe a real failure. The panels that read and present it stay behind `--features devtools` , which keeps the shipped surface to one file and no UI.
+- **`error!` / `warn!` / `info!` / `debug!`, each taking the `[tag]` the codebase already wrote by hand.** The tags (`state_machine`, `lcu`, `retention`, `recorder`, …) were already consistent and already greppable; the facade keeps them and adds a timestamp and a level. `error!` is reserved for what a user actually feels: a lost recording, a library that will not open, a deletion that did not free space. Everything that degraded and carried on is `warn!`.
+- **`debug!` is off by default**, and exists for the high-volume streams: the per-poll Live Client Data tracker (`live-poll`, shipped; see [recording-pipeline.md](recording-pipeline.md#3-events--markers)) . Either at `info` would rotate a session's real errors out of the file within one game. `KAGE_LOG_LEVEL=debug` turns them on. The exception is a poll failure that ends a recording, which is a `warn`; see #74 for why that one has to be visible without asking.
+- **A thing that happens on a timer should say so once, not once per event.** The LCU event socket lives two to three minutes and is then re-established. Only the failure was logged, so two of the three closes in an alpha.49 session produced no line at all and the reconnects looked unexplained . It now writes one `info!` when each connection ends, carrying how long it lived, the frame counts by kind, and the close code and reason if the peer sent one. Counting frames rather than logging each is the point: the question is about a whole connection, and a line per frame would bury the answer in the thing it explains. The same reasoning puts it at `info` rather than `debug`, since a line nobody has enabled cannot explain a session that has already happened.
+- **Rotation is 5 MiB × 3.** About two play sessions of history, which is the window a capture bug is diagnosed in.
+- **Nothing here may fail the app.** A read-only data dir, a locked file, a full disk: each degrades to "no file logging this session", never to an error a caller has to handle. `write` returns `()` and swallows I/O errors, because recording a game matters more than recording *about* recording one. A failed write drops the sink for the rest of the session rather than retrying every line, because the usual causes do not fix themselves.
+
+### Reading it back
+
+Nothing in the shipped app reads the log; the viewers are behind `devtools`, so a release build carries the file and no UI . The dev portal's Log panel reads it through `dev_read_log`, which filters **in Rust**: the file is capped at 5 MiB, which is far too much to hand a webview in one string.
+
+The *parsing* lives in `log.rs` beside the formatter that defines the format, not in `dev/`. A reader that re-describes the format somewhere else drifts from it the first time either changes; a round-trip test through the real `format_line` is what stops that.
+
+Levels include and tags exclude, which looks inconsistent and is not. Levels are four known values a panel can list up front, so ticking them is an inclusion. Tags are discovered *from the file*, so a panel cannot say "everything except the noisy ones" as an inclusion list until it has already read the file once, and the noisy ones (`live-poll`, `libobs`) are exactly what should be hidden on the very first render.
+
+
+### Why not `tracing`
+
+`tracing`, and `log` + `fern`, both do this and more. What was needed was a timestamp, a level, a tag and a file that rotates; `tracing`'s value is spans and structured fields, and nothing in this app has asked for either. This project has kept its dependency tree deliberately small (§1.2), and a date crate would have been a second dependency purely to format a timestamp, so `log.rs` hand-rolls Howard Hinnant's `civil_from_days`, which is the same closed form a date crate would run, and pins it with tests for the leap-year and century rules. Revisit when something genuinely wants spans.
+
+### The three things that deliberately do not go through it
+
+- `launch.rs`'s unsupported-mode message, which runs in `run()` **before** `setup` and so before `log::init`: there is no file yet, and it exits immediately.
+- The two lines reporting that logging itself could not start. Saying so through the log would say nothing.
+- The `SchemaTooNew` block, which is a wall of actionable prose aimed at a person in a terminal. That one keeps its `eprintln!` *and* gets an `error!` line, so the fact is recorded and the explanation is still readable.
+
+
+## Updates
+
+CI publishes an NSIS installer for every commit that lands on `main` ([ci-and-releases.md](ci-and-releases.md)), and `tauri-plugin-updater` tells an installed build about them. The obvious configuration of it is wrong for this app in three ways, and each is a decision.
+
+### It notifies; it does not auto-install
+
+**The NSIS updater exits the app and runs the installer.** That is not a
+detail of the implementation, it is what installing on Windows *is*: the
+running binary cannot replace itself, so the process ends and a separate
+installer takes over. Do that while a game is being captured and the recording
+in flight is gone, which is the one outcome this whole application exists to
+prevent.
+
+So `update::installable` is a gate, `core::install_update` refuses when it
+says no, and a person clicks the button. The three states that refuse are
+`WaitingForGame`, `Recording` and `Finalizing`, plus the recorder's own
+`is_recording()`. Two sources rather than one, because they disagree for a
+moment around a start, and either saying yes is enough to refuse. A needless
+refusal costs one more click. A wrong permit costs the game.
+
+`WaitingForGame` is in that list even though nothing is recording yet: the
+game is loading and capture starts the moment Live Client Data answers.
+
+The gate is checked twice, in the frontend and again in `core::install_update`,
+because the button was rendered at some earlier moment and a game can start
+between a glance and a click. `run_update_install` then calls
+`Supervisor::finalize_for_shutdown` anyway, the same call, for the same
+reason, as `tray::request_quit`.
+
+An "install on quit" variant was considered and dropped. It needs no gate,
+because quitting has already stopped everything, but it turns Quit into a
+several-minute operation the user did not ask for, at the exact moment they
+wanted the app gone.
+
+
+### The check runs in the daemon
+
+`tauri-plugin-updater` runs the check in the window, and its API hangs off an `AppHandle`, so the daemon cannot use it. It also should not: the question "may this install run now" is answered by whether a game is being recorded, and the daemon is the process that knows.
+
+The check is two pure functions and a fetch. `update::evaluate` reads the manifest Tauri's format already publishes and decides what it means; `update::is_newer` compares with semver rather than as text, because `0.10.0` sorts before `0.9.0` as a string and the first double-digit minor version would have silently stopped offering updates to everybody. Both are tested against documents rather than a network.
+
+The stable endpoint is written in Rust as well as in `tauri.conf.json`, because the daemon cannot read the plugin's config. A test pins the two together, the same way `daemon::IDENTIFIER` is pinned: a mismatch would not crash, it would quietly check the wrong place forever.
+
+### Installing one
+
+`reqwest` fetches the artifact, `minisign-verify` checks it against the baked public key, the bytes are written to a temp directory, and the daemon runs them with `/S /UPDATE /R` and exits.
+
+**`/R` is what starts the app again.** Without it the update completes and nothing comes back, so the machine has no recorder until someone launches it by hand. All three flags are parsed by the generated `installer.nsi`, so this list is a contract with the bundle rather than with NSIS in general.
+
+**`/R` carries no `/ARGS`, on purpose.** It relaunches the main binary with no arguments, which is `Launch::Ui`, a window. `/ARGS --daemon` would read as more correct, since the daemon is what was updating, but someone pressed Install in a window and watched it disappear; bringing back an invisible background process and nothing else is indistinguishable from an update that broke the app. A window comes back, finds nothing listening, and starts a daemon through `connect_or_start`, so both exist a second later and the visible one is the one that was asked for.
+
+**`installMode: "passive"` in `tauri.conf.json` is dead config.** It is read by `tauri-plugin-updater`, which does not perform the install. The bundle's script parses `/P` for passive mode, which would show a progress bar, but `/S` is what has been observed installing correctly on real hardware, and changing it means verifying the change.
+
+**The artifact is the installer.** Since Tauri v2, `createUpdaterArtifacts` emits `<app>_<version>_x64-setup.exe` beside a `.sig` signing those exact bytes, and the manifest's `url` points at the `.exe`. There is no archive to unpack. The file name is taken from the manifest's URL, reduced to its final component and required to end in `.exe`, so it has nowhere else to go.
+
+Three things about the order are deliberate. **The manifest is re-read rather than remembered**, because it owns the download URL and its signature and holding one for up to six hours across a release means installing something the endpoint has moved on from. **Nothing is written where it could be run until it verifies**: a download that does not verify is not an update. The public key is a second copy of what `tauri.conf.json` carries, pinned by a test, so a mismatch fails closed. **The refusal while recording is `core::install_update`'s gate**, and it is the reason the whole updater is in this process: `installable` takes the supervisor's view *and* the recorder's own, and either saying yes is enough to refuse. The download and signature check are covered against a local server and the refusal paths are covered; the step from a verified file to a running installer needs a published release and an installed build, so it is checked on Windows ([windows-verification.md](windows-verification.md)).
+
+### Quiet about interrupting, not about telling
+
+These are two different questions and the first draft of this feature
+conflated them, which made the panel worse for no reason.
+
+**Interrupting: as little as possible.** Every commit on `main` publishes an
+alpha, so on that channel "a newer version exists" is true most days. A toast,
+a system notification or a modal on each of them is a thing the user learns to
+dismiss without reading, and the one time it matters, they dismiss that too.
+So the entire announcement is a dot on the settings button.
+
+That argument is specifically about **alpha**. A stable release is a
+deliberate act, possibly weeks apart, and the risk there runs the other way:
+a dot on a gear is easy to sit beside for a month. Whether stable eventually
+deserves something louder is open, and belongs with the channel picker.
+
+Notifications in particular stay out of it. A Windows toast for an update is
+an interruption that leaves the app to say something the app could say
+better, and it competes for the same channel the *recording* notifications use,
+the ones that report a capture failing, which are worth reading.
+
+**Telling: everything it knows.** The panel in Settings → About carries the
+version, what changed, and the button. The changelog is not decoration:
+installing means restarting mid-session, possibly between games, and that is
+the user's call to make. A version number alone is not enough to make it:
+"0.9.0 is available" gives nobody a reason to say yes or later.
+
+So the notes ride in `latest.json` (CI writes them from the same `git log` the
+release page gets, minus the install caveats, which are written for someone
+downloading an installer and are simply wrong in a running app) and are
+rendered in the row. **As text nodes, never markup**: the manifest is fetched
+over HTTPS but is *not* covered by the update signature; only the installer
+it points at is. So everything in it is remote text this app did not write.
+Building nodes rather than escaping a string means there is no escaping to get
+wrong.
+
+The one thing that does interrupt is the backend *refusing* an install,
+because the user pressed a button and is owed an answer. A failed download
+reports itself in the row instead, since they are already looking at it.
+
+The check runs 30 s after launch and every six hours after that. Late enough
+not to compete with the recorder backend coming up, the database opening or
+the first paint; slack enough that it is not re-discovering the same answer
+all day.
+
+**And once more whenever Settings is opened**, throttled to one a minute.
+Those two are not in tension: the six-hour loop is what feeds the *dot*, and
+being slack about it is right. The panel is different: it is only read when
+someone deliberately opens it, and that is exactly when it is worth being
+right. Without this, an answer computed hours ago is what they read, and a
+perfectly correct "Up to date." from before the last release looks
+indistinguishable from a broken updater.
+
+**"Not checked yet" is not "cannot check".** These shared one state at first,
+and the result was a production build reporting *"Updates are not available in
+this build"* for the thirty seconds before its first check landed, the most
+alarming possible wording for "hang on". `CheckResult::Pending` is now the
+seed and renders as "Checking…"; `Unsupported` is set explicitly, by the one
+place that decides this build will never check.
+
+### Windows only
+
+`latest.json` carries a `windows-x86_64` entry and nothing else, which is the
+whole story now that Windows is the only platform that builds. A binary
+made anywhere else, such as a dev box's `cargo run`, finds no platform entry, and
+the About block says updates are not available in this build.
+
+Worth keeping in mind if a second platform is ever added: `.dmg` is not an
+updatable bundle format. The updater wants a `.app.tar.gz`, which is a second
+bundle target and a second signing path, not a line in the matrix.
+
+
+### The capture worker and the installer
+
+An installer cannot overwrite a file another process holds open, and the capture worker is another process. It runs the main executable, so the installer's own by-name kill ends it and the hooks stop nothing else. An install is refused while a game is recorded in any case (above).
+
+### The devtools bundle must never update itself
+
+A dev bundle that updated itself would download the *production* installer and
+replace itself with it. `tauri.devtools.conf.json` renames the product
+precisely so the two can coexist ([dev-portal.md](dev-portal.md)), and this would undo that in one click.
+
+So `updates_enabled()` is false under `--features devtools`, and the update
+seam is never wired: `get_update_status` reports `Unsupported` and both other
+commands refuse. It also means `npm run tauri:dev` never has an updater, which
+is what you want locally.
+
+Note that it is a **runtime** `cfg!` and not a `#[cfg]` around the wiring.
+Compiling the wiring out under `devtools` would leave `CheckResult`'s variants
+and `Ctx`'s two update setters constructed by nothing, which is dead code the
+devtools clippy run fails the build over because it runs with `-D warnings`
+and without `--all-targets`. This way both configurations compile the same
+code and only the behaviour differs.
+
+### Where the code is, and why it is split there
+
+`update.rs` is pure: `decide` and `installable` read no clock, open no socket
+and name no `tauri` type. That is the half that can lose a VOD if it is wrong,
+so it is the half with the tests. The network half, `run_update_check` and
+`run_update_install`, lives in `lib.rs`, which is the only place that can
+hold an `AppHandle`.
+
+Between them sits a cell on `core::Ctx` and a single `UpdateRequest` closure,
+the same shape as `set_library_changed_notifier` ("One notifier, one seam", above) rather than a trait, because a trait here would have to be `async` and
+this project has no `async-trait` dependency.
+
+That split buys something concrete beyond tidiness: all three commands are
+**synchronous**, and `every_command_round_trips` really does invoke every
+command in the dispatch table. With the seam unset, which is what `Ctx::new`
+leaves, the update commands answer "not available in this build", so the test
+suite never reaches GitHub and `install_update` can never restart the test
+binary into an installer.
+
+
+## The pipe
+
+The command and event surface is a single declaration in Rust, generated into TypeScript and checked in CI. This section is the half that carries it: how a client reaches the daemon.
+
+### Newline-delimited JSON, not a length prefix
+
+Every frame is one `serde_json` value on one line. A length prefix would be
+marginally cheaper and considerably harder to debug; this way the protocol can
+be read with `cat`, replayed with `echo`, and diffed in a test failure as text.
+Nothing here is on a hot path, and the busiest frame is a marker at roughly
+1 Hz. JSON cannot contain a raw newline, so the delimiter cannot appear inside
+a frame and reading a line is a complete framer.
+
+### Requests carry ids because replies overtake each other
+
+A slow `extract_audio_track` must not head-of-line block a status poll. Commands
+are answered on whatever task finishes first, and the client matches a reply to
+its request by `id` rather than by arrival order. The daemon never invents an
+id; it echoes the one it was given.
+
+Only `lcu_status` is genuinely async. Everything else is blocking work against
+SQLite or the filesystem, and runs on `spawn_blocking`, because running it on
+the runtime's worker threads would stall every other session behind the slowest
+of them and make the ids a promise the transport could not keep.
+
+### Events are a bounded broadcast, and lag is a frame
+
+One broadcast per daemon, one receiver per session, bounded at 512 events. A
+client that stops reading must not be able to grow the daemon's memory without
+limit, which is exactly what an unbounded channel would let a hung UI do while a
+game is being recorded. 512 is more than a whole game's markers and samples, so
+a session has to be wedged rather than merely slow to lose anything.
+
+When one falls behind, the oldest frames go and it is told how many, as
+`Event::Lagged`. **Not a disconnect:** the client's right move is to re-`hello`
+for a fresh snapshot, and it cannot decide that if the socket simply died.
+
+A session subscribes to *topics*, never to individual events, which is what lets
+a variant be added to an existing topic without a client change. Subscribing
+replaces rather than adds, so narrowing and widening are the same operation and
+there is no `unsubscribe` to keep in step.
+
+### A skewed protocol refuses rather than adapts
+
+`hello` carries a version and a mismatch is an error naming both sides. The
+updater can replace the daemon under a running UI, so this is a real state
+rather than a theoretical one, and a daemon that tried to speak an older dialect
+would be guessing at frames it has never seen.
+
+### The server is generic over the stream, and that is load-bearing
+
+Production is a Windows named pipe. The tests drive the same `serve` over a
+loopback TCP socket, in milliseconds. That is not a convenience: the alternative
+is a protocol whose only exercise is on the Windows box, which is the loop the project is organised to stay out of. The transport is the one part of the daemon that can
+be tested honestly without Windows, so it is.
+
+**Loopback rather than a Unix socket, which is a correction worth recording.**
+The obvious choice was a Unix socket, and it is what the task asked for: it is a
+local IPC primitive like the named pipe, and it keeps the protocol in the dev
+loop. But CI runs on `windows-latest` and nothing else, so Unix-only tests would
+never run there at all, which is the same hole seen from the other side. A
+loopback socket runs in both places. One Unix-socket test is kept, gated to
+where it compiles, because what it proves is that `serve` is genuinely generic,
+and that is the claim the named pipe rests on.
+
+This was found by CI rather than by reasoning: the first version of those tests
+named `tokio::net::unix` unconditionally and compiled perfectly on the dev box.
+Cross-checking with `cargo check --target x86_64-pc-windows-msvc` does not work
+either, because `ring` needs a C toolchain for the target, which is the same reason the Windows build is never cross-compiled. For anything that differs by
+platform, CI is the only check.
+
+What still needs Windows is the Win32 message pump and the daemon actually recording a game.
+
+### The endpoint is the single-instance lock, and there is no separate mutex
+
+There is one lock and not two, and the lock is the endpoint: no named mutex is held alongside the pipe.
+
+The thing worth protecting is the address. Two daemons are a problem precisely
+because they would fight over one pipe, one database writer and one capture
+device, and the pipe is the first of those to be contended. A mutex held while
+the pipe failed to bind, or a pipe bound while the mutex was somehow free, are
+both states where "is a daemon running" has two answers depending on which lock
+you ask. Binding the address answers it once.
+
+Windows gets that from `first_pipe_instance`, which fails with
+`ERROR_ACCESS_DENIED` when another process already has a server on the name.
+Unix gets it from `bind`, plus a probe: a socket file outlives the process that
+created it, so `EADDRINUSE` on its own cannot tell a running daemon from a
+crashed one's leftovers. Connecting separates them. Someone answers, or nobody
+does and the file is stale and ours to remove. A daemon that could not tell
+those apart would refuse to start after a single crash, forever, with nothing to
+show for it but silence.
+
+"Already running" is `Ok(None)` rather than an error, and the process exits 0.
+A second launch must never signal the first to quit, because the first might be
+recording, and a login start that found a daemon already up is a correct
+outcome, not a failure to report.
+
+### The name is scoped by build identity
+
+`\\.\pipe\kage.gg.kagerec.<build>`, where the build is
+`release` or `devtools`. Two daemons, one from each build, must not bind the
+same name: whichever started first would silently own the other's clients,
+which means a dev portal driving the release daemon's recorder, or the reverse.
+
+The name carries the *release* identifier in both builds, even though the devtools build has its own identifier. The name is the
+single-instance lock, and moving it would let a devtools daemon of the old
+name and one of the new run side by side across an upgrade, which is the
+two-daemons-one-game failure again.
+
+### The pipe's ACL is explicit, not inherited
+
+A named pipe created with no security attributes gets the creating process's
+default DACL, which on a normal account grants that user and `SYSTEM` full
+control. That is nearly what is wanted, and "nearly" is doing real work here:
+the default comes from the token, can be widened by policy, differs for a
+service account, and is written down nowhere a reader of this code would find
+it.
+
+So the daemon builds one: `D:P(A;;GA;;;<user>)(A;;GA;;;SY)(A;;GA;;;BA)`. A
+protected DACL, so nothing is inherited and the list is the whole list, allowing
+this user, Local System and the built-in administrators group. No `Everyone` and
+no `Authenticated Users`, because another account signed in to the same machine
+is exactly who this keeps out. System and Administrators are in rather than out
+because both can take ownership of anything on the machine regardless, so
+excluding them would buy nothing and would stop an administrator diagnosing a
+stuck daemon.
+
+It matters because the daemon is not a passive thing to connect to. Whoever
+opens that pipe can start a recording, delete recordings, and run everything in
+the command table.
+
+**SDDL rather than hand-built ACLs.** `InitializeAcl` plus `AddAccessAllowedAce`
+plus `SetSecurityDescriptorDacl` is four allocations and three chances to get a
+length wrong, in `unsafe`, for what SDDL says in one line. The string is also
+checkable against the live pipe with one PowerShell command, which is worth a
+lot for something only verifiable on Windows
+([windows-verification.md](windows-verification.md)).
+
+**A failure degrades rather than refuses.** If the SID lookup or the descriptor
+fails, the daemon logs it and creates the pipe with default attributes, which is
+what it did before this existed. Refusing to start because it could not look up
+its own SID would be the worse outcome.
+
+
+## Paths, logs and data folders
+
+### Paths without an `AppHandle`
+
+The daemon builds no `tauri::App`, so it cannot ask one where anything is. It
+resolves the same paths itself, following Tauri's rules rather than inventing
+its own: `app_data_dir()` is `dirs::data_dir()` joined with the identifier, and
+bundled resources sit beside the executable. `dirs` is the crate Tauri itself
+uses, at the version it uses, and was already in the tree through it, so this is
+the same function producing the same answer rather than a second implementation
+of one rule.
+
+The identifier is the one string both processes have to spell identically, and
+it is now written in two places: `tauri.conf.json` (and, for the devtools
+build, `tauri.devtools.conf.json`), which Tauri reads, and `daemon::IDENTIFIER`,
+which the daemon reads. The UI resolves its data paths through the same
+`Paths::resolve`, so within one build the two processes cannot disagree; the
+configs still matter for what only Tauri decides, the asset-protocol scope
+first. A test parses the first and
+asserts the second, because getting this wrong would not crash anything. The
+daemon would open a different database in a different folder and record
+flawlessly into a library the UI has never heard of, which is the kind of bug
+that is found weeks later by a user with no recordings.
+
+### One log file per process
+
+One log file shared by two processes would be two independent sinks appending to one file and, worse, each rotating the
+other's file out from under it, since a rename is not something the other
+process can be told about. So the stem names the role: `ui.log` and
+`daemon.log`, both under `app_data_dir()/logs/`, which is what the ownership
+table said all along. The dev portal lists its own files and picks the daemon's up through a directory scan.
+
+**And one per build.** The devtools build once kept the release identifier
+so its portal read the real library, which put both builds' logs in the same
+directory, and with both installed that is the same problem again one level up:
+two daemons appending to one `daemon.log`, lines interleaved with nothing to say
+whose they are, each rotating the other's file away. It cost a verification
+pass real time reconstructing which daemon recorded which half of a game from
+the `listening on` lines. So a devtools build writes `daemon-devtools.log` and
+`ui-devtools.log`, the way its pipe name and Run value already carry the build,
+and a release build keeps the names every shipped version has used. Each
+process's first lines also name its version, build and pid, because a file name
+separates builds but not a reinstall, an update or a restart of the same one.
+The build suffix was the whole of that change: the data directory, the database
+and the recordings folder stayed shared on purpose, until that was seen to cost too much (below). With the folders split the suffix is redundant, and it stays:
+a file copied out of its folder still says which build wrote it.
+
+### Each build has its own data folder
+
+The devtools build's identifier is `gg.kagerec.devtools` , set
+in `tauri.devtools.conf.json` and mirrored by `daemon::IDENTIFIER` under
+`--features devtools`. Everything under the app data folder is per build: the
+library, the recordings, fixtures, the Data Dragon cache and the logs.
+
+**Why.** Until then both builds used `gg.kagerec`, so the dev portal
+would read the real library. Logs and the pipe had already been split per
+build, but with both running the two daemons still shared everything else, and
+a verification pass  found what that costs. Both daemons saw the
+same game start from the same client, derived the same file name from its
+start time, and recorded into one path. One remux failed on a locked file and
+the other on a file that had just been replaced; a full decode found 23 H.264
+errors in one game and 5,024 AAC errors in the other. One `recordings` row was
+missing, and both daemons ran the resume sweep over the same rows. Each build
+recorded one corrupt file per game where two good ones were expected.
+
+**Alternatives rejected.**
+
+- *Put the build in the file name* (`recording-<ms>-devtools.mp4`) and scope the
+  resume sweep to rows its own build created. That separates the files and
+  nothing else: one database would still take two writers from two processes
+  that each believe they own it (the ownership table in [CLAUDE.md](../CLAUDE.md)), both would run the
+  startup reconcile over one folder and import each other's files, retention
+  would delete from a list the other was still recording into, and every new
+  per-recording writer would have to remember the build. The folder split
+  separates all of it in one place, and matches how logs and the pipe already
+  split.
+- *Refuse to record when the other build's daemon is running.* It would keep
+  the files apart, but side-by-side testing is exactly what the devtools build
+  is for, and it would make recording depend on another process's state.
+
+**The cost, accepted.** The portal no longer sees the release build's library.
+A devtools install starts empty, including one upgraded from a build that
+shared the folder; its data comes from the Seed panel, games it records itself,
+or recordings copied into its own folder and picked up by the startup
+reconcile ([docs/dev-portal.md](dev-portal.md#it-has-its-own-library)).
+Inspecting a release library now means copying it, which is also the safer way
+to point a tool with raw SQL and a DB wipe at it.
+
+**What moves with the identifier.** Tauri keys more than `app_data_dir()` off
+it: the WebView2 profile (`%LOCALAPPDATA%\<identifier>`), the AppUserModelID the
+installer gives the shortcut and `daemon::notify` attributes toasts to, and the
+uninstaller's "delete application data" option. All of those are better split:
+uninstalling the devtools build with that box ticked used to delete the release
+build's library. The install directory, uninstall entry and Run value were
+already keyed off `productName` and do not move. Updates do not apply, since a
+devtools build never updates itself ([Updates](#updates)).
+
+**The recordings folder is not a setting**, so the two builds cannot be pointed
+at one folder by configuration. If it ever becomes one, a folder shared between
+builds is the shared-data failure again, and the setting needs to refuse it or say so.
+
+
+## Startup and shutdown
+
+### Startup and shutdown order
+
+The log is opened first, before anything that can fail. That is a correction:
+it used to come *after* the bind, so that a second daemon finding the endpoint
+owned would touch nothing at all.
+
+The cost of that ordering was found the hard way. A daemon that died before the
+bind left no trace anywhere, and on Windows `main.rs`'s stderr goes nowhere in a
+release build, so the only symptom was a window that flashed and closed. An hour
+went into diagnosing that from a machine that cannot run the binary, and the
+answer was never in a log because there was no log.
+
+The property the old ordering protected is kept anyway. Rotation happens on
+*write*, past 5 MiB, and the quiet path writes nothing: it opens the file, finds
+the endpoint owned, and exits. The "logging to ..." line is emitted after the
+bind succeeds rather than at `init`, which is what keeps the second daemon
+silent, and which was itself found by measuring rather than by reasoning about
+it.
+
+The endpoint is still bound before the database, because binding it is the
+single-instance check.
+
+Shutdown runs the other way: stop accepting, publish `DaemonShuttingDown` so a
+connected UI can say why it is about to lose its connection instead of showing a
+dead pipe, then finalize whatever recording is in flight. That last step is the
+one worth the wait. Killing a daemon mid-game leaves a fragmented MP4 with no
+row, recoverable only by the next startup's reconcile and stripped of its
+markers, so a clean stop finalizes first and exits second.
+
+Between the two it releases the capture backend . Until then it did not,
+and the kill-on-close job ended the worker at exit: nothing was lost, since the
+recording had been finalized, but the worker never ran its own `Release`, and a
+clean quit looked like a crash in both logs. The release is bounded at the
+daemon, not only in the backend, because the own backend allows a worker 30 s
+to exit and a wedged driver should not hold a quit that long: after five
+seconds the daemon exits anyway and the job does what it always did. It runs on
+a plain thread rather than `spawn_blocking`, because dropping the runtime waits
+for blocking tasks and would undo the bound.
+
+### The UI opens its log before the builder, for the same reason
+
+The daemon's ordering above was corrected first, and the UI was left as it was:
+`log::init` ran as the opening statement of Tauri's `setup` hook. That reads
+like the earliest point there is, and it is not. Four plugins initialise before
+it, the generated context loads before it, and the whole of
+`tauri::Builder::build` runs before it, the windowing runtime included. Every
+one of those reports a failure that reached
+`.expect("error while building tauri application")`, which aborts with a
+message on a stderr that a `windows_subsystem = "windows"` build sends nowhere.
+
+The symptom was the same one, reported from the field a second time: an app
+that flashed and closed, with `app_data_dir()` not existing at all. The missing
+directory is not incidental, it is the diagnosis. `log::init` creates it, so
+its absence proves the process died before the first line of `setup`, which is
+exactly the window the UI had no logging for.
+
+So `run` opens the log itself, before the builder, through
+`daemon::Paths::resolve` rather than `app.path()`: there is no app yet, and
+resolving those paths without one is what that function exists for. `build()`'s
+failure is no longer an `expect` either. It logs the reason and exits 3, beside
+`daemon::run`'s 2 and the library's 1, so the three fatal starts stay
+distinguishable to a caller that can see nothing but an exit code.
+
+What this cannot cover is a process that dies in the loader, before `main` runs
+at all. That leaves no log by construction, whoever opens it. The difference is
+that the silence is now itself a result: a launch that still writes nothing has
+ruled out everything after the loader, which is the half of the search space
+this could not previously separate.
+
+### A setting the daemon acts on gets its own command
+
+`set_ui_pref` writes a `settings_kv` row and nothing else, which is enough for every key the daemon re-reads when it needs it. A setting where writing the row is not the change, because the daemon has to validate it, refuse it mid-game or replace live state, gets its own getter and setter, and the setter returns the daemon's state afterwards rather than an acknowledgement, the shape `set_autostart` has.

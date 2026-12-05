@@ -22,7 +22,9 @@ The names are the owner's decision:
 - [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md): the task list. A task is
   one heading. Do the task you were given and nothing from another heading.
 - [`docs/architecture.md`](docs/architecture.md), and what your task names
-  under "Read".
+  under "Read". [`docs/README.md`](docs/README.md) says which document covers
+  what, and [`docs/decisions/`](docs/decisions/README.md) says why a choice was
+  made.
 
 If a task cannot be done as written, or the code disagrees with it, do not
 quietly pick one. Say so in the plan you propose, or in the pull request
@@ -116,6 +118,10 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
 - **A behaviour change and the document that describes it change together.**
   `docs/README.md` says which document covers what.
 - **Do not estimate a measurement.** An empty cell is a true statement.
+- **A comment says what the code does and why it must, not which issue or task led
+  to it.** Existing comments are not rewritten for this; trim one when a task
+  touches its file. An old "DEVELOPMENT.md §N" is looked up in
+  [`docs/section-map.md`](docs/section-map.md).
 
 ## Commits and pull requests
 

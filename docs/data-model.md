@@ -16,10 +16,7 @@ build's reconcile never sees the release build's files, and the reverse. Schema 
 
 ## Connections
 
-v1 held a single `Mutex<Connection>`. That is correct for one process and wrong
-for two: the UI's list query would block the daemon's marker write. WS6 splits
-it into `db::pool::Pool`, one writer and four readers, without touching the
-schema.
+A single `Mutex<Connection>` is correct for one process and wrong for two: the UI's list query would block the daemon's marker write. So `db::pool::Pool` holds one writer and four readers.
 
 | | Count | Pragmas | Who |
 |---|---|---|---|
@@ -56,7 +53,7 @@ write fails at the connection instead of quietly racing the writer, so a method
 filed on the wrong side of the split is a test failure rather than a rare
 interleaving nobody can reproduce.
 
-**The UI gets it on every connection, including the writer** (WS3.4, §4.4).
+**The UI gets it on every connection, including the writer**.
 Withholding the writer and panicking when something asked for it would be a
 crash in a shipped window for what is a programming error, and it would fire
 before SQLite ever saw the statement. A `query_only` writer refuses the
@@ -246,7 +243,7 @@ included).
 ### The review tables outlive the recording
 
 Everything from `games` down is WS9's VOD review, specified in the plan
-repository ([docs/workstreams.md](workstreams.md)). A review hangs off
+repository ([history.md](history.md#the-v1-to-v2-rewrite-and-its-workstreams)). A review hangs off
 **`games`, not `recordings`**, because a `recordings` row is deleted whenever
 its file goes: by `reconcile`, by retention and by the user's Delete. Deleting
 a recording therefore sets `games.recording_id` to NULL and leaves the game,
@@ -258,7 +255,7 @@ Events are not a table of their own: a note links to a `markers` row, which
 already carries the raw Live Client payload and the aligned seek position.
 The enums are `CHECK` constraints, and a NULL passes one, which is how a
 rating is left unset. The three provisional defaults the schema carries are
-recorded in [DEVELOPMENT.md §20](../DEVELOPMENT.md#20-vod-review-ws9-the-provisional-p0-defaults).
+recorded in [decision 0027](decisions/0027-review-belongs-to-a-game.md).
 
 ### Importing the review spreadsheet
 
@@ -348,12 +345,12 @@ The point is that an extraction can change after a game is recorded. With only
 the extracted columns kept, a new field (the opponent's runes, the trinket's
 box) needs the League client again, and the client's match history only
 reaches back so far. With the documents kept, it is a re-run over local data.
-[DEVELOPMENT.md §21](../DEVELOPMENT.md) has the decision.
+[decision 0028](decisions/0028-keep-raw-league-documents.md) has the decision.
 
 ### The audio layout is JSON, not a child table
 
 `recordings.audio_tracks_json` holds a serialized `AudioLayout`: the ordered
-track list and the sources feeding each one ([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#25-multi-track-audio)).
+track list and the sources feeding each one ([capture.md](capture.md#audio-tracks)).
 A `recording_audio_tracks` table would be the orthodox shape, and it would buy
 nothing here: the value is always read whole, never queried by predicate, and
 at most six rows long.
@@ -511,7 +508,7 @@ same `UPDATE` rather than a path of its own. It exists for the rows that
 predate the whole pipeline, which have no `game_id` to ask about: a game id is
 captured during the game, so it matches on the clock instead and refuses to
 write anything when more than one game overlaps a recording. See
-[DEVELOPMENT.md §4.2](../DEVELOPMENT.md) and
+[decision 0017](decisions/0017-backfill-matches-on-the-clock.md) and
 [recording-pipeline.md §4a](recording-pipeline.md).
 
 **The LCU's scoreboard replaces the live one** on the two paths that know a
@@ -709,7 +706,7 @@ alignment".
 
 ## Reconciliation
 
-Runs at app start and on demand via `rescan_recordings`.
+Runs at app start and on demand via `rescan_recordings`. A file with no row is imported as an unknown recording, and its duration is read from ffmpeg's header output, not ffprobe ([decision 0016](decisions/0016-import-duration-from-ffmpeg.md)); a recording still in flight is skipped by both halves ([decision 0018](decisions/0018-row-before-recording-finishes.md)).
 
 `recover_unfinished` is the other half, and runs at **daemon startup only**.
 The two passes cannot be merged: from the database an in-progress recording and
@@ -745,7 +742,7 @@ with every track. It understands only the files `mp4::write` makes and refuses
 anything else, which is how a recording an earlier release's backend made
 falls through to the path above unchanged. The repaired file is then remuxed like any other, as a clean
 own-backend stop is, until the review player is shown to seek an `mfra` file
-([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#decision-the-own-backend-writes-its-own-mp4)).
+([capture.md](capture.md#the-own-mp4-writer)).
 Either rewrite puts the mtime the kill left back afterwards.
 
 **Nothing is rewritten while something still has the file open** (#307). A
@@ -825,7 +822,7 @@ folder is the case that costs: one ffmpeg per file, and startup reconcile is
 inline in `lib.rs`'s `setup`. Every failure (no ffmpeg bundled, an unreadable
 file, a file still being written, wording the parser doesn't recognize) leaves
 `duration_s` NULL rather than failing the import; see
-[DEVELOPMENT.md §4.1](../DEVELOPMENT.md).
+[decision 0016](decisions/0016-import-duration-from-ffmpeg.md).
 
 Because imported files can be anything the user dropped in the folder, their
 displayed names are **not** trusted markup: `src/dom.ts`'s `escapeHtml` /

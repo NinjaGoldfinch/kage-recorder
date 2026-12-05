@@ -31,11 +31,12 @@ Closes #
       is regenerated and committed
       (`cargo run --features contract-gen --bin gen-contract`)
 - [ ] **The docs that describe this behaviour are updated in this PR.**
-      `CLAUDE.md` has the table of which document goes with which change, and
-      a diagram that lies is worse than no diagram
-- [ ] `DEVELOPMENT.md` and `docs/*.md` are **appended to, never renumbered**;
-      ~35 source comments cite their section numbers
-      (`grep -rn 'DEVELOPMENT.md §' src src-tauri`)
+      `docs/README.md` has the table of which document goes with which change,
+      and a diagram that lies is worse than no diagram
+- [ ] `DEVELOPMENT.md` no longer exists: an old `§N` citation resolves through
+      `docs/section-map.md`. Documents and decision records are **appended to**,
+      and a heading that code cites is not renumbered. A changed decision gets a
+      new record in `docs/decisions/`, and the old one is marked superseded
 - [ ] Migrations are appended, not edited; shipped builds have run the old ones
 - [ ] No `{@html}` on any recording-derived string, and no new `escapeHtml`
       bypass, since `reconcile` imports whatever the user drops in the folder

@@ -1,0 +1,399 @@
+# Capture
+
+How the own backend records: the session thread, the encoders, the audio sources and the clock they share. The *why* of the large choices is in [decisions/](decisions/README.md); the trait it sits behind is in [architecture.md](architecture.md#the-recorder-trait-boundary). The recorder never injects into the game ([0001](decisions/0001-capture-without-injection.md)).
+
+## The session thread
+
+The own backend holds no COM object; a session thread does.
+Every D3D11, Media Foundation and WinRT object lives on one thread
+(`own/win/session.rs`), initialised for the MTA, and every `Recorder` call is a
+command sent there and an answer waited on. The supervisor holds the recorder in
+a `Mutex<Box<dyn Recorder>>` and calls it from whatever thread it is on, which a
+`Send` handle survives and an apartment-bound COM pointer does not. That thread runs in the **capture worker**, a separate process spawned only
+while League runs, so a driver fault in an encoder ends the worker and not the
+daemon; `OwnRecorder` is the worker's client, and the channel's far end is the
+worker's pipe loop ([daemon.md](daemon.md#the-capture-worker)). `prepare` is the same
+pre-warm ([0009](decisions/0009-capture-worker-only-while-league-runs.md)): COM, `MFStartup`, the adapters and encoders,
+`select::rank`, the D3D11 device. `start` finds the game window by class, waits
+about three seconds at most for a real size and WGC's first frame, and brings
+the encoders up ([how the encoders are driven](#how-the-encoders-are-driven)); `stop` drains them, writes
+the file's `mfra`, and runs the shared faststart remux; `release` ends the
+worker, or, during a recording, does so after `stop`.
+
+## Video time zero
+
+The tick grid's origin is a
+QPC read `OwnRecorder::start` takes after the session thread has said
+everything is up, and hands over as the last thing before it returns. The
+supervisor stamps `record_started_at` the moment `start` returns, so the file's
+t = 0 and the clock every marker is placed against agree to within a return,
+and the own backend needs no marker offset of its own. The doc comment on
+`start` pins it.
+
+## When the window changes size
+
+A resize scales and does not crop ([0007](decisions/0007-a-resize-scales.md)). The video processor is a separate `Processor` type because it is also used for BGRA → NV12 (`own/win/convert.rs`). The common case, a window that never changes size,
+stays a plain GPU copy: a window of the recording's own size (give or take the
+odd pixel it was rounded down by) is never scaled.
+
+The game window closing does not end the recording ([0008](decisions/0008-window-close-does-not-end-recording.md)).
+
+## The faststart remux and ffmpeg
+
+A fragmented MP4 is crash-safe but has no upfront seek index, so no player, including the review player's `<video>`, can reliably scrub it until it has an `mfra`. After every clean stop, and after a repair, the recorder runs a stream-copy remux (`ffmpeg -c copy -movflags +faststart`, lossless, it rewrites only the container index) before handing the path back. The remux maps every stream explicitly and marks track 0 as the default disposition: ffmpeg's default stream selection would keep a single audio stream and delete every stem, permanently, because the remux renames over the original.
+
+`ffmpeg.exe` is bundled in the install's `ffmpeg\` folder beside its licence texts, downloaded as a static build, pinned and checksummed in `scripts/ffmpeg-pin.json` ([ci-and-releases.md](ci-and-releases.md#bumping-ffmpeg)). It is optional at runtime (`lib.rs` resolves it with `.ok()`), so a missing binary degrades to unseekable but still playable recordings; a download that does not match its pin fails the build. ffmpeg is a separate LGPL program: it only copies streams or reads headers, and nothing links it.
+
+**Every ffmpeg spawn goes through `lib.rs::ffmpeg_command`**, which sets `CREATE_NO_WINDOW`. ffmpeg is a console-subsystem binary, so a GUI process spawning one would make Windows allocate an empty terminal window over the game for the length of every remux, and again each time the review player extracts a stem.
+
+Startup recovery runs the same remux on a recovered file, after `mp4::write::repair` has cut a torn tail ([data-model.md](data-model.md#a-recording-row-outlives-the-process-that-opened-it)). A kill that lands inside a `moof` leaves a file ffmpeg refuses to open at all, so recovery cuts that half box off first.
+
+## Encoders and defaults
+
+- **Order.** NVENC, then AMF, then QSV, by adapter vendor. With none, the own backend falls back to Microsoft's software H.264 encoder, visibly ([0005](decisions/0005-visible-software-encoder-fallback.md)). `recorder::own::select::rank` returns it as a `SoftwareFallback` carrying the reason, and every caller puts the reason in `daemon.log` and the recording's `diagnostics_json` and shows the UI a notice about the extra CPU. `OwnRecorder` writes a `warn` line naming the encoder and the reason, and its `backend_name` (what `RecordingDiagnostics::backend` records) reads `own (software encoding: <encoder>, because <reason>)`.
+- **The notice has its own field.** `Recorder::software_encoding` (the reason, or `None`; only `OwnRecorder` overrides it) reaches the UI as `CaptureStatus::software_encoding`, and carries the same reason `backend_name` gives after "because", so the notice cannot blame a missing hardware encoder under a line that says software was forced. The `warn` line is written once per decision, not once per answer, because the supervisor pre-warms on every dispatch and a warm worker answers with the status it already has. It is sticky across the client closing (`own::status::Status::software_encoding`), because Settings is usually opened after a game; only a new encoder bring-up changes it. The UI re-reads the status on each game-state edge.
+- **Checked twice.** Once on the ranking and again on what was activated (`own::status::check_loaded`), so the diagnostics name the encoder the file was really made with.
+- **Forcing it.** A devtools build started with `KAGE_FORCE_SOFTWARE_ENCODER=1` picks the software encoder as a `SoftwareFallback` whose reason is "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)" (`select::choose`), so the log line, `backend_name`, the stop summary and the diagnostics are exactly a real fallback's. The daemon decides (`select::software_forced`: devtools, and exactly `1`) and hands the answer to the worker explicitly, setting the variable or removing it, so a release build neither reads it nor lets its worker inherit it. It is a way to test a path, never a setting.
+- **The second GPU vendor is unverified.** Only NVIDIA hardware and software-only have been tried, so the AMD and Intel orderings are untested ([measurement.md](measurement.md#62-the-capture-gate)). The software path's CPU cost on the gameplay machine is in [measurement.md](measurement.md#63-the-exit-run).
+- **The floor.** Build 19041 or newer (`recorder::own::select::MIN_BUILD`, pinned by a test) ([0006](decisions/0006-windows-build-19041-floor.md)). A devtools build started with `KAGE_IGNORE_OS_FLOOR=1` offers the backend below the floor, logging a warning each time (`select::floor_ignored`); a release build never reads the variable.
+- **Defaults.** 1080p60, H.264, about 8 Mbps CBR; resolution follows the game window.
+- **H.264 and AAC specifically**, because WebView2's `<video>` decodes them natively ([0004](decisions/0004-h264-aac-fragmented-mp4.md)). Audio is one AAC track per captured source at 160 kbps, track 0 being the combined mix.
+
+## Audio tracks
+
+### 2.5 Multi-track audio
+
+The user picks *what* to capture; the recorder writes each source to its own
+MP4 audio track.
+
+| Preset | Track 0 | Track 1 | Track 2 | Track 3 |
+|---|---|---|---|---|
+| Game | Game | none | none | none |
+| Game + mic | Everything | Game | Mic | none |
+| Game + mic + Discord | Everything | Game | Mic | Discord |
+| Desktop | System audio | Game | none | none |
+
+**Track 0 is always the combined mix.** This is the decision the rest of the
+design follows from. It means a player that knows nothing about any of this,
+including our own review player's `<video>` element and whatever the user
+drags the file into, plays the right thing by default. Everything after
+track 0 is an isolated stem, so a clip exporter written later can cut the
+microphone out of a VOD recorded today. That is the whole reason the stems
+exist; without it the tracks would only be a settings screen.
+
+**Only the sources a preset names are captured.** "Game audio only" writes one
+track and never opens the microphone. Recording the mic anyway "just in case"
+would be cheap (~160 kbps) and useful, and it is still the wrong default: the
+preset names would stop being true, and a recorder that captures your voice
+when you told it not to is a bug regardless of what it does with the result.
+
+**Game-only is one track, not two.** With a single source the combined mix and
+the stem are the same signal, so the second track would be a byte-identical
+duplicate. Desktop is the only two-track preset, because system audio already
+contains the game, so track 1 isolates the game back out of it.
+
+**Discord is captured as a named application, not a Discord-shaped special
+case.** `AudioSourceKind::Application { exe }` takes any executable, matched by
+`WINDOW_PRIORITY_EXE` rather than window title, since Discord retitles itself
+to whatever channel is open, so title matching would break constantly. The same
+mechanism is what a future "custom" preset needs for Spotify or anything else.
+
+
+**Track switching in the review player uses ffmpeg, not the browser.**
+WebView2 offers no way to select among the audio tracks of one `<video>`:
+`HTMLMediaElement.audioTracks` sits behind Chromium's `AudioVideoTracks`
+Blink flag, which has been at status "test" for roughly a decade with no
+standards track, on an Evergreen runtime whose version we don't control.
+Enabling it via `additionalBrowserArgs` would also silently replace wry's
+default `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`.
+Selecting a stem instead extracts it to a cached sidecar (`-c copy`, so tens
+of megabytes rather than the multi-gigabyte video) which a hidden `<audio>`
+plays against the muted video, with drift correction in the playhead loop the
+player already runs. Track 0, the common case, needs none of it.
+
+This means the review player owns a small amount of playback A/V sync. It is recoverable by reloading, over a file that already exists, rather than capture sync that would corrupt a recording, and it is confined to the review player and touches nothing on the recording path.
+
+**Preferences.** The preset is one `settings_kv` row (`audio_preset`) holding
+JSON, which is a zero-migration change ([data-model.md](data-model.md#what-lives-in-settings_kv)). Unlike `theme` it is
+read and validated backend-side: a bad theme value looks wrong, a bad audio
+preset changes what gets recorded, and an unreadable one falls back to
+game-audio-only rather than to whatever parses. The per-recording layout is a
+separate, nullable column (`recordings.audio_tracks_json`), because NULL is the
+honest answer for the VODs that predate this and for anything a rescan
+imported.
+
+### The own MP4 writer
+
+Media Foundation's MP4 sinks take one video and one audio stream, so the backend encodes with Media Foundation and **muxes with its own code**: `src-tauri/src/mp4/write.rs`, a fragmented-MP4 writer for one H.264 track and any number of AAC tracks ([0004](decisions/0004-h264-aac-fragmented-mp4.md)). It is pure Rust with no Windows calls, so it is built and tested on Linux, where the tests write files with one, two and four audio tracks and check each with ffprobe and a full ffmpeg decode.
+
+**Every stem is in one file.** Each source is captured once and
+feeds every track that sums it (`own::mix::TrackMix`): Game + mic + Discord
+opens three sources and writes four AAC tracks, the mix and three stems, each
+from its own mixer and its own AAC encoder, so a stem goes through exactly the
+alignment and watermark its share of the mix does and is sample for sample
+what that source put into it. The tracks are in the table's order above, `a:0` the
+mix and the only default; `stop` reports the realised layout, every track with
+its label, less any source that did not open and any stem it alone fed, and
+`daemon.log`'s start line names each (`a:0 "Everything" (game + microphone)`,
+`own::plan::describe`). The file is created at the first keyframe, because the
+`moov` carries the SPS and PPS, and a fragment is closed before every keyframe
+after it (`own::mux`), so a kill costs at most one two-second GOP.
+`mp4::write::repair` finishes a killed file in Rust, cutting a torn last
+fragment and writing the `mfra`: startup recovery runs it before anything
+else, and so does `stop` when the capture worker died mid-recording. It refuses files it did not write.
+**The faststart remux stays on a clean stop, and after a repair, for now**:
+the file already has an `mfra`, but whether WebView2's `<video>` seeks such a
+file has not been shown, and until it has, the review player gets the layout it
+is known to scrub.
+
+- **The file is fragmented**: a `moof` + `mdat` per keyframe
+  interval, so a killed process loses at most one GOP, and an `mfra` at the
+  end. `repair` truncates a killed file to its last complete fragment and
+  appends the `mfra`, which is recovery with no ffmpeg in it.
+
+### Each source is captured by the backend itself
+
+The backend has no mixer to hand sources to, so it **captures every source itself, one thread per source**, and places each
+source's packets on the video's clock with its own `clock::Aligner`
+(`own::feed`). The first source is the game, which is all the **Game** preset needs:
+
+- **Process loopback, include mode, on the game's process tree.** The capture asks for 48 kHz
+  stereo float, event-driven, and goes to one AAC track at 160 kbps.
+- **The root comes from `own::root`, not from a guess.** A wrong root records
+  silence, not an error, so the choice is a pure function of a process
+  snapshot, unit-tested against the process tree measured in [measurement.md](measurement.md#62-the-capture-gate). `game_root` prefers the
+  process that owns the game window being recorded, cross-checked against the
+  name `League of Legends.exe`, and falls back to the name alone (the newest,
+  if a stale game is still running). `application_root` is the top of an
+  application's own tree, which is what Discord needs: its audio plays
+  in a helper process under the one the user started. Both keep a creation-time check, so a parent PID Windows has since reused is not taken
+  for a parent.
+- **A capture that cannot start costs the track, not the recording.** If the
+  root cannot be found or the activation is refused, the file is video only,
+  `daemon.log` says why, and `stop` reports no audio tracks, so the library
+  row describes the file that exists. Losing per-app audio is preferred to losing the recording.
+- **Every preset records, with every track of it.** The layout `stop` reports is the file's (`own::plan::realised_layout`): a
+  source that cannot open (no microphone, Discord not running) is logged,
+  dropped from every track with its stem, and the recording goes ahead
+  without it; only when nothing opens is the file video only.
+
+The other three kinds of source are mixed:
+
+- **The microphone and the desktop come from their WASAPI endpoints**, The microphone is `eCapture`, and "Windows
+  default" is `eCommunications`, exactly as the picker resolves it; a chosen microphone is opened by the
+  endpoint id the picker stored, through `GetDevice`. The desktop is the
+  default output in loopback, with a silent keep-alive stream so a
+  quiet machine still delivers packets. Both are initialised with
+  `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`
+  for 48 kHz stereo float, the format process loopback already asserts, so the
+  audio engine does every rate conversion and this code has no resampler.
+- **An application is process loopback on its own tree**, rooted by
+  `own::root::application_root`: for Discord, the process the user started,
+  not the helper that plays the sound.
+- **Every source gets the same clock decision, separately.** Each has its own
+  `clock::Stamper`, so its own answer to the QPC question (below), and its own
+  `clock::Aligner`, so its own slips. A source's packets are on the video's
+  timeline before they meet any other source's.
+- **The mix is `own::mix`, and it is pure.** Fixed 10 ms blocks on that
+  timeline, summed, clamped to full scale, then quantised to i16 once. A block
+  is mixed when every source has delivered it, or once a watermark 150 ms
+  behind now has passed its end; a source with nothing for it contributes
+  silence. That one rule covers a silent game (process loopback may send
+  nothing), Discord's tree with nobody speaking, and a microphone unplugged
+  mid-game, whose thread waits for it to come back and sends nothing
+  meanwhile. No source can hold the mix,
+  or the video, back, and nothing is mixed past the video written so far.
+- **The Desktop preset's mix is the desktop alone.** Desktop capture already
+  contains the game, so summing the game in too would play it twice; the
+  game source feeds only its stem, `a:1` (`own::plan`).
+
+Every packet is placed by its QPC stamp, the clock the video's ticks are laid on, not by a sample count that drifts away from it, and each source is held there by its own single-frame slips. The sync is decided at capture, per source and per packet, in pure code with unit tests, rather than repaired in a mux afterwards. [measurement.md](measurement.md#62-the-capture-gate) has the drift measured over ten minutes. What stays unmeasured is the microphone's own drift and stamps; the log line each source writes at stop carries both.
+
+## Capture problems
+
+A source that fails to open or dies part-way is told to the user, and a source that was never there is not ([0011](decisions/0011-failure-shown-absence-not.md)). The classification is `own::problem`, pure and tested; `own::problem::explain` recognises failures that are not bugs by their HRESULT (`AUDCLNT_E_DEVICE_INVALIDATED` on any source, `E_ACCESSDENIED` on the microphone only) and words them plainly. A device that comes back mid-recording is reattached by the recovery Microsoft documents, and the gap is still reported. What the user is shown, and where, is in [recording-pipeline.md](recording-pipeline.md#what-the-recording-lost-and-who-is-told).
+
+## The clock
+
+A render endpoint in loopback carries a QPC stamp on its packets (`GetBuffer`'s `pu64QPCPosition`). **Whether a process-loopback stream's packets carry real QPC stamps is not assumed**, and it cannot be settled on a Linux box or a CI runner. **Each recording answers it for itself, from
+its first packet**, and says which way it went:
+
+- The capture asks `GetBuffer` for both positions. `clock::check_stamp` judges
+  the QPC one against the counter read the moment `GetBuffer` returned: zero is
+  no stamp; one more than a second old, or further in the future than the
+  source allows, is not this process's counter; anything else is QPC. A
+  microphone's or a process-loopback stream's stamp is in the past, so it may
+  be at most 1 ms ahead, which is rounding. **The desktop's render-loopback
+  stamp may be up to 50 ms ahead** (`clock::LOOPBACK_MAX_LEAD`): `GetBuffer`
+  documents it as the time the device position was recorded, and a rendering
+  stream's device position as the frame "currently playing through the
+  speakers", while loopback copies the engine's output into the capture
+  buffer alongside the render pin, before the device plays it. A box run measured it 7.5 ms ahead, which a 1 ms limit sent to device time on every recording. The device-time warning names the limit that failed and
+  its value. A packet the engine itself flags
+  `AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR` (WASAPI documents it for the first
+  packet after a start) is placed from its arrival and does not get to
+  decide: the first unflagged packet does.
+- **A real stamp puts the source on QPC**, the video's clock, and the aligner
+  holds it there by slipping single frames. One bad stamp
+  later on costs that packet's placement, stamped from its arrival instead,
+  and is counted, not the recording's clock.
+- **Slips are for drift, and only drift.** One frame per 10 ms packet holds
+  up to about 2000 ppm within half a millisecond, which is fifty times what a
+  sound card is off by, so audio more than 5 ms off its stamps is not drift.
+  The box showed process loopback losing 10 to 50 ms of samples with nothing flagged (−600 and −1546 ppm "drift" from one step each, while the microphone in the same recordings read a few ppm), and a reconnected game's new source starting 49 ms off the old one's line (−2446 ppm and 2354 slips). Walked back one frame per packet, those steps were counted as drift. So a packet
+  flagged as a discontinuity, and the first real stamp of a restarted source,
+  are placed exactly, as a source that joins late is; a step past 5 ms that
+  holds for three packets in a row (one stray stamp does not) is filled with
+  silence or cut at once and counted as a **jump**; and every hole the
+  aligner fills or cuts is left out of the raw figure, so `raw=` stays a
+  statement about two clocks. The stamps were already what the aligner
+  steered by; this only changes how fast it gets there.
+- **Otherwise the source goes to device time** for the rest of the recording
+  (`clock::DeviceTimeline`): anchored once, at the first packet's arrival less
+  its own length, and then stamped from the sample count. Nothing is slipped,
+  so the file carries the device's raw drift, which for the endpoint measured
+  above was −0.2 ppm, a quarter of a millisecond over ten minutes. A packet
+  arriving more than 100 ms after the count says it should is a stream that
+  stopped, not drift: the timeline re-anchors there and the gap is silence.
+- `daemon.log` has one line at the first packet, `game audio clock qpc` or
+  `game audio clock device` with both raw positions, and one at stop with the
+  raw ppm (QPC mode only, since device mode has nothing to measure against),
+  the slips, the gaps and the holds. Those two lines are what the box reads
+  ([measurement.md](measurement.md#63-the-exit-run)).
+- **Every source answers it for itself**, the same way: the
+  microphone and the desktop from their endpoints, an application by process
+  loopback. Each writes its own pair of lines, named for the source
+  (`microphone audio clock …`, `desktop audio clock …`,
+  `Discord.exe audio clock …`), and a mix of a QPC source and a device-time
+  one is fine: each is on the video's timeline before the two are summed.
+
+**A silent target may send nothing.** A render endpoint in loopback delivers continuously once something keeps it running; a process-loopback stream is not guaranteed to be fed while the game is quiet. The mixer holds every source with silence (`own::mix`): a block no packet has come for is mixed as silence once a
+watermark 150 ms behind now has passed it, and each source's feed is held
+with silence to the same point, so the muxer is never left waiting on the
+audio, and a packet that resumes after it lands where its stamp says, with
+the gap filled.
+
+
+## How the encoders are driven
+
+Media Foundation's sink writer holds one audio stream, so the backend does not use it. It chooses the encoder, converts BGRA to NV12, feeds the encoders and writes the file itself (`own/win/output.rs` holds them together):
+
+- **BGRA → NV12 on the GPU**, by the D3D11 video processor used for scaling (`scale::Processor`), told the input is full-range RGB and the output
+  **BT.709 studio range** (`ID3D11VideoContext1`'s DXGI colour spaces, or the
+  older bitfield). Left to the driver, the range is its choice, and the wrong
+  one is a picture that is washed out or crushed. Once per new frame, not per
+  tick: a repeated frame is the same NV12 again.
+- **The H.264 MFT, activated directly**: enumerated with `MFTEnumEx` and
+  chosen by `select::rank` exactly as before, then found again and activated
+  for each recording (an activation object hands out the same transform until
+  it is shut down, which a hardware encoder's is after every recording, to
+  free its session).
+- **Asynchronous or synchronous, as the transform declares.** A hardware MFT
+  (`MF_TRANSFORM_ASYNC`) is unlocked with `MF_TRANSFORM_ASYNC_UNLOCK`, given
+  the session's device with `MFT_MESSAGE_SET_D3D_MANAGER` when it is
+  D3D11-aware, and fed the NV12 texture itself, wrapped by
+  `MFCreateDXGISurfaceBuffer` in a tracked sample so the slot knows when the
+  encoder lets go of it. It is driven by its events: the cadence loop polls
+  them without blocking on every pass, and `own::mft::AsyncPump` spends one
+  `METransformNeedInput` per frame and makes one `ProcessOutput` per
+  `METransformHaveOutput`, queueing frames that arrive with no request (two
+  seconds' worth at most; beyond that the encoder has stopped, and the
+  recording ends with what it has). Microsoft's software MFT is synchronous:
+  `ProcessInput`, then `ProcessOutput` until it wants more, fed NV12 in system
+  memory.
+- **`ICodecAPI`**: CBR 8 Mbps, a GOP of 120, low-latency mode and **no
+  B-frames**, so the output order is the presentation order. A property an
+  encoder refuses is logged in the start line, not fatal. Keyframes are read
+  from `MFSampleExtension_CleanPoint`; the SPS and PPS from the first keyframe,
+  or from `MF_MT_MPEG_SEQUENCE_HEADER` for an encoder that does not put them
+  in-band. The media types carry BT.709 studio range too, so the stream's VUI
+  says what the conversion did.
+- **One AAC MFT per written track**, synchronous, 160 kbps, 48 kHz stereo,
+  `MF_MT_AAC_PAYLOAD_TYPE` 0 (raw frames, which is what `mp4a` carries).
+- **`status::check_loaded` still checks what was activated** against the ranking ([Encoders and defaults](#encoders-and-defaults)), from the transform's own attributes.
+
+**Where there is no video processor, the CPU converts.** The hosted CI runner
+has WARP and the Basic Render Driver, neither of which offers the D3D11 video
+DDI, and the software MFT reads system memory anyway, so `convert.rs` reads
+the BGRA slot back and converts it with `own::nv12` (the same matrix and range,
+unit-tested on Linux). That is what a GPU-less machine does for real, and it is
+what lets CI run the whole software path end to end: a WARP device, a
+synthetic frame, the synchronous H.264 MFT and three AAC MFTs into a
+four-track file, read back with `mp4::summarize` (`own/win/tests.rs`). The
+asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
+and runs on the box.
+
+**Not yet measured**: whether NVENC's MFT honours every `ICodecAPI` property (the start line says which it refused), and the AAC encoder's priming delay, which the file does not compensate with an edit list.
+
+
+## The summary lines
+
+The own backend (`recorder/own/`) logs a great deal as it goes: the
+warm-up, the WGC border, each source's root and clock, and at stop each
+source's clock stats and the mix. Those detailed lines stay, because they are
+what the verification rows ask to have pasted. But judging a run from them
+means reading a dozen lines, so the session also writes **one line at start
+and one at stop** that sum it up, and a third for the remux. The rendering is pure (`own::stats`), and the session only fills its
+structs with counters it already had, plus two it did not.
+
+**Which log holds which line.** The session runs in the capture worker, so the
+start and stop lines are logged there, in `worker.log`, beside the detailed
+lines they sum up. The worker also sends each line back to the daemon, in the
+`Started` and `Stopped` replies (`summary`, an optional field, so no protocol
+version bump: each side reads the other's messages with or without it), and
+`OwnRecorder` logs a copy in `daemon.log`, which is where people look first.
+The remux line is the daemon's alone, because the daemon does the remux. A
+worker that dies before it answers `Stop` leaves its stop line nowhere;
+`daemon.log` then has the death, with the exit code, instead.
+
+The values below show the shape and are not a measurement:
+
+```text
+[recorder] own: recording 2026-09-26_12-00-00.mp4: 1920x1080 from NVIDIA GeForce RTX 3070, encoder NVIDIA H.264 Encoder MFT [VEN_10DE] (hardware), sources: game=PID 4242 (the game window's owner, named League of Legends.exe), microphone=default, Discord.exe=left out (no Discord.exe process is running); tracks: Everything
+[recorder] own: stopped 2026-09-26_12-00-00.mp4: 1800.000 s, 108000 ticks, 0.41% repeated, worst tick 0.62 f late; per source: game clock=qpc raw=-12.35 ppm slips=7 gaps=0 holds=3, microphone clock=device slips=0 gaps=1 holds=0; mix clipped 0; 1836.0 MB; 900 fragments; finalize ok
+[recorder] own: remux 2026-09-26_12-00-00.mp4: ok in 812 ms
+```
+
+**Start.** The file, the encoded size, the adapter the capture runs on, the
+encoder actually activated (after `status::check_loaded`, so a
+substitution shows) and whether it is hardware or the **software fallback,
+with the reason**. Then every source the plan named: what it opened
+(`PID <n> (<how the root was chosen>)` for a process-loopback source,
+`default` or the configured device id for the microphone, `default output`
+for the desktop), `left out (<why>)` for one that was not there to capture
+(Discord not running, no microphone plugged in), or `failed (<why>)` for one
+that was there and would not open; and the labels of the tracks the file
+holds, or `none (video only)`. The split is failure against absence ([0011](decisions/0011-failure-shown-absence-not.md)): an absence is logged at `INFO`.
+
+**Stop.** The video first: its length (ticks over 60 fps), the ticks written,
+the share that **repeated** the tick before because no new picture had arrived
+(a static or minimised window, or capture falling behind), and the **worst
+lateness** of any tick, in frames: how long after its own time it was written.
+Those two are counted for this line (`stats::Cadence`); nothing counted them
+before. Then per source, from its aligner: the clock it ran on, the raw drift
+in ppm (QPC clock only: on the device clock the audio is stamped from its own
+sample count, so there is nothing to compare, and it is left out rather than
+printed as a meaningless number), slips (single frames dropped or repeated to
+hold it on QPC), gaps (holes filled with silence at once: over 50 ms, at a
+discontinuity, or a jump), `jumps=N` when there were any (holes or overlaps
+nothing flagged), holds (silence
+written because the source was quiet), and `ended early` for one whose capture
+died before the recording did. Then the samples the mix clipped, the file's
+size after the finalize, the **fragments** the file was closed with, and
+whether the finalize succeeded. A video-only recording says `no audio`; one
+that wrote nothing says `no ticks written`.
+
+**The fragment count** is the number the writer made: `own::mux` closes one per GOP and counts them. The line leaves it out only when the finalize failed before the file was closed.
+
+**The remux is its own line** because it happens in a different process. The
+worker finalizes the file and logs the stop line before it answers; the daemon
+remuxes afterwards, once the answer is in. Holding the stop line back until
+the remux was done would mean the worker's copy could not have it, and the
+two logs would disagree. The remux line says `ok in <ms> ms`,
+`failed in <ms> ms, kept unseekable` (the existing warning beside it carries
+ffmpeg's error), or `skipped` when there is no ffmpeg to run. When the worker
+did not close the file itself (it died, or its finalize failed), the daemon
+runs `mp4::write::repair` first, and the same line says so before the
+remux result: `repaired first (<n> whole fragments kept, <b> torn bytes
+cut), then ok in <ms> ms`, or `not repaired (<why>), then …`.
+

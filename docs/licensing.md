@@ -13,8 +13,8 @@ has to know before the licence changes: who holds copyright in the tree, which
 code came from the libobs fork or from anything else under a copyleft licence,
 which copyleft component survives, and what happens to the releases already out.
 The *why* (MIT, the order, and where "written from the docs" ends) is
-[DEVELOPMENT.md §18](../DEVELOPMENT.md#18-the-licensing-exit).
-[provenance.md](provenance.md) records what was copied from v1 and the debt that
+[history.md](history.md#libobs).
+[history.md](history.md#where-kage-came-from) records what was copied from the first generation and the debt that
 came with it. This file is the audit, done against that record.
 
 **Today the repository is GPL-2.0-only**, and nothing here changes that. The
@@ -107,7 +107,7 @@ tree needs anyone's agreement except the maintainer's.**
 ### Code copied from v1
 
 This repository began as v1 at `32dcd41`
-([provenance.md](provenance.md#source)), so v1's authors are this tree's
+([history.md](history.md#where-kage-came-from)), so v1's authors are this tree's
 authors too. The import commit (`ffce649`) is authored by the maintainer, so the
 check has to run against v1's own history:
 
@@ -136,20 +136,12 @@ else's authorship.** Authorship is not the only way someone else's copyright
 can get into a tree, though. v1 also consulted third-party code, and
 [section 2](#2-derived-code-audit-50) covers that.
 
-### Before tagging v2.1.0
-
-- [ ] Re-run `git shortlog -sne --all` on the commit #52 tags, and update the
-      table above. A new author means a written agreement or a rewrite of
-      their hunks before the tag, not after.
-- [ ] Check any new dependabot commits in the same way: files touched, and
-      version strings only.
-
 ---
 
 ## 2. Derived-code audit (#50)
 
 The rule, and the reason for it, is in
-[DEVELOPMENT.md §18](../DEVELOPMENT.md#18-the-licensing-exit): code that
+[history.md](history.md#libobs): code that
 survives v2.1 must be written from the public Windows API documentation and
 never from the fork. The checklist below is what #51 executes.
 
@@ -159,7 +151,7 @@ never from the fork. The checklist below is what #51 executes.
 |---|---|---|
 | [`NinjaGoldfinch/libobs-recorder`](https://github.com/NinjaGoldfinch/libobs-recorder), pinned at tag `v2.0.0` (`7c65164`) | GPL-2.0 (a fork of `FFFFFFFXXXXXXX/libobs-recorder`) | a Cargo dependency, five crates; `recorder/libobs/` drives its API |
 | libobs ([obs-studio](https://github.com/obsproject/obs-studio)) | GPL-2.0-or-later | the DLLs CI stages; C sources cited as behavioural references |
-| [`FFFFFFFXXXXXXX/league_record`](https://github.com/FFFFFFFXXXXXXX/league_record) | **GPL-3.0** (its `LICENSE.txt`) | DEVELOPMENT.md §2.1 names it as v1's reference implementation, and §2.2 says v1's capture glue was "cross-checked against league_record's real, working source" |
+| [`FFFFFFFXXXXXXX/league_record`](https://github.com/FFFFFFFXXXXXXX/league_record) | **GPL-3.0** (its `LICENSE.txt`) | the old design guide named it as v1's reference implementation, and §2.2 says v1's capture glue was "cross-checked against league_record's real, working source" |
 
 league_record is not a dependency and is not in `deny.toml`. It is in this
 table because v1 read it while writing capture code, and one function survives
@@ -194,7 +186,7 @@ git grep -n -I -E 'libobs[_-](recorder|sys)|(int|ext)process[_-]recorder|ipc[_-]
 ```
 
 It covers the fork's crate and type names, libobs's C symbols, and the libobs
-source files cited as references. It leaves out `docs/`, `DEVELOPMENT.md` and
+source files cited as references. It leaves out `docs/` and
 `README.md`, because a history of why libobs was used and then removed is
 allowed to name it, and it leaves out `Cargo.lock`, which regenerates.
 
@@ -214,108 +206,7 @@ that pin what is left of it: `db`'s, that a library carrying that row opens and
 reads like any other, and `daemon`'s, that the installer hooks still remove
 the `libobs\` folder an earlier release installed.
 
-### Checklist for #51
-
-**Done.** Each box below is ticked against the tree after #51, with a note
-where what was done differs from what the item asked for.
-
-Each item is classified one of three ways. **Delete** means #51 removes it and
-nothing replaces it. **Rewrite from Microsoft's docs** means the own backend
-still needs what it does, so it is rewritten from Microsoft Learn, not from the
-fork, league_record or libobs. **Not derived** means the reason is given and
-only the reference goes.
-
-#### The libobs backend itself
-
-- [x] **Delete** `src-tauri/src/recorder/libobs/mod.rs`. It is written against
-      the fork's API throughout (`libobs_recorder::Recorder`,
-      `RecorderSettings`, `Window`, `Encoder::JIM_NVENC` and the rest), and its
-      header says it was "written and reviewed against the reference
-      implementation's actual working code".
-- [x] **Delete** `recorder/libobs/window.rs`, the adapter to the fork's
-      `Resolution`.
-- [x] **Delete** `recorder/libobs/worker_log.rs`. It exists to capture the
-      fork's worker output, and it cites libobs's `def_log_handler` and
-      `base_set_log_handler`.
-- [x] **Delete** `pub mod libobs;` in `recorder/mod.rs`, and the doc comments in
-      `recorder/mod.rs` and `recorder/own/win/mod.rs` that name
-      `LibObsRecorder`.
-- [x] **Delete** the `libobs-recorder` dependency and its comment in
-      `src-tauri/Cargo.toml`. The pin is `v2.0.0` today, with a `v2.0.1` bump
-      pending for libobs-recorder#1.
-- [x] **Delete** the fork's block in `src-tauri/deny.toml`: the five
-      `[[licenses.exceptions]]` entries and the `[sources] allow-git` URL. Then
-      `cargo deny check` has to stay green, which is #51's exit criterion.
-- [x] **Delete** `.github/dependabot.yml`'s `ignore` entry for
-      `libobs-recorder`.
-
-#### Logging
-
-- [x] **Delete** `daemon/log_bridge.rs`'s capture routing:
-      `CAPTURE_CRATES` (`ipc_link`, `libobs_recorder`, `intprocess_recorder`),
-      `WORKER_LINE_PREFIX` (`"[rec]: "`, which is `ipc-link`'s wire format) and
-      the `libobs` tag. If nothing else logs through the `log` facade, the
-      bridge and `Cargo.toml`'s `log` dependency go with them. That dependency's
-      comment says it is there for the capture crates.
-
-      **The bridge stays.** Other dependencies log through the facade too (the
-      HTTP, TLS and WebSocket stacks), and the bridge already let their
-      warnings and errors through. That is all it does now.
-- [x] **Delete** `log.rs`'s `libobs_file_names`, the `libobs.log` and
-      `libobs-devtools.log` files, and their rotation, as well as the Log panel's
-      and the diagnostics tests' references to them.
-
-#### Staging, bundling and install
-
-- [x] **Move ffmpeg out of `libobs\` first**, before anything else in this
-      group. See [section 3](#moving-it-out-of-libobs-before-51). Otherwise the
-      faststart remux and startup recovery stop silently.
-- [x] **Delete** `ci.yml`'s "Resolve libobs backend revision" and "Stage libobs
-      capture backend" steps, the libobs part of the cache key, the
-      `libobs_trim` dispatch input, the `LIBOBS_TRIM` env and the two trim
-      steps, and the `-libobs-trim` artifact suffix.
-- [x] **Delete** `scripts/libobs-keep.txt` and `scripts/trim-libobs.ps1`. The
-      keep-list names files in libobs's distribution and cites
-      `intprocess-recorder`'s `GRAPHICS_MODULE`. Both are facts about the fork,
-      and neither is needed once there is nothing to trim.
-- [x] **Delete** `tauri.windows.conf.json`'s `target/libobs` resource, and
-      `build.rs`'s `target/libobs` placeholder directory.
-- [x] `src-tauri/nsis/installer-hooks.nsh`: **delete** `NR_WORKER`
-      (`libobs\extprocess_recorder.exe`), the fork's binary, and the comments
-      that name it, along with `daemon/mod.rs`'s test that pins it. The Restart
-      Manager machinery (`RmStartSession`, `RmRegisterResources`, `RmGetList`)
-      is **not derived**: the fork has no installer, and the calls are
-      Microsoft's documented API. Keep it if #241's capture worker needs to be
-      stopped the same way.
-
-      **It went too.** The own backend's worker runs the main executable, so
-      the template's by-name kill ends it, and nothing was left to call the
-      Restart Manager functions. What the hooks do now is remove the `libobs\`
-      folder an earlier release installed, after an install and after an
-      uninstall, since this release neither ships nor replaces it.
-- [x] **Delete** `daemon/mod.rs`'s `libobs_worker()` and the
-      `CaptureBackend::Libobs` arms, and `lib.rs`'s comment about the
-      out-of-process `extprocess_recorder.exe`.
-
-#### The `capture_backend` switch (not derived, deleted with the backend)
-
-- [x] `recorder/backend.rs`, `set_capture_backend`/`get_capture_backend` in
-      `core/dispatch.rs`, the Settings row (`Advanced.svelte`,
-      `settings/capture.ts`, the store and their tests), the mock transport,
-      and a regenerated contract. A stored `libobs` value must still read
-      cleanly as `own`. This is our own code. It goes because what it switches
-      between goes.
-
-      **The switch went; the status it also carried did not.** The row showed
-      three things besides the choice: the backend in use, the notice that it
-      is encoding in software, and the warning that nothing will be recorded.
-      DEVELOPMENT.md §2.4 requires the second, and the client card reads the
-      second and third. So `get_capture_backend` became `get_capture_status`,
-      which returns only those (`recorder::CaptureStatus`), and the row is
-      read-only. `set_capture_backend`, the setting, its `Db` accessors and
-      the `Backends` seam are gone, and nothing reads a stored row.
-
-#### Code the own backend keeps
+### Code the own backend keeps
 
 - [x] **Rewrite from Microsoft's docs: `recorder/window.rs`'s `client_size`,
       and `find_window` if anything still calls it.** The evidence: #247
@@ -394,7 +285,7 @@ only the reference goes.
       page's URL.
 
       **Since #291 the constant is 19041**, on the owner's decision to follow
-      OBS's floor without a Windows 10 run (DEVELOPMENT.md §2.4). The comment
+      OBS's floor without a Windows 10 run ([capture.md](capture.md#encoders-and-defaults)). The comment
       still describes OBS's behaviour without quoting it, and the number is a
       behaviour observed in another program, which is not code taken from it.
       The test's `(19_041, true)` row replaces the old `false` one.
@@ -404,7 +295,7 @@ only the reference goes.
       taken from it. The API use follows Microsoft's `ActivateAudioInterfaceAsync`
       and `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` pages and the ApplicationLoopback
       sample, and the `ManuallyDrop` around the `PROPVARIANT` came from a crash
-      the spike hit (DEVELOPMENT.md §16), not from the fork. Once the fork is
+      the spike hit ([decision 0003](decisions/0003-our-own-capture-backend.md)), not from the fork. Once the fork is
       gone, drop the comparison.
 
       **Done in #286.** The comparison is gone. The header now
@@ -454,23 +345,13 @@ only the reference goes.
       taken from it, and after #51 they point at a deleted file. Reword them to
       name `recorder/window.rs`.
 - [x] **Not derived: `own/win/encode.rs`'s bitrates** (8 Mbps video, 160 kbps
-      AAC). Both are DEVELOPMENT.md §2.4's figures, chosen by this project. The
+      AAC). Both are [capture.md](capture.md#encoders-and-defaults)'s figures, chosen by this project. The
       comments that say "the libobs backend's `RateControl::CBR(8000)`, for
       parity" should cite §2.4 alone.
 - [x] **Not derived: `mp4/`.** The fragmented-MP4 writer and reader are written
       against ISO/IEC 14496-1, -3, -12 and -15, which they cite section by
       section. Its one libobs mention (`write.rs`) describes what the faststart
       remux sets on track 0.
-
-#### Documentation (after #51, not blocking the grep)
-
-- [x] `docs/windows-verification.md` §8 (the trimmed libobs backend) and its
-      libobs rows: mark them historical rather than deleting them. A note at
-      the top of that file says which sections are historical.
-- [x] `DEVELOPMENT.md` §2.1, §2.3, §16: the decision history stays. Add a line
-      where it helps saying the backend was removed in v2.1.
-- [x] `docs/architecture.md`, `docs/ci-and-releases.md` and `README.md`: the
-      module map, job graph and the licence section.
 
 ### Where the line is
 
@@ -479,7 +360,7 @@ the fork to learn *that* something is needed, such as that the WGC border can
 be turned off, or that process loopback is how OBS isolates a game, is fine.
 The implementation then has to come from Microsoft's documentation and be
 written fresh, and the comment has to cite Microsoft rather than the file that
-prompted it. The own backend was written that way (DEVELOPMENT.md §16, and the
+prompted it. The own backend was written that way ([decision 0003](decisions/0003-our-own-capture-backend.md), and the
 spikes' READMEs). Every item above that compares the own backend to libobs is
 of the first kind. `recorder/window.rs` is the one place where code came from
 a GPL source.
@@ -577,22 +458,6 @@ These are owed today, under GPL-2.0 as well, because they concern the ffmpeg
 binary, not the app's own licence. They are listed here because #52 is when
 the release notes and the About panel are edited anyway.
 
-### Moving it out of `libobs\` before #51
-
-**Done, with #51.** `ffmpeg.exe` was staged into the same folder as the libobs
-DLLs and resolved at `libobs/ffmpeg.exe` in three places. It has its own
-resource folder now, `ffmpeg/`, and all three moved together:
-
-- [x] `daemon/mod.rs::ffmpeg()` (the daemon: remux, recovery, trim, stems)
-- [x] `lib.rs::ffmpeg_path` (the UI side's copy)
-- [x] `ci.yml`'s "Stage ffmpeg (pinned) and its licence texts" step, and its
-      cache
-
-ffmpeg being optional is what makes a miss silent, so
-`daemon`'s `the_bundle_stages_ffmpeg_where_it_is_looked_for` pins the bundle's
-resource folder. `spikes/p0c-video/src/probe.rs` looks for the installed copy
-at `ninja-recorder\ffmpeg\ffmpeg.exe`.
-
 ### Other things that ship
 
 | Component | Licence | Needs |
@@ -607,37 +472,7 @@ at `ninja-recorder\ffmpeg\ffmpeg.exe`.
 
 ## 4. Historical releases stay GPL-2.0-only (#54)
 
-A licence change is not retroactive. **Every release tagged before the commit
-that #52 tags as `v2.1.0` is GPL-2.0-only and stays so**, and stays available
-on GitHub Releases. `v2.1.0` is the first MIT release.
-
-As of this audit that is:
-
-- this repository's 102 `v2.0.0-alpha.*` prereleases (from `v2.0.0-alpha.11`,
-  2026-09-14, to `v2.0.0-alpha.119`), plus the floating `alpha` prerelease
-  that carries the alpha channel's manifest;
-- v1's 36 releases in
-  [`ninja-recorder-deprecated`](https://github.com/NinjaGoldfinch/ninja-recorder-deprecated/releases):
-  `v1.0.0`, its one stable release, and prereleases up to
-  `v1.1.0-alpha.67`.
-
-**`v2.0.0` is not tagged yet.** The plan calls it "the last GPL release", and
-that holds only if nothing is tagged between it and `v2.1.0`. The versioning
-([ci-and-releases.md](ci-and-releases.md#version-and-channels)) publishes an
-alpha on every push to `main`, so there will be alphas after `v2.0.0` and
-before #52, including builds made after #51 has deleted libobs. They are
-GPL-2.0-only too: until #52, `LICENSE` and both manifests say so. The statement
-that stays true is **"every release before `v2.1.0`"**, and that is how the
-README puts it.
-
-The `alpha` prerelease is the one release that is not a version. Its asset is
-replaced on every build, so it describes whatever the latest alpha is. It turns
-MIT at the first alpha built after #52, with no action needed.
-
-- [ ] At #52: the About panel and the release-notes caveat block say MIT, and
-      the README's licence section says which releases are GPL.
-- [ ] Leave every earlier tag and release in place. Deleting them would not
-      relicense them and would break installs that update from them.
+A licence change is not retroactive. Every release tagged before the first MIT release is GPL-2.0-only and stays so, and stays available on GitHub Releases: this repository's earlier `v2.0.0-alpha.*` prereleases, the floating `alpha` prerelease that carries the alpha channel's manifest until the first MIT build replaces it, and the 36 releases of the archived first-generation repository, `v1.0.0` and its prereleases up to `v1.1.0-alpha.67`. Deleting them would not relicense them and would break installs that update from them.
 
 ---
 

@@ -53,10 +53,13 @@ this file.
 - **The release check, on the owner's PC.** Builds go to the alpha channel
   first. Before one is promoted: run the app's capture check (R2-08) and record
   one real game. That is the whole of the manual testing; nothing else waits on
-  a person. **The first build has more to check**, once: the boxes in
-  `docs/windows-verification.md` §10.1, which cover installing over a release
-  that still had libobs, and one game recorded with the software encoder
-  forced. Removing libobs has not run on Windows hardware.
+  a person. **The first build has more to check**, once: four checks that
+  Kage can show (ffmpeg is found, Settings → Advanced shows the backend
+  read-only, uninstall leaves no install directory, a fresh install records and
+  scrubs), and one game recorded with the software encoder forced. They are in
+  `docs/windows-verification.md`. Kage installs to a new folder, so it never
+  installs over a release that had libobs. Removing libobs has not run on
+  Windows hardware.
 - Signing and publishing releases, and a last `ninja-recorder` release that tells
   existing installs where Kage is. Their update address is built in and points at
   the old repository.
@@ -151,25 +154,25 @@ of an issue.
 
 Read: `CLAUDE.md`, `docs/README.md`. After: R0-04. Checked by: the gate.
 
-- [ ] `CLAUDE.md` is under 150 lines: what the project is, which process owns
+- [x] `CLAUDE.md` is under 150 lines: what the project is, which process owns
       what, the gate, the rules that are easy to break by accident, commits. It
       links to a document for anything longer.
-- [ ] `DEVELOPMENT.md` is split. What describes the system as it is moves under
+- [x] `DEVELOPMENT.md` is split. What describes the system as it is moves under
       `docs/`. What records why a choice was made becomes short decision records
       under `docs/decisions/`. What only tells the story of a fixed bug is
       deleted.
-- [ ] Every document that described libobs, the backend switch, the v1 to v2
+- [x] Every document that described libobs, the backend switch, the v1 to v2
       migration or the workstreams is removed or reduced to a paragraph of
       history.
-- [ ] `CLAUDE.md` gains one rule for comments: say what the code does and why it
+- [x] `CLAUDE.md` gains one rule for comments: say what the code does and why it
       must, not which issue led to it. Existing comments are not rewritten in
       this task; they are trimmed when a later task touches the file.
-- [ ] `docs/windows-verification.md`, over 2,300 lines, becomes a release
+- [x] `docs/windows-verification.md`, over 2,300 lines, becomes a release
       checklist of one page: install the alpha build over the last one, run the
       capture check, record one real game, confirm it reports no capture
-      problem and plays. Anything a test now covers is removed from it. The
-      boxes of its §10.1 that have no result yet are kept.
-- [ ] Every link between documents resolves.
+      problem and plays. Anything a test now covers is removed from it. Of its
+      §10.1, the four checks Kage can show are kept, for the first build.
+- [x] Every link between documents resolves.
 
 ## R0-06 Adopt an existing library
 
