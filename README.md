@@ -26,20 +26,21 @@ them down.
 
 ## Development
 
-You need Node 22 and Rust through `rustup`; `src-tauri/rust-toolchain.toml` pins
-the compiler. On Linux, Tauri 2's
+You need Node 22, Rust through `rustup` 1.28 or newer (`src-tauri/rust-toolchain.toml`
+pins the compiler) and [just](https://just.systems/man/en/packages.html) 1.38 or
+newer. On Linux, Tauri 2's
 [system packages](https://v2.tauri.app/start/prerequisites/) as well.
 
 ```sh
-npm ci
-npm run tauri:dev      # the devtools build: the window, the daemon, the dev portal
+just setup
+just dev      # the devtools build: the window, the daemon, the dev portal
 ```
 
 Recording needs Windows 10 version 2004 or later. Anywhere else the daemon
 records with a stub that copies a sample file, which is enough to work on the
 library, the review page and the state machine.
 
-The gates a change has to pass are listed in [CLAUDE.md](CLAUDE.md). Code behind
+`just check` is the gate a change has to pass; [CLAUDE.md](CLAUDE.md) explains it. Code behind
 `cfg(target_os = "windows")` is compiled only by the Windows job in CI.
 
 ## License

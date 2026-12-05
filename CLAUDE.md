@@ -69,30 +69,18 @@ The third process is the capture worker, the same binary run with
 
 ## The gates
 
-Until task R0-01 creates `just check`, these are the gates, in this order. A
-change that only passes some of them fails.
-
-```sh
-npm ci
-npx biome ci .                                        # lint and format
-npm run typecheck                                     # types (.ts)
-npm run check:svelte                                  # types (.svelte)
-npx vitest run                                        # frontend tests
-cd src-tauri && cargo run --features contract-gen --bin gen-contract -- --check
-cd src-tauri && cargo test
-cd src-tauri && cargo test --features devtools
-cd src-tauri && cargo clippy --no-deps -- -D warnings
-cd src-tauri && cargo clippy --features devtools,contract-gen --no-deps -- -D warnings
-```
+Run `just setup` once. After that `just check` is the gate: it runs every step
+in order, stops at the first failure and names it, and needs no network. Any
+single step runs by its recipe name (`just --list`). A change that fails it
+fails.
 
 Windows CI adds what only Windows can run: `cargo deny check`, the two smoke
 scripts that start the binary, and the layout gate. **Code behind
-`cfg(target_os = "windows")` is not compiled by any of the commands above on
+`cfg(target_os = "windows")` is not compiled by `just check` on
 Linux.** For a task marked "Checked by: Windows CI", the gate passing means
 little, and the `Test (windows-latest)` job on the pull request is the check.
 
-- Run the type checkers through `npm run`, never `npx tsc`: two packages here
-  ship a binary called `tsc`.
+- Run the type checkers through `npm run`, never `npx tsc`.
 - Run every cargo command from `src-tauri/`, where `rust-toolchain.toml` pins
   the compiler.
 - **Do not run `cargo fmt` across the tree.** It is not rustfmt-formatted, and

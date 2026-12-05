@@ -93,7 +93,7 @@ One command that every later task runs behind. Today the gates are a list in
 Read: `CLAUDE.md` ("The gates"), `.github/workflows/ci.yml` (the `test` job),
 `docs/ci-and-releases.md`. After: the seed. Checked by: the gate, then Windows CI.
 
-- [ ] A `justfile` with `setup`, `check` and `dev`. `check` runs, in order:
+- [x] A `justfile` with `setup`, `check` and `dev`. `check` runs, in order:
       Biome, both type checkers, the frontend tests, contract drift, `cargo test`
       with and without `devtools`, and both `clippy` runs. It stops at the first
       failure and says which step failed.
@@ -104,7 +104,7 @@ Read: `CLAUDE.md` ("The gates"), `.github/workflows/ci.yml` (the `test` job),
 - [ ] CI's `test` job calls `just check`, then runs what only Windows can: the
       two smoke scripts, `cargo deny`, and the layout gate. The job keeps the
       name `Test (windows-latest)`.
-- [ ] `CLAUDE.md` names `just check` as the gate and no longer lists the steps.
+- [x] `CLAUDE.md` names `just check` as the gate and no longer lists the steps.
 
 ## R0-03 Format the Rust tree
 

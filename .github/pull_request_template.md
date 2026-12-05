@@ -24,9 +24,9 @@ Closes #
 
 ## Checklist
 
-- [ ] The ten gates pass locally, or I have said which did not and why
-      (`biome ci .` · `tsc --noEmit` · `vitest run` · `cargo deny check` ·
-      `gen-contract --check` · `cargo test` ×2 · `cargo clippy -D warnings` ×2)
+- [ ] `just check` passes locally, or I have said which step did not and why
+      (CI also runs cargo deny, the smoke scripts, measure.ps1 and the layout
+      gate)
 - [ ] If a command, an event or a boundary type changed, `src/lib/contract/`
       is regenerated and committed
       (`cargo run --features contract-gen --bin gen-contract`)
