@@ -1,12 +1,12 @@
 # Measurement method
 
 How install size, memory and CPU are measured for this project, so that a
-number in [windows-verification.md](windows-verification.md) means the same
+number in [Results](#6-results) means the same
 thing every time it is taken. CPU is §4, added for the own backend's exit run
 (#243).
 
 This is WS0 task 0.1. It exists because the target it serves,
-[DEVELOPMENT.md §1.2](../DEVELOPMENT.md)'s 100 MB idle-RAM ceiling, was
+[Targets](#5-targets)'s 100 MB idle-RAM ceiling, was
 written without a method, and a target with no method is unfalsifiable. WS0.2
 takes the v1 baseline with it; WS7.1 repeats it on the v2.0.0 release
 candidate, with [`scripts/measure.ps1`](../scripts/measure.ps1) so that the two
@@ -62,7 +62,7 @@ Memory is measured in three states, and they are three different numbers:
 |---|---|---|
 | **Window closed** | The app is in the tray, no window, no League client | v1's tray-resident resting state |
 | **Window open** | The main window is showing | What the webview costs |
-| **League client open** | The League client is running, so the capture backend is warm | The backend is only warm while the client is up ([DEVELOPMENT.md §2.2](../DEVELOPMENT.md)), so this is the third and highest number |
+| **League client open** | The League client is running, so the capture backend is warm | The backend is only warm while the client is up ([architecture.md](architecture.md#the-recorder-trait-boundary)), so this is the third and highest number |
 
 In v2 these become four, because the process model changes:
 
@@ -86,20 +86,9 @@ single headline would be the same mistake as quoting Working Set as Private
 Bytes. But a webview that exists only while someone is looking at it is not
 what the ceiling is about. Record it; do not let it move the pass/fail.
 
-### 1.5 What v1's 9 MB actually was
+### 1.5 An older 9 MB figure
 
-[windows-verification.md](windows-verification.md) §5 records **9 MB idle RAM**
-for v1 0.8.0. That figure is:
-
-- **Working Set**, not Private Bytes,
-- with the **window closed**,
-- from **Task Manager / `Get-Process`**, as a single reading rather than a
-  sample.
-
-The design document says idle RAM was never measured. It was, but as the one of
-the six possible numbers that flatters the app most. It is not wrong and it
-is not a like-for-like baseline for the v2 target, which is why WS0.2 retakes
-it under this method before anything changes.
+An earlier release recorded 9 MB of idle RAM. That was a single Working Set reading with the window closed, taken from Task Manager, which is the one of the six possible numbers that flatters the app most. It is not a baseline for anything measured by this method.
 
 ---
 
@@ -117,7 +106,7 @@ a second figure (v1's NSIS `.exe` is 64 MB, roughly a quarter of what it unpacks
 to) because it is what a user downloads and is not what the target is
 about.
 
-The target is **200 MB** ([DEVELOPMENT.md §1.2](../DEVELOPMENT.md)). v1 misses
+The target is **200 MB** ([Targets](#5-targets)). v1 misses
 it at 248 MB, of which roughly 200 MB is the capture backend it embedded
 plus ffmpeg. That miss is
 recorded rather than rounded; see §8 of the implementation plan, which requires
@@ -127,7 +116,7 @@ the same of v2.0.0: under 200 MB, or the miss documented with the number.
 
 ## 3. Recording the result
 
-Every run lands as a row in [windows-verification.md](windows-verification.md)
+Every run lands as a row in [Results](#6-results)
 §5, in the table this document's method fills in. `measure.ps1` emits that row
 directly so the transcription step cannot introduce a typo:
 
@@ -282,8 +271,84 @@ The states:
   name with `-ProcessName`, since `-Role` only knows this release's processes.
 - **The software encoder** is an arm of its own: a devtools daemon started
   with `KAGE_FORCE_SOFTWARE_ENCODER=1`, which
-  takes [DEVELOPMENT.md §2.4](../DEVELOPMENT.md#24-encoding-defaults)'s
+  takes [capture.md](capture.md#encoders-and-defaults)'s
   fallback on a machine that has a hardware encoder. Its label should say
   `own (software)`, and its `diagnostics_json.backend` should confirm it.
 - **Label the run fully**: backend, encoder, state, and the build, for
   example `v2.0.0-rc1 devtools, own (hardware), recording`.
+
+## 5. Targets
+
+Targets, held until measured. A target that has not been measured is not claimed as met.
+
+| Metric | Target |
+|---|---|
+| Installed size | at most 200 MB |
+| Idle RAM | at most 100 MB |
+| Recording overhead | Hardware encoder only (NVENC, AMF, QSV); no software encoding on the gameplay machine |
+| Idle CPU | about 0% (event-driven; LCU polling only when the client is running) |
+
+The shell is Tauri, which uses the operating system's WebView2, and not Electron ([decision 0002](decisions/0002-tauri-and-a-lightweight-budget.md)).
+
+## 6. Results
+
+Measured results for the backend Kage ships. An empty cell is a true statement about what has not been measured. Issue numbers in a result are ninja-recorder's.
+
+### 6.1 The memory table
+
+[`scripts/measure.ps1`](../scripts/measure.ps1) prints a row for this table, so the transcription cannot introduce a typo. The table is empty because nothing has yet been measured by this method for a Kage build.
+
+```powershell
+.\scripts\measure.ps1 -Label 'kage - window closed' `
+    -InstallPath "$env:LOCALAPPDATA\Kage"
+```
+
+| State | Process | Private Bytes (median) | Private (min-max) | Working Set (median) | WS (min-max) | Install | Samples |
+|---|---|---|---|---|---|---|---|
+
+Window closed (daemon only) is the row the ceiling is about: it is what runs at login and for the hours nobody has the window open. The two-process total is recorded and not gated.
+
+### 6.2 The capture gate
+
+Measured on the box on 2026-09-24: Windows 11 build 26200, unelevated, an RTX 4080 (driver 616.56) at 2560x1440, League patch 26.19. The raw reports are ninja-recorder#7 for P0c-1 and ninja-recorder#8 for P0c-2.
+
+| Measurement | Arm | Result |
+|---|---|---|
+| Process loopback isolates game audio from Discord | P0c-1 | Yes. Include mode: 2,880,000 of 2,880,000 frames over 60 s, 0 discontinuities, peak −16.4 / rms −35.5 dBFS; listened: the game and nothing else |
+| Root PID the capture was attached to | P0c-1 | `League of Legends.exe`, found both by name and as the owner of the game window. Its ancestors are `LeagueClient.exe` → `RiotClientServices.exe` → `explorer.exe`, which include mode does not capture; every Discord process is outside the tree |
+| Control: Discord audible in the exclude-mode capture | P0c-1 | Yes. Exclude mode: 2,879,040 frames, 0 discontinuities, peak −0.4 / rms −29.0 dBFS; listened: Discord and Spotify, no game |
+| WGC frames reach a fragmented MP4 | P0c-2 | Yes: 36,000 frames decoded from 2,000 complete fragments over ten minutes; 59.78 fps delivered, 2.0% of ticks repeated the previous frame |
+| Worst drift over ten minutes, in frames | P0c-2 | **0.016 frames written** (QPC clock). Raw device drift −0.2 ppm, and the file's audio ends +0.00 frames from its video |
+| A file killed at minute five is playable | P0c-2 | Yes: `TerminateProcess` at 300 s, 999 of 999 fragments complete, 0 decoder errors, 19 frames (0.32 s) lost from the tail, faststart remux ok. Before the remux it has no `mfra`, so a player treats it as live and offers no scrub bar |
+| Encoder selected, and what was offered | P0c-2 | NVIDIA H.264 Encoder MFT [VEN_10DE], hardware, vendor matching the adapter. Offered: that one and the Microsoft `H264 Encoder MFT` |
+| Software-only encode (#68's second arm): initialises, and holds 60 fps | P0c-2 | Yes: 120 s, 7,200 ticks on the 60 fps grid, worst tick 0.21 frames late, 3.1% repeated, 0 decoder errors. The software MFT reports no friendly name |
+
+The vendor half of the exit criterion could not be met: it asks for encoder detection on two GPU vendors, and only NVIDIA and software-only are available on this box, so the AMD and oneVPL orderings are unverified. Drift is audio against video at the end of ten minutes: **raw** is the sound card's clock against the counter, uncorrected; **written** is what is left after single-sample slips hold audio on the counter, and is the figure the gate read.
+
+### 6.3 The exit run
+
+The own backend as the default, on a CI-built release installer. The commit and CI run below are ninja-recorder's, and the run carries no date. The rows are as they were recorded: where one cell holds an own figure and a libobs figure, it is kept as it was recorded, and `NINJA_OWN_FORCE_SOFTWARE_ENCODER` is the name the variable had then; it is now `KAGE_FORCE_SOFTWARE_ENCODER`.
+
+| What | Result | Notes |
+|---|---|---|
+| 11.8: the commit and CI run the installer came from | `40cd157` | Combined test build, CI run 36209014631 (this PR + #300, #303, #304, #306, #309, #310). Windows 11 Pro 26200, RTX 4080 (driver 32.0.16.1714), 28 logical CPUs |
+| 11.8: full game: plays, seeks, markers land | Pass | `recording-1790411825918`, 25:15, Game + mic + Discord: plays to the end, seeks with no stall, every marker kind lands |
+| 11.8: `diagnostics_json.backend` names own and the encoder (paste) | Pass | `own (ready: NVIDIA H.264 Encoder MFT [VEN_10DE])` |
+| 11.8: A/V end offset under one frame over the full game (paste) | Pass | video `25:15.01`, all four AAC `25:15.00` (10 ms, ffmpeg's resolution). 1523.18 s recorded, 1.35% repeated, worst tick 0.45 f late, drift −0.92 / −0.44 / +0.00 ppm |
+| 11.8: Game preset: Discord audible, absent from the file | Pass | One AAC stream; the call inaudible in the file |
+| 11.8: Game + mic + Discord: four tracks, each isolated, `a:0` default | Pass | 4 AAC, only `a:0` default; each stem holds only its source |
+| 11.8: Desktop: two tracks, the game not doubled | Pass | 2 AAC; the game once in `a:0`, alone in `a:1` |
+| 11.8: worker killed at minute five: recovered, scrubs, every stem | Pass | Devtools, killed at 1:10 of a short game: finished at once and resumed 0.74 s later (#300); plays and scrubs |
+| 11.8: daemon killed: recovered at startup, every stem | Pass | `remuxed recovered … (x42, 4 audio track(s)) in 227 ms`, `left 0 still being written`; plays and scrubs. The recovered card offered no track menu: #311, fixed by #312 |
+| 11.8: §4 resilience on own | Pass | Alt-tab, resolution change (pillarboxed), League killed + Reconnect (reattached in 4 s, one file, #304), headset unplug (desktop stopped part-way, #298). Post-reattach slips: #313 |
+| 11.8: borderless / windowed / exclusive fullscreen | Pass | All three record and play; fullscreen gets the picture; windowed includes the title bar (#314) |
+| 11.8: no yellow border | Pass | None in any mode |
+| 11.8: the hardware encoder used (paste `nvidia-smi`) | Pass | A session on the `--capture-worker` pid, H.264 2560x1440 at 60 fps, 2.6–3.6 ms |
+| 11.8: software fallback (forced, §11.7's override): in the log (paste) | Pass | `software H.264 encoding with H264 Encoder MFT: forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools)`; no NVENC session for the worker |
+| 11.8: software fallback (forced): in the diagnostics (paste) | Pass | `own (software encoding: H264 Encoder MFT, because forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools))` |
+| 11.8: software fallback (forced): the UI notice (the flip's devtools installer) | Pass | Shown with the client open and after it closed. Its text blames "no usable hardware encoder" when forced: #296 |
+| 11.8: idle RAM, own vs libobs (`measure.ps1`) | 8.4 MB | Daemon, idle, no client (backend-independent): Private Bytes 8.4 MB, Working Set 34.3 MB, flat over 60 s. Per-backend idle-with-client not taken |
+| 11.8: recording RAM, own (hardware) vs own (software) vs libobs | 305.8 / 438.0 / 716.3 MB | Recording worker, Private Bytes median (Working Set): own hardware 305.8 MB (119.5), own software 438.0 MB (230.5), libobs `extprocess_recorder` 716.3 MB (318.8). Practice Tool, fountain, Game preset, 60 s @ 1 Hz |
+| 11.8: idle CPU, own vs libobs (`measure.ps1 -Cpu`, totals, 3+ runs each) | Not taken |  |
+| 11.8: recording CPU, own (hardware) vs own (software) vs libobs (totals, alternated, 3+ runs each) | 0.22% / 4.69% / 0.70% | Totals, % of the machine (28 logical), mean of 3 runs: own hardware 0.23, 0.21, 0.23 (6.2% of one core); own software 4.77, 4.62, 4.70 (131% of one core, peak 217%); libobs 0.75, 0.65, 0.69 (19.5% of one core). Run in blocks, not alternated |
+| 11.8: the capture worker only while League runs | Pass | None with the client closed; one once it opened |

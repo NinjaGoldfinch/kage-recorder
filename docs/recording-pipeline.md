@@ -141,7 +141,7 @@ than off any `Action`: the supervisor calls `Recorder::prepare` on every state
 except `Idle`, and `Recorder::release` on `Idle`. In practice that means the
 Windows backend is warm for exactly as long as the League client is running,
 because holding it from launch to exit is the largest single item on the
-idle-RAM budget ([DEVELOPMENT.md §2.2](../DEVELOPMENT.md#22-the-recorder-trait)).
+idle-RAM budget ([architecture.md](architecture.md#the-recorder-trait-boundary)).
 
 `prepare` is only a pre-warm, and `start` brings the backend up itself if it has
 to, so a client that goes straight into a game is safe, and `release` is a no-op
@@ -170,12 +170,9 @@ starting or stopping is skipped rather than waited for.
 | Capture worker keeps dying | Restarted at most 3 times per game (`MAX_CAPTURE_RESTARTS`); the next loss also stops the Live Client poll, so the game is waited out in `WaitingForGame` and its end returns to `ClientRunning`. Refilled for the next game |
 | Capture lost as the game ends | Whichever event arrives first wins; `CaptureLost` outside `Recording` is a no-op, and the recorder reports a loss only once |
 
-Two cases are **not** verified, both because they need a live client on real
-hardware, and neither comes up in ordinary play: **spectator mode** (no phase
-beyond `InProgress`/`Reconnect` is special-cased, so if spectating also
-reports `InProgress` it would be recorded) and **machine sleep** (backoff and
-the lockfile watch should recover after wake). See
-[windows-verification.md](windows-verification.md).
+### Known gaps
+
+Two cases are **not** verified, both because they need a live client on real hardware, and neither comes up in ordinary play. **Spectator mode:** no phase beyond `InProgress` and `Reconnect` is special-cased, so if spectating also reports `InProgress` it would be recorded, and that can only be confirmed live. **Machine sleep:** the poller's backoff and the lockfile watch should recover after wake, but it has not been simulated.
 
 ## 3. Events → markers
 
@@ -304,7 +301,7 @@ to the supervisor, which marks the session until the next sample. At finalize
 the mark is stored as `RecordingDiagnostics::unreadable_at_end`, and the trim
 cuts a post-game tail only when it is `false`: the last sample is the last
 *readable* moment, and in #305 the tail measured from it was 43 seconds of
-real gameplay ([DEVELOPMENT.md §5.4](../DEVELOPMENT.md)).
+real gameplay ([decision 0021](decisions/0021-dead-ends-skipped-not-cut.md)).
 
 **That leniency is load-bearing right now, not defensive.** It was written
 from documentation, and the captured game confirms it: `Stolen` arrives as the
@@ -319,7 +316,7 @@ the entry is right while a game is running, and #74 is what happens when one bad
 event takes the whole payload with it, but it used to leave nothing behind
 except a `debug!` line in a log nobody kept, so the shape that caused it was
 gone with the game. Fixture capture writes the raw payload
-([DEVELOPMENT.md §3.3](../DEVELOPMENT.md)), so re-parsing it reproduces the
+([league-client.md](league-client.md#fixtures)), so re-parsing it reproduces the
 same failure exactly: `shapes::unreadable_events` re-runs the parse over every
 captured payload and reports each shape it could not read, with the JSON that
 broke it. See [dev-portal.md](dev-portal.md) for where that surfaces.
@@ -374,7 +371,7 @@ champion came out NULL, or the markers landed twenty seconds out, or the
 recording stopped early leaves nothing behind that says why.
 
 So every poll also writes one distilled line to the log
-([DEVELOPMENT.md §13](../DEVELOPMENT.md)), tagged `live-poll`:
+([daemon.md](daemon.md#logging)), tagged `live-poll`:
 
 ```
 game=1512.3 cap=1530.0 off=17.70 matched=yes champ=Ahri kda=3/1/2 gold=450 lvl=11 events=12 new=2
@@ -401,7 +398,7 @@ is tens of kilobytes and arrives at 1 Hz, so keeping every payload would
 cost hundreds of megabytes per game. A trace line is about 120 bytes, roughly
 200 KB across a game. When the raw stream is genuinely wanted,
 that is what fixture capture is for
-([DEVELOPMENT.md §3.3](../DEVELOPMENT.md)), and it is on by default until
+([league-client.md](league-client.md#fixtures)), and it is on by default until
 v1.0.
 
 It is written at `debug`, which is **off** unless
@@ -435,7 +432,7 @@ gone once the game ends, so a marker not captured cannot be recovered for
 that VOD. An enemy Baron taken in our absence is dropped along with our
 own team's uncontested turrets, and "why did we lose that Baron" is not a
 question this VOD can answer afterwards. That trade was made deliberately;
-[DEVELOPMENT.md §3.2](../DEVELOPMENT.md#32-live-client-data-api-in-game)
+[league-client.md](league-client.md#live-client-data)
 records why.
 
 `Stolen` rides in the payload of the neutral objectives rather than
@@ -605,13 +602,13 @@ flowchart TB
     style E fill:#fff3e0,stroke:#ef6c00
 ```
 
-### What the recording lost, and who is told (#10)
+### What the recording lost, and who is told
 
 `RecordingOutput::problems` is what the backend reports it lost to a
 **failure**, as against what the preset asked for and the machine did not
 have: game audio that Windows refused to capture, a microphone that stopped
 part-way, a recording that ended before the game did. Discord not running is
-not in it (DEVELOPMENT.md §2.6). The finalize does three things with the list,
+not in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). The finalize does three things with the list,
 and nothing at all when it is empty:
 
 - stores it in `diagnostics_json` with the Windows build, which is what the
@@ -621,7 +618,7 @@ and nothing at all when it is empty:
   of "Recording saved". A problem the backend recognised as the user's or the
   machine's doing (a device disconnected, the microphone blocked in Windows'
   privacy settings) is said in plain words with its fix, and without the
-  report line (DEVELOPMENT.md §2.6, #296);
+  report line ([decision 0011](decisions/0011-failure-shown-absence-not.md), #296);
 - publishes `captureProblems` with the row's id, after `recordingStopped`, for
   the strip in an open window.
 
@@ -833,7 +830,7 @@ are worth more than the name.
 live at 1 Hz and are exact; gold is not a live number at all. The Live Client
 Data API exposes no per-player gold, so it used to be estimated from summed
 item prices, an estimate whose error was unbounded, signed in our favour and
-time-varying (DEVELOPMENT.md §5.2). It now comes from
+time-varying ([decision 0019](decisions/0019-gold-curve-is-riots-number.md)). It now comes from
 `/lol-match-history/v1/game-timelines/{gameId}`, which carries Riot's own
 per-participant `totalGold` per frame, and lands as its own sparser rows in
 `samples`, one a minute against one a second, with every other metric NULL.

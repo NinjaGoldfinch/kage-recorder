@@ -5,8 +5,8 @@ lives in the tree. Start here; [recording-pipeline.md](recording-pipeline.md)
 then walks the runtime path end to end.
 
 For the *reasoning* behind these choices: why this capture path, why no injection, why
-Tauri: read [DEVELOPMENT.md](../DEVELOPMENT.md). This file describes the
-shape; that one defends it.
+Tauri: read [decisions/](decisions/README.md). This file describes the
+shape; those defend it.
 
 ---
 
@@ -78,7 +78,7 @@ flowchart TB
 | `recorder/mod.rs` | The `Recorder` trait and its config/error types | `Recorder`, `RecordConfig` |
 | `recorder/mod.rs` (`CaptureStatus`) | What Settings and the client card show about capture: the live backend, why it is encoding in software, why it cannot run here | `CaptureStatus`, `Recorder::unavailable` |
 | `recorder/window.rs` | Finding the League game window and its client size | `find_by_class`, `client_size` |
-| `recorder/own/` | Option B (WGC → D3D11 → Media Foundation), built through WS1.6 and **the default backend since #243**, on Windows build 19041+: the game window's video and every source the audio preset names (the game by process loopback; the microphone, the desktop and applications), every track of the preset's layout, the mix and each stem, in one file: the encoder MFTs driven directly, the file written by `mp4::write` | `OwnRecorder` |
+| `recorder/own/` | Option B (WGC → D3D11 → Media Foundation), **the only backend**, on Windows build 19041+: the game window's video and every source the audio preset names (the game by process loopback; the microphone, the desktop and applications), every track of the preset's layout, the mix and each stem, in one file: the encoder MFTs driven directly, the file written by `mp4::write` | `OwnRecorder` |
 | `recorder/own/clock.rs` | The video tick grid on QPC, and placing audio packets on it: drift measured and corrected by slipping frames, a step the stamps show but nothing flagged filled or cut at once, or trusted from the device count when a source has no QPC stamps. Which of the two a source gets is decided from its first packet's stamp | `tick_time`, `ticks_due`, `Aligner`, `check_stamp`, `Stamper`, `DeviceTimeline` |
 | `recorder/own/feed.rs` | One audio source's packets through its own `Aligner` into the mixer: never past the video, held with silence to the mixer's watermark while the source is quiet, padded to the last tick at stop | `Feed`, `Packet` |
 | `recorder/own/fit.rs` | Where a frame from a resized game window goes in the fixed-size output: scaled with its aspect kept, centred, black around it, even dimensions and offsets; which part of a frame is the picture (a Windowed game's title bar and borders measured as insets and cropped off, the whole frame otherwise); and whether a frame is copied, scaled or skipped | `letterbox`, `client_insets`, `source_rect`, `place`, `Placement` |
@@ -92,16 +92,16 @@ flowchart TB
 | `recorder/own/plan.rs` | A preset's `AudioLayout` to a `CapturePlan`: the sources to open, each once, and what each written track sums (every track since #239; the Desktop mix is the desktop alone, and the game feeds only its stem). `realised_layout` drops a source that failed to open with its stem and reindexes, so `stop` reports the file that exists; `describe` is how the log names each track (`a:0 "Everything" (game + microphone)`) | `plan`, `CapturePlan`, `realised_layout`, `describe`, `TRACKS_WRITTEN` |
 | `recorder/own/root.rs` | Which process tree a process-loopback capture targets, from a process snapshot: the game (the window's owner, checked against `League of Legends.exe`), or the top of an application's tree (Discord, since #238). Reused parent PIDs are caught by creation time | `game_root`, `application_root` |
 | `recorder/own/select.rs` | Which H.264 encoder: hardware by adapter vendor (NVIDIA → AMD → Intel), the software MFT only as a marked fallback; the Windows build floor (19041, OBS's, untested on Windows 10) and its devtools-only override; a preset's checked audio layout (every preset since #238) | `rank`, `Choice`, `availability`, `floor_ignored`, `audio_layout` |
-| `recorder/own/stats.rs` | The session summary, logged by the worker in `worker.log` and copied into `daemon.log` from its `Started`/`Stopped` replies: one line at start (size, adapter, encoder and whether it is the software fallback, each source's root, or why it was left out or failed, the tracks), one at stop (ticks, repeated ticks, the worst late tick, each source's clock, raw ppm, slips, gaps and holds, clipping, size, fragments, finalize), and one for the repair and the remux, rendered from plain counters (DEVELOPMENT.md §13) | `render_start`, `render_stop`, `render_remux`, `Cadence` |
+| `recorder/own/stats.rs` | The session summary, logged by the worker in `worker.log` and copied into `daemon.log` from its `Started`/`Stopped` replies: one line at start (size, adapter, encoder and whether it is the software fallback, each source's root, or why it was left out or failed, the tracks), one at stop (ticks, repeated ticks, the worst late tick, each source's clock, raw ppm, slips, gaps and holds, clipping, size, fragments, finalize), and one for the repair and the remux, rendered from plain counters ([daemon.md](daemon.md#logging)) | `render_start`, `render_stop`, `render_remux`, `Cadence` |
 | `recorder/own/status.rs` | The even frame size, whether the encoder that was activated is the one `rank` chose, and the backend's name (`own (ready: …)`, `own (software encoding: …)`, `own (unavailable: …)`) | `even_size`, `check_loaded`, `Status` |
 | `recorder/own/win/` | Everything that calls Windows, and the only part of `own/` gated to it: the adapters and D3D11 device, the WGC capture with its border off, `scale` (frames into the fixed-size slots: a copy, or the D3D11 video processor when the window has been resized; the same processor, told BT.709 studio range, does `convert`'s BGRA → NV12), the process table, one thread per audio source (the game and applications by process loopback, include mode; the microphone and the desktop from their endpoints, the desktop with a silent keep-alive; all 48 kHz stereo float), every track's mix (`audio::AudioTracks`), the encoders driven directly (`h264`: the H.264 MFT, asynchronous or synchronous as it declares, 8 Mbps CBR, GOP 120, low latency, no B-frames, textures in where it is D3D11-aware; `aac`: an AAC MFT per track, 160 kbps), `output` (frames, encoders and the `own::mux` file together), and the session thread that owns them, which runs in the capture worker (`host`: the session as the worker's `Host`). `OwnRecorder` is the daemon's thin client of that worker, and repairs the file of a worker that died | `OwnRecorder`, `session::run`, `host::SessionHost`, `audio::start`, `audio::AudioTracks`, `h264::VideoEncoder`, `aac::AacEncoder`, `convert::Frames`, `output::Output`, `scale::Processor`, `scale::Fitter` |
 | `recorder/own/worker/` | The capture worker, `kage --capture-worker` (#241): the process the session thread runs in, spawned only while League runs. The line protocol both sides share, the worker's loop (EOF is a shutdown), the pure lifetime rule, and the daemon's client with its timeouts, which puts the worker in a `recorder::job` | `run`, `protocol::{Request, Reply}`, `serve::serve`, `lifetime::Lifetime`, `client::Worker` |
 | `recorder/job.rs` | The kill-on-close job object the backend puts its capture worker in, so a daemon that dies takes it along (#241, #307). The backend hands over its `Child` | `Job::contain` |
-| `recorder/problem.rs` | What a recording lost to a capture failure, backend-agnostic: the `CaptureProblem` enum that crosses the worker's pipe, `RecordingOutput`, the `captureProblems` event and `diagnostics_json`, and the words of the daemon's notification for it (DEVELOPMENT.md §2.6) | `CaptureProblem`, `notification`, `refused_message`, `windows_build` |
+| `recorder/problem.rs` | What a recording lost to a capture failure, backend-agnostic: the `CaptureProblem` enum that crosses the worker's pipe, `RecordingOutput`, the `captureProblems` event and `diagnostics_json`, and the words of the daemon's notification for it ([decision 0011](decisions/0011-failure-shown-absence-not.md)) | `CaptureProblem`, `notification`, `refused_message`, `windows_build` |
 | `recorder/stub.rs` | Non-Windows dev backend that copies a fixture MP4 | `StubRecorder` |
 | `recorder/remux.rs` | The faststart remux, a `-c copy` through `ffmpeg_command` that moves the index to the front so a fragmented file scrubs. Shared by the backend's `stop` and startup recovery; the argument list is pure. Any failure, the final replace included, deletes `<stem>.faststart.tmp` (#307) | `faststart_args`, `remux_faststart` |
 | `mp4/read.rs` | Reading an MP4's top-level boxes directly, no ffmpeg: fragmented or not, how many whole fragments, how many audio tracks, and what a kill cut short | `summarize`, `Summary` |
-| `mp4/write.rs` | The own backend's fragmented-MP4 muxer: one H.264 track and any number of AAC tracks, a `moof`+`mdat` per flush, an `mfra` at the end, and `repair` for a killed file. Pure Rust, no ffmpeg. Written through by the own backend's `own::mux` since #239, and `repair` is what startup recovery and a dead worker's `stop` run first ([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#25-multi-track-audio)) | `Writer`, `Track`, `repair` |
+| `mp4/write.rs` | The own backend's fragmented-MP4 muxer: one H.264 track and any number of AAC tracks, a `moof`+`mdat` per flush, an `mfra` at the end, and `repair` for a killed file. Pure Rust, no ffmpeg. Written through by the own backend's `own::mux` since #239, and `repair` is what startup recovery and a dead worker's `stop` run first ([capture.md](capture.md#audio-tracks)) | `Writer`, `Track`, `repair` |
 | `ddragon.rs` | Champion, item, spell and rune art from Data Dragon, fetched on first use and cached on disk | `champion_icon`, `resolve_icons` |
 | `cdragon.rs` | Position icons from Community Dragon, the one kind of art Data Dragon lacks: pinned to Data Dragon's patch, reduced to their lit shapes, cached on disk | `position_icon` |
 | `db/mod.rs` | Schema, migrations, every query | `Db` |
@@ -132,7 +132,7 @@ flowchart TB
 
 `core` exists because Tauri v2 cannot invoke a registered command by name from
 Rust, so a windowless recorder daemon could not reuse `#[tauri::command]`
-functions at all ([DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)).
+functions at all ([daemon.md](daemon.md#process-model)).
 `AppState` is a newtype that `Deref`s to `core::Ctx`. Two commands stay in
 `lib.rs` rather than moving down: `open_recordings_folder` and
 `dev_open_portal`: because they drive the desktop shell.
@@ -189,7 +189,7 @@ bringing it up spawns the out-of-process worker, so a warm backend is a GPU
 device and the encoders resident in another process. The
 supervisor warms it when the League client appears and drops it when the client
 goes away, off the resulting state rather than off individual actions
-([DEVELOPMENT.md §2.2](../DEVELOPMENT.md#22-the-recorder-trait)). Both default
+([architecture.md](architecture.md#the-recorder-trait-boundary)). Both default
 to no-ops, so `StubRecorder` ignores them entirely.
 
 `OwnRecorder` holds the capture worker's child process, its job object and its
@@ -207,7 +207,7 @@ remuxes, and `release` ends the worker (after the `stop`, if a recording is in
 flight). A worker that dies mid-recording is logged with its exit code, and
 `stop` hands over what reached the disk, repaired by `mp4::write::repair` and
 remuxed, rather than an error; the next `prepare` spawns a fresh one
-([DEVELOPMENT.md §12](../DEVELOPMENT.md#the-capture-worker-a-third-mode-and-only-while-league-runs-241)).
+([daemon.md](daemon.md#the-capture-worker)).
 
 That death is noticed as it happens, not at the stop (#299). The worker's
 reply thread sees EOF when its stdout closes and calls the `CaptureWatch` the
@@ -230,8 +230,8 @@ source, and each track's `feed::Feed`s and mixer write that track's AAC
 encoder no further than the video has got. A source that cannot start is left
 out with any stem it alone fed; with none, the recording is video only, and
 `stop` reports no audio track
-([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#the-own-backend-captures-each-source-itself),
-[§16](../DEVELOPMENT.md#the-qpc-question-and-how-a-recording-answers-it)).
+([capture.md](capture.md#each-source-is-captured-by-the-backend-itself),
+[capture.md](capture.md#the-clock)).
 
 A microphone or desktop whose device goes away mid-recording (a wireless
 headset switched off, a USB microphone unplugged) does not end its thread
@@ -359,7 +359,7 @@ through `release` until one chooses hardware
 (`own::status::Status::software_encoding`). `get_capture_status` carries it
 to Settings as `CaptureStatus::software_encoding`, which shows a notice
 about the extra CPU with that reason
-([DEVELOPMENT.md §2.4](../DEVELOPMENT.md#24-encoding-defaults)). A field rather
+([capture.md](capture.md#encoders-and-defaults)). A field rather
 than a parse of `backend_name`, so that string's wording stays free to change;
 the reason is the one `backend_name` gives, so the two agree (#296).
 
@@ -382,7 +382,7 @@ because a `&self` read once a second must not wait on a pipe.
 `start` takes the user's audio preset and `stop` reports the track layout it
 actually wrote: reported, not assumed, because a microphone can be unplugged
 mid-game and the library row has to describe the file that exists
-([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#25-multi-track-audio)).
+([capture.md](capture.md#audio-tracks)).
 `current_audio` is the same layout as known once `start` returns (the sources
 that opened, for the own backend), and unlike the diagnostics above it is
 stored: the supervisor writes it with the row it opens, so a recording that
@@ -394,40 +394,12 @@ backend's own types.
 
 ### Which backend is behind it
 
-The daemon decides, once, at startup (`daemon::build_recorder`), and nothing
-above the trait can tell what it got. The UI process never links a backend:
-it holds a `FailedRecorder` whose reason is that it does not record.
-
-```mermaid
-flowchart LR
-    OS{"which OS?"} -->|"Windows"| FLOOR{"select::availability<br/><small>build 19041+?<br/>(devtools: floor override)</small>"}
-    OS -->|"anything else"| S["StubRecorder"]
-    FLOOR -->|"yes"| O["OwnRecorder"]
-    FLOOR -->|"no: the reason"| F["FailedRecorder(reason)"]
-    O --> BOX["the recorder box<br/><small>one Arc · Mutex · Box dyn Recorder,<br/>shared by the supervisor and Ctx</small>"]
-    S --> BOX
-    F --> BOX
-```
-
-- **There is one backend, and no setting.** The log's `[recorder] backend:`
-  line names what was built. Earlier releases chose between two with a
-  `capture_backend` row in `settings_kv`; nothing reads it now.
-- **Below the floor nothing is recorded**, and the app says so:
-  `Recorder::unavailable` carries the reason to `get_capture_status`, and
-  Settings and the client card show it. Whether the machine has an encoder is
-  the backend's own answer, in its name, once `prepare` has run. A
-  **devtools** build started with `KAGE_IGNORE_OS_FLOOR=1` builds the
-  backend below the floor too, with a warning in `daemon.log`, for #237's
-  Windows 10 test; a release build never reads the variable.
-
-The history of the choice between two backends is
-[DEVELOPMENT.md §16, "The switch, and when it applies"]The reasoning is
-[DEVELOPMENT.md §16, "The switch, and when it applies"](../DEVELOPMENT.md#the-switch-and-when-it-applies).
+The daemon decides, once, at startup (`daemon::build_recorder`), and nothing above the trait can tell what it got. On Windows build 19041 or newer it builds the `OwnRecorder`; on a Windows below the floor it builds a `FailedRecorder` that refuses every start with the reason, and the app says so (`Recorder::unavailable` reaches `get_capture_status`, and Settings and the client card show it); on every other OS it builds the `StubRecorder`. The window never links a backend: it holds a `FailedRecorder` whose reason is that it does not record. There is one backend and no setting, and the log's `[recorder] backend:` line names what was built. A devtools build started with `KAGE_IGNORE_OS_FLOOR=1` builds the backend below the floor too, with a warning in `daemon.log`; a release build never reads the variable ([decision 0006](decisions/0006-windows-build-19041-floor.md)). History is in [history.md](history.md).
 
 ### The own backend's encoders and file writer
 
 Media Foundation's MP4 sinks hold one audio stream, so the own backend writes
-its files with `mp4::write` ([DEVELOPMENT.md §2.5](../DEVELOPMENT.md#decision-the-own-backend-writes-its-own-mp4)),
+its files with `mp4::write` ([capture.md](capture.md#the-own-mp4-writer)),
 and since #239 drives the encoders itself rather than through the sink
 writer. `own/win/output.rs` holds them together for one recording:
 
@@ -458,7 +430,7 @@ flush leaves a playable file on disk.
 Which H.264 encoder is `select::choose`'s answer: `select::rank`'s hardware
 first order, or, in a **devtools** build whose daemon was started with
 `KAGE_FORCE_SOFTWARE_ENCODER=1`, the software MFT as a marked fallback
-([DEVELOPMENT.md §2.4](../DEVELOPMENT.md#24-encoding-defaults)). The daemon
+([capture.md](capture.md#encoders-and-defaults)). The daemon
 decides whether the override holds and passes that to the capture worker
 explicitly, setting the variable or removing it from the worker's environment;
 the worker applies the same devtools gate before acting on it.
@@ -529,11 +501,11 @@ carries on. It is a mode of the same binary, not a second bin target, and it
 builds none of what the other two modes do: no lock, no tray, no database, no
 pipe. The job object it sits in closes when the daemon does, so it cannot
 outlive it
-([DEVELOPMENT.md §12](../DEVELOPMENT.md#the-capture-worker-a-third-mode-and-only-while-league-runs-241)),
+([daemon.md](daemon.md#the-capture-worker)),
 and cannot go on writing a file after the daemon that started it is gone
 (`recorder::job`, #307).
 
-Since WS3.4 the window is a client. `invoke('rpc', ...)` reaches `ui::link`,
+The window is a client. `invoke('rpc', ...)` reaches `ui::link`,
 which forwards the name and arguments over the pipe and returns what the daemon
 answered; nothing the frontend sends changed shape, which is what let every view
 survive the move. In the other direction the daemon pushes: a snapshot on every
@@ -555,22 +527,19 @@ The main window is built in `lib.rs`'s `setup` rather than declared in
 `tauri.conf.json`, whose `app.windows` is empty. Tauri creates config windows
 automatically before `setup`, so declaring one there would build it before the
 code that decides its size and destination URL has run
-([DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)).
-The original reason was a windowless `--hidden` start, which #71 removed; the
-tray's Open and the dev portal both build windows after startup too, so the
-seam is still load-bearing.
+([daemon.md](daemon.md#process-model)).
+The tray's Open and the dev portal both build windows after startup, so the
+seam is load-bearing.
 
 ### The daemon, and what of it exists
 
-WS3 splits that one process in two. The daemon now runs: `--daemon` opens the
+The daemon runs: `--daemon` opens the
 library, brings up the supervisor and the capture backend, binds the endpoint
-and serves clients until it is asked to stop. The tray and its message pump
-the updater (3.6) is not in it yet, and nothing starts it automatically: the
-Run key still launches the UI.
-[DEVELOPMENT.md §12](../DEVELOPMENT.md#12-process-model-a-recorder-daemon-and-a-ui-that-can-leave)
+and serves clients until it is asked to stop. The tray, its message pump and the updater run in it, and start on login launches it.
+[daemon.md](daemon.md#process-model)
 says what has to be true before that changes.
 
-**The tray runs on the daemon's own message loop** (3.3). A tray icon's
+**The tray runs on the daemon's own message loop.** A tray icon's
 messages arrive on the thread that created it, so the daemon's main thread
 belongs to Win32 and the tokio runtime lives beside it; that is the concrete
 reason `daemon::run` is not a `#[tokio::main]`. Open and Settings have to reach
@@ -669,16 +638,28 @@ prove `serve` really is generic.
 
 The reasoning behind the framing, the per-request ids, the bounded broadcast and
 the version refusal is in
-[DEVELOPMENT.md §17](../DEVELOPMENT.md#17-contract-and-transport).
+[daemon.md](daemon.md#the-pipe).
 
 Neither child process the app spawns shows a window of its own: the fork
 builds `extprocess_recorder.exe` as a Windows-subsystem binary for release,
 and every launch of the bundled ffmpeg goes through `lib.rs`'s
 `ffmpeg_command`, which sets `CREATE_NO_WINDOW`
-([DEVELOPMENT.md §2.2](../DEVELOPMENT.md#22-the-recorder-trait)).
+([architecture.md](architecture.md#the-recorder-trait-boundary)).
 
 Both windows talk to the same Rust state and the same database. The dev
 portal is a second Vite entry point gated on the `KAGE_DEVTOOLS` env var and
 a second command set gated on the `devtools` Cargo feature: a plain
 `npm run build` cannot emit it, and a default `cargo build` cannot register
 its commands. See [dev-portal.md](dev-portal.md).
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Riot changes the LCU or Live Client endpoints | They are unofficial but tolerated APIs. Fixtures and a thin client layer localise breakage ([league-client.md](league-client.md#fixtures)) |
+| Vanguard behaviour changes about WGC | WGC is a core OS compositor API used by Xbox Game Bar itself, the lowest-risk capture path there is ([decision 0001](decisions/0001-capture-without-injection.md)). No fallback is planned beyond display capture |
+| Stem playback drifts out of sync | The review player syncs a sidecar `<audio>` against the video by hand ([capture.md](capture.md#audio-tracks)). The blast radius is playback only, over a file that already exists, fixed by reopening the VOD. Track 0, the default, never uses this path |
+| Disk fills during recording | A free-space preflight at record start refuses under 1 GiB and fails open on a stat error; retention enforces limits ([decision 0023](decisions/0023-retention-on-by-default.md)) |
+| Window mode edge cases | WGC needs a composited surface. Borderless, windowed and exclusive fullscreen all recorded and played on the exit run ([measurement.md](measurement.md#63-the-exit-run)); a windowed game's title bar is in the picture |
+| The AMD and Intel encoder orderings are untested | Only NVIDIA and software-only hardware has been tried ([capture.md](capture.md#encoders-and-defaults)). A wrong match falls back to the software encoder visibly, not to no recording |
+| Windows 10 below build 20348 | The floor is 19041, OBS's and not Microsoft's, and untested on Windows 10 hardware. A refusal costs the source, not the recording, and is shown in the app ([decision 0006](decisions/0006-windows-build-19041-floor.md)) |

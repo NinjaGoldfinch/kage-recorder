@@ -68,8 +68,7 @@ dev box, `npx playwright install chromium` once, then `npm run test:layout`.
 ### The tree is at zero Biome warnings, and that is the point
 
 `biome ci` fails on errors, not warnings, so a clean tree is a convention
-rather than a gate. WS4.7 brought the count to zero so that the convention
-means something: **any warning in a diff is one the diff introduced.**
+rather than a gate. The count is zero so that the convention means something: **any warning in a diff is one the diff introduced.**
 
 Three suppressions carry the exceptions, each with its reason where it applies.
 **None of them is in a test.**
@@ -82,8 +81,7 @@ Three suppressions carry the exceptions, each with its reason where it applies.
 
 The override that disabled the linter outright for `index.html` and `dev.html`
 is gone. It was there because the markup carried lint errors that could only be
-fixed by rewriting it, which WS4 then did: both files are one `<div>` now, and
-both lint clean.
+fixed by rewriting it: both files are one `<div>` now, and both lint clean.
 
 **A suppression goes on the line above the thing reported, not the declaration
 around it.** A `biome-ignore` above `function render(...)` does not suppress a
@@ -107,16 +105,10 @@ that can fail against a path that does not exist.
 
 **Why each of the new ones is there.**
 
-- **Biome** replaces nothing, because nothing existed. v1 shipped 12,797 lines
-  of TypeScript with no linter and no formatter. `ci` is the non-writing mode:
+- **Biome** is the linter and the formatter. `ci` is the non-writing mode:
   it reports what `npm run format` would change and fails instead of changing
   it.
-- **`svelte-check`** is not optional once WS4 starts. `tsc` does not look
-  inside `.svelte` files at all, so without it the type gate silently narrows
-  to "whatever TypeScript is left" as the migration proceeds: the gate would
-  appear to keep passing while covering less each week. WS4.1 landed it with
-  the first `.svelte` file rather than after, which is why it is a real step
-  above and no longer a commented one. It carries WS5.6.
+- **`svelte-check`** is not optional. `tsc` does not look inside `.svelte` files at all, so without it the type gate silently narrows to "whatever TypeScript is left".
 - **Vitest** likewise: 0 tests against 447 on the Rust side is most of why the
   frontend is the half being replaced, and a strangler migration needs tests on
   the code being strangled.
@@ -125,23 +117,19 @@ that can fail against a path that does not exist.
   line floor, scoped to `src/lib/`. **It is not a CI step**, deliberately: the
   gate list above is what must pass for a change to merge, and a coverage
   percentage is a property of the tree rather than of a change. The floor is
-  there so that running it locally answers WS4.2's exit criterion instead of
-  needing a flag remembered from an issue. Wiring it in is one block in
+  there so that running it locally does not need a flag remembered from an issue. Wiring it in is one block in
   `ci.yml` if that stops being the right call.
-- **cargo-deny** is the instrument of the v2.1 licence exit, not hygiene. See
+- **cargo-deny** is the instrument of the licence exit, not hygiene. See
   [the licences and advisories gate](#licences-and-advisories) below.
 - **`gen-contract --check`** re-emits `src/lib/contract/` from the Rust
   declaration and fails if it differs from what is committed, so a command or
-  an event added without regenerating cannot merge. It is what
-  `every_command_round_trips` in `core/dispatch.rs` and the dev portal's drift
-  banner were standing in for; WS2.7 deletes both, because deleting them is
-  that task's exit criterion rather than this one's.
+  an event added without regenerating cannot merge. It replaces what `every_command_round_trips` in `core/dispatch.rs` and the dev portal's drift banner were standing in for.
 
 The Rust half runs twice: with and without `--features devtools`: for both
 `cargo test` and `cargo clippy -- -D warnings`. An off-by-default feature is
 otherwise never compiled by CI, and a broken `#[cfg]` would stay green until
 someone opened the dev portal
-([DEVELOPMENT.md §9](../DEVELOPMENT.md#9-development-workflow)).
+([ci-and-releases.md](ci-and-releases.md#the-development-loop)).
 
 Clippy is **not** passed `--all-targets`, so the test targets are never
 compiled and anything only the tests call is dead code under `-D warnings`.
@@ -214,9 +202,9 @@ which `tauri.windows.conf.json` names as a resource.
 [licensing.md §5](licensing.md#5-third-party-notices-85) is what it covers
 and why the JavaScript half reads the bundle rather than `package.json`.
 
-See [docs/provenance.md](provenance.md) for the debt the exceptions record
+See [history.md](history.md) for where the exceptions came from
 including that the fork is pinned to a *branch*, because it has no tags, which
-is why `[bans] wildcards` is `warn` rather than `deny` until WS1.7.
+is why `[bans] wildcards` is `warn` rather than `deny`.
 
 ### Why pull requests don't build
 
@@ -289,7 +277,7 @@ four minutes this job already spends compiling.
 recorder runs; `smoke-ui.ps1` asks whether the *window* process reaches its own
 startup, starts a daemon when none is listening, and completes a handshake over
 the pipe. `ui::link` logs the connection's health, so "daemon connection:
-Connected" in the UI's log is WS3.4's whole path proving itself: window
+Connected" in the UI's log is the whole path proving itself: window
 process, spawn, pipe, hello. CI builds with `devtools`, so that file is
 `ui-devtools.log` under `%APPDATA%\gg.kagerec.devtools\logs`; both
 scripts take `-Build release` for a release binary, which writes `ui.log` and
@@ -343,7 +331,7 @@ binary, the installer filename and the About block.
 
 `package.json`'s version is what the project is *building toward*, and only
 `npm run release -- next <x.y.z>` moves it. CI never invents one: see
-[DEVELOPMENT.md §15](../DEVELOPMENT.md) for the reasoning.
+[ci-and-releases.md](ci-and-releases.md#version-and-channels) for the reasoning.
 
 | Trigger | Version | Published as |
 |---|---|---|
@@ -362,14 +350,36 @@ channels *cannot* be separated by version comparison, because semver says
 `1.1.0-alpha.1 > 1.0.0`; they are separated by endpoint.
 
 Both are read from `NinjaGoldfinch/kage-recorder`: the repository this
-workflow publishes to. They pointed at v1's repository until the key landed
-here, which would have left every v2 install polling a manifest that never
-mentions a v2 release.
+workflow publishes to. They must name this repository: a manifest address pointing elsewhere would leave every install polling a manifest that never mentions its releases.
 
 | Channel | Manifest |
 |---|---|
 | stable | `releases/latest/download/latest.json` |
 | alpha | `releases/download/alpha/alpha.json`, a permanent prerelease whose single asset is replaced each build |
+
+### What a version number means
+
+`package.json`'s version is **what we are building toward**. Only `npm run release -- next <x.y.z>` changes it, in its own commit. CI never invents a version: on a push to `main` it appends `-alpha.<commits since this version was declared>`, so alphas read `1.0.0-alpha.1`, `1.0.0-alpha.2`, and the base moves only when a person moves it. The version is a **pure function of the commit**, so two pushes landing at once cannot claim the same one, and re-running a commit updates its own release rather than minting a second.
+
+only when a declaration immediately follows a cut, and the first time they did
+not the number was nonsense: 1.0.0 was declared eleven commits after
+`v0.188.0`, so its first alpha published as `1.0.0-alpha.11`. The counter is
+read as "the Nth alpha of the version being built toward", so that is what it
+now counts: `git log -1 -S` finds the commit where the version string entered
+`package.json`, which makes the declaration's own build alpha.1. The purity property survives intact: the base comes from a file, the
+counter from `git rev-list --count`, and both are functions of the commit.
+
+A stable release is a tag push, and `npm run release -- cut` is the only thing
+that should produce one. CI cross-checks the tag against `package.json` and
+fails if they disagree, because a tag pushed by hand against a different tree
+
+A stable release is a tag push, and `npm run release -- cut` is the only thing that should produce one. CI cross-checks the tag against `package.json` and fails if they disagree, because a tag pushed by hand against a different tree would publish a release named after a version it does not contain. The script owns the version *decision* and never invokes a compiler; CI owns the build and never invents a version.
+
+**The guard that will actually fire.** Forgetting to declare the next version after cutting a release leaves `package.json` at a version that is already out, and alphas of it sort **below** it, since `0.9.0-alpha.1 < 0.9.0`, so every alpha would be invisible to the updater while looking perfectly fine in the releases list. CI fails the `version` job in that case, naming the command to run. `release.mjs` also refuses a `next` version at or below the newest stable tag: the version can only go up.
+
+Alphas are prereleases, and that separates the channels ([decision 0026](decisions/0026-alphas-are-prereleases.md)).
+
+**The channel picker.** A dropdown in Settings → About, an `updateChannel` row in `settings_kv`, and `UpdaterBuilder::endpoints` chosen per check. No new commands: the preference rides `get_ui_prefs` and `set_ui_pref`. Only the *alpha* endpoint is a constant in `update.rs`; stable's stays in `tauri.conf.json` and is used as configured, so that URL has one copy. **Anything unrecognised reads as stable**, on both sides, so a corrupt value never silently opts an install into prereleases. Changing the channel re-checks immediately. Switching from alpha to stable is a downgrade, and downgrades do not happen: someone on `1.1.0-alpha.3` who switches sees `1.0.0`, is offered nothing, and sits on an alpha until `1.1.0` ships. The dropdown's hint says so. Alpha releases accumulate, and nothing prunes them yet.
 
 ### Cutting a release
 
@@ -476,7 +486,7 @@ gates runs late enough to see it. The binary set comes from Cargo, the choice
 of main binary comes from the bundler, and both happen after `cargo test` and
 `cargo clippy` have gone green. A release whose Start Menu entry launched
 `gen-contract.exe` passed every other gate in this file, which is the whole
-argument for the step. DEVELOPMENT.md §15 records what that cost.
+argument for the step. [ci-and-releases.md](ci-and-releases.md#version-and-channels) records what that cost.
 
 The emitter is also no longer built by default, so there is nothing to choose:
 `gen-contract` carries `required-features = ["contract-gen"]`, which is why
@@ -485,18 +495,9 @@ deliberate. Not building it keeps it out of the installer; naming the main
 binary decides the shortcut, and would still be needed the day this package
 grows a second binary that does have to ship.
 
-### The installer removes an earlier release's capture folder
+### The installer hooks that remove a capture folder
 
-`tauri.windows.conf.json` names `src-tauri/nsis/installer-hooks.nsh` as
-`bundle.windows.nsis.installerHooks`, and Tauri's template `!include`s it.
-Releases before this one installed a second capture backend, and ffmpeg with
-it, into `$INSTDIR\libobs`. This one ships neither there, and the template
-only deletes files it bundled itself, so an update would leave the folder
-behind. The post-install hook removes it, retrying for a few seconds while an
-earlier release's worker lets go of its files, and the post-uninstall hook
-does the same for an install that never updated (#220, #308). The capture
-worker this release has needs no hook: it runs the main executable, so the
-template's own by-name kill ends it.
+`tauri.windows.conf.json` names `src-tauri/nsis/installer-hooks.nsh` as `bundle.windows.nsis.installerHooks`, and Tauri's template `!include`s it. The post-install and post-uninstall hooks remove a `$INSTDIR\libobs` folder left by an earlier release. Kage installs to a new folder, so a default install has nothing for them to remove. A test in `src-tauri/src/daemon/mod.rs` still pins them. Removing the hooks and the test is the owner's call. The capture worker needs no hook: it runs the main executable, so the template's own by-name kill ends it.
 
 The same build step reads the generated `installer.nsi` back and fails if it
 does not include the hooks. Both bundles are checked, because the devtools one
@@ -558,7 +559,7 @@ tag.
 ## The update manifest
 
 Windows builds update themselves from these releases
-([DEVELOPMENT.md §14](../DEVELOPMENT.md)). What makes that work is one extra
+([daemon.md](daemon.md#updates)). What makes that work is one extra
 asset, `latest.json`, written by the `Build update manifest` step from the
 artifacts the run just produced:
 
@@ -608,11 +609,7 @@ public key is in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`,
 and every installed build checks each download against it. **The pair is
 permanent**: the public half ships inside every installer ever built, so
 losing the private half strands every install in the field
-([DEVELOPMENT.md §14](../DEVELOPMENT.md)). It is **the same pair v1 signs
-with**, and that is why it was carried over rather than regenerated: v2 kept
-v1's `com.ninjarecorder.app` identifier and upgraded those installs in place
-until the rename to Kage (R0-04), so a new key would have stranded every one of
-them.
+([daemon.md](daemon.md#updates)). It is the pair carried over from the earlier releases, not regenerated; Kage installs to a new folder with a new update address, so it does not update installs of those releases.
 
 **Code signing**: not configured, no certificate. Windows SmartScreen warns
 on first run. The standing caveat block appended to every release's notes says
@@ -627,6 +624,22 @@ shipped the stub recorder and could not capture a game, so it cost a
 
 Real game capture is Windows-only, and that is a hard constraint rather than a
 gap: see
-[DEVELOPMENT.md §1.1](../DEVELOPMENT.md#11-riot-vanguard-the-constraint-that-shapes-everything).
+[decision 0001](decisions/0001-capture-without-injection.md).
 The cross-platform code stays: it is what keeps the app developable and
 testable away from the Windows box.
+
+## The development loop
+
+| Layer | Where | Loop |
+|---|---|---|
+| LCU, Live Client Data and the state machine | Dev box, against captured fixtures (`fixtures/`) | seconds |
+| Library, review UI | Dev box, stub recorder and fixture MP4s | seconds |
+| Capture backend | Windows box, `git pull && cargo run` (Rust and MSVC Build Tools installed) | seconds |
+| Full integration and Vanguard verification | Windows, CI-built installer | occasional |
+
+- **Run the app with `npm run tauri:dev`**, not `cargo tauri dev`: it passes `--features devtools`, which compiles in the dev portal ([dev-portal.md](dev-portal.md)). Without it the portal's window and every `dev_*` command are absent, and the main window hides its own "Dev portal" button accordingly.
+- **Never cross-compile the Windows build.** GitHub Actions `windows-latest` builds the installer (NSIS); download the artifact.
+- Vanguard verification (capture works during a real Vanguard-protected game, no flags) is a one-time check per significant capture change, not an iterative loop. Capture iterates against any window (a browser, a video loop); no League is needed.
+- The CI decisions worth defending are under [Why pull requests don't build](#why-pull-requests-dont-build), [Why `build` doesn't need `test`](#why-build-doesnt-need-test) and [Windows is the only platform that builds](#windows-is-the-only-platform-that-builds). `test` runs the Rust half twice, with and without `--features devtools`, because an off-by-default feature is otherwise never compiled by CI. `release` publishes rather than drafts, because it needs `version`, `test` and `build`, so "published" means "tested"; publishing creates the tag, which becomes the base `version` counts from next time.
+
+The build is not code-signed (no certificate is configured), so Windows SmartScreen warns on first run. That is not the *update* signing, which is configured and does something else ([Signing](#signing)).

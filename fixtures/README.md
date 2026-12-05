@@ -23,7 +23,7 @@ recording backend.
   editing the constants at the top of the script.
 - LCU / Live Client Data JSON fixtures land here — every response shape
   the app depends on gets captured the first time it's seen, per
-  DEVELOPMENT.md §3.3.
+  [docs/league-client.md](../docs/league-client.md#fixtures).
 - `fonts/`: Selawik (regular, semibold, bold), Microsoft's open font with
   Segoe UI's metrics, under the SIL Open Font License 1.1 (`fonts/LICENSE.txt`).
   Test-only: the layout gate (#345) loads it where Segoe UI itself is not
