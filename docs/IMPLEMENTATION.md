@@ -97,11 +97,11 @@ Read: `CLAUDE.md` ("The gates"), `.github/workflows/ci.yml` (the `test` job),
       Biome, both type checkers, the frontend tests, contract drift, `cargo test`
       with and without `devtools`, and both `clippy` runs. It stops at the first
       failure and says which step failed.
-- [ ] `just check` passes on Linux and on Windows from a clean checkout after
+- [x] `just check` passes on Linux and on Windows from a clean checkout after
       `just setup`. Anything a Linux machine cannot run is left out of `check`
       and named in a comment beside it.
-- [ ] `just check` needs no network once `just setup` has run.
-- [ ] CI's `test` job calls `just check`, then runs what only Windows can: the
+- [x] `just check` needs no network once `just setup` has run.
+- [x] CI's `test` job calls `just check`, then runs what only Windows can: the
       two smoke scripts, `cargo deny`, and the layout gate. The job keeps the
       name `Test (windows-latest)`.
 - [x] `CLAUDE.md` names `just check` as the gate and no longer lists the steps.
