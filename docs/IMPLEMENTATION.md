@@ -137,7 +137,7 @@ not choose them.
       not read.
 - [x] The update check points at this repository's releases. The comment about
       the old repository's redirect is removed with the code it explained.
-- [ ] Both smoke scripts pass under the new names.
+- [x] Both smoke scripts pass under the new names.
 - [x] No file outside `docs/` contains the old name, apart from R0-06's import.
 - [x] `README.md` describes Kage, says what it came from in one line, and its
       install and development sections are true.
