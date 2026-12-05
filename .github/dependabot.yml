@@ -1,0 +1,77 @@
+# Dependency updates.
+#
+# Grouped and monthly rather than individual and weekly, deliberately. This is a
+# part-time single-maintainer project with a pinned compiler and a licence exit
+# that depends on knowing exactly what is in the dependency graph — a stream of
+# one-crate bumps would be noise that gets rubber-stamped, which is worse than
+# no automation at all.
+#
+# What this is actually for: **`cargo deny check` only runs when someone
+# pushes.** Advisories arrive on their own schedule, and a dependency bump that
+# clears one should show up as a pull request rather than as a CI failure on
+# whatever unrelated change happens to land next. `advisories.yml` covers the
+# other half by running the check on a timer.
+version: 2
+updates:
+  # The workflows pin `actions/checkout@v4`, `Swatinem/rust-cache@v2`,
+  # `taiki-e/install-action`, `actions/add-to-project@v1.0.2`. A pinned action
+  # that is never bumped is a supply-chain risk that looks like good hygiene.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      # One PR for the whole Tauri family. They are released together and
+      # bumping one without the others is how a graph ends up with three
+      # `tauri-utils` versions.
+      tauri:
+        patterns: ["tauri", "tauri-*"]
+      # The daemon's tray. `tray-icon` takes its own `muda`'s menu types, so
+      # bumping `muda` alone does not compile on Windows (#330), and Linux CI
+      # never builds this code to say so. Before `rust-minor`, because a
+      # dependency goes to the first group it matches.
+      tray:
+        patterns: ["tray-icon", "muda"]
+      rust-minor:
+        update-types: ["minor", "patch"]
+    ignore:
+      # A direct dependency only because `#[implement]` expands to
+      # `windows_core::` paths, and it has to be the version `windows` itself
+      # uses (see Cargo.toml). windows-rs now releases it without a matching
+      # `windows` (0.100 against 0.62), so it would be offered alone every
+      # month (#339, #348), and a group cannot stop that: a group PR carries
+      # only the members that have an update. It moves by hand, in the same
+      # PR as `windows`. When `windows` is bumped alone, expect the Windows
+      # compile to fail at the `#[implement]` sites until it is.
+      - dependency-name: windows-core
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      frontend:
+        patterns: ["*"]
+    ignore:
+      # `typescript` is here only for `svelte-check`, which peer-requires
+      # `^5 || ^6`; `npm run typecheck` already runs 7.x through the
+      # `@typescript/native` alias. A major bump fails `npm ci` (#336). Drop
+      # this once svelte-check accepts 7, and collapse the two packages then.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"

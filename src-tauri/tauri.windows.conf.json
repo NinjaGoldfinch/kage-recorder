@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "resources": {
+      "target/ffmpeg": "ffmpeg",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis/installer-hooks.nsh"
+      }
+    }
+  }
+}

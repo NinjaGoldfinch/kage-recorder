@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ninja-recorder-dev",
+  "mainBinaryName": "ninja-recorder-dev",
+  "identifier": "com.ninjarecorder.app.devtools",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "windows": {
+      "nsis": {
+        "compression": "none"
+      }
+    }
+  }
+}

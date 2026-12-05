@@ -1,0 +1,78 @@
+# Keep the project board in step with the repository.
+#
+# The board's own built-in workflows already handle everything that happens to an
+# item *once it is on the board* — closed issues move to Done, merged pull
+# requests move to Done, newly added items start at Todo. Those need no token and
+# no configuration, and they are why the board does not drift as work lands.
+#
+# What they do not do is put a *new* issue on the board in the first place.
+#
+# ## This file is the optional half — read this before setting it up
+#
+# The project's built-in **"Auto-add to project"** workflow does the same job
+# with no token, no secret and nothing to rotate. Configure it at
+# Project -> ... -> Workflows -> Auto-add to project. If that is enabled, this
+# file is redundant and should be deleted rather than left running alongside it:
+# two things adding the same item is not harmful, but it is two places to look
+# when one of them stops working.
+#
+# The only reason to prefer this file is that the built-in lives in GitHub's UI
+# and cannot be committed, so it is invisible to review and easy to lose in a
+# project migration. That is a real trade, not an obvious win.
+#
+# ## Setup, if you do want it
+#
+# `GITHUB_TOKEN` cannot write to a user-level project. `actions/add-to-project`
+# documents a **classic** PAT with the `repo` and `project` scopes
+# (https://github.com/settings/tokens/new), stored as the repository secret
+# `PROJECT_TOKEN`:
+#
+#     gh secret set PROJECT_TOKEN --repo NinjaGoldfinch/ninja-recorder
+#
+# Note what that costs: a classic `project` scope reaches **every** project on
+# the account, and `repo` is full control of every repository it can see. A
+# fine-grained token scoped to Projects: read and write plus this repository's
+# Issues: read is tighter and does work in recent versions, but it is not what
+# the action documents, so try it and fall back to classic if it 403s.
+#
+# Until the secret exists this workflow no-ops rather than failing, so a fork or
+# a clone without it does not get a red X on every issue.
+name: Project
+
+on:
+  issues:
+    types: [opened, reopened, transferred]
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+# Nothing here reads code from the pull request, and `pull_request_target` runs
+# against the base repository, so this stays read-only on contents.
+permissions:
+  contents: read
+
+jobs:
+  add-to-project:
+    name: Add to the ninja-recorder board
+    runs-on: ubuntu-latest
+    # Skips cleanly when the secret is absent rather than failing loudly on every
+    # issue. `secrets` is not allowed in a job-level `if`, so it goes through env.
+    if: ${{ github.repository == 'NinjaGoldfinch/ninja-recorder' }}
+    steps:
+      - name: Check the token is configured
+        id: check
+        env:
+          TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "PROJECT_TOKEN is not set — skipping. See the comment at the top of this file." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Add
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/add-to-project@v2.0.0
+        with:
+          project-url: https://github.com/users/NinjaGoldfinch/projects/4
+          github-token: ${{ secrets.PROJECT_TOKEN }}
