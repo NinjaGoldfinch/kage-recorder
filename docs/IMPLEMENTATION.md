@@ -1,0 +1,666 @@
+# Implementation
+
+The task list for `kage-recorder`, the recorder of Kage. It starts from
+`ninja-recorder` as it stood at commit `d194b29` (2026-12-05), which
+is the tree after libobs was removed from it, and does three things in order:
+makes the repository Kage and gives it a gate the factory can run, restyles the
+window from
+[`ninja-design`](https://github.com/NinjaGoldfinch/ninja-design), and reworks the
+parts of the daemon that cloud upload will lean on. The cloud work itself is the
+last section.
+
+**Most of the recorder is kept.** Capture, the MP4 writer, the state machine, the
+game event parsing, the daemon and its RPC, the generated contract and the
+frontend's stores and logic are not rewritten by anything in this file.
+
+## How to use this file
+
+- **A task is one heading with boxes under it.** Do one task per branch and per
+  pull request. Tick its boxes in the same change that completes them.
+- **A box is done when it is true on `main`,** behind the gate, not when the code
+  is written.
+- Tasks are listed in the order they should be done. "After" names the tasks that
+  must be merged first.
+- **"Checked by"** says what proves the task:
+  - **the gate**: `just check`, on any machine, including the factory's.
+  - **Windows CI**: the task touches code that only compiles on Windows, or
+    something only a started binary shows. The gate passing means little; the
+    `Test (windows-latest)` job on the pull request is the check.
+  - **the owner's PC**: a real recording of a real game, or the GPU encoder.
+    Vanguard refuses a virtual machine and no hosted runner has a GPU, so no
+    machine covers this. The pull request says what to try. Tasks marked this
+    way are merged on the other checks and tried by hand before the next
+    release, not one by one.
+- **Ids.** `R` tasks are new in this file and are not yet in the planning
+  repository. `K1` tasks carry the planning repository's ids, so a pull request
+  citing `K1-23` means the same thing in both places.
+- If a task cannot be done as written, or the code disagrees with it, do not
+  quietly pick one. Say so in the plan you propose.
+
+## Not for an agent
+
+These need a person, an account, a real game or a decision, and are not tasks in
+this file.
+
+- **The seed commit**, and the decisions it depended on. The repository is
+  public and MIT. libobs was removed in `ninja-recorder` before the seed, so
+  this repository's history never held it. The names are in `CLAUDE.md`.
+- Tagging `ninja-design` (`v0.1.0` does not exist yet), and deciding what it
+  leaves open: an icon set, the title bar, a focus style, motion, a video player
+  and a timeline. R1 tasks propose a treatment where one is missing; the owner
+  accepts it at the plan gate and records it in `ninja-design`.
+- Windows verification on a real machine with a real game.
+- **The release check, on the owner's PC.** Builds go to the alpha channel
+  first. Before one is promoted: run the app's capture check (R2-08) and record
+  one real game. That is the whole of the manual testing; nothing else waits on
+  a person. **The first build has more to check**, once: the boxes in
+  `docs/windows-verification.md` §10.1, which cover installing over a release
+  that still had libobs, and one game recorded with the software encoder
+  forced. Removing libobs has not run on Windows hardware.
+- Signing and publishing releases, and a last `ninja-recorder` release that tells
+  existing installs where Kage is. Their update address is built in and points at
+  the old repository.
+- The planning repository's spikes, and `kage-api` itself.
+- Adopting `rustfmt` across the tree. The old repository decided against it and
+  left the choice to the owner. A new repository with no history to disturb is
+  the cheapest moment to change that; R0-03 exists only if the owner says yes.
+
+## Not scheduled
+
+Worth doing only if a need shows up. No boxes, so the factory does not offer them.
+
+- **A Cargo workspace.** One crate builds one binary that runs as the window, the
+  daemon or the capture worker, and Tauri is imported from the core and state
+  machine modules. Splitting it into a pure crate, a capture crate, the daemon
+  and the window would let the compiler enforce "the window never links
+  capture". Do it if the gate on Linux proves too slow or too fragile.
+- **H.265.** The MP4 writer parses H.264 parameter sets only. A project of its
+  own, and an open question in the planning repository.
+- **Restyling the dev portal.** It keeps `dev.css` until the window is done.
+- **A self-hosted Windows runner.** A Windows machine with a GPU, a desktop
+  session and an audio device could run the capture tests that are switched
+  off. There is none to spare today.
+
+---
+
+# R0: the repository becomes Kage
+
+## R0-01 The gate
+
+One command that every later task runs behind. Today the gates are a list in
+`CLAUDE.md` that CI repeats step by step, and CI runs on Windows only.
+
+Read: `CLAUDE.md` ("The gates"), `.github/workflows/ci.yml` (the `test` job),
+`docs/ci-and-releases.md`. After: the seed. Checked by: the gate, then Windows CI.
+
+- [ ] A `justfile` with `setup`, `check` and `dev`. `check` runs, in order:
+      Biome, both type checkers, the frontend tests, contract drift, `cargo test`
+      with and without `devtools`, and both `clippy` runs. It stops at the first
+      failure and says which step failed.
+- [ ] `just check` passes on Linux and on Windows from a clean checkout after
+      `just setup`. Anything a Linux machine cannot run is left out of `check`
+      and named in a comment beside it.
+- [ ] `just check` needs no network once `just setup` has run.
+- [ ] CI's `test` job calls `just check`, then runs what only Windows can: the
+      two smoke scripts, `cargo deny`, and the layout gate. The job keeps the
+      name `Test (windows-latest)`.
+- [ ] `CLAUDE.md` names `just check` as the gate and no longer lists the steps.
+
+## R0-03 Format the Rust tree
+
+Only if the owner has decided to adopt `rustfmt` (see "Not for an agent").
+
+Read: `CLAUDE.md` ("The gates"), `src-tauri/rust-toolchain.toml`. After: R0-01.
+Checked by: the gate.
+
+- [ ] One commit that runs `cargo fmt` over the tree and changes nothing else.
+- [ ] A `rustfmt.toml` stating the chosen settings, and `cargo fmt --check` in
+      `just check`.
+- [ ] The commit is listed in `.git-blame-ignore-revs`.
+- [ ] `CLAUDE.md` no longer says not to run `cargo fmt`.
+
+## R0-04 Rename to Kage
+
+Read: `src-tauri/tauri.conf.json`, `src-tauri/src/update.rs`,
+`src-tauri/src/launch.rs`, `src-tauri/nsis/installer-hooks.nsh`,
+`scripts/smoke-daemon.ps1`, `scripts/smoke-ui.ps1`. After: R0-01. Checked by:
+Windows CI.
+
+The names are the owner's decision and are given in the seed's `CLAUDE.md`. Do
+not choose them.
+
+- [ ] Product name, main binary name and application identifier are Kage's, in
+      every Tauri configuration file.
+- [ ] The crate, the library, the named pipe, the single-instance name, the log
+      file names and the installer are renamed to match.
+- [ ] Environment variables use one prefix, `KAGE_`. The old `NINJA_` names are
+      not read.
+- [ ] The update check points at this repository's releases. The comment about
+      the old repository's redirect is removed with the code it explained.
+- [ ] Both smoke scripts pass under the new names.
+- [ ] No file outside `docs/` contains the old name, apart from R0-06's import.
+- [ ] `README.md` describes Kage, says what it came from in one line, and its
+      install and development sections are true.
+
+## R0-05 Cut the documents down
+
+`CLAUDE.md` is read in full by every agent on every task. The seed's is short
+on purpose, and this task keeps it that way. `DEVELOPMENT.md` is over 4,300
+lines, and about a third of the shipped Rust is comment, much of it the history
+of an issue.
+
+Read: `CLAUDE.md`, `docs/README.md`. After: R0-04. Checked by: the gate.
+
+- [ ] `CLAUDE.md` is under 150 lines: what the project is, which process owns
+      what, the gate, the rules that are easy to break by accident, commits. It
+      links to a document for anything longer.
+- [ ] `DEVELOPMENT.md` is split. What describes the system as it is moves under
+      `docs/`. What records why a choice was made becomes short decision records
+      under `docs/decisions/`. What only tells the story of a fixed bug is
+      deleted.
+- [ ] Every document that described libobs, the backend switch, the v1 to v2
+      migration or the workstreams is removed or reduced to a paragraph of
+      history.
+- [ ] `CLAUDE.md` gains one rule for comments: say what the code does and why it
+      must, not which issue led to it. Existing comments are not rewritten in
+      this task; they are trimmed when a later task touches the file.
+- [ ] `docs/windows-verification.md`, over 2,300 lines, becomes a release
+      checklist of one page: install the alpha build over the last one, run the
+      capture check, record one real game, confirm it reports no capture
+      problem and plays. Anything a test now covers is removed from it. The
+      boxes of its §10.1 that have no result yet are kept.
+- [ ] Every link between documents resolves.
+
+## R0-06 Adopt an existing library
+
+A new application identifier means a new data folder, so Kage starts with an
+empty library beside recordings that still exist.
+
+Read: `src-tauri/src/db/mod.rs` (`init`, the migrations),
+`src-tauri/src/db/reconcile.rs`, `docs/data-model.md`. After: R0-04. Checked by:
+the gate, then the owner's PC.
+
+- [ ] A pure function decides, from what is on disk, whether there is an old
+      library to adopt: an old data folder with a database, and no Kage database
+      yet. Its cases are unit tests.
+- [ ] On first start with an old library present, the daemon copies the old
+      database into Kage's data folder and migrates it. The old folder and the
+      recordings are not moved, changed or deleted.
+- [ ] Settings stored in the old database carry over. Nothing reads a stored
+      `capture_backend` row, so one carried over is ignored, as it is today.
+- [ ] A failed copy leaves Kage with an empty library and a log line, never a
+      half-written database.
+- [ ] It runs once. A second start does nothing.
+
+---
+
+# R1: the window, restyled
+
+The window's logic is kept. Its look is replaced: `src/lib/styles/app.css` is one
+global stylesheet of 3,238 lines and 267 class names, no component has styles of
+its own, and `tokens.css` is a separate set of values with a light theme.
+Nothing in either file is a source for the new look.
+
+Rules for every R1 task:
+
+- Read `node_modules/ninja-design/DESIGN.md` first. Colours, sizes and spacing
+  come from its tokens. No literal colour anywhere.
+- Where `DESIGN.md` has a pattern, use it as written. Where it has none, propose
+  one in the plan, built from the existing tokens, and say plainly that it is
+  new. Do not invent a token.
+- No change to behaviour, to the stores or to the contract.
+- The screenshots from R1-01 change in the same pull request as the styles.
+
+## R1-01 Screenshots of every view
+
+The record of what the window looks like, taken before anything changes, so each
+later task shows a before and an after.
+
+Read: `src/lib/transport/mock.ts`, `vitest.layout.config.ts`,
+`src/lib/components/library/Row.layout.test.ts`, `docs/frontend.md`. After:
+R0-01. Checked by: the gate.
+
+- [ ] A screenshot suite that renders the window in a real browser from the mock
+      transport's fixtures, with no daemon, and captures: the library (empty,
+      with rows, with a missing file), the review page (with markers, with
+      notes), each settings section, the setup and client states, an update
+      notice and a toast.
+- [ ] Each is captured at the window's smallest size and at a wide one. Time,
+      random ids and animation are fixed so two runs give identical images.
+- [ ] The images are committed under one folder, and `just screenshots` rewrites
+      them. A test fails when a view no longer matches its committed image.
+- [ ] The images are produced on Linux only, and the suite says so: fonts differ
+      between systems, so an image made on Windows is never committed.
+- [ ] `CLAUDE.md` tells an agent that changes a view to run `just screenshots`
+      and commit the result, and tells a reviewer to open the changed images.
+
+## R1-02 Tailwind and the shared tokens
+
+Read: `ninja-design`'s `README.md` ("In a project that uses Tailwind 4"),
+`index.html`, `src/lib/App.svelte`, `src/lib/components/settings/Appearance.svelte`.
+After: R1-01, and a tagged `ninja-design`. Checked by: the gate.
+
+- [ ] `ninja-design` is a development dependency pinned to a tag, and Tailwind 4
+      is installed through its Vite plugin. The plan says what each is for.
+- [ ] One entry stylesheet imports Tailwind, `ninja-design/theme.css` and
+      `ninja-design/base.css`, and is loaded before first paint.
+- [ ] The light theme is gone: the theme setting and its Settings row, the boot
+      script in `index.html`, the stored preference, and their tests.
+- [ ] The old stylesheets still load after the new one, so every view still
+      renders. Nothing is restyled in this task beyond what losing the light
+      theme forces.
+- [ ] `CLAUDE.md` gains the line `ninja-design`'s README gives for agents.
+
+## R1-03 Split the review page's script
+
+`Review.svelte` is 793 lines, 641 of them script: the player, the keyboard, the
+timeline's state and the notes are in one component.
+
+Read: `src/lib/components/review/Review.svelte`, `src/lib/review/`,
+`src/lib/timeline/`, `src/lib/stores/review.svelte.ts`. After: R1-01. Checked by:
+the gate.
+
+- [ ] Playback state, keyboard handling and the seek and marker arithmetic move
+      into modules under `src/lib/review/`, as pure functions or rune stores,
+      each with unit tests.
+- [ ] `Review.svelte` is under 250 lines and holds markup, wiring and nothing
+      that needs a test of its own.
+- [ ] No screenshot changes, and `Review.layout.test.ts` passes unchanged.
+
+## R1-04 Restyle the shell
+
+Read: `DESIGN.md` ("Layout", "Buttons", "Links", "States"), the "App bar",
+"Client status", "Buttons" and "Toast" sections of `app.css`,
+`src/lib/components/shell/`. After: R1-02. Checked by: the gate.
+
+- [ ] The app bar, the client status panel, toasts and every shared button are
+      styled with utilities from the tokens, in their components.
+- [ ] The window has no system title bar, so the app bar's window buttons and
+      drag region need a treatment `DESIGN.md` does not have. The plan proposes
+      one.
+- [ ] Icons follow the one rule `DESIGN.md` has: inline SVG, `currentColor`,
+      16 pixels. The plan lists every icon the shell uses.
+- [ ] Their sections are deleted from `app.css`.
+
+## R1-05 Restyle the library
+
+Read: `DESIGN.md` ("Containers", "Small marks", "Tables", "Bars"), the "Stats
+bar", "Toolbar" and "VOD cards" sections of `app.css`,
+`src/lib/components/library/`. After: R1-04. Checked by: the gate.
+
+- [ ] The stats bar, the toolbar and the recording row are restyled. A row is
+      the site's result row: the coloured left edge with the word beside it.
+- [ ] `win`, `loss` and the neutral edge are used only for a game's result.
+- [ ] `Row.layout.test.ts` passes for every kind of row in its list, updated
+      where a size changed on purpose.
+- [ ] Their sections are deleted from `app.css`.
+
+## R1-06 Restyle the review page
+
+Read: `DESIGN.md` ("Charts", "Tooltip", "Not decided"), the "Review view",
+"In-player controls", "VOD timeline" and "Timed notes" sections of `app.css`,
+`src/lib/components/review/`. After: R1-03, R1-05. Checked by: the gate.
+
+- [ ] The player controls, the timeline, the marker list, the rail and the timed
+      notes are restyled.
+- [ ] `DESIGN.md` has no player and no timeline. The plan proposes both, as
+      patterns the site's VOD page can take unchanged later.
+- [ ] On the timeline the two sides are `team-blue` and `team-red`, never `win`
+      and `loss`.
+- [ ] `Review.layout.test.ts` passes at every window shape it checks.
+- [ ] Their sections are deleted from `app.css`.
+
+## R1-07 Restyle settings, updates and the review form
+
+Read: `DESIGN.md` ("Fields", "Choosing between views", "Headings"), the
+"Settings", "Updates", "Review form and objectives" and "Narrow windows" sections
+of `app.css`, `src/lib/components/settings/`, `reviewform/`, `objectives/`.
+After: R1-04. Checked by: the gate.
+
+- [ ] Every settings section, the update views, the review form and the
+      objectives are restyled.
+- [ ] A switch, a slider and a path picker are controls `DESIGN.md` does not
+      have. The plan proposes each.
+- [ ] Their sections are deleted from `app.css`.
+
+## R1-08 Remove the old stylesheet
+
+Read: `src/lib/styles/`. After: R1-05, R1-06, R1-07. Checked by: the gate.
+
+- [ ] `app.css` and `tokens.css` are deleted. No component uses a class that
+      only they defined.
+- [ ] A test renders every view from R1-01 and fails if any element's computed
+      colour, background or border colour is not a `ninja-design` token, or a
+      token at a stated alpha.
+- [ ] A check in `just check` fails on a colour literal in any `.svelte`, `.ts`
+      or `.css` file outside `src/dev/` and the dev portal.
+- [ ] `dev.css` still styles the dev portal and loads only there.
+
+---
+
+# R2: the daemon, reworked where upload will lean on it
+
+## R2-01 Finalising, out of the supervisor
+
+`Supervisor::stop_recording` is 344 lines. It stops capture, builds the row,
+writes the recording, its markers and samples, saves the review facts, runs
+retention, publishes five kinds of event and starts the summary and the trim.
+
+Read: `src-tauri/src/state_machine/supervisor.rs` (`stop_recording`,
+`RecordingSession`), `src-tauri/src/db/mod.rs` (`finish_recording`),
+`docs/recording-pipeline.md`. After: R0-01. Checked by: the gate.
+
+- [ ] A pure function takes what the session and the recorder produced and
+      returns what to store: the recording row, its markers, its samples and the
+      review facts. Its cases are data, including a recording with no session
+      and one whose output could not be saved.
+- [ ] A thin wrapper in a module of its own writes that to the database in one
+      transaction. Today a failure part-way leaves a recording without markers.
+- [ ] `stop_recording` is under 80 lines: stop, decide, store, publish.
+- [ ] Every existing supervisor test passes unchanged.
+
+## R2-02 A recording settles
+
+After a recording stops, the faststart remux, the trim and the match summary run
+as separate callbacks set on the supervisor. The trim replaces the file. Nothing
+records that they have finished, so nothing can safely wait for them, and upload
+must.
+
+Read: `src-tauri/src/daemon/mod.rs` (`wire_finalize_work`), `src-tauri/src/trim.rs`,
+`src-tauri/src/recorder/remux.rs`, `src-tauri/src/catch_up.rs`,
+`src-tauri/src/backfill.rs`, `src-tauri/src/db/reconcile.rs`. After: R2-01.
+Checked by: the gate.
+
+- [ ] A migration adds, for each recording, the state of each step after
+      capture: remux, trim and summary, each one of pending, done, failed or not
+      needed.
+- [ ] A pure function takes those states and says what to run next and whether
+      the recording is settled. Settled means every step is done, failed for
+      good or not needed. Its cases are data.
+- [ ] The three steps run one after another for a recording, through that
+      function, and record their result. The callbacks set on the supervisor for
+      the trim and the summary are removed.
+- [ ] At start, a recording that is not settled is picked up where it stopped.
+      This replaces the parts of catch-up, backfill and reconcile that did the
+      same thing separately, and changes nothing else they do.
+- [ ] A `recordingSettled` event is published once for each recording, and the
+      contract is regenerated.
+- [ ] Existing recordings are migrated as settled.
+
+## R2-03 Supervisor locks
+
+The supervisor holds seventeen mutexes and calls `lock().unwrap()` in 46 places,
+so one panic while a lock is held makes every later call panic too, in the
+process that must outlive the window.
+
+Read: `src-tauri/src/state_machine/supervisor.rs` (the `Supervisor` struct).
+After: R2-02. Checked by: the gate.
+
+- [ ] No `lock().unwrap()` remains in the file. A poisoned lock is recovered
+      and logged once.
+- [ ] Fields that are always read and written together share one lock. The plan
+      lists which, and says why no ordering between the remaining locks can
+      deadlock.
+- [ ] The callbacks that remain are set once at construction, not through
+      setters behind a mutex.
+- [ ] Every existing supervisor test passes unchanged.
+
+## R2-04 The platform of a recording
+
+A recording stores the game's id and not its platform. `kage-api` needs both to
+name a match, and the planning repository assumes the recorder already has them.
+
+Read: `src-tauri/src/lcu/` (`GameIdentity`, `gameflow.rs`, `match_data.rs`),
+`src-tauri/src/db/mod.rs` (`recordings`), `fixtures/`. After: R2-01. Checked by:
+the gate.
+
+- [ ] The plan says where the platform comes from in the League client's local
+      API, with a recorded fixture that shows it. If no fixture shows it, stop
+      and say so.
+- [ ] A migration adds a nullable platform to `recordings`. It is filled when a
+      recording starts or finishes, and backfilled for old recordings where an
+      archived match document has it.
+- [ ] The recording row in the contract carries it, and the contract is
+      regenerated.
+- [ ] A recording with no platform is still listed and playable.
+
+## R2-05 Video bitrate as a setting
+
+The bitrate is a constant, 8 Mbps at a constant rate. It decides how much a
+recording costs to store.
+
+Read: `src-tauri/src/recorder/own/win/encode.rs`, `h264.rs`, `session.rs`,
+`src-tauri/src/recorder/own/plan.rs`, `src/lib/components/settings/`. After:
+R0-01, R1-07. Checked by: Windows CI, then the owner's PC.
+
+- [ ] A quality setting with three named levels, stored in `settings_kv`, with
+      8 Mbps as the default so nothing changes for someone who never opens it.
+      The plan gives each level's bitrate and its size for a thirty-minute game.
+- [ ] A pure function turns the setting into encoder parameters. Its cases are
+      unit tests that run on any machine.
+- [ ] The setting applies from the next recording, never to one in progress.
+- [ ] Settings shows it, with the size for each level.
+- [ ] The recording's diagnostics record the bitrate it was made with.
+- [ ] The pull request lists what the owner should record: one game at each
+      level, with the file sizes.
+
+## R2-06 A frame from the test recording
+
+The Windows job already records a synthetic picture with the software encoder
+and decodes the result. Nothing lets a person look at it.
+
+Read: `src-tauri/src/recorder/own/win/tests.rs`, `.github/workflows/ci.yml`.
+After: R0-01. Checked by: Windows CI.
+
+- [ ] The four-track software-encoder test leaves its file where the job can
+      find it.
+- [ ] The job extracts one frame from the middle of it with the staged ffmpeg
+      and uploads the frame and the file's stream listing as an artifact, on
+      success and on failure.
+- [ ] The job fails if the frame cannot be extracted.
+
+## R2-07 Window capture on the hosted runner
+
+The test that records a real window, `own_backend_records_a_window`, is switched
+off "until it proves stable on the runner". Nobody has tried. There is no
+self-hosted Windows machine, so the hosted runner is the only place a machine
+can check capture at all.
+
+Read: `src-tauri/src/recorder/own/win/tests.rs` (its header and that test),
+`.github/workflows/ci.yml`. After: R2-06. Checked by: Windows CI.
+
+- [ ] The test runs in the `test` job with the software encoder forced, and
+      uploads a frame from the recorded window as an artifact, as R2-06 does.
+- [ ] It is run twenty times on the hosted runner before it is made a required
+      part of the job. The pull request gives the count of passes and the reason
+      for each failure.
+- [ ] If it passes every time, it is no longer `#[ignore]`d on the runner. If it
+      does not, it stays switched off, and its comment says what was tried, on
+      which runner image, and what failed. Either outcome completes this task.
+- [ ] The two tests no hosted runner can run stay switched off and are named in
+      `docs/windows-verification.md` as checks to run by hand before a release:
+      `hardware_encoder_writes_every_track` and `process_loopback_activates`.
+
+## R2-08 A capture check in the app
+
+What no runner can test is checked by hand on the owner's PC before a release.
+This makes that one click and fifteen seconds, with no game running, in place of
+three tests run from a terminal.
+
+Read: `src-tauri/src/recorder/own/win/tests.rs` (the three `#[ignore]`d tests),
+`src-tauri/src/recorder/problem.rs`, `src-tauri/src/mp4/read.rs`,
+`src/lib/components/settings/`. After: R0-01, R1-07. Checked by: Windows CI,
+then the owner's PC.
+
+- [ ] A `capture_check` command records about ten seconds of a window the app
+      opens itself, with the encoder and the audio sources the current settings
+      would use for a game, then deletes the file.
+- [ ] It reports, for each of video capture, the encoder, each audio source and
+      the written file, whether it worked and why not. The file is judged by the
+      recorder's own reader. The encoder line says hardware or software, and a
+      fall back to software is reported as a problem, not hidden.
+- [ ] What it decides from the results is a pure function with unit tests that
+      run on any machine.
+- [ ] It refuses to run while a game is being recorded.
+- [ ] Settings has a "Check capture" button that shows the report. The result of
+      the last run, with the app version, is kept and shown in the diagnostics.
+- [ ] The contract is regenerated, and the mock transport answers the command.
+
+## R2-09 Split the database module
+
+`db/mod.rs` is 1,990 lines of shipped code: eighteen migrations and forty public
+functions over every table.
+
+Read: `src-tauri/src/db/`. After: R2-02, R2-04. Checked by: the gate.
+
+- [ ] Migrations are in a module of their own, in order, unchanged.
+- [ ] Functions are grouped into modules by what they store: recordings, markers
+      and samples, settings, retention. `Db`'s public interface is unchanged.
+- [ ] No SQL changes. Every existing test passes unchanged.
+
+---
+
+# K1: cloud upload
+
+The planning repository's recorder tasks for its first phase. The planning
+repository is private and this one is public, so the design is not copied here.
+[`docs/cloud.md`](cloud.md) is the part of it a recorder needs: the upload state
+machine, the rules, the tables, the commands and events, and the routes it
+calls. Each task reads from it.
+
+Every K1 task: a recorder that is never linked makes no call to `kage-api` and
+behaves exactly as before. No token is ever logged, stored in the database or
+sent to the window.
+
+## K1-20 Upload tables
+
+Read: `docs/cloud.md` ("The upload state machine", "Tables"). After: R2-09.
+Checked by: the gate.
+
+- [ ] One migration adds `cloud_uploads`, one row for each recording that is or
+      was queued, and `cloud_upload_parts`.
+- [ ] The states are exactly the design's: queued, preparing, uploading, paused,
+      completing, done, failed, over quota, cancelled.
+- [ ] Deleting a recording removes its upload rows.
+
+## K1-21 The account
+
+Read: `docs/cloud.md` ("Contract additions", "Settings", "Routes"). After:
+K1-20. Checked by: Windows
+CI.
+
+- [ ] The device token is kept in Windows Credential Manager and nowhere else.
+      On other systems an in-memory store stands in, for tests.
+- [ ] `cloud_link_with_token`, `cloud_unlink` and `cloud_status` exist. Unlink
+      revokes the token on the server, then deletes it locally, and deletes it
+      locally even if the server cannot be reached.
+- [ ] A `401` from any call marks the account unlinked, once.
+- [ ] `cloud.api_base` is a setting with the production address as its default.
+
+## K1-22 The plan function
+
+Read: `docs/cloud.md` ("The rules `plan::next` encodes"). After: K1-20. Checked by: the gate.
+
+- [ ] `cloud::plan::next` is pure: it takes the queue rows, the game phase, the
+      settings, the account state, free disk space and the clock, and returns a
+      list of actions. No I/O and no `now()` inside.
+- [ ] There is a case, as data, for every row of the design's rules table: never
+      during a game, one upload at a time, backoff, resume, an expired upload,
+      unlinked, no disk space, a file that moved or was deleted.
+- [ ] A recording that has not settled (R2-02) is never prepared.
+
+## K1-23 Transfer
+
+Read: `docs/cloud.md` ("Routes", "Creating an upload", "Errors the recorder
+handles"). After: K1-21, K1-22. Checked by: the gate.
+
+- [ ] Parts are sent in parallel to the signed addresses the server gives, each
+      with `Content-MD5`, and each returned ETag is checked and stored.
+- [ ] After a restart, the server's part list is the truth and only missing
+      parts are sent.
+- [ ] A part that fails is retried with the plan function's backoff. Nothing in
+      this module decides when to retry.
+- [ ] Tests run against a local fake of the server and the store, with no
+      network: a stalled part, a wrong ETag, an expired upload.
+
+## K1-24 The queue
+
+Read: `docs/cloud.md` ("Where it sits", "What triggers an upload"). After:
+K1-23, R2-02, R2-04. Checked by: the gate, then the owner's PC.
+
+- [ ] `cloud::queue` only carries out what the plan function returns.
+- [ ] It listens for `recordingSettled` and for the supervisor's phase changes.
+      From champion select until the end-of-game screen, nothing is sent; a part
+      in flight is given five seconds, then dropped.
+- [ ] The only trigger in this phase is the user asking. Automatic policies are a
+      later phase.
+- [ ] The pull request says what the owner should try: start a game during an
+      upload, and quit the daemon during one.
+
+## K1-25 Review data
+
+Read: `docs/cloud.md` ("Sending the review data"). After: K1-24. Checked by: the gate.
+
+- [ ] After `complete`, one call sends the recording offset, the markers, the
+      samples, the scoreboard and a schema version.
+- [ ] Diagnostics, archived match documents, ratings, notes, objectives and
+      takeaways are never sent. A test pins the exact set of fields.
+- [ ] The call is sent again when markers are re-derived for an uploaded
+      recording.
+
+## K1-26 Sync
+
+Read: `docs/cloud.md` ("Keeping the two libraries in step"). After: K1-24. Checked by: the gate.
+
+- [ ] `cloud::sync` runs at start, after each completed upload and every thirty
+      minutes while linked.
+- [ ] The reconciling is a pure function with a case for every row of the
+      design's table.
+- [ ] The cloud never causes a local file to be deleted, and a local delete never
+      causes a cloud delete. Both are tests.
+
+## K1-27 The contract
+
+Read: `docs/cloud.md` ("Contract additions"), `src-tauri/src/contract/`. After:
+K1-24. Checked by: the gate.
+
+- [ ] The commands and events the design lists are declared in Rust and generated
+      into TypeScript. Commands for a later phase are not added early.
+- [ ] `uploadProgress` is published at most twice a second.
+- [ ] The mock transport answers every new command from fixtures.
+
+## K1-28 The window
+
+Read: `docs/cloud.md` ("What the window shows"),
+`node_modules/ninja-design/DESIGN.md`. After: K1-27, R1-08. Checked by: the gate.
+
+- [ ] A cloud badge on a library row: uploaded, uploading with a percentage,
+      failed with the reason.
+- [ ] An Upload action on a recording, and an Uploads view of the queue with
+      pause, retry and cancel.
+- [ ] Settings has a Cloud section: link by pasted token, unlink, the plan and a
+      usage bar.
+- [ ] Each new view and state is in the screenshot suite.
+
+## K1-29 The dev portal's fake server
+
+Read: `docs/cloud.md` ("Testing without a server"), `docs/dev-portal.md`. After:
+K1-24. Checked by: the gate.
+
+- [ ] The devtools build has a fake `kage-api` and a fake store, the same ones
+      the queue's tests use.
+- [ ] From the portal a person can stall a part, expire an upload, return
+      "quota exceeded" and start a game in the middle of an upload.
+- [ ] None of it is compiled into a build without `devtools`.
+
+## K1-30 Pre-flight
+
+Read: `docs/cloud.md` ("What the server checks, and what the recorder does about
+it"), `src-tauri/src/mp4/read.rs`. After: K1-24. Checked by: the gate.
+
+- [ ] Before an upload starts, the recorder's own reader runs over the file and
+      refuses what the server's shape check would refuse, with the same reason.
+- [ ] A file that fails is marked failed without a byte being sent, and is not
+      retried until the file changes.
+- [ ] The cases are files broken one check at a time, shared in form with
+      `kage-api`'s shape check tests.
