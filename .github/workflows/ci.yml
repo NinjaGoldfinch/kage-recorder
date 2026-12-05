@@ -185,10 +185,9 @@ jobs:
           cache: npm
 
       # `@stable` is the action's ref, not the compiler that builds: it makes
-      # the current stable rustup's default. Every cargo command here runs in
-      # `src-tauri`, where rustup reads `rust-toolchain.toml` and installs and
-      # uses the pinned version instead. The log shows it ("syncing channel
-      # updates for 1.x.y") at the first cargo step. So the pin lives in that
+      # the current stable rustup's default. `just setup` then runs
+      # `rustup toolchain install` in `src-tauri`; that command takes no
+      # version, and reads `rust-toolchain.toml` there. So the pin lives in that
       # file alone: a `toolchain:` input here would be a second copy to drift.
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -201,34 +200,18 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      # The order below is the plan's §4.7, and it is an order rather than a
-      # list: the cheap gates run first so a formatting mistake fails in
-      # seconds instead of after a four-minute compile.
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
 
-      # Lint and format in one binary. `ci` is the non-writing mode — it
-      # reports what `npm run format` would change and fails rather than
-      # changing it.
-      - name: Lint and format check (Biome)
-        run: npx biome ci .
+      # The order of the gate steps, and the reason for each, live in the
+      # justfile. `just check` is the same command a developer runs.
+      - name: Setup (just setup)
+        run: just setup
 
-      # `npm run typecheck`, not `npx tsc`: two packages in this tree ship a
-      # `tsc` binary — `typescript` (6.x, which svelte-check's language service
-      # needs) and `@typescript/native` (7.x, the fast native checker) — and
-      # which one `node_modules/.bin/tsc` points at is decided by install
-      # order. The script names the checker it means by path.
-      - name: Type-check frontend
-        run: npm run typecheck
-
-      # WS4.1, and WS5.6's gate. `tsc` does not see `.svelte` files at all, so
-      # without this the type gate silently narrows to "the TypeScript that is
-      # left" as WS4 migrates views across.
-      - name: Type-check Svelte
-        run: npm run check:svelte
-
-      - name: Frontend tests
-        run: npx vitest run
+      - name: The gate (just check)
+        run: just check
 
       # Licences and advisories. This is the licence exit's instrument, not
       # hygiene: `deny.toml` allows GPL for exactly one named thing, this
@@ -238,44 +221,9 @@ jobs:
         working-directory: src-tauri
         run: cargo deny check
 
-      # The contract gate. `gen-contract --check` re-emits the TypeScript from
-      # the Rust declaration and fails if it differs from what is committed, so
-      # a command or event added without regenerating cannot merge.
-      #
-      # This is what `every_command_round_trips` and the dev portal's drift
-      # banner were standing in for. WS2.7 deletes both; they stay until then
-      # because deleting them is that task's exit criterion, not this one's.
-      - name: Contract drift
-        working-directory: src-tauri
-        run: cargo run --features contract-gen --bin gen-contract -- --check
-
-      - name: Run Rust tests
-        working-directory: src-tauri
-        run: cargo test
-
-      # The dev portal (`src-tauri/src/dev/`, DEVELOPMENT.md §10) is behind
-      # an off-by-default feature, so nothing above compiles it. Without
-      # this step a `#[cfg(feature = "devtools")]` mistake stays green
-      # until someone runs the portal locally.
-      - name: Run Rust tests (devtools)
-        working-directory: src-tauri
-        run: cargo test --features devtools
-
-      - name: Clippy
-        working-directory: src-tauri
-        run: cargo clippy --no-deps -- -D warnings
-
-      # `contract-gen` rides along here rather than earning a fourth clippy
-      # run. Gating the emitter out of the default build took it out of
-      # `-D warnings` with everything else, and a lint failure in a file CI
-      # still compiles should not wait to be found by whoever regenerates next.
-      - name: Clippy (devtools)
-        working-directory: src-tauri
-        run: cargo clippy --features devtools,contract-gen --no-deps -- -D warnings
-
       # --- Does it actually run? -------------------------------------------
       #
-      # Everything above is a claim about types, units and framing. None of it
+      # `just check` is a claim about types, units and framing. None of it
       # starts the binary, and the daemon is a *process*: `main.rs`,
       # `Paths::resolve`, the single-instance check, the log file and the pipe's
       # security descriptor only exist when something is launched.
@@ -346,8 +294,8 @@ jobs:
       # It mounts the real row under the real stylesheet in Chromium, the
       # engine WebView2 is built on, and measures it at every window width
       # from 960 to 2560. Chromium comes from Playwright, pinned by the
-      # lockfile. Last rather than beside the unit tests only so that the
-      # step numbers in docs/ci-and-releases.md stay where they were.
+      # lockfile. It is not part of `just check` because Playwright downloads
+      # the browser, which needs the network.
       - name: Install Chromium for the layout gate
         run: npx playwright install chromium
 

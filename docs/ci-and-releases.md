@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>biome ci · typecheck · check:svelte · vitest<br/>cargo deny check · gen-contract --check<br/>cargo test ×2<br/>cargo clippy ×2<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · just check<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / manual dispatch"]
@@ -38,28 +38,23 @@ flowchart TB
 
 ### What `test` runs
 
-Thirteen steps, and the order is part of the design: the cheap gates run first,
-so a formatting mistake fails in seconds rather than after a four-minute
-compile. Steps 10 and 11 are the odd ones out and run late for the same reason,
-from the other end: they need everything already compiled. Steps 12 and 13 need
-nothing built and take seconds; they are last only because they were added
-last, and appending them kept the numbers above them.
+The order is part of the design. `just setup` installs everything and `just
+check` runs the gate, so the cheap gates run first and a formatting mistake
+fails in seconds rather than after a four-minute compile. `just check` is the
+same command the factory and a developer run, and it needs no network after
+`just setup`. What follows it needs either Windows or the network, and the
+smoke scripts need everything already compiled.
 
-| # | Step | Gate | Added by |
-|---|---|---|---|
-| 1 | `npm ci` | none | v1 |
-| 2 | `npx biome ci .` | lint + format, one binary | WS5.4 |
-| 3 | `npm run typecheck` | TypeScript types | v1, rewired WS4.1 |
-| 4 | `npm run check:svelte` | types `tsc` cannot see | WS4.1 |
-| 5 | `npx vitest run` | frontend unit tests | WS5.5 |
-| 6 | `cargo deny check` | licences + advisories | WS5.3 |
-| 7 | `cargo run --features contract-gen --bin gen-contract -- --check` | contract drift | WS2.5 |
-| 8 | `cargo test`, `cargo test --features devtools` | Rust tests, both feature sets | v1 |
-| 9 | `cargo clippy -- -D warnings`, and again with `--features devtools` | Rust lints, both feature sets | v1 |
-| 10 | `scripts/smoke-daemon.ps1` | the daemon actually runs | WS3.3 |
-| 11 | `scripts/smoke-ui.ps1` | the UI starts and finds it | WS3.3 |
-| 12 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | the measurement script parses and computes right in Windows PowerShell 5.1 | #243 |
-| 13 | `npx playwright install chromium`, then `npm run test:layout` | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 | #345 |
+| Step | What it runs | Gate |
+|---|---|---|
+| `just setup` | `npm ci`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
+| `just check` | Biome, both type checkers, the frontend tests, the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints |
+| `cargo deny check` | | licences + advisories |
+| Build the binary to smoke test | `cargo build --bin ninja-recorder --features devtools` | none |
+| `scripts/smoke-daemon.ps1` | | the daemon actually runs |
+| `scripts/smoke-ui.ps1` | | the UI starts and finds it |
+| `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
+| `npx playwright install chromium`, then `npm run test:layout` | | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 |
 
 **The layout gate is the only frontend test that measures a pixel.** Every
 other one runs in jsdom, where every box is zero by zero, which is how #342
@@ -96,7 +91,7 @@ diagnostic inside its parameter list: Biome attributes the comment to the
 function and reports the suppression itself as unused, so the file ends up with
 two warnings instead of none.
 
-Steps 3 and 4 are `npm run` scripts rather than `npx` invocations, and that is
+The `typecheck` and `typecheck-svelte` recipes run `npm run` scripts rather than `npx` invocations, and that is
 load-bearing. Two packages in this tree ship a binary called `tsc`:
 `typescript` at 6.x, which is what `svelte-check` peer-requires, and
 `@typescript/native` at 7.x, the native checker, installed under an alias.
@@ -104,7 +99,7 @@ Which one `node_modules/.bin/tsc` resolves to is decided by install order, so
 `npx tsc` picks a checker by accident. Each script names the one it means by
 path.
 
-Step 4 does not pass `--tsgo`. The flag saves about a second and writes a
+`typecheck-svelte` does not pass `--tsgo`. The flag saves about a second and writes a
 shadow TypeScript project into `.svelte-check/`, which is not pruned when a
 component is deleted, so the gate goes on failing over a file that is no
 longer in the tree. A second on a run that takes minutes is not worth a gate
@@ -168,10 +163,10 @@ avoid.
 
 `src-tauri/rust-toolchain.toml` names an exact stable version, and that file
 is the only place the version is written. The `dtolnay/rust-toolchain@stable`
-steps only make the current stable rustup's default. Every cargo command in
-CI runs in `src-tauri` (the Tauri CLI changes into it too), and there rustup
-reads the file and installs and uses the pinned version instead: a job's log
-shows `syncing channel updates for 1.x.y` at its first cargo step. Don't add a
+steps only make the current stable rustup's default. `just setup` installs the
+pinned compiler with `rustup toolchain install`, which takes no version and
+reads the file. The justfile's cargo recipes run in `src-tauri` (the Tauri CLI
+changes into it too), and there rustup uses the pinned version instead. Don't add a
 `toolchain:` input to those steps; it would be a second copy of the version to
 drift. Anything that runs cargo **outside** `src-tauri` would get the floating
 stable, so keep cargo steps there.
@@ -256,9 +251,9 @@ behind `cfg(not(target_os = "windows"))` are what make `cargo test` work on a
 dev box, and a break in them surfaces there rather than here. Accepted rather
 than overlooked: the dev loop hits it within seconds of the change.
 
-### Steps 10 and 11 start the binary, which nothing else does
+### The smoke scripts start the binary, which nothing else does
 
-Steps 1 to 9 are claims about types, units and framing. None of them runs the
+The steps `just check` runs are claims about types, units and framing. None of them runs the
 app. The daemon, though, is a *process*: `main.rs`, `Paths::resolve`, the
 single-instance check, the log file and the pipe's security descriptor only
 exist once something is launched, and every one of those had shipped unrun.
@@ -290,7 +285,7 @@ and narrowing it took an hour of remote PowerShell against a machine nobody
 could see. A job that starts the thing answers that class of question in the
 four minutes this job already spends compiling.
 
-Step 11 asks the other half of the question. The daemon smoke asks whether the
+`smoke-ui.ps1` asks the other half of the question. The daemon smoke asks whether the
 recorder runs; `smoke-ui.ps1` asks whether the *window* process reaches its own
 startup, starts a daemon when none is listening, and completes a handshake over
 the pipe. `ui::link` logs the connection's health, so "daemon connection:
@@ -316,10 +311,10 @@ The step runs under `powershell` rather than the default `pwsh`, because
 moved to a static helper in .NET Core. The script handles both; the shell that
 needs no fallback is the one to use.
 
-### Step 12 runs the measurement script in the shell the box has
+### `measure.ps1` runs the measurement script in the shell the box has
 
 [`scripts/measure.ps1`](../scripts/measure.ps1) is run by hand on the
-verification machine, in Windows PowerShell 5.1, and until this step nothing
+verification machine, in Windows PowerShell 5.1, and until CI ran it nothing
 parsed it there: a `pwsh`-only construct would have surfaced on the box, in the
 middle of the run it was needed for. The step runs `-SelfTest`, which checks the
 CPU arithmetic and the role matching against fixed samples
@@ -485,7 +480,7 @@ argument for the step. DEVELOPMENT.md §15 records what that cost.
 
 The emitter is also no longer built by default, so there is nothing to choose:
 `gen-contract` carries `required-features = ["contract-gen"]`, which is why
-step 7 and the devtools clippy run name that feature. The two halves are
+the contract check and the devtools clippy run name that feature. The two halves are
 deliberate. Not building it keeps it out of the installer; naming the main
 binary decides the shortcut, and would still be needed the day this package
 grows a second binary that does have to ship.
