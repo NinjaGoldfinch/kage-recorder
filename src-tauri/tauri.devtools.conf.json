@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ninja-recorder-dev",
-  "mainBinaryName": "ninja-recorder-dev",
-  "identifier": "com.ninjarecorder.app.devtools",
+  "productName": "kage-dev",
+  "mainBinaryName": "kage-dev",
+  "identifier": "gg.kagerec.devtools",
   "bundle": {
     "createUpdaterArtifacts": false,
     "windows": {

@@ -43,7 +43,7 @@ function submit(e: Event) {
   <SettingRow label="Fill in missing match data">
     {#snippet copy()}
       <p class="setting-hint">
-        Recordings made before ninja-recorder could read match data &mdash; and
+        Recordings made before Kage could read match data &mdash; and
         anything imported by a rescan &mdash; show &ldquo;&mdash;&rdquo; for
         champion and result. This matches them against your League client&rsquo;s
         match history by when they were played. Needs the client running, and

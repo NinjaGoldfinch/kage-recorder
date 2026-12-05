@@ -5,12 +5,17 @@ Legends games, keeps a library of them, and lets a player review one. It never
 injects into the game. A Tauri application: Rust in `src-tauri/`, Svelte 5 in
 `src/`.
 
-**Status:** seeded from
-[`ninja-recorder`](https://github.com/NinjaGoldfinch/ninja-recorder) at
-`d194b29`. The code still carries that name, and builds an application
-called ninja-recorder, until task R0-04 renames it. No release has been made
-from this repository. The work ahead is the task list in
-[docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+**Status:** Kage was seeded from [`ninja-recorder`](https://github.com/NinjaGoldfinch/ninja-recorder) at `d194b29`.
+No release has been made from this repository. The work ahead is the task list
+in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+
+## Install
+
+There is nothing to install yet: no release has been made. Releases will be at
+<https://github.com/NinjaGoldfinch/kage-recorder/releases> as
+`Kage_<version>_x64-setup.exe`. The installer works per user and puts Kage in
+`%LOCALAPPDATA%\Kage`; its data, which is the library, the settings and the
+logs, lives in `%APPDATA%\gg.kagerec`. It needs Windows 10 version 2004 or later.
 
 ## Where to start
 
@@ -21,8 +26,8 @@ from this repository. The work ahead is the task list in
 | Looking for a particular document | [docs/README.md](docs/README.md) |
 
 The documents under `docs/`, and `DEVELOPMENT.md`, were written for
-ninja-recorder and still describe it, its history included. Task R0-05 cuts
-them down.
+the project this one was seeded from and still describe it, its history
+included. Task R0-05 cuts them down.
 
 ## Development
 
@@ -47,13 +52,13 @@ library, the review page and the state machine.
 
 **MIT.** See [LICENSE](LICENSE).
 
-ninja-recorder's own releases are GPL-2.0-only, because of a capture backend
-they embedded. That backend was removed there before the seed, and the one
-function that had been derived from GPL code was rewritten from Microsoft's
+The project this was seeded from has its own releases under GPL-2.0-only,
+because of a capture backend they embedded. That backend was removed there
+before the seed, and the one function that had been derived from GPL code was rewritten from Microsoft's
 documentation ([docs/licensing.md §2](docs/licensing.md#2-derived-code-audit-50)).
 The author holds all of the copyright in what is left
 ([§1](docs/licensing.md#1-contributor-audit-49)) and publishes it here under
-MIT. Every release of ninja-recorder stays GPL-2.0-only.
+MIT. Every release of that project stays GPL-2.0-only.
 
 ffmpeg ships beside the app as a separate LGPL program, with its own licence
 texts ([docs/licensing.md §3](docs/licensing.md#3-ffmpeg-the-one-copyleft-component-that-stays-53)).

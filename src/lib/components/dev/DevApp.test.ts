@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/api/event", () => ({
  *  not have is a panel reading something the backend does not promise. */
 const ANSWERS: Record<string, unknown> = {
   dev_env_info: {
-    db_path: "C:\\Users\\dev\\AppData\\ninja-recorder\\library.db",
+    db_path: "C:\\Users\\dev\\AppData\\kage\\library.db",
     recordings_dir: "C:\\Videos",
     sample_mp4_present: true,
     devtools: true,

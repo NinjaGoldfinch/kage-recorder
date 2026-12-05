@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     /// The bundle has to name which binary is the application, because this
-    /// crate builds two: `ninja-recorder` from `main.rs`, and `gen-contract`,
+    /// crate builds two: `kage` from `main.rs`, and `gen-contract`,
     /// the contract emitter in `src/bin/`. Tauri bundles every binary Cargo
     /// produces, and the installer's Start Menu shortcut points at whichever
     /// one it considers the main one.

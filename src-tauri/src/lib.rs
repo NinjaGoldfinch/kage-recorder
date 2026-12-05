@@ -530,7 +530,7 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle, view: Option<&str>) -> 
         None => "index.html".to_string(),
     };
     tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::App(url.into()))
-        .title("ninja-recorder")
+        .title("Kage")
         // Wider than the frontend's `--content-max: 1120px` plus the
         // container's padding and a scrollbar, so the content column opens at
         // its full width with a margin of background either side rather than
@@ -590,7 +590,7 @@ pub fn run() {
         },
         Err(e) => eprintln!("[log] no app data directory, so no log file: {e}"),
     }
-    info!("launch", "the window process is starting ({mode:?}): ninja-recorder {} ({} build), pid {}",
+    info!("launch", "the window process is starting ({mode:?}): Kage {} ({} build), pid {}",
         env!("CARGO_PKG_VERSION"),
         daemon::rpc::BUILD,
         std::process::id()

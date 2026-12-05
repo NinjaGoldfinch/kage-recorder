@@ -1933,7 +1933,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nr-mp4-write-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-mp4-write-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

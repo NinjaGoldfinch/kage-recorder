@@ -7,7 +7,7 @@
  * outside the frontend reads it, and losing it costs one click.
  */
 
-const RAIL_KEY = "nr.review.railOpen";
+const RAIL_KEY = "kage.review.railOpen";
 
 /** Never throws: blocked or corrupt storage opens the rail, the default. */
 export function railOpenSaved(): boolean {

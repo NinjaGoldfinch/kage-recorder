@@ -48,7 +48,7 @@ impl LcuHttpClient {
     }
 
     /// GETs `path` and deserializes the JSON body as `T`. When fixture
-    /// recording is enabled (`NINJA_RECORDER_RECORD_FIXTURES`), the raw
+    /// recording is enabled (`KAGE_RECORD_FIXTURES`), the raw
     /// response is also written to `fixtures/lcu/` before parsing —
     /// DEVELOPMENT.md §3.3.
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, LcuClientError> {

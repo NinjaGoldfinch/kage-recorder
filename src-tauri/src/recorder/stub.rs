@@ -50,7 +50,7 @@ impl Recorder for StubRecorder {
                 // No sample fixture checked in — write a placeholder so
                 // downstream code (library scan, DB row, review UI) has a
                 // real file to point at.
-                fs::write(&dest, b"NINJA_RECORDER_STUB_PLACEHOLDER")?;
+                fs::write(&dest, b"KAGE_STUB_PLACEHOLDER")?;
             }
         }
 
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn start_then_stop_produces_a_file() {
-        let dir = std::env::temp_dir().join(format!("ninja-recorder-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-test-{}", std::process::id()));
         let mut rec = StubRecorder::new();
 
         rec.start(RecordConfig {
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn double_start_errors() {
-        let dir = std::env::temp_dir().join(format!("ninja-recorder-test2-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-test2-{}", std::process::id()));
         let mut rec = StubRecorder::new();
         rec.start(RecordConfig {
             output_dir: dir.clone(),

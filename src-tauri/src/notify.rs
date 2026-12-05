@@ -78,7 +78,7 @@ pub(crate) fn close_to_tray_notice(app: &AppHandle, ctx: &Ctx) {
         app,
         ctx,
         NotifyKind::CloseToTray,
-        "ninja-recorder is still running",
+        "Kage is still running",
         "It stays in the tray and keeps recording your games. Quit from the tray icon to stop it.",
     );
 }

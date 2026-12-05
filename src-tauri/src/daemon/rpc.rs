@@ -350,7 +350,7 @@ pub fn endpoint(data_dir: &std::path::Path) -> std::path::PathBuf {
         // after it is flat: no directories, and it may not contain a
         // backslash. The identifier carries dots, which are fine.
         std::path::PathBuf::from(format!(
-            r"\\.\pipe\ninja-recorder.{}.{BUILD}",
+            r"\\.\pipe\kage.{}.{BUILD}",
             crate::daemon::RELEASE_IDENTIFIER
         ))
     }
@@ -630,7 +630,7 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let dir = std::env::temp_dir().join(format!("nr-rpc-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-rpc-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
         Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))
@@ -845,7 +845,7 @@ mod tests {
         use tokio::net::{UnixListener, UnixStream};
 
         let path = std::env::temp_dir()
-            .join(format!("nr-rpc-{}-unix.sock", std::process::id()));
+            .join(format!("kage-rpc-{}-unix.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
 
@@ -891,11 +891,11 @@ mod tests {
 
         #[cfg(windows)]
         {
-            std::path::PathBuf::from(format!(r"\\.\pipe\ninja-recorder-test.{unique}"))
+            std::path::PathBuf::from(format!(r"\\.\pipe\kage-test.{unique}"))
         }
         #[cfg(unix)]
         {
-            let dir = std::env::temp_dir().join(format!("nr-endpoint-test-{unique}"));
+            let dir = std::env::temp_dir().join(format!("kage-endpoint-test-{unique}"));
             std::fs::create_dir_all(&dir).unwrap();
             dir.join("daemon.sock")
         }
@@ -903,8 +903,8 @@ mod tests {
 
     /// The name carries the app *and* the build, because a devtools build and
     /// a release build must not share a pipe — a dev portal driving the
-    /// release daemon's recorder. On Windows the name is exactly the one every
-    /// shipped build has bound, so the single-instance check still sees a
+    /// release daemon's recorder. On Windows the name is the one every build
+    /// of this application binds, so the single-instance check still sees a
     /// running daemon of the same build across an upgrade.
     #[test]
     fn the_endpoint_is_scoped_by_build_identity() {
@@ -923,8 +923,8 @@ mod tests {
             assert!(name.starts_with(r"\\.\pipe\"), "a named pipe lives in the pipe namespace: {name}");
             assert_eq!(
                 name,
-                format!(r"\\.\pipe\ninja-recorder.com.ninjarecorder.app.{BUILD}"),
-                "the pipe name is the single-instance lock and must not move"
+                format!(r"\\.\pipe\kage.gg.kagerec.{BUILD}"),
+                "the pipe name is the single-instance lock and must match the build's identifier"
             );
         }
         #[cfg(unix)]

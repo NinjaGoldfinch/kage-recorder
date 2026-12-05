@@ -141,7 +141,7 @@ async function reveal(which: string) {
       {:else if !lcu.connected}
         <p class="hint">
           Not running &mdash; no lockfile found. Set
-          <code>NINJA_RECORDER_LOCKFILE_PATH</code>, or use the Simulate panel to drive the state
+          <code>KAGE_LOCKFILE_PATH</code>, or use the Simulate panel to drive the state
           machine without a client.
         </p>
       {:else}

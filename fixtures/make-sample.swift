@@ -85,7 +85,7 @@ for frame in 0..<totalFrames {
         .draw(at: NSPoint(x: 28, y: CGFloat(height) - 130), withAttributes: big)
     NSString(format: "frame %03d / %d", frame, totalFrames)
         .draw(at: NSPoint(x: 30, y: CGFloat(height) - 168), withAttributes: small)
-    NSString(string: "ninja-recorder test fixture — synthetic, not gameplay")
+    NSString(string: "Kage test fixture — synthetic, not gameplay")
         .draw(at: NSPoint(x: 30, y: 24), withAttributes: small)
 
     NSGraphicsContext.restoreGraphicsState()

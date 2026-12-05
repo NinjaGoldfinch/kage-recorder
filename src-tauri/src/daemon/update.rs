@@ -254,7 +254,7 @@ pub async fn install(ctx: &Arc<Ctx>, events: &Stream) {
     // The own backend's capture worker (#241) goes the same way: `release`
     // sends it `Release` and waits for it to exit. It is also in a kill-on-close
     // job this process owns, so the `exit` below would end it regardless, and
-    // it is `ninja-recorder.exe` by name, which the installer kills by name.
+    // it is `kage.exe` by name, which the installer kills by name.
     let supervisor = Arc::clone(&ctx.supervisor);
     let recorder = Arc::clone(&ctx.recorder);
     let _ = tokio::task::spawn_blocking(move || {
@@ -346,7 +346,7 @@ fn write_installer(url: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String
     // A directory of our own, named for the process, so two daemons cannot
     // write the same file and an installer left behind by a failed attempt is
     // findable rather than anonymous.
-    let dir = std::env::temp_dir().join(format!("ninja-recorder-update-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kage-update-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not prepare {}: {e}", dir.display()))?;
 
     // The URL is ours, from our own manifest, but only its final component is
@@ -359,7 +359,7 @@ fn write_installer(url: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String
         .filter(|name| name.to_ascii_lowercase().ends_with(".exe"))
         .and_then(|name| std::path::Path::new(name).file_name())
         .and_then(|name| name.to_str())
-        .unwrap_or("ninja-recorder-update.exe");
+        .unwrap_or("kage-update.exe");
     let path = dir.join(name);
 
     std::fs::write(&path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
@@ -442,7 +442,7 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let dir = std::env::temp_dir().join(format!("nr-update-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-update-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
         Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))
@@ -530,14 +530,14 @@ mod tests {
     #[test]
     fn the_installer_lands_under_temp_with_a_runnable_name() {
         let path = write_installer(
-            "https://example.invalid/releases/download/v9/../../ninja_9_x64-setup.exe",
+            "https://example.invalid/releases/download/v9/../../Kage_9_x64-setup.exe",
             b"not really an installer",
         )
         .expect("the bytes are written");
 
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
-            Some("ninja_9_x64-setup.exe"),
+            Some("Kage_9_x64-setup.exe"),
             "only the final component of the URL is used"
         );
         assert!(

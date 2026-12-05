@@ -230,8 +230,8 @@ describe("the capture status", () => {
       get_capture_status: captureStatus({
         active:
           "own (software encoding: H264 Encoder MFT, because forced by " +
-          "NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools))",
-        software_encoding: "forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools)",
+          "KAGE_FORCE_SOFTWARE_ENCODER (devtools))",
+        software_encoding: "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)",
       }),
     });
     const el = render();
@@ -241,7 +241,7 @@ describe("the capture status", () => {
     );
     expect(notice?.textContent).toContain("more CPU");
     // #296: the reason the In use now line gives, not "no usable hardware".
-    expect(notice?.textContent).toContain("because forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER");
+    expect(notice?.textContent).toContain("because forced by KAGE_FORCE_SOFTWARE_ENCODER");
     expect(notice?.textContent).not.toContain("no usable hardware encoder");
   });
 

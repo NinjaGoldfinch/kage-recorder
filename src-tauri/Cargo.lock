@@ -2157,6 +2157,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "kage"
+version = "0.8.0"
+dependencies = [
+ "auto-launch",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "log",
+ "minisign-verify",
+ "muda 0.20.0",
+ "native-tls",
+ "notify-rust",
+ "reqwest",
+ "rusqlite",
+ "rusqlite_migration",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-updater",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tray-icon 0.25.1",
+ "ts-rs",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2442,42 +2478,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "ninja-recorder"
-version = "0.8.0"
-dependencies = [
- "auto-launch",
- "base64 0.23.1",
- "dirs 7.0.0",
- "flate2",
- "fs2",
- "futures-util",
- "log",
- "minisign-verify",
- "muda 0.20.0",
- "native-tls",
- "notify-rust",
- "reqwest",
- "rusqlite",
- "rusqlite_migration",
- "semver",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "tauri",
- "tauri-build",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-updater",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tray-icon 0.25.1",
- "ts-rs",
- "windows 0.62.2",
- "windows-core 0.62.2",
-]
 
 [[package]]
 name = "nix"

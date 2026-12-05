@@ -15,7 +15,7 @@
 
 use std::process::ExitCode;
 
-use ninja_recorder_lib::gen_contract;
+use kage_lib::gen_contract;
 
 fn main() -> ExitCode {
     let check = std::env::args().skip(1).any(|a| a == "--check");

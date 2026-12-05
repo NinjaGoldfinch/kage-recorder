@@ -50,7 +50,7 @@ smoke scripts need everything already compiled.
 | `just setup` | `npm ci`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
 | `just check` | Biome, both type checkers, the frontend tests, the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints |
 | `cargo deny check` | | licences + advisories |
-| Build the binary to smoke test | `cargo build --bin ninja-recorder --features devtools` | none |
+| Build the binary to smoke test | `cargo build --bin kage --features devtools` | none |
 | `scripts/smoke-daemon.ps1` | | the daemon actually runs |
 | `scripts/smoke-ui.ps1` | | the UI starts and finds it |
 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
@@ -291,9 +291,9 @@ startup, starts a daemon when none is listening, and completes a handshake over
 the pipe. `ui::link` logs the connection's health, so "daemon connection:
 Connected" in the UI's log is WS3.4's whole path proving itself: window
 process, spawn, pipe, hello. CI builds with `devtools`, so that file is
-`ui-devtools.log` under `%APPDATA%\com.ninjarecorder.app.devtools\logs`; both
+`ui-devtools.log` under `%APPDATA%\gg.kagerec.devtools\logs`; both
 scripts take `-Build release` for a release binary, which writes `ui.log` and
-`daemon.log` under `%APPDATA%\com.ninjarecorder.app\logs` instead (#202, #222).
+`daemon.log` under `%APPDATA%\gg.kagerec\logs` instead (#202, #222).
 
 It was added because of the failure it is shaped around. A UI that dies before
 `log::init` leaves no log, and a windowed build throws away the stderr that
@@ -361,7 +361,7 @@ endpoint, so stable installs ignore alphas with no filtering of our own. The
 channels *cannot* be separated by version comparison, because semver says
 `1.1.0-alpha.1 > 1.0.0`; they are separated by endpoint.
 
-Both are read from `NinjaGoldfinch/ninja-recorder`: the repository this
+Both are read from `NinjaGoldfinch/kage-recorder`: the repository this
 workflow publishes to. They pointed at v1's repository until the key landed
 here, which would have left every v2 install polling a manifest that never
 mentions a v2 release.
@@ -609,9 +609,10 @@ and every installed build checks each download against it. **The pair is
 permanent**: the public half ships inside every installer ever built, so
 losing the private half strands every install in the field
 ([DEVELOPMENT.md §14](../DEVELOPMENT.md)). It is **the same pair v1 signs
-with**, and that is why it was carried over rather than regenerated: v2 keeps
-v1's `com.ninjarecorder.app` identifier and upgrades those installs in place,
-so a new key would have stranded every one of them.
+with**, and that is why it was carried over rather than regenerated: v2 kept
+v1's `com.ninjarecorder.app` identifier and upgraded those installs in place
+until the rename to Kage (R0-04), so a new key would have stranded every one of
+them.
 
 **Code signing**: not configured, no certificate. Windows SmartScreen warns
 on first run. The standing caveat block appended to every release's notes says

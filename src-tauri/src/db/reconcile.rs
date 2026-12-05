@@ -507,7 +507,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-reconcile-test-{name}-{}",
+            "kage-reconcile-test-{name}-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1227,7 +1227,7 @@ mod tests {
     #[test]
     fn missing_recordings_dir_is_not_an_error() {
         let db = Db::open_temporary().unwrap();
-        let dir = std::env::temp_dir().join("ninja-recorder-reconcile-does-not-exist");
+        let dir = std::env::temp_dir().join("kage-reconcile-does-not-exist");
         std::fs::remove_dir_all(&dir).ok();
 
         let report = reconcile(&db, &dir, None).unwrap();

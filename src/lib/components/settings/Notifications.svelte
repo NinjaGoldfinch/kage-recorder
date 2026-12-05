@@ -46,7 +46,7 @@ const toggle = (key: NotifyPrefKey | "notifications", on: boolean) =>
 
   <SettingRow
     label="Notifications"
-    hint="Desktop notifications while ninja-recorder is in the tray. Turning this off silences all of them."
+    hint="Desktop notifications while Kage is in the tray. Turning this off silences all of them."
   >
     <input
       type="checkbox"

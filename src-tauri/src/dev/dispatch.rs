@@ -202,7 +202,7 @@ mod tests {
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
         let dir = std::env::temp_dir()
-            .join(format!("ninja-recorder-dev-dispatch-{}", std::process::id()));
+            .join(format!("kage-dev-dispatch-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
         Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None)

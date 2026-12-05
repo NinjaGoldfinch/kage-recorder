@@ -6,7 +6,7 @@ import { setAutostart, setPref, settings } from "../../stores/settings.svelte";
 import SettingRow from "./SettingRow.svelte";
 
 const DEFAULT_HINT =
-  "Launch ninja-recorder into the tray when you sign in, with no window, " +
+  "Launch Kage into the tray when you sign in, with no window, " +
   "so a game is recorded even if you never opened it.";
 
 // Three states, and they are not the same thing: a read that failed leaves
@@ -22,7 +22,7 @@ const hint = $derived(
 const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
   { value: "close-window", label: "Close the window (keeps recording)" },
   { value: "hide", label: "Hide the window (keeps recording)" },
-  { value: "quit", label: "Quit ninja-recorder (stops recording)" },
+  { value: "quit", label: "Quit Kage (stops recording)" },
 ];
 </script>
 
@@ -57,7 +57,7 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
           at the cost of its memory the whole time. Recording carries on.
         </li>
         <li>
-          <strong>Quit ninja-recorder</strong> stops the recorder too.
+          <strong>Quit Kage</strong> stops the recorder too.
           <strong>Nothing is recorded in the background afterwards</strong>, until
           you open the app again. If a game is being recorded it asks first, and
           finishes saving that recording before exiting.

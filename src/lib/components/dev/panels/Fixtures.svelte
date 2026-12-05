@@ -120,7 +120,7 @@ async function saveCopy() {
 
   <p class="hint-block">
     Capture used to be settable only by launching with
-    <code>NINJA_RECORDER_RECORD_FIXTURES</code> set, which meant deciding before the app started.
+    <code>KAGE_RECORD_FIXTURES</code> set, which meant deciding before the app started.
     Writes land under the capture folder as <code>&lt;group&gt;/&lt;endpoint&gt;.json</code>, one
     file per endpoint &mdash; a later response overwrites an earlier one.
   </p>

@@ -199,7 +199,7 @@ pub fn availability(build: u32) -> Option<String> {
 /// Windows 10 1903 and 1909 (builds 18362 and 18363), where WGC window capture
 /// exists and process loopback is not expected to, so this is for finding out
 /// how far the backend gets there. A release build never reads it.
-pub const IGNORE_FLOOR_ENV: &str = "NINJA_OWN_IGNORE_OS_FLOOR";
+pub const IGNORE_FLOOR_ENV: &str = "KAGE_IGNORE_OS_FLOOR";
 
 /// Whether the floor override is in force: only in a devtools build, and
 /// only for the value `1`. Pure, so the release half is a test; the daemon
@@ -213,10 +213,10 @@ pub fn floor_ignored(devtools: bool, value: Option<&str>) -> bool {
 /// the fallback path (the log line, `backend_name`, the stop summary, the
 /// diagnostics, the CPU it costs) can be exercised on a machine that would
 /// never take it. A release build never reads it.
-pub const FORCE_SOFTWARE_ENV: &str = "NINJA_OWN_FORCE_SOFTWARE_ENCODER";
+pub const FORCE_SOFTWARE_ENV: &str = "KAGE_FORCE_SOFTWARE_ENCODER";
 
 /// The reason a forced fallback carries, everywhere a real one's goes.
-pub const FORCED_SOFTWARE_REASON: &str = "forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools)";
+pub const FORCED_SOFTWARE_REASON: &str = "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)";
 
 /// Whether the software-encoder override is in force: only in a devtools
 /// build, and only for the value `1`. Pure, like [`floor_ignored`].
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_floor_override_is_devtools_only_and_needs_exactly_1() {
-        assert_eq!(IGNORE_FLOOR_ENV, "NINJA_OWN_IGNORE_OS_FLOOR");
+        assert_eq!(IGNORE_FLOOR_ENV, "KAGE_IGNORE_OS_FLOOR");
         assert!(floor_ignored(true, Some("1")));
         for value in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
             assert!(!floor_ignored(true, value), "{value:?}");
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn the_software_override_is_devtools_only_and_needs_exactly_1() {
-        assert_eq!(FORCE_SOFTWARE_ENV, "NINJA_OWN_FORCE_SOFTWARE_ENCODER");
+        assert_eq!(FORCE_SOFTWARE_ENV, "KAGE_FORCE_SOFTWARE_ENCODER");
         assert!(software_forced(true, Some("1")));
         for value in [None, Some(""), Some("0"), Some("true"), Some("yes"), Some(" 1")] {
             assert!(!software_forced(true, value), "{value:?}");
@@ -473,7 +473,7 @@ mod tests {
             forced,
             Choice::SoftwareFallback {
                 encoder: 1,
-                reason: "forced by NINJA_OWN_FORCE_SOFTWARE_ENCODER (devtools)".to_string()
+                reason: "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)".to_string()
             }
         );
         assert!(forced.is_fallback());

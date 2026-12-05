@@ -1,4 +1,4 @@
-//! The capture worker: `ninja-recorder.exe --capture-worker`, the process
+//! The capture worker: `kage.exe --capture-worker`, the process
 //! the own backend's session thread runs in (#241).
 //!
 //! **Why a process at all.** Capture already runs on its own threads, so it
@@ -40,7 +40,7 @@ use crate::{error, info};
 /// Where the worker writes `worker.log`: the daemon sets it to its own log
 /// directory when it spawns the worker, so the two files are always side by
 /// side. Unset, the worker resolves the same directory the daemon would.
-pub const LOG_DIR_ENV: &str = "NINJA_CAPTURE_WORKER_LOG_DIR";
+pub const LOG_DIR_ENV: &str = "KAGE_CAPTURE_WORKER_LOG_DIR";
 
 /// Runs the worker until the daemon releases it or goes away, and returns
 /// the process's exit code: 0 for every orderly end, EOF included.
@@ -63,7 +63,7 @@ pub fn run() -> i32 {
 
     info!(
         "worker",
-        "ninja-recorder {} capture worker, pid {}, logging to {}",
+        "Kage {} capture worker, pid {}, logging to {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
         log_file.as_deref().map_or("nowhere".into(), |p| p.display().to_string())

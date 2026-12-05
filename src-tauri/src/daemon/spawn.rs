@@ -79,7 +79,7 @@ pub async fn connect_or_start(endpoint: &Path) -> io::Result<impl ClientStream +
 /// The testable half: the same logic, with the spawn and the deadline supplied.
 ///
 /// A test cannot launch the real executable, because the thing running it is
-/// `cargo test` rather than `ninja-recorder`. Injecting the spawn is what lets
+/// `cargo test` rather than `kage`. Injecting the spawn is what lets
 /// the decision — probe, start, wait, give up — be exercised without one.
 async fn connect_or_start_with<F>(
     endpoint: &Path,
@@ -278,11 +278,11 @@ mod tests {
 
         #[cfg(windows)]
         {
-            std::path::PathBuf::from(format!(r"\\.\pipe\ninja-recorder-spawn-test.{unique}"))
+            std::path::PathBuf::from(format!(r"\\.\pipe\kage-spawn-test.{unique}"))
         }
         #[cfg(unix)]
         {
-            let dir = std::env::temp_dir().join(format!("nr-spawn-test-{unique}"));
+            let dir = std::env::temp_dir().join(format!("kage-spawn-test-{unique}"));
             std::fs::create_dir_all(&dir).unwrap();
             dir.join("daemon.sock")
         }

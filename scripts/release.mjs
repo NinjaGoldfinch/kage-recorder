@@ -101,7 +101,7 @@ function cut() {
   // The tag is what CI builds from, and it builds the commit the tag points
   // at — so tagging a commit whose package.json says something else would
   // ship a release named after a version it does not contain.
-  git("tag", "-a", tag, "-m", `ninja-recorder ${version}`);
+  git("tag", "-a", tag, "-m", `Kage ${version}`);
   git("push", "origin", tag);
   console.log(`pushed ${tag}; CI will publish the stable release`);
   console.log(`now run: npm run release -- next <the version after ${version}>`);

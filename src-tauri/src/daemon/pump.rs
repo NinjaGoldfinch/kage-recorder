@@ -113,7 +113,7 @@ mod win32 {
     /// `commands` carries what the user clicked to whoever is driving the
     /// daemon. Returns when the loop ends, which is only ever after a `Quit`.
     pub fn run(commands: Sender<TrayCommand>) -> Result<(), String> {
-        let open = MenuItem::with_id(MENU_OPEN, "Open ninja-recorder", true, None);
+        let open = MenuItem::with_id(MENU_OPEN, "Open Kage", true, None);
         let settings = MenuItem::with_id(MENU_SETTINGS, "Settings", true, None);
         let quit = MenuItem::with_id(MENU_QUIT, "Quit", true, None);
         // Two separators, not one used twice: a menu item belongs to one
@@ -166,7 +166,7 @@ mod win32 {
         // that appears for both gestures makes the icon's primary action
         // unreachable.
         let mut builder = TrayIconBuilder::new()
-            .with_tooltip("ninja-recorder")
+            .with_tooltip("Kage")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false);
         match icon() {
@@ -270,11 +270,11 @@ mod win32 {
     /// Returns whether the user said yes.
     pub fn confirm_quit_while_recording() -> bool {
         let text = HSTRING::from(
-            "ninja-recorder is recording a game right now.\n\n\
+            "Kage is recording a game right now.\n\n\
              Quitting will finish and save that recording first, which takes a \
              few seconds. Quit anyway?",
         );
-        let caption = HSTRING::from("Quit ninja-recorder?");
+        let caption = HSTRING::from("Quit Kage?");
         // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call,
         // and a null owner window is valid for a process with no windows of its
         // own.
@@ -337,7 +337,7 @@ mod win32 {
     fn embedded_icon() -> Option<Icon> {
         const ICO: &[u8] = include_bytes!("../../icons/icon.ico");
 
-        let path = std::env::temp_dir().join("ninja-recorder-tray.ico");
+        let path = std::env::temp_dir().join("kage-tray.ico");
         if let Err(e) = std::fs::write(&path, ICO) {
             warn!("tray", "could not write the embedded icon to {}: {e}", path.display());
             return None;

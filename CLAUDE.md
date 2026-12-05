@@ -8,14 +8,14 @@ review one. A Tauri application: Rust in `src-tauri/`, Svelte 5 in `src/`. The
 server (`kage-api`) and the site are other repositories; do not write their code
 here.
 
-It was seeded from `ninja-recorder`, and until task R0-04 the code still carries
-that name. The names it is moving to are the owner's decision:
+The names are the owner's decision:
 
 | | Name |
 |---|---|
 | Product | `Kage` |
 | Main binary | `kage` |
-| Application identifier | `gg.kagerec.app` |
+| Application identifier | `gg.kagerec` |
+| Devtools build | `kage-dev`, identifier `gg.kagerec.devtools` |
 
 ## Read before you plan
 

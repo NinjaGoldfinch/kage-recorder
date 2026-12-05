@@ -164,7 +164,7 @@ impl Pool {
     {
         static NEXT_DB: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-test-{}-{}",
+            "kage-test-{}-{}",
             std::process::id(),
             NEXT_DB.fetch_add(1, Ordering::Relaxed)
         ));
@@ -427,7 +427,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "ninja-recorder-{prefix}-{}-{nanos:x}-{}",
+            "kage-{prefix}-{}-{nanos:x}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

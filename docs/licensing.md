@@ -647,7 +647,7 @@ MIT, BSD and Apache-2.0 allow redistribution on one condition that is easy to
 miss in a binary: the copyright notice and the licence text travel with the
 copy. `deny.toml` decides which licences may be linked. It does not carry
 anyone's notice. [`THIRD_PARTY_NOTICES.txt`](../THIRD_PARTY_NOTICES.txt) does,
-and the installer puts it beside `ninja-recorder.exe`. The About panel in
+and the installer puts it beside `kage.exe`. The About panel in
 Settings names it. This is owed under GPL-2.0 as much as under MIT.
 
 ### What generates it

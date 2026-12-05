@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn remove_for_deletes_only_that_recordings_stems() {
-        let dir = std::env::temp_dir().join(format!("nr-stems-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-stems-{}", std::process::id()));
         let cache = dir.join(CACHE_DIR);
         std::fs::create_dir_all(&cache).unwrap();
 

@@ -201,7 +201,7 @@ async function copyIpc() {
   <p class="hint-block" style="margin-top:0">
     {summary}. Written to <code>{page?.dir ?? "—"}</code>. <code>live-poll</code>
     is hidden by default — at 1 Hz it buries everything else. It is only written at all with
-    <code>NINJA_RECORDER_LOG_LEVEL=debug</code>.
+    <code>KAGE_LOG_LEVEL=debug</code>.
   </p>
 
   <div class="log-list">

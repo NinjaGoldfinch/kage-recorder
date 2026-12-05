@@ -137,7 +137,7 @@ pub async fn dev_open_portal(
             PORTAL_LABEL,
             WebviewUrl::App(format!("dev.html{fragment}").into()),
         )
-            .title("ninja-recorder — dev portal")
+            .title("Kage — dev portal")
             .inner_size(1280.0, 860.0)
             .min_inner_size(900.0, 600.0)
             .build()

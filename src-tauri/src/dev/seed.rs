@@ -285,7 +285,7 @@ fn write_media_file(path: &Path, bytes: u64, sample: Option<&Path>) -> std::io::
     let mut file = std::fs::File::create(path)?;
     // A recognisable header, so a stray seeded file found later on disk
     // explains itself.
-    file.write_all(b"NINJA_RECORDER_SEEDED_PLACEHOLDER\n")?;
+    file.write_all(b"KAGE_SEEDED_PLACEHOLDER\n")?;
     let header = 34u64;
     if bytes > header {
         file.set_len(bytes)?;

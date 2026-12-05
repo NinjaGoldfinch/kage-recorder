@@ -57,7 +57,7 @@ export const DEFAULT_PREFS: Prefs = {
 // preferences come from SQLite over async IPC, which resolves a frame or
 // two too late to pick the theme without a visible flash. SQLite stays the
 // source of truth and wins any disagreement.
-const CACHE_PREFIX = "nr.";
+const CACHE_PREFIX = "kage.";
 
 let prefs: Prefs = { ...DEFAULT_PREFS };
 

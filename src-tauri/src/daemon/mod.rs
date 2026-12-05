@@ -60,7 +60,7 @@ use crate::{error, info, warn};
 /// Also the app's name in the pipe (`rpc::endpoint`), which carries the build
 /// separately. That name is each build's single-instance lock and predates
 /// the data folders splitting, so it stays what it was.
-pub const RELEASE_IDENTIFIER: &str = "com.ninjarecorder.app";
+pub const RELEASE_IDENTIFIER: &str = "gg.kagerec";
 
 /// The devtools build's identifier: `identifier` in `tauri.devtools.conf.json`.
 ///
@@ -69,7 +69,7 @@ pub const RELEASE_IDENTIFIER: &str = "com.ninjarecorder.app";
 /// recordings folder, `library.sqlite3` and the resume sweep: running both at
 /// once recorded every game twice into one file and corrupted it
 /// (DEVELOPMENT.md §17, "Each build has its own data folder").
-pub const DEVTOOLS_IDENTIFIER: &str = "com.ninjarecorder.app.devtools";
+pub const DEVTOOLS_IDENTIFIER: &str = "gg.kagerec.devtools";
 
 /// This build's identifier, and the one string the daemon and the UI must
 /// resolve identically.
@@ -146,7 +146,7 @@ const RELEASE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 ///
 /// **Both processes use it**, the UI included, so one build's daemon and UI
 /// cannot resolve different folders, and each build gets its own: under
-/// `com.ninjarecorder.app` for release, `com.ninjarecorder.app.devtools` for
+/// `gg.kagerec` for release, `gg.kagerec.devtools` for
 /// devtools (#222).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
@@ -218,7 +218,7 @@ fn ffmpeg() -> Option<PathBuf> {
 /// Windows.
 ///
 /// **A devtools build can be told to ignore the floor**, with
-/// `NINJA_OWN_IGNORE_OS_FLOOR=1` (`select::floor_ignored`), so the backend
+/// `KAGE_IGNORE_OS_FLOOR=1` (`select::floor_ignored`), so the backend
 /// can be tried below it, on Windows 10 1903 or 1909. A release build never
 /// reads it. It is logged every time it lifts a refusal, and again at every
 /// start.
@@ -500,7 +500,7 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // Which binary this session is, on the first line it writes. The file
     // name already separates the builds (#202), but a reinstall, an update or
     // a second daemon of the same build only shows up as a new pid or version.
-    info!("daemon", "ninja-recorder {} ({} build), pid {}",
+    info!("daemon", "Kage {} ({} build), pid {}",
         env!("CARGO_PKG_VERSION"),
         rpc::BUILD,
         std::process::id()
@@ -1000,8 +1000,8 @@ mod tests {
     /// `recordings` table and ran one resume sweep from two daemons.
     #[test]
     fn the_two_builds_have_separate_data_directories() {
-        assert_eq!(RELEASE_IDENTIFIER, "com.ninjarecorder.app");
-        assert_eq!(DEVTOOLS_IDENTIFIER, "com.ninjarecorder.app.devtools");
+        assert_eq!(RELEASE_IDENTIFIER, "gg.kagerec");
+        assert_eq!(DEVTOOLS_IDENTIFIER, "gg.kagerec.devtools");
         assert_eq!(
             IDENTIFIER,
             if cfg!(feature = "devtools") { DEVTOOLS_IDENTIFIER } else { RELEASE_IDENTIFIER }
@@ -1014,8 +1014,8 @@ mod tests {
         let other = if cfg!(feature = "devtools") { RELEASE_IDENTIFIER } else { DEVTOOLS_IDENTIFIER };
         let other_data = paths.data.parent().expect("the data dir has a parent").join(other);
         assert_ne!(paths.data, other_data);
-        // Component-wise, so `com.ninjarecorder.app.devtools` is not "inside"
-        // `com.ninjarecorder.app`, which a string prefix would claim it was.
+        // Component-wise, so `gg.kagerec.devtools` is not "inside"
+        // `gg.kagerec`, which a string prefix would claim it was.
         for path in [&paths.data, &paths.logs, &paths.recordings, &paths.db, &paths.assets, &paths.fixtures] {
             assert!(
                 !path.starts_with(&other_data),

@@ -74,7 +74,7 @@ pub fn read_lockfile(path: &Path) -> Result<Option<LockfileInfo>, LockfileError>
 }
 
 /// Candidate lockfile paths in priority order. `env_override` (wired to
-/// `NINJA_RECORDER_LOCKFILE_PATH` by callers) always wins when set — useful
+/// `KAGE_LOCKFILE_PATH` by callers) always wins when set — useful
 /// for tests and non-standard installs. After that: macOS checks the app
 /// bundle's default location; Windows consults `RiotClientInstalls.json`
 /// (installs can live on any drive) before falling back to the
@@ -169,7 +169,7 @@ fn read_windows_install_dir() -> Option<PathBuf> {
 /// machine in `ClientRunning` indefinitely, with Settings reporting a client
 /// connected that was not running. So the pid it names has to be alive.
 pub fn discover() -> Result<Option<LockfileInfo>, LockfileError> {
-    let env_override = std::env::var("NINJA_RECORDER_LOCKFILE_PATH").ok();
+    let env_override = std::env::var("KAGE_LOCKFILE_PATH").ok();
     for path in candidate_paths(env_override.as_deref()) {
         if let Some(info) = read_lockfile(&path)?
             && process_is_running(info.pid)
@@ -333,14 +333,14 @@ mod tests {
 
     #[test]
     fn read_lockfile_missing_file_returns_none() {
-        let path = std::env::temp_dir().join("ninja-recorder-nonexistent-lockfile-test");
+        let path = std::env::temp_dir().join("kage-nonexistent-lockfile-test");
         assert_eq!(read_lockfile(&path).unwrap(), None);
     }
 
     #[test]
     fn read_lockfile_reads_real_file() {
         let path = std::env::temp_dir().join(format!(
-            "ninja-recorder-lockfile-test-{}-{}",
+            "kage-lockfile-test-{}-{}",
             std::process::id(),
             line!()
         ));

@@ -1,8 +1,8 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use ninja_recorder_lib::daemon;
-use ninja_recorder_lib::launch::Launch;
+use kage_lib::daemon;
+use kage_lib::launch::Launch;
 
 /// One binary, three modes. Which one is argv's decision, and it is made here —
 /// before either side is built — because the daemon must never construct a
@@ -42,11 +42,11 @@ fn main() {
         // prints. It exits with what `run` returns: 0 for every orderly end,
         // the daemon going away included.
         Launch::CaptureWorker => {
-            std::process::exit(ninja_recorder_lib::capture_worker::run());
+            std::process::exit(kage_lib::capture_worker::run());
         }
         // Everything that is not `--daemon`, which since #71 includes the
         // `--hidden` an old `Run` key still hands back: it is an unknown
         // argument now and unknown arguments are ignored.
-        Launch::Ui => ninja_recorder_lib::run(),
+        Launch::Ui => kage_lib::run(),
     }
 }

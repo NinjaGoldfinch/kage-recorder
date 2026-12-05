@@ -129,17 +129,17 @@ Windows CI.
 The names are the owner's decision and are given in the seed's `CLAUDE.md`. Do
 not choose them.
 
-- [ ] Product name, main binary name and application identifier are Kage's, in
+- [x] Product name, main binary name and application identifier are Kage's, in
       every Tauri configuration file.
-- [ ] The crate, the library, the named pipe, the single-instance name, the log
+- [x] The crate, the library, the named pipe, the single-instance name, the log
       file names and the installer are renamed to match.
-- [ ] Environment variables use one prefix, `KAGE_`. The old `NINJA_` names are
+- [x] Environment variables use one prefix, `KAGE_`. The old `NINJA_` names are
       not read.
-- [ ] The update check points at this repository's releases. The comment about
+- [x] The update check points at this repository's releases. The comment about
       the old repository's redirect is removed with the code it explained.
 - [ ] Both smoke scripts pass under the new names.
-- [ ] No file outside `docs/` contains the old name, apart from R0-06's import.
-- [ ] `README.md` describes Kage, says what it came from in one line, and its
+- [x] No file outside `docs/` contains the old name, apart from R0-06's import.
+- [x] `README.md` describes Kage, says what it came from in one line, and its
       install and development sections are true.
 
 ## R0-05 Cut the documents down
