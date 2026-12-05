@@ -192,8 +192,8 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["r
 # libappindicator, libxdo). This whole section is Windows-only, so they would
 # not be selected anyway; saying so is what stops a future non-Windows daemon
 # quietly acquiring a GTK dependency.
-tray-icon = { version = "0.25", default-features = false }
-muda = { version = "0.20", default-features = false }
+tray-icon = { version = "0.27", default-features = false }
+muda = { version = "0.22", default-features = false }
 # Win32_Media_Audio + the COM/property-store features are the microphone
 # picker (recorder/devices.rs): IMMDeviceEnumerator to list input endpoints,
 # IPropertyStore + PKEY_Device_FriendlyName for their display names. Done
