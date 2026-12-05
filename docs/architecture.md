@@ -569,8 +569,10 @@ flowchart LR
 **Startup order, and why it is that order.** The endpoint is bound before
 anything else is opened, because binding it is also the single-instance check:
 a second `--daemon` finds it owned and exits 0 without having touched the log
-or the database. Only then does the daemon open `daemon.log`, open the library,
-run the startup reconcile and retention passes, start the supervisor, and begin
+or the database. Only then does the daemon open `daemon.log`, adopt a
+ninja-recorder library if this is the first start and there is one to adopt
+([data-model.md](data-model.md#adopting-a-ninja-recorder-library)), open the
+library, run the startup reconcile and retention passes, start the supervisor, and begin
 accepting. Shutdown reverses it: stop accepting, publish `DaemonShuttingDown`,
 then finalize whatever recording is in flight, because a game is worth more
 than a fast exit, then release the capture backend. The release is what sends
@@ -600,7 +602,10 @@ disagree about where the library is.
 under `--features devtools`, matching `identifier` in `tauri.conf.json` and in
 the `tauri.devtools.conf.json` overlay. A test pins both, because a mismatch
 would not crash: the asset-protocol scope (`$APPDATA/recordings/*`) would name
-a folder the library is not in, and the player could load nothing. Everything
+a folder the library is not in, and the player could load nothing. Each build's
+asset-protocol scope also names its own ninja-recorder folder
+(`$DATA/com.ninjarecorder.app/recordings/*`, or the `.devtools` one), so recordings
+adopted from there play where they are. Everything
 under the folder is per build:
 
 | Path, under `%APPDATA%\<identifier>\` | What |

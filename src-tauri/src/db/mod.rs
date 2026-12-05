@@ -5,6 +5,7 @@
 //! metadata. `reconcile` (submodule) is what keeps the two in sync when a
 //! user touches the recordings folder directly.
 
+pub mod adopt;
 pub mod documents;
 mod in_use;
 pub mod pool;

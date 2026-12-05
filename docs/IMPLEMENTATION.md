@@ -183,17 +183,16 @@ Read: `src-tauri/src/db/mod.rs` (`init`, the migrations),
 `src-tauri/src/db/reconcile.rs`, `docs/data-model.md`. After: R0-04. Checked by:
 the gate, then the owner's PC.
 
-- [ ] A pure function decides, from what is on disk, whether there is an old
+- [x] A pure function decides, from what is on disk, whether there is an old
       library to adopt: an old data folder with a database, and no Kage database
       yet. Its cases are unit tests.
-- [ ] On first start with an old library present, the daemon copies the old
-      database into Kage's data folder and migrates it. The old folder and the
-      recordings are not moved, changed or deleted.
-- [ ] Settings stored in the old database carry over. Nothing reads a stored
+- [x] On first start with an old library present, the daemon copies the old
+      database into Kage's data folder and migrates it. The copy does not move, change or delete the old database or any recording. Afterwards recovery, retention, a delete and a trim act on an adopted recording where it is, as on any other.
+- [x] Settings stored in the old database carry over. Nothing reads a stored
       `capture_backend` row, so one carried over is ignored, as it is today.
-- [ ] A failed copy leaves Kage with an empty library and a log line, never a
+- [x] A failed copy leaves Kage with an empty library and a log line, never a
       half-written database.
-- [ ] It runs once. A second start does nothing.
+- [x] It runs once. A second start does nothing.
 
 ---
 

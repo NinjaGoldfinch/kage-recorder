@@ -7,9 +7,11 @@ imported. The library must survive the user rearranging their own folder.
 One database per build, `library.sqlite3` in the app data directory
 (`%APPDATA%\gg.kagerec`, or `gg.kagerec.devtools` for a
 devtools build, #222), opened via `rusqlite` with the
-`bundled` feature so no system SQLite is required. The recordings folder sits
-beside it, so the files-as-truth rules below apply per build: the devtools
-build's reconcile never sees the release build's files, and the reverse. Schema changes go through
+`bundled` feature so no system SQLite is required. Kage's own recordings
+folder sits beside it, so the files-as-truth rules below apply per build: the devtools
+build's reconcile never sees the release build's files, and the reverse. The
+exception is a library adopted from ninja-recorder, whose rows point into the
+old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 `rusqlite_migration`: **append a migration, never edit an existing one**.
 
 ---
@@ -703,6 +705,70 @@ was known at the time; the ones from before game time first advanced used a 1:1
 fallback, and the finalize is where they get the alignment the whole game
 proved. See [recording-pipeline.md](recording-pipeline.md), "Timestamp
 alignment".
+
+## Adopting a ninja-recorder library
+
+Kage's identifiers differ from ninja-recorder's, so its data folder is new. On
+its first start the daemon adopts the library of the same build's old folder:
+release from `%APPDATA%\com.ninjarecorder.app`, devtools from
+`%APPDATA%\com.ninjarecorder.app.devtools`. Nothing else is read from it.
+`db::adopt` does it, before `Db::open`.
+
+**When.** The old folder has a non-empty `library.sqlite3` and Kage has no
+database. "No database" is: no file; a zero-byte file (the window's read-only
+open creates one when it gets there before the daemon); or a SQLite file with
+`user_version` 0 and nothing in `sqlite_master`. Kage's file is opened
+read-write, without create, to find out, so that a destination left by a
+cut-off write is rolled back to empty and adopted. Anything else, including a
+file that cannot be read, is a library and is never overwritten. The decision is
+`adopt::decide`, a pure function.
+
+**How.** (1) `VACUUM INTO` copies the old database to `library.sqlite3.adopting`
+in Kage's folder, so the copy is consistent whether or not the old app is
+running. The old database is opened read-only: with no `-wal` beside it, as an
+`immutable=1` URI, which takes no lock and creates no file; with a `-wal` and a
+`-shm`, as `mode=ro&readonly_shm=1`, which reads the WAL without writing to
+the folder; with a `-wal` and no `-shm`, as `mode=ro`, and **this one case
+creates a `-shm` in the old folder**. (2) The copy is checked (`quick_check`)
+and migrated. (3) It is written into Kage's `library.sqlite3` with SQLite's
+backup API in one transaction, after `decide` has been asked again with fresh
+facts. A rename would fail on Windows while the window holds the file open; the
+backup works, and the window's connections see the whole library or nothing.
+The temporary file is removed whatever happens. Only a completed backup counts:
+a busy destination is a failure.
+
+**Failure.** A schema newer than Kage's migrations, an unreadable or corrupt
+old file, or a busy destination is a failed adoption: Kage starts with an empty
+library and `daemon.log` says why. It is not retried, because the empty library
+Kage then creates has a schema. An adoption cut off by a crash is retried, since
+Kage's file is still empty. It runs once: afterwards Kage has a library, so
+every later start does nothing.
+
+**Where the recordings are.** They are not moved or copied. The adopted rows keep
+their absolute paths into the old folder's `recordings\`, and each build's
+asset-protocol scope names its own old `recordings/*` so they play. After the
+import they are ordinary rows, and act as any other:
+
+- On the start that adopted, recovery runs first. An unfinished row whose file
+  is gone is deleted from Kage's library; one whose file another process holds
+  open is waited on for up to 10 seconds and left for a later start; any other
+  is repaired in place, and a stale remux temp file beside it is removed. Then
+  retention runs with the carried-over policy. A recording past the age limit
+  or over the size cap is deleted from the old folder.
+- Delete, trim and retention act on the file where it is. They can delete or
+  rewrite files in the old folder.
+- The reconcile's folder scan imports only from Kage's own `recordings\`.
+- A new audio stem for an adopted recording goes to Kage's own
+  `recordings\audio-tracks\`; the stems ninja-recorder extracted are not reused.
+  Deleting an adopted recording, by hand or by retention, removes
+  ninja-recorder's stems for it from the old folder and leaves Kage's stems for
+  it behind.
+- "Open recordings folder" opens Kage's own folder, which does not hold the
+  adopted recordings.
+
+**Adopting again by hand after a failure.** With Kage closed, remove Kage's
+`library.sqlite3`, `-wal` and `-shm`. Kage's own recordings stay on disk and the
+folder scan imports them again, without their markers.
 
 ## Reconciliation
 

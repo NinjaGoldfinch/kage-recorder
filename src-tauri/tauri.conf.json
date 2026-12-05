@@ -21,7 +21,8 @@
           "$APPDATA/recordings/*",
           "$APPDATA/recordings/audio-tracks/*",
           "$APPDATA/ddragon/**",
-          "$APPDATA/cdragon/**"
+          "$APPDATA/cdragon/**",
+          "$DATA/com.ninjarecorder.app/recordings/*"
         ]
       }
     }
