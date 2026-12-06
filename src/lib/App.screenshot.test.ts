@@ -53,8 +53,13 @@ import "./styles/app.css";
  *
  * **The review's duration is set here.** No file plays, so the store's duration
  * would stay 0 and the timeline would draw nothing. `setDuration` is the
- * store's own setter. The recording opened is id 14, the first row in the
- * default sort.
+ * store's own setter, given the row's own length. The recording opened is
+ * id 14, the first row in the default sort.
+ *
+ * **Identical images.** At 1920x1080 `settings-advanced` and
+ * `settings-about-update-offered` are the same file: both sections fit, so the
+ * scroll clamps to the same maximum. They are kept so each section has an
+ * image at each size.
  *
  * Every image carries the settings button's dot, because the mock offers an
  * update by default.
@@ -185,7 +190,7 @@ interface State {
   name: string;
   enter: () => Promise<void> | void;
   /** Run before each size, for what has a timer of its own. */
-  perSize?: () => void;
+  perSize?: () => Promise<void> | void;
   leave?: () => Promise<void> | void;
   /** Elements whose text varies between machines. */
   mask?: () => Element[];
@@ -213,9 +218,11 @@ async function backToLibrary() {
 async function openReview(): Promise<void> {
   showView("library");
   await vi.waitFor(() => expect($("#library-view article")).not.toBeNull());
+  const rows = await call<{ id: number; duration_s: number | null }[]>("list_recordings");
   $<HTMLElement>("#library-view article")?.click();
   await vi.waitFor(() => expect($(".video-error")).not.toBeNull());
-  setDuration(1700);
+  // The row's own length, so the timeline agrees with the header.
+  setDuration(rows.find((r) => r.id === 14)?.duration_s ?? 1700);
   await vi.waitFor(() => expect(review.shown.length).toBeGreaterThan(0));
   await pause();
 }
@@ -237,11 +244,16 @@ function settings(heading: string): State {
     enter: async () => {
       showView("settings");
       await pause();
+    },
+    // After each resize: the offset that puts a heading at the top depends on
+    // the layout, so one worked out at the previous size is wrong at this one.
+    perSize: async () => {
       const scroll = $(".app-scroll");
       const title = [...document.querySelectorAll("#settings-view h3")].find(
         (h) => h.textContent?.trim() === heading,
       );
       if (!scroll || !title) throw new Error(`no settings section ${heading}`);
+      scroll.scrollTop = 0;
       scroll.scrollTop =
         title.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
       await pause();

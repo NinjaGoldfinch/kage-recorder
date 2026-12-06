@@ -1619,7 +1619,7 @@ mock's counter starts afresh with the file); the pointer (nothing is clicked
 except through the DOM, so no hover state carries over). The art is
 placeholder tiles: the mock has no `resolve_icons`, so the suite answers it with
 a flat colour per key. The review's duration is set by the suite
-(`setDuration(1700)`), because no file plays and the timeline would draw
+(`setDuration`, with the row's own length), because no file plays and the timeline would draw
 nothing. `.video-error code`, which holds the test server's port, is masked.
 
 **The tolerance** is pixelmatch's: `threshold: 0.1` per pixel, anti-aliased
