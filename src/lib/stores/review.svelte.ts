@@ -4,9 +4,9 @@
  * What is held here is the *recording*: which one is open, its markers, its
  * samples, and the window they imply. What is deliberately **not** held here
  * is the player: `currentTime`, `paused`, `volume`, the selected track and the
- * fullscreen state all live on the elements that own them, because a
+ * fullscreen state all live with the elements that own them, because a
  * `<video>`'s position is not state anything should be diffing. See
- * `Review.svelte`, which is the imperative island this feeds.
+ * `review/player.svelte.ts`, which is the imperative island this feeds.
  */
 
 import { call } from "../../bridge";

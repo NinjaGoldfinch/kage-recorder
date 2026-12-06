@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AudioLayout } from "../../types";
-import { hasStems, parseAudioLayout, videoErrorReport } from "./playback";
+import { hasStems, parseAudioLayout, playerRatio, videoErrorReport } from "./playback";
 
 describe("parseAudioLayout", () => {
   it("reads a layout the recorder wrote", () => {
@@ -78,5 +78,19 @@ describe("videoErrorReport", () => {
 
   it("still reports the source when the error carries no message", () => {
     expect(videoErrorReport(4, null, "file:///a.mp4", null).detail).toBe("src: file:///a.mp4");
+  });
+});
+
+describe("playerRatio", () => {
+  it("is the width over the height, as CSS takes it", () => {
+    expect(playerRatio(1920, 1080)).toBe(String(1920 / 1080));
+    expect(playerRatio(100, 100)).toBe("1");
+  });
+
+  it("is null while either dimension is not known", () => {
+    // Zero on an audio-only or still-loading file.
+    expect(playerRatio(0, 0)).toBeNull();
+    expect(playerRatio(1920, 0)).toBeNull();
+    expect(playerRatio(0, 1080)).toBeNull();
   });
 });

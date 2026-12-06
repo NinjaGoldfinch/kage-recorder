@@ -47,6 +47,7 @@ flowchart TB
     LIBP["lib/library/<br/><small>filters, sort, stats, scoreboard,<br/>build, problems · pure, tested</small>"]
     SETP["lib/settings/<br/><small>notes, backfill, retention, audio,<br/>capture, update, about · pure, tested</small>"]
     REVP["lib/review/<br/><small>hotkeys, playback, rail,<br/>clock, facts, notes · pure, tested</small>"]
+    REVR["lib/review/*.svelte.ts<br/><small>Player, PlayerAudio, NoteComposer<br/>owns: the player's elements and state,<br/>one per page</small>"]
     RFV["lib/components/reviewform/<br/><small>ReviewForm, RatingControl</small>"]
     RFS["lib/stores/gameReview.svelte.ts<br/><small>owns: the open game, its draft review,<br/>the autosave queue</small>"]
     OBV["lib/components/objectives/<br/><small>Objectives</small>"]
@@ -117,6 +118,13 @@ flowchart TB
     LIBS --> LIBP
     LIBS --> BRIDGE
     REVV --> REVS
+    REVV --> REVR
+    REVR --> REVP
+    REVR --> TL
+    REVR --> REVS
+    REVR --> RFS
+    REVR --> TOASTS
+    REVR --> BRIDGE
     REVV --> REVP
     REVV --> TL
     REVV --> FMT
@@ -157,6 +165,7 @@ flowchart TB
     style LIBP fill:#e8f5e9,stroke:#2e7d32
     style SETP fill:#e8f5e9,stroke:#2e7d32
     style REVP fill:#e8f5e9,stroke:#2e7d32
+    style REVR fill:#fff3e0,stroke:#ef6c00
     style RFV fill:#fff3e0,stroke:#ef6c00
     style RFS fill:#fff3e0,stroke:#ef6c00
     style OBV fill:#fff3e0,stroke:#ef6c00
@@ -736,7 +745,7 @@ Capping the height directly is the version that looks right and is wrong: the
 element keeps its full width, `object-fit: contain` letterboxes inside it, and
 resizing the window grows and shrinks black bars, which is why the original
 `max-height: 60vh` was removed ([frontend.md](frontend.md#theming)).
-`Review.svelte` publishes the ratio on `.review-body` at `loadedmetadata`,
+`Player.onLoadedMetadata` publishes the ratio on `.review-body` at `loadedmetadata`,
 falling back to the 16/9 placeholder the video already uses, because the
 column widths and the timeline's growth are worked out from it too.
 
@@ -1479,10 +1488,13 @@ The player is not the same shape as the other views.
 
 **A `<video>`'s position is not state.** `currentTime` changes sixty times a
 second while playing, the element is its own source of truth, and every seek is
-a command rather than an assignment. So `Review.svelte` holds a real element
-reference and talks to it directly, exactly as `review.ts` did: the rAF
-playhead loop, the pointer-capture scrubbing, the stem `<audio>`, fullscreen
-and the visibility pause are all imperative and stay that way.
+a command rather than an assignment. So the page holds a real element
+reference and talks to it directly: the rAF playhead loop, the pointer-capture
+scrubbing, the stem `<audio>`, fullscreen and the visibility pause are all
+imperative and stay that way. The element reference and that imperative code
+live in the `Player` rune store (`lib/review/player.svelte.ts`), one per
+mounted page, with the sound in `PlayerAudio` and the note editor in
+`NoteComposer` beside it. `Review.svelte` is markup and wiring over them.
 
 What changed is that the island now has a defined coastline.
 
@@ -1500,9 +1512,10 @@ different elements, and are now one `graphView` call returning which of five to
 render.
 
 **The store holds the recording, never the player.** `currentTime`, `paused`,
-`volume`, the selected track and the fullscreen state all live on the component
-beside the elements that own them. Putting any of them in the store would be
-claiming they are shared, and nothing else has any business reading them.
+`volume`, the selected track and the fullscreen state all live in the `Player`
+that holds the elements that own them. A `Player` belongs to the page that made
+it and is not a shared store: putting any of this in `stores/` would be
+claiming it is shared, and nothing else has any business reading it.
 
 Two small corrections fell out of testing. `seekTo` and `togglePlay` both
 guarded on `Number.isFinite(video.duration)`; they guard on
@@ -1513,7 +1526,7 @@ window makes them no-ops rather than seeking to zero.
 The `[` / `]` / `d` / `D` hotkeys are **the only marker navigation available in
 fullscreen**, because the rich timeline is outside `.player-wrap` and is
 therefore not rendered there. `lib/review/hotkeys.ts` is the decision and
-`Review.svelte` acts on it, which is what finally made the guards testable: a
+`Player` acts on it, which is what finally made the guards testable: a
 focused `<button>` must not swallow the arrows, because clicking a timeline
 glyph leaves one focused.
 
@@ -1670,6 +1683,11 @@ truth and wins any disagreement.
 
 ## Review player
 
+- The player lives in `lib/review/player.svelte.ts` (`Player`), with its sound
+  in `audio.svelte.ts` (`PlayerAudio`) and the note editor in
+  `composer.svelte.ts` (`NoteComposer`). **A change of speed, volume or mute
+  never reloads the file**: the load effect re-runs only when the open
+  recording or the element changes.
 - A plain `<video>` element. H.264/AAC MP4 decodes natively in the webview, so
   seeking and playback rate come for free.
 - Video loads through Tauri's asset protocol (`convertFileSrc`), scoped in
@@ -1687,8 +1705,8 @@ truth and wins any disagreement.
   rectangle in the middle of a black screen.
 - **Two seek surfaces, one implementation.** The plain progress bar inside the
   player and the rich `#vod-timeline` below it both go through
-  `bindScrubbing` + `seekFromPointer`, which take the element to measure
-  against. The in-player bar carries no marker ticks; the timeline keeps the
+  `Player.startScrub` and `Player.seekFromPointer` (over `pointerTime`),
+  which take the element to measure against. The in-player bar carries no marker ticks; the timeline keeps the
   metric graph, marker glyphs and ruler. The timeline is *outside*
   `.player-wrap`, so it is unavailable in fullscreen. There, marker
   navigation is the `[` / `]` / `d` / `D` hotkeys, which are bound at the
@@ -1713,7 +1731,7 @@ truth and wins any disagreement.
   to switch tracks within one element
   ([capture.md](capture.md#audio-tracks)).
 - Because of that, **volume and mute are held as state, not read off the video
-  element** (`userVolume` / `userMuted` → `applyAudioOutput`). The video is
+  element** (`PlayerAudio`'s `volume` / `muted` → `apply`). The video is
   muted whenever a stem is playing, and controls that read `video.muted` would
   render a muted player over audible sound. The `volumechange` listener was
   removed for the same reason: it would re-enter on the programmatic mute.
@@ -1722,9 +1740,10 @@ truth and wins any disagreement.
   decoding video and playing its stem `<audio>` behind a minimised window,
   which is the largest thing the app can burn while it is out of the way.
   A `visibilitychange` listener pauses it and resumes only what it paused
-  (`pausedByHide`), so a video the user had already paused stays paused.
+  (`Player.listen`, `pausedByHide`), so a video the user had already paused
+  stays paused.
   Pausing cascades through the existing `play`/`pause` handlers, so the rAF
-  playhead loop stops with it, and `resumeStem` hard-resyncs the stem on the
+  playhead loop stops with it, and `PlayerAudio.resume` hard-resyncs the stem on the
   way back, so it cannot return drifted.
 
 ## Escaping, and why there is nothing left to call

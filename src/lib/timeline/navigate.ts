@@ -46,3 +46,8 @@ export function nextMarker(
     candidates[candidates.length - 1]
   );
 }
+
+/** Markers of a death: what `d` and `D` walk between. */
+export function isDeath(m: { kind: string }): boolean {
+  return m.kind === "death";
+}

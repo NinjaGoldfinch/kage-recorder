@@ -1,10 +1,10 @@
 /**
  * Which key does what in the review player.
  *
- * Extracted from `review.ts`'s `handleHotkey` by WS4.5. The decision and the
- * acting on it were one `else if` chain that called six different functions;
- * separating them is what makes the guards testable, and the guards are the
- * part that has already been got wrong once.
+ * The decision (`hotkeyAction`) is pure, and separate from acting on it, which
+ * is what makes the guards testable; they are the part that has already been
+ * got wrong once. `listenForHotkeys` is the thin wrapper that touches the
+ * document and acts on the decision.
  *
  * **These are the only marker navigation available in fullscreen.** The rich
  * timeline lives outside `.player-wrap`, so it is not rendered there.
@@ -115,4 +115,49 @@ export function hotkeyAction(key: string, ctx: HotkeyContext, ctrl = false): Hot
     default:
       return null;
   }
+}
+
+/**
+ * The context a keystroke is judged in, read from the focused element and the
+ * page's own state.
+ */
+export function hotkeyContext(
+  active: Element | null,
+  reviewOpen: boolean,
+  menuOpen: boolean,
+): HotkeyContext {
+  return {
+    reviewOpen,
+    typing: !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA"),
+    onFormControl: ownsSpace(active),
+    onArrowControl: active?.tagName === "SELECT",
+    menuOpen,
+  };
+}
+
+/**
+ * Listens for keys on `doc` and runs the handler `hotkeyAction` picks. Not
+ * pure: it touches the document. Returns the function that stops listening.
+ *
+ * `preventDefault` is called only for a key that has an action, so every other
+ * key keeps its default. `state` is read per keystroke, never at setup.
+ */
+export function listenForHotkeys(
+  doc: Document,
+  state: () => { reviewOpen: boolean; menuOpen: boolean },
+  handlers: Record<HotkeyAction, () => void>,
+): () => void {
+  function onKey(e: KeyboardEvent) {
+    const { reviewOpen, menuOpen } = state();
+    const action = hotkeyAction(
+      e.key,
+      hotkeyContext(doc.activeElement, reviewOpen, menuOpen),
+      e.ctrlKey,
+    );
+    if (action === null) return;
+    e.preventDefault();
+    handlers[action]();
+  }
+  doc.addEventListener("keydown", onKey);
+  return () => doc.removeEventListener("keydown", onKey);
 }
