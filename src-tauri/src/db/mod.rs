@@ -1921,12 +1921,6 @@ impl Db {
     }
 }
 
-/// The upsert behind `insert_recording`, on a connection the caller holds so
-/// that the finalize can run it inside its own transaction.
-///
-/// Upserts on `path` rather than a plain `INSERT`, so that two writers naming
-/// the same file converge on one row instead of failing the `UNIQUE`
-/// constraint and dropping it.
 /// The rule for "the post-game summary has not fully landed", written once for
 /// `recordings_awaiting_summary` and `summary_complete`. A fragment over the
 /// `recordings` table, not aliased.
@@ -1965,6 +1959,12 @@ pub(crate) fn set_settle_states_in(
     Ok(())
 }
 
+/// The upsert behind `insert_recording`, on a connection the caller holds so
+/// that the finalize can run it inside its own transaction.
+///
+/// Upserts on `path` rather than a plain `INSERT`, so that two writers naming
+/// the same file converge on one row instead of failing the `UNIQUE`
+/// constraint and dropping it.
 fn insert_recording_in(conn: &Connection, new: &NewRecording) -> Result<i64, DbError> {
     conn.query_row(
         "INSERT INTO recordings

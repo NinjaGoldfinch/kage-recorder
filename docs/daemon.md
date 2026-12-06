@@ -250,14 +250,63 @@ toast, and now names the Windows build as well.
 
 ### One notifier, one seam
 
-`Supervisor` now has a single `set_event_notifier` over a `SupervisorEvent`
-enum of `LibraryChanged`, `RecordingStarted`, `Finalized` and `RecordingFailed`,
+`Supervisor` has a single notifier (`Callbacks::on_event`, given at
+construction) over a `SupervisorEvent` enum of `LibraryChanged`, `RecordingStarted`, `Finalized` and `RecordingFailed`,
 rather than a callback per signal. The finalize toast needed to know *what* was
 written, which a bare "something changed" callback cannot say, and adding a
 second one-off notifier would have meant a third later. `Finalized` carries the
 recording's capture problems beside it, for the same reason. When the recorder moves
 into its own process this seam becomes a socket write, and there should be
 exactly one place to change it.
+
+### The supervisor's locks
+
+The supervisor has nine mutexes. The state machine and the moment it last moved
+share one (`machine`); the rest stand alone: `recorder` (shared with `Ctx`),
+`last_finalized`, `session`, `pending_game`, `lockfile`, `rank_before`,
+`gameflow_task` and `live_client_task`. `pending_game` and `rank_before` are
+reset together but read at different moments, so they stay apart.
+
+**The order** is one total order, and a thread only waits for a lock later than
+every lock it holds:
+
+`recorder` → `machine` → `last_finalized` → `session` → `pending_game` →
+{`lockfile`, `rank_before`, `gameflow_task`, `live_client_task`}
+
+The last four are leaves. `try_lock` sites cannot wait at all. Every nesting in
+`supervisor.rs` follows it, and the argument is written on the `Supervisor`
+struct so a change can be checked against it.
+
+**The database** is called under the recorder lock (the finalize, retention) or
+under no supervisor lock, never under `machine`, `session`, `last_finalized` or
+`pending_game`, and nothing in `db` calls back into the supervisor.
+
+**The callbacks** (`Callbacks`: the notifier, the contract-event sink and the
+settle requester) are given when the supervisor is built, through
+`Supervisor::with_callbacks`, which hands them a `Weak` to the supervisor. The
+daemon builds the supervisor inside the `Arc::new_cyclic` that builds `Ctx`, so
+the notifier can hold a `Weak<Ctx>` and the settle requester a
+`Weak<Supervisor>`. Each callback returns at once, may be called with the
+recorder lock held, and must not take the recorder lock or call a supervisor
+method that does. None takes a supervisor lock when called.
+
+**Outside `supervisor.rs`**, no code holds the recorder lock across a call into
+the supervisor. `core` (`is_recording`, `start_recording`, `stop_recording`,
+`get_capture_status`), `dev/info.rs`, `update.rs`, `lib.rs` and
+`release_before_exit` each take it alone. It must stay so: `dispatch`,
+`finalize_for_shutdown` and anything that starts or stops a recording take the
+recorder themselves, and the lock is not re-entrant.
+
+**A poisoned lock** is recovered and logged once for each lock, for each
+supervisor, rather than panicking every later call. The flag is left set. For
+the shared recorder lock that means, until the daemon restarts: `is_recording`,
+`start_recording`, `stop_recording`, `get_capture_status` and the dev health
+view return an error; the update gate and `quit_recorder` count it as
+recording, so an update does not install and a quit needs `force`; and the
+release at exit and before an install is skipped with a warning. The log line
+for the recorder says so. Recovery does not retry the call that panicked, and
+the task it ran on has ended: a panic inside a dispatch on the lockfile watch's
+task ends that watch, and nothing restarts it.
 
 ### The window is a client of the daemon
 
@@ -399,8 +448,10 @@ stopped.
 That finalize runs on the async runtime's blocking pool, not on a thread of
 its own. The daemon's settle requester would call `tokio::spawn`, which
 panics on a thread with no runtime, and it runs under the recorder lock, so a
-panic there poisons the lock and stops the resume with nothing in the log. The
-`Settler` therefore spawns through a handle captured at startup, the daemon logs
+panic there poisons the lock and costs that finalize. The supervisor recovers
+the lock and logs it ([The supervisor's locks](#the-supervisors-locks)), so
+later starts still work, but the resume the panic cut short does not happen.
+The `Settler` therefore spawns through a handle captured at startup, the daemon logs
 panics to `daemon.log`, and the check logs whether it is resuming.
 
 The restart is bounded, three per game (`machine::MAX_CAPTURE_RESTARTS`): a

@@ -28,7 +28,8 @@ use crate::live_client::team_diff;
 use crate::recorder::{RecordConfig, Recorder};
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::JoinHandle;
 
@@ -136,9 +137,9 @@ impl PendingSample {
 }
 
 /// The one seam between the supervisor and whatever is listening. Named so
-/// the `Mutex<Option<Box<dyn ...>>>` stack stays readable, and so the process
-/// split has one type to change.
-type EventNotifier = Box<dyn Fn(SupervisorEvent) + Send + Sync>;
+/// the `Option<Box<dyn ...>>` stack stays readable, and so the process split
+/// has one type to change.
+pub type EventNotifier = Box<dyn Fn(SupervisorEvent) + Send + Sync>;
 
 /// Where contract events go — WS2.3's `EventSink`.
 ///
@@ -154,8 +155,8 @@ type EventNotifier = Box<dyn Fn(SupervisorEvent) + Send + Sync>;
 /// WS3 folds these together when notifications move into the daemon and this
 /// seam becomes a socket write.
 ///
-/// Type-erased for exactly the reason `on_event` is; see the field's comment.
-type EventSink = Box<dyn Fn(crate::contract::events::Event) + Send + Sync>;
+/// Type-erased for exactly the reason `Callbacks::on_event` is.
+pub type EventSink = Box<dyn Fn(crate::contract::events::Event) + Send + Sync>;
 
 /// What the supervisor asks of whoever settles recordings (`crate::settle`).
 pub enum SettleRequest {
@@ -175,15 +176,15 @@ pub enum SettleRequest {
 /// The seam for "this recording is written, or a client is here: settle what
 /// is owed".
 ///
-/// Type-erased for exactly the reason `on_event` is, and it matters more
+/// Type-erased for exactly the reason `Callbacks::on_event` is, and it matters more
 /// here: `stop_recording` is one of the few pieces of this file's async
 /// glue that is directly unit-tested, and a bare
 /// `tauri::async_runtime::spawn` in it would drag the Tauri runtime into a
 /// code path `cargo test` executes. The tests leave this `None` or collect the
-/// requests, so nothing spawns. Whatever is installed **must return
+/// requests, so nothing spawns. Whatever is given **must return
 /// immediately**: a finalize calls it from `stop_recording`, under the recorder
 /// lock, so the work behind it is spawned through a runtime handle.
-type SettleRequester = Box<dyn Fn(SettleRequest) + Send + Sync>;
+pub type SettleRequester = Box<dyn Fn(SettleRequest) + Send + Sync>;
 
 /// Something the supervisor wants the rest of the app to know about.
 ///
@@ -600,8 +601,110 @@ impl RecordingSession {
     }
 }
 
+/// The state machine and when it last moved, under one lock: they change
+/// together in `dispatch_one`, and nothing reads one without wanting the other
+/// to agree.
+struct Machine {
+    machine: StateMachine,
+    /// Epoch milliseconds at which the current state was entered, so
+    /// `Event::StateChanged` can carry `since_ms` without a client timing it
+    /// itself. Set by `dispatch_one` on every transition that actually moves.
+    since_ms: i64,
+}
+
+/// The three callbacks a `Supervisor` calls out through, given when it is
+/// built (`Supervisor::with_callbacks`). Each is `None` by default, which is
+/// what every unit test that does not care gets: nothing is emitted, nothing
+/// is spawned.
+///
+/// **The rule for all three:** return at once; may be called with the recorder
+/// lock held; must not take the recorder lock, or call a supervisor method
+/// that does. The lock is not re-entrant, so a callback that did would wait
+/// for itself. See the lock order on `Supervisor`.
+#[derive(Default)]
+pub struct Callbacks {
+    /// Type-erased, and a closure rather than an `AppHandle`, on purpose:
+    /// holding the handle and calling `Emitter::emit` on it made Tauri's Wry
+    /// window machinery reachable from this module, and this module has unit
+    /// tests, so the linker could no longer discard it from the test harness.
+    /// That dragged the Win32 GUI stack into the test executable, which has no
+    /// application manifest, and it died at load with
+    /// STATUS_ENTRYPOINT_NOT_FOUND before running a test.
+    pub on_event: Option<EventNotifier>,
+    /// Where contract events go. Type-erased for the same reason.
+    pub on_contract_event: Option<EventSink>,
+    /// Where a finalize and a client connection send what they ask for. `None`
+    /// means a finalized recording keeps whatever Live Client Data established
+    /// and is never revisited, no file is touched and no process is spawned.
+    pub settle_requester: Option<SettleRequester>,
+}
+
+/// # Locks
+///
+/// Nine mutexes, and **one total order** to take them in:
+///
+/// `recorder` → `machine` → `last_finalized` → `session` → `pending_game` →
+/// { `lockfile`, `rank_before`, `gameflow_task`, `live_client_task` }
+///
+/// The last four are leaves: nothing is acquired while one is held. A thread
+/// only ever waits for a lock that comes later than every lock it holds, so
+/// there is no cycle and no deadlock. `try_lock` sites cannot wait at all.
+///
+/// - `stop_recording` takes `session` (released), then holds `recorder` across
+///   `pending_game`, `last_finalized`, `lockfile`, `rank_before`, the database
+///   and the callbacks.
+/// - `status` holds `machine`, `last_finalized` and `session` at once, as
+///   temporaries of one expression, in that order.
+/// - `on_snapshot` holds `session` while taking `pending_game`, and drops
+///   `session` before it `try_lock`s the recorder.
+/// - `start_recording`, `sync_capture_backend` and `check_capture` take
+///   `recorder` with nothing else held, and `dispatch_one` releases `machine`
+///   before it executes an action.
+///
+/// **The database.** A database call is made under the recorder lock (the
+/// finalize, retention) or under no supervisor lock. It is never made under
+/// `machine`, `session`, `last_finalized` or `pending_game`, and nothing in
+/// `db` calls back into the supervisor.
+///
+/// **The callbacks** (`Callbacks`) run with at most the recorder lock held
+/// (`publish_finalized` clones what it needs and lets go of `last_finalized`
+/// first), and none takes a supervisor lock synchronously. The sink is
+/// `snapshot::Stream::publish`, atomics and a `try_lock` and then a broadcast
+/// send. The notifier is `notify::on_supervisor_event`, which upgrades a
+/// `Weak<Ctx>`, reads preferences from the database and shows a toast. The
+/// settle requester only spawns through a runtime handle; its quiet check
+/// calls `status()` later, on a task that holds no supervisor lock.
+///
+/// **Outside this file.** The recorder is shared with the daemon's `Ctx`. At
+/// present no code outside holds that lock across a call into the supervisor:
+/// `core/mod.rs` (`is_recording`, `start_recording`, `stop_recording`,
+/// `get_capture_status`), `dev/info.rs`, `daemon/update.rs`, `lib.rs` and
+/// `release_before_exit` each take it alone. It must stay so: `dispatch`,
+/// `finalize_for_shutdown` and anything that starts or stops a recording take
+/// the recorder themselves, and the lock is not re-entrant.
+///
+/// # A panic while a lock is held
+///
+/// A lock a panic poisoned is recovered, not propagated: the guard is taken
+/// from the poison error and used, and the supervisor logs it once for that
+/// lock (`note_poisoned`). Before, one panic made every later `lock().unwrap()`
+/// panic too, and the daemon stopped recording until it was restarted.
+///
+/// - **The flag is left set.** Nothing calls `clear_poison`, so
+///   `Mutex::is_poisoned` stays true. For the recorder, which the daemon shares,
+///   that means until the daemon restarts: `is_recording`, `start_recording`,
+///   `stop_recording`, `get_capture_status` and the dev health view return an
+///   error; the update gate and `quit_recorder` count it as recording, so an
+///   update does not install and a quit needs `force`; and the release at exit
+///   and before an install is skipped with a warning. The log line for the
+///   recorder says the rest of the daemon still sees it as poisoned.
+/// - **Recovery does not retry.** The call that panicked is not run again, and
+///   the task it ran on has ended. A panic inside a dispatch on the lockfile
+///   watch's task ends that watch, and nothing restarts it.
+/// - What the lock holds may be half-updated; that is accepted, as the
+///   alternative was to stop for good.
 pub struct Supervisor {
-    machine: Mutex<StateMachine>,
+    machine: Mutex<Machine>,
     recorder: Arc<Mutex<Box<dyn Recorder>>>,
     recordings_dir: PathBuf,
     db: Arc<Db>,
@@ -633,38 +736,40 @@ pub struct Supervisor {
     /// lifetime — one game's worth.
     rank_before: Mutex<Option<lcu::ranked::Standing>>,
     last_finalized: Mutex<Option<FinalizedRecording>>,
-    /// Set once at startup via `set_event_notifier`, rather
-    /// than taken in `new`, so the unit tests below can still build a
-    /// `Supervisor` without a Tauri runtime. `None` simply means nothing
-    /// is emitted.
-    ///
-    /// Deliberately a boxed closure rather than an `AppHandle`. Holding
-    /// the handle here and calling `Emitter::emit` on it made Tauri's Wry
-    /// window machinery *reachable* from this module — and this module has
-    /// unit tests, so the linker could no longer discard it from the test
-    /// harness. That dragged the whole Win32 GUI stack (`user32`, `gdi32`,
-    /// `comctl32`, `ole32`, `shell32`, …) into the test executable's
-    /// import table, and a `cargo test` binary carries no application
-    /// manifest — so Windows resolved `comctl32.dll` to the v5
-    /// side-by-side assembly, which lacks the v6 exports Tauri links
-    /// against. The test binary then died at load with
-    /// STATUS_ENTRYPOINT_NOT_FOUND before running a single test.
-    /// Type-erasing the emit keeps all of that inside `lib.rs`'s `run()`,
-    /// which stays dead code — and so gets stripped — in a test build.
-    on_event: Mutex<Option<EventNotifier>>,
-    /// The contract-event sink. Installed from `lib.rs` like `on_event`, and
-    /// `None` in every unit test that does not deliberately install one, so the
-    /// paths below behave exactly as they did before this existed.
-    on_contract_event: Mutex<Option<EventSink>>,
-    /// Epoch milliseconds at which the current state was entered, so
-    /// `Event::StateChanged` can carry `since_ms` without a client timing it
-    /// itself. Set by `dispatch_one` on every transition that actually moves.
-    state_since_ms: Mutex<i64>,
-    /// Set once at startup from the daemon, like `on_event`. `None` means a
-    /// finalized recording keeps whatever Live Client Data established and
-    /// is never revisited, no file is touched and no process is spawned,
-    /// which is what every unit test below wants.
-    settle_requester: Mutex<Option<SettleRequester>>,
+    callbacks: Callbacks,
+    /// One bit per `Lock` that has been logged as poisoned.
+    poison_noted: AtomicU16,
+}
+
+/// Which mutex a lock call is for: names it in the log, and picks its bit in
+/// `Supervisor::poison_noted`.
+#[derive(Debug, Clone, Copy)]
+enum Lock {
+    Machine,
+    Recorder,
+    GameflowTask,
+    LiveClientTask,
+    Session,
+    Lockfile,
+    PendingGame,
+    RankBefore,
+    LastFinalized,
+}
+
+impl Lock {
+    fn name(self) -> &'static str {
+        match self {
+            Lock::Machine => "machine",
+            Lock::Recorder => "recorder",
+            Lock::GameflowTask => "gameflow_task",
+            Lock::LiveClientTask => "live_client_task",
+            Lock::Session => "session",
+            Lock::Lockfile => "lockfile",
+            Lock::PendingGame => "pending_game",
+            Lock::RankBefore => "rank_before",
+            Lock::LastFinalized => "last_finalized",
+        }
+    }
 }
 
 impl Supervisor {
@@ -673,8 +778,24 @@ impl Supervisor {
         recordings_dir: PathBuf,
         db: Arc<Db>,
     ) -> Arc<Self> {
-        Arc::new(Self {
-            machine: Mutex::new(StateMachine::new()),
+        Self::with_callbacks(recorder, recordings_dir, db, |_| Callbacks::default())
+    }
+
+    /// Builds a supervisor with its callbacks in place. `callbacks` is given a
+    /// `Weak` to the supervisor being built, for a callback that has to call
+    /// back into it later (the settle requester asks it whether it is quiet);
+    /// the `Weak` cannot be upgraded until this returns.
+    pub fn with_callbacks(
+        recorder: Arc<Mutex<Box<dyn Recorder>>>,
+        recordings_dir: PathBuf,
+        db: Arc<Db>,
+        callbacks: impl FnOnce(&Weak<Supervisor>) -> Callbacks,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            machine: Mutex::new(Machine {
+                machine: StateMachine::new(),
+                since_ms: timestamp_millis(),
+            }),
             recorder,
             recordings_dir,
             db,
@@ -685,52 +806,66 @@ impl Supervisor {
             lockfile: Mutex::new(None),
             pending_game: Mutex::new(lcu::GameIdentity::default()),
             last_finalized: Mutex::new(None),
-            on_event: Mutex::new(None),
-            on_contract_event: Mutex::new(None),
-            state_since_ms: Mutex::new(timestamp_millis()),
-            settle_requester: Mutex::new(None),
+            callbacks: callbacks(me),
+            poison_noted: AtomicU16::new(0),
         })
     }
 
-    /// Gives the supervisor a way to tell the frontend the library
-    /// changed. Called once from `lib.rs`'s `setup`, after the app is
-    /// built. See `on_event` for why this takes a closure and not an
-    /// `AppHandle`.
-    ///
-    /// One notifier over an event enum rather than one per signal: the
-    /// process split will replace what sits behind this seam with a socket
-    /// write, and having a single seam to replace is the point.
-    pub fn set_event_notifier(&self, notify: EventNotifier) {
-        *self.on_event.lock().unwrap() = Some(notify);
+    /// Takes `m`, recovering it if a panic poisoned it. The only place a
+    /// supervisor mutex is locked blockingly. See "A panic while a lock is held"
+    /// on `Supervisor`.
+    fn lock<'a, T>(&self, which: Lock, m: &'a Mutex<T>) -> MutexGuard<'a, T> {
+        match m.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                self.note_poisoned(which);
+                poisoned.into_inner()
+            }
+        }
     }
 
-    /// Gives the supervisor somewhere to publish contract events. Called once
-    /// from `lib.rs`'s `setup`, beside `set_event_notifier`, and for the same
-    /// reason type-erased rather than handed an `AppHandle`.
-    pub fn set_event_sink(&self, sink: EventSink) {
-        *self.on_contract_event.lock().unwrap() = Some(sink);
+    /// `lock` that does not wait: `None` only when another thread holds `m`.
+    /// A poisoned lock nobody holds is recovered, not treated as busy.
+    fn try_lock<'a, T>(&self, which: Lock, m: &'a Mutex<T>) -> Option<MutexGuard<'a, T>> {
+        match m.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(poisoned)) => {
+                self.note_poisoned(which);
+                Some(poisoned.into_inner())
+            }
+        }
     }
 
-    /// Gives the supervisor somewhere to send what a finalize and a client
-    /// connection ask for. Called once from the daemon's `wire_settle`.
-    ///
-    /// **Whatever is installed here must return immediately**: the finalize
-    /// calls it from inside `stop_recording` under the recorder lock, which
-    /// would otherwise be held for as long as a stream copy of a file that can
-    /// be gigabytes, blocking `is_recording` (polled once a second) and
-    /// `start_recording`, which is how the next game begins.
-    pub fn set_settle_requester(&self, request: SettleRequester) {
-        *self.settle_requester.lock().unwrap() = Some(request);
+    /// Logs that `which` was found poisoned, the first time only. Returns
+    /// whether it logged. The flag itself is left set: the recorder lock is
+    /// shared, and the rest of the daemon reads it.
+    fn note_poisoned(&self, which: Lock) -> bool {
+        let bit = 1u16 << (which as u16);
+        let first = self.poison_noted.fetch_or(bit, Ordering::Relaxed) & bit == 0;
+        if first {
+            let also = if matches!(which, Lock::Recorder) {
+                "; the rest of the daemon still sees it as poisoned"
+            } else {
+                ""
+            };
+            error!(
+                "state_machine",
+                "the {} lock was poisoned by a panic; carrying on with what it holds{also}",
+                which.name()
+            );
+        }
+        first
     }
 
     fn request_settle_work(&self, request: SettleRequest) {
-        if let Some(requester) = self.settle_requester.lock().unwrap().as_ref() {
+        if let Some(requester) = self.callbacks.settle_requester.as_ref() {
             requester(request);
         }
     }
 
     fn emit(&self, event: SupervisorEvent) {
-        if let Some(notify) = self.on_event.lock().unwrap().as_ref() {
+        if let Some(notify) = self.callbacks.on_event.as_ref() {
             notify(event);
         }
     }
@@ -738,12 +873,10 @@ impl Supervisor {
     /// Publishes one contract event. A no-op when no sink is installed, which
     /// is what every unit test that does not care about events gets.
     ///
-    /// The sink runs **under the lock**, exactly as `emit` runs its notifier —
-    /// so a sink that called back into the supervisor would deadlock. The one
-    /// installed from `lib.rs` emits a Tauri event and returns, like the
-    /// notifier beside it.
+    /// The sink runs **under whatever lock the caller holds**, as `emit` runs
+    /// its notifier, so it must obey the rule on `Callbacks`.
     fn publish(&self, event: crate::contract::events::Event) {
-        if let Some(publish) = self.on_contract_event.lock().unwrap().as_ref() {
+        if let Some(publish) = self.callbacks.on_contract_event.as_ref() {
             publish(event);
         }
     }
@@ -759,12 +892,10 @@ impl Supervisor {
 
     pub fn status(&self) -> SupervisorStatus {
         SupervisorStatus {
-            state: self.machine.lock().unwrap().state.clone(),
-            last_finalized: self.last_finalized.lock().unwrap().clone(),
+            state: self.lock(Lock::Machine, &self.machine).machine.state.clone(),
+            last_finalized: self.lock(Lock::LastFinalized, &self.last_finalized).clone(),
             recording_elapsed_s: self
-                .session
-                .lock()
-                .unwrap()
+                .lock(Lock::Session, &self.session)
                 .as_ref()
                 .map(|s| s.record_started_at.elapsed().as_secs_f64()),
         }
@@ -779,7 +910,7 @@ impl Supervisor {
     /// `None` is the resting state, not a failure.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn current_recording(&self) -> Option<crate::contract::snapshot::CurrentRecording> {
-        let guard = self.session.lock().unwrap();
+        let guard = self.lock(Lock::Session, &self.session);
         let session = guard.as_ref()?;
         Some(crate::contract::snapshot::CurrentRecording {
             file_stem: session.file_stem.clone(),
@@ -806,7 +937,7 @@ impl Supervisor {
     /// so it must not be called from the main thread, which on the tray path
     /// would freeze the menu and the whole event loop for seconds.
     pub fn finalize_for_shutdown(&self) -> bool {
-        if self.session.lock().unwrap().is_none() {
+        if self.lock(Lock::Session, &self.session).is_none() {
             return false;
         }
         self.stop_recording();
@@ -839,21 +970,25 @@ impl Supervisor {
     }
 
     fn dispatch_one(self: &Arc<Self>, event: StateEvent) {
-        let (actions, state, moved) = {
-            let mut machine = self.machine.lock().unwrap();
-            let before = machine.state.clone();
-            let actions = machine.handle(event);
-            let after = machine.state.clone();
-            (actions, after.clone(), before != after)
+        let (actions, state, since_ms) = {
+            let mut guard = self.lock(Lock::Machine, &self.machine);
+            let before = guard.machine.state.clone();
+            let actions = guard.machine.handle(event);
+            let after = guard.machine.state.clone();
+            // Stamped under the same lock as the transition, so a reader of
+            // both sees a state with the moment it was entered.
+            let moved = before != after;
+            if moved {
+                guard.since_ms = timestamp_millis();
+            }
+            (actions, after, moved.then_some(guard.since_ms))
         };
         // **One event per transition, not per handled event.** `dispatch` runs
-        // this twice — the caller's event, then a blanket `FinalizeComplete`
-        // that no-ops everywhere but `Finalizing` — and gameflow re-reports the
+        // this twice: the caller's event, then a blanket `FinalizeComplete`
+        // that no-ops everywhere but `Finalizing`. Gameflow also re-reports the
         // phase it is already in, so emitting on every `handle` would push a
         // redraw at 1 Hz for a state nobody moved out of.
-        if moved {
-            let since_ms = timestamp_millis();
-            *self.state_since_ms.lock().unwrap() = since_ms;
+        if let Some(since_ms) = since_ms {
             self.publish(crate::contract::events::Event::StateChanged {
                 state: state.clone(),
                 since_ms,
@@ -867,7 +1002,7 @@ impl Supervisor {
         // refused. Dropping it makes "is there a client" answerable
         // without making one.
         if matches!(state, GameState::Idle) {
-            *self.lockfile.lock().unwrap() = None;
+            *self.lock(Lock::Lockfile, &self.lockfile) = None;
         }
         self.sync_capture_backend(&state);
     }
@@ -890,7 +1025,7 @@ impl Supervisor {
         // nothing would dispatch again until the client came back, leaving
         // the backend warm indefinitely — the exact thing this exists to
         // prevent. Delaying a background poll is the cheaper trade.
-        let mut recorder = self.recorder.lock().unwrap();
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
         if matches!(state, GameState::Idle) {
             recorder.release();
         } else if let Err(e) = recorder.prepare() {
@@ -912,7 +1047,7 @@ impl Supervisor {
     }
 
     fn start_gameflow_watch(self: &Arc<Self>, lockfile: lcu::LockfileInfo) {
-        *self.lockfile.lock().unwrap() = Some(lockfile.clone());
+        *self.lock(Lock::Lockfile, &self.lockfile) = Some(lockfile.clone());
 
         // A client just became reachable, which is the only moment an
         // interrupted patch can be finished. Deliberately here rather than at
@@ -945,11 +1080,11 @@ impl Supervisor {
             })
             .await;
         });
-        *self.gameflow_task.lock().unwrap() = Some(handle);
+        *self.lock(Lock::GameflowTask, &self.gameflow_task) = Some(handle);
     }
 
     fn stop_gameflow_watch(&self) {
-        if let Some(handle) = self.gameflow_task.lock().unwrap().take() {
+        if let Some(handle) = self.lock(Lock::GameflowTask, &self.gameflow_task).take() {
             handle.abort();
         }
         // The other half of `LcuPhase`, and the reason `phase` is an `Option`:
@@ -973,7 +1108,7 @@ impl Supervisor {
     /// stop a recording — losing the footage over a missing queue label
     /// would be an absurd trade.
     async fn fetch_game_identity(&self) {
-        let lockfile = { self.lockfile.lock().unwrap().clone() };
+        let lockfile = { self.lock(Lock::Lockfile, &self.lockfile).clone() };
         let Some(lockfile) = lockfile else {
             // No gameflow watch is running, so nothing told us a game
             // started — the dev portal's manual start does this.
@@ -1022,13 +1157,13 @@ impl Supervisor {
                                     None => "no standing in this queue — unranked, or placements".into(),
                                 }
                             );
-                            *self.rank_before.lock().unwrap() = standing;
+                            *self.lock(Lock::RankBefore, &self.rank_before) = standing;
                         }
                         Err(e) => warn!("state_machine",
                             "could not read the ladder this game starts from: {e}"),
                     }
                 }
-                *self.pending_game.lock().unwrap() = identity;
+                *self.lock(Lock::PendingGame, &self.pending_game) = identity;
             }
             Err(e) => warn!("state_machine", "could not identify the game: {e}"),
         }
@@ -1039,11 +1174,11 @@ impl Supervisor {
         let handle = tauri::async_runtime::spawn(async move {
             // A new game starts here, so whatever the last one resolved to
             // must not leak into this recording's row.
-            *sup.pending_game.lock().unwrap() = lcu::GameIdentity::default();
+            *sup.lock(Lock::PendingGame, &sup.pending_game) = lcu::GameIdentity::default();
             // Same reason as the identity above: last game's standing must
             // not become this game's *before*, which would measure the wrong
             // interval entirely.
-            *sup.rank_before.lock().unwrap() = None;
+            *sup.lock(Lock::RankBefore, &sup.rank_before) = None;
             sup.fetch_game_identity().await;
 
             let client = match live_client::LiveClientDataClient::new() {
@@ -1071,7 +1206,7 @@ impl Supervisor {
             )
             .await;
         });
-        *self.live_client_task.lock().unwrap() = Some(handle);
+        *self.lock(Lock::LiveClientTask, &self.live_client_task) = Some(handle);
     }
 
     /// Archives a recording's live snapshot (#349). Best effort: a missing
@@ -1088,7 +1223,7 @@ impl Supervisor {
     }
 
     fn stop_live_client_poll(&self) {
-        if let Some(handle) = self.live_client_task.lock().unwrap().take() {
+        if let Some(handle) = self.lock(Lock::LiveClientTask, &self.live_client_task).take() {
             handle.abort();
         }
     }
@@ -1106,7 +1241,7 @@ impl Supervisor {
     fn on_snapshot(self: &Arc<Self>, snapshot: AllGameData, raw: Option<Arc<str>>) {
         self.dispatch(StateEvent::LiveClientUp);
 
-        let mut guard = self.session.lock().unwrap();
+        let mut guard = self.lock(Lock::Session, &self.session);
         let Some(session) = guard.as_mut() else {
             // Polls before capture begins. Traced too: "the endpoint was
             // answering for 40s before recording started" is the answer to
@@ -1130,7 +1265,7 @@ impl Supervisor {
         // first polls, so it is picked up here rather than at `start`, and
         // absorbed rather than assigned: a client that drops out later must
         // not be able to hand back an id this recording already read.
-        session.game.absorb(*self.pending_game.lock().unwrap());
+        session.game.absorb(*self.lock(Lock::PendingGame, &self.pending_game));
         // Last-good, like the scoreboard: the polls after `GameEnd` carry no
         // players and must not replace the one that did (#349).
         if let Some(raw) = raw.filter(|_| !snapshot.all_players.is_empty()) {
@@ -1238,7 +1373,7 @@ impl Supervisor {
                 // it without being told to, because the comparison above is
                 // still looking at the last value that landed.
                 Ok(()) => {
-                    if let Some(session) = self.session.lock().unwrap().as_mut()
+                    if let Some(session) = self.lock(Lock::Session, &self.session).as_mut()
                         && session.recording_id == Some(id)
                     {
                         session.last_live_written = Some(row);
@@ -1258,9 +1393,11 @@ impl Supervisor {
         //
         // `try_lock`, not `lock`: a recorder that is busy is being stopped or
         // started, and either one reads the pipe itself. Waiting here would
-        // park this task for the length of a stop's remux.
+        // park this task for the length of a stop's remux. Only a recorder
+        // another thread holds is skipped: one a panic poisoned is recovered
+        // and asked like any other.
         if collect_output_due(polls)
-            && let Ok(mut recorder) = self.recorder.try_lock()
+            && let Some(mut recorder) = self.try_lock(Lock::Recorder, &self.recorder)
         {
             recorder.collect_output();
         }
@@ -1288,7 +1425,7 @@ impl Supervisor {
     /// that the recording's tail after the last sample is now known to be
     /// game, which the finalize stores for the trim and the player.
     fn on_unreadable_poll(&self) {
-        if let Some(session) = self.session.lock().unwrap().as_mut() {
+        if let Some(session) = self.lock(Lock::Session, &self.session).as_mut() {
             session.unreadable_since_sample = true;
             session.unreadable_polls += 1;
         }
@@ -1342,7 +1479,7 @@ impl Supervisor {
         // for the row below. The guard is dropped before the `match`, which
         // asks nothing more of the recorder.
         let started = {
-            let mut recorder = self.recorder.lock().unwrap();
+            let mut recorder = self.lock(Lock::Recorder, &self.recorder);
             // Before every start rather than once: the box can be replaced
             // with another backend between games (`daemon::backends`).
             recorder.watch_capture(self.capture_watch());
@@ -1410,7 +1547,7 @@ impl Supervisor {
                         None
                     }
                 };
-                *self.session.lock().unwrap() = Some(RecordingSession {
+                *self.lock(Lock::Session, &self.session) = Some(RecordingSession {
                     recording_id,
                     game_id,
                     tracker: MarkerTracker::new(),
@@ -1477,10 +1614,10 @@ impl Supervisor {
     /// recording remuxes it, under the recorder lock, and the caller is the
     /// thread that reads the worker's replies. **On the async runtime's
     /// blocking pool, not a plain thread**, because the finalize it runs calls
-    /// the callbacks `lib.rs` and the daemon install, and those spawn tasks: on
-    /// a thread with no runtime that panicked under the recorder lock and left
-    /// every later start unable to take it (#299). Holds the supervisor
-    /// weakly, because the recorder that holds this closure is held by the
+    /// the callbacks the daemon gives, and those spawn tasks: on a thread with
+    /// no runtime that panicked under the recorder lock, which cost that
+    /// finalize and, before the supervisor recovered poisoned locks, every
+    /// later start (#299). Holds the supervisor weakly, because the recorder that holds this closure is held by the
     /// supervisor.
     fn capture_watch(self: &Arc<Self>) -> crate::recorder::CaptureWatch {
         let supervisor = Arc::downgrade(self);
@@ -1494,13 +1631,18 @@ impl Supervisor {
     /// capture, and if it has, sends `CaptureLost` through the machine,
     /// which finishes the recording now and records the rest of the game
     /// into a fresh one. `wait` says whether to wait for the recorder lock
-    /// or skip the check when it is held.
+    /// or skip the check when another thread holds it. A recorder lock that a
+    /// panic poisoned is recovered either way, so the check still runs.
     ///
     /// The recorder reports a loss once, so this and the poll's check cannot
     /// both act on the same one. The lock is released before the dispatch,
     /// whose stop takes it again.
     fn check_capture(self: &Arc<Self>, wait: bool) {
-        let recorder = if wait { self.recorder.lock().ok() } else { self.recorder.try_lock().ok() };
+        let recorder = if wait {
+            Some(self.lock(Lock::Recorder, &self.recorder))
+        } else {
+            self.try_lock(Lock::Recorder, &self.recorder)
+        };
         let lost = recorder.and_then(|mut recorder| recorder.capture_lost());
         let Some(why) = lost else { return };
         warn!(
@@ -1511,13 +1653,13 @@ impl Supervisor {
         self.dispatch(StateEvent::CaptureLost);
         // Said either way, so a run that does not resume shows why in the log
         // rather than simply going quiet.
-        let state = self.machine.lock().unwrap().state.clone();
+        let state = self.lock(Lock::Machine, &self.machine).machine.state.clone();
         info!("state_machine", "{}", resume_note(&state, self.is_polling()));
     }
 
     /// Whether the Live Client poll is running, for the log line above.
     fn is_polling(&self) -> bool {
-        self.live_client_task.lock().unwrap().is_some()
+        self.lock(Lock::LiveClientTask, &self.live_client_task).is_some()
     }
 
     /// Executes `Action::StopRecording`: stops the recorder, decides what to
@@ -1529,16 +1671,17 @@ impl Supervisor {
     /// `recording_id: None`. The file stays on disk, and an opened row stays
     /// unfinished for `recover_unfinished` at the next start.
     fn stop_recording(&self) {
-        let session = self.session.lock().unwrap().take();
+        let session = self.lock(Lock::Session, &self.session).take();
         // Read before the stop: stopping runs the recorder's shutdown and
         // ffmpeg remux, which takes seconds on a long game, and every one of
         // them would be counted as footage the library claims the file has.
         let elapsed_s = session.as_ref().map(|s| s.record_started_at.elapsed().as_secs_f64());
         let session = session.map(RecordingSession::into_record);
 
-        // Held to the end of the function, as it always was: the lock order
-        // with the database belongs to the supervisor's locking, not here.
-        let mut recorder = self.recorder.lock().unwrap();
+        // Held to the end of the function, as it always was. Why that is safe
+        // with the database and the callbacks is argued under "Locks" on
+        // `Supervisor`.
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
         let backend = recorder.backend_name();
         let stopped = recorder.stop().map_err(|e| e.to_string());
 
@@ -1552,7 +1695,7 @@ impl Supervisor {
                 .map_or(0, |m| m.len() as i64),
             now_ms: timestamp_millis(),
             windows_build: crate::recorder::problem::windows_build(),
-            pending_game: *self.pending_game.lock().unwrap(),
+            pending_game: *self.lock(Lock::PendingGame, &self.pending_game),
         };
         match finalize::decide(session, stopped, &ctx) {
             finalize::Decision::NotSaved(problem) => self.publish_not_saved(problem, &ctx),
@@ -1596,7 +1739,7 @@ impl Supervisor {
     /// Everything that follows a stored (or unstorable) recording, in the
     /// order a client sees it.
     fn publish_finalized(&self, recording_id: Option<i64>, store: finalize::ToStore) {
-        *self.last_finalized.lock().unwrap() = Some(FinalizedRecording {
+        *self.lock(Lock::LastFinalized, &self.last_finalized) = Some(FinalizedRecording {
             recording_id,
             path: store.path,
             markers: store.session_markers,
@@ -1610,7 +1753,10 @@ impl Supervisor {
         // written: the frontend refreshes off the first, a tray notification
         // describes the second. Runs under the recorder lock, so whatever is
         // behind this notifier must stay quick.
-        if let Some(finalized) = self.last_finalized.lock().unwrap().clone() {
+        // Cloned in its own statement, so `last_finalized` is let go of before
+        // the notifier runs.
+        let finalized = self.lock(Lock::LastFinalized, &self.last_finalized).clone();
+        if let Some(finalized) = finalized {
             self.emit(SupervisorEvent::Finalized(finalized, store.problems.clone()));
         }
         self.publish(crate::contract::events::Event::RecordingStopped {
@@ -1706,7 +1852,7 @@ impl Supervisor {
         // Stashed when the gameflow watch started, and deliberately not
         // cleared by `stop_gameflow_watch`: the client is still running and
         // this is exactly when it is needed.
-        let lockfile = self.lockfile.lock().unwrap().clone();
+        let lockfile = self.lock(Lock::Lockfile, &self.lockfile).clone();
         let summary = match (game.game_id, lockfile) {
             (Some(game_id), Some(lockfile)) => Some(Box::new(crate::match_summary::SummaryRequest {
                 recording_id,
@@ -1716,7 +1862,7 @@ impl Supervisor {
                 // Now, because this runs from the finalize: the game has just
                 // ended, which is the whole reason a rank read here is about
                 // this game and the same read tomorrow would not be.
-                standing_before: self.rank_before.lock().unwrap().clone(),
+                standing_before: self.lock(Lock::RankBefore, &self.rank_before).clone(),
                 game_ended_at_ms: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as i64)
@@ -1758,7 +1904,7 @@ impl Supervisor {
     /// recording, so markers and samples accumulating during a recording
     /// are otherwise invisible until it ends.
     pub fn dev_session_view(&self) -> Option<DevSessionView> {
-        let guard = self.session.lock().unwrap();
+        let guard = self.lock(Lock::Session, &self.session);
         let session = guard.as_ref()?;
         Some(DevSessionView {
             marker_count: session.markers.len(),
@@ -1938,10 +2084,18 @@ mod tests {
     /// A supervisor with a recording sink attached, so a test can assert on
     /// what crossed the contract boundary rather than on internal state.
     fn supervisor_with_sink() -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, PathBuf) {
-        let (sup, dir) = test_supervisor();
+        supervisor_with_sink_and(Callbacks::default())
+    }
+
+    /// `supervisor_with_sink` that also carries the rest of `callbacks`.
+    fn supervisor_with_sink_and(
+        mut callbacks: Callbacks,
+    ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, PathBuf) {
         let seen: Arc<Mutex<Vec<ContractEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        sup.set_event_sink(Box::new(move |event| sink.lock().unwrap().push(event)));
+        callbacks.on_contract_event =
+            Some(Box::new(move |event| sink.lock().unwrap().push(event)));
+        let (sup, dir) = test_supervisor_with(callbacks);
         (sup, seen, dir)
     }
 
@@ -2170,6 +2324,10 @@ mod tests {
     }
 
     fn test_supervisor() -> (Arc<Supervisor>, PathBuf) {
+        test_supervisor_with(Callbacks::default())
+    }
+
+    fn test_supervisor_with(callbacks: Callbacks) -> (Arc<Supervisor>, PathBuf) {
         // `line!()` used to stand in for a per-test discriminator here, but
         // it expands at this call site, not the caller's — so it's a single
         // constant and every test shared one directory. With tests running
@@ -2186,7 +2344,7 @@ mod tests {
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         let db = Arc::new(Db::open_temporary().unwrap());
-        (Supervisor::new(recorder, dir.clone(), db), dir)
+        (Supervisor::with_callbacks(recorder, dir.clone(), db, |_| callbacks), dir)
     }
 
     // --- Time alignment across a real poll sequence ----------------------
@@ -2513,15 +2671,26 @@ mod tests {
     fn supervisor_recording_with(
         recorder: Box<dyn Recorder>,
     ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, Arc<Mutex<Vec<SupervisorEvent>>>) {
+        supervisor_recording_with_settler(recorder, None)
+    }
+
+    /// `supervisor_recording_with` that also asks a settle requester, which has
+    /// to be built before the supervisor now that it is given at construction.
+    fn supervisor_recording_with_settler(
+        recorder: Box<dyn Recorder>,
+        settle_requester: Option<SettleRequester>,
+    ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, Arc<Mutex<Vec<SupervisorEvent>>>) {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> = Arc::new(Mutex::new(recorder));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let sup = Supervisor::new(recorder, std::env::temp_dir(), db);
         let seen: Arc<Mutex<Vec<ContractEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        sup.set_event_sink(Box::new(move |event| sink.lock().unwrap().push(event)));
         let told: Arc<Mutex<Vec<SupervisorEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let notifier = Arc::clone(&told);
-        sup.set_event_notifier(Box::new(move |event| notifier.lock().unwrap().push(event)));
+        let sup = Supervisor::with_callbacks(recorder, std::env::temp_dir(), db, |_| Callbacks {
+            on_contract_event: Some(Box::new(move |event| sink.lock().unwrap().push(event))),
+            on_event: Some(Box::new(move |event| notifier.lock().unwrap().push(event))),
+            settle_requester,
+        });
         (sup, seen, told)
     }
 
@@ -2686,13 +2855,6 @@ mod tests {
         let starts = Arc::new(Mutex::new(0));
         let watch = Arc::new(Mutex::new(None));
         let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (sup, seen, told) = supervisor_recording_with(Box::new(DyingRecorder {
-            dir: dir.clone(),
-            lost: Arc::clone(&lost),
-            starts: Arc::clone(&starts),
-            watch: Arc::clone(&watch),
-            ..Default::default()
-        }));
         // Shaped like the daemon's: it spawns onto the ambient runtime, which
         // panics on a thread that has none. The first box run of #299 did
         // exactly that from the capture check's thread, under the recorder
@@ -2702,15 +2864,25 @@ mod tests {
         // the runtime; the capture check's thread gets no such help from it.
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let _on_the_runtime = runtime.enter();
-        {
+        let requester: SettleRequester = {
             let settles = Arc::clone(&settles);
-            sup.set_settle_requester(Box::new(move |request| {
+            Box::new(move |request| {
                 tokio::spawn(async {});
                 if let SettleRequest::Finalized { recording_id, .. } = request {
                     settles.lock().unwrap().push(recording_id);
                 }
-            }));
-        }
+            })
+        };
+        let (sup, seen, told) = supervisor_recording_with_settler(
+            Box::new(DyingRecorder {
+                dir: dir.clone(),
+                lost: Arc::clone(&lost),
+                starts: Arc::clone(&starts),
+                watch: Arc::clone(&watch),
+                ..Default::default()
+            }),
+            Some(requester),
+        );
         sup.dispatch(present());
         sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::InProgress));
         sup.dispatch(StateEvent::LiveClientUp);
@@ -3802,15 +3974,25 @@ mod tests {
     /// Collects what `stop_recording` hands over, standing in for the
     /// closure the daemon installs, which spawns a task, which is exactly
     /// what must not happen in a test binary.
-    fn recording_settler(sup: &Supervisor) -> Settles {
+    fn recording_settler() -> (SettleRequester, Settles) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        sup.set_settle_requester(Box::new(move |request| {
+        let requester: SettleRequester = Box::new(move |request| {
             if let SettleRequest::Finalized { recording_id, summary } = request {
                 sink.lock().unwrap().push((recording_id, summary));
             }
-        }));
-        seen
+        });
+        (requester, seen)
+    }
+
+    /// `test_supervisor` with a settle requester that collects what it is asked.
+    fn supervisor_settling() -> (Arc<Supervisor>, PathBuf, Settles) {
+        let (requester, seen) = recording_settler();
+        let (sup, dir) = test_supervisor_with(Callbacks {
+            settle_requester: Some(requester),
+            ..Callbacks::default()
+        });
+        (sup, dir, seen)
     }
 
     /// The finalize's whole contribution to the LCU patch: hand over the
@@ -3819,8 +4001,7 @@ mod tests {
     /// `crate::match_summary`.
     #[test]
     fn a_finalize_asks_for_the_summary_of_the_game_it_identified() {
-        let (sup, dir) = test_supervisor();
-        let seen = recording_settler(&sup);
+        let (sup, dir, seen) = supervisor_settling();
 
         sup.start_recording();
         sup.on_snapshot(fixture_snapshot("won"), None);
@@ -3861,8 +4042,7 @@ mod tests {
     /// mean a minute of retries against a game id we do not have.
     #[test]
     fn no_game_id_means_no_summary_is_asked_for() {
-        let (sup, dir) = test_supervisor();
-        let seen = recording_settler(&sup);
+        let (sup, dir, seen) = supervisor_settling();
         *sup.lockfile.lock().unwrap() = Some(a_lockfile());
 
         sup.start_recording();
@@ -3879,8 +4059,7 @@ mod tests {
     /// different client session than the one that played the game.
     #[test]
     fn no_lockfile_means_no_summary_is_asked_for() {
-        let (sup, dir) = test_supervisor();
-        let seen = recording_settler(&sup);
+        let (sup, dir, seen) = supervisor_settling();
         *sup.pending_game.lock().unwrap() = lcu::GameIdentity {
             game_id: Some(5147823901),
             queue_id: Some(420),
@@ -4018,8 +4197,11 @@ mod tests {
     /// where it is, and the events still go out, with no recording id.
     #[test]
     fn a_finalize_that_cannot_be_stored_leaves_the_row_for_recovery() {
-        let (sup, seen, dir) = supervisor_with_sink();
-        let settles = recording_settler(&sup);
+        let (requester, settles) = recording_settler();
+        let (sup, seen, dir) = supervisor_with_sink_and(Callbacks {
+            settle_requester: Some(requester),
+            ..Callbacks::default()
+        });
         sup.start_recording();
         sup.on_snapshot(snapshot(210.5, &[3]), None);
         let opened = sup.db.unfinished_recordings().unwrap()[0].id;
@@ -4071,6 +4253,125 @@ mod tests {
         assert!(sup.status().last_finalized.is_none());
         assert!(sup.db.list_recordings().unwrap().is_empty());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // --- A panic while a lock is held -------------------------------------
+
+    /// Runs `f` on a thread that panics while it holds, and discards the
+    /// panic. Joined inside the scope: an unjoined panicked scoped thread
+    /// makes `std::thread::scope` panic itself.
+    fn panic_holding(f: impl FnOnce() + Send) {
+        std::thread::scope(|scope| {
+            let _ = scope.spawn(|| {
+                f();
+                panic!("a panic while holding the locks, on purpose");
+            })
+            .join();
+        });
+    }
+
+    #[test]
+    fn a_panic_under_the_locks_does_not_stop_the_supervisor() {
+        let (sup, dir) = test_supervisor();
+        panic_holding(|| {
+            let _session = sup.session.lock().unwrap();
+            let _machine = sup.machine.lock().unwrap();
+            let _recorder = sup.recorder.lock().unwrap();
+            panic!("poisons all three");
+        });
+        assert!(sup.session.is_poisoned());
+        assert!(sup.machine.is_poisoned());
+        assert!(sup.recorder.is_poisoned());
+
+        assert_eq!(sup.status().state, GameState::Idle);
+        assert!(sup.current_recording().is_none());
+
+        sup.start_recording();
+        assert!(sup.current_recording().is_some());
+        sup.on_snapshot(snapshot(210.5, &[3]), None);
+        sup.stop_recording();
+
+        let rows = sup.db.list_recordings().unwrap();
+        assert_eq!(rows.len(), 1, "the row was written");
+        assert!(sup.status().last_finalized.is_some());
+        // Recovery does not clear the flag: the daemon shares the recorder
+        // lock and reads it.
+        assert!(sup.session.is_poisoned());
+        assert!(sup.machine.is_poisoned());
+        assert!(sup.recorder.is_poisoned());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_noted_once_for_each_lock() {
+        let (sup, dir) = test_supervisor();
+        assert!(sup.note_poisoned(Lock::Session));
+        assert!(!sup.note_poisoned(Lock::Session));
+        assert!(!sup.note_poisoned(Lock::Session));
+        assert!(sup.note_poisoned(Lock::Recorder), "another lock is its own first");
+        assert!(!sup.note_poisoned(Lock::Recorder));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Asked whether the capture was lost, and counts it.
+    struct AskedRecorder {
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl Recorder for AskedRecorder {
+        fn start(&mut self, _config: crate::recorder::RecordConfig) -> Result<(), RecorderError> {
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, RecorderError> {
+            Err(RecorderError::NotRecording)
+        }
+
+        fn is_recording(&self) -> bool {
+            false
+        }
+
+        fn backend_name(&self) -> String {
+            "asked".to_string()
+        }
+
+        fn capture_lost(&mut self) -> Option<String> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    #[test]
+    fn the_capture_check_still_runs_on_a_poisoned_recorder_nobody_holds() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (sup, _seen, _told) =
+            supervisor_recording_with(Box::new(AskedRecorder { asked: Arc::clone(&asked) }));
+        panic_holding(|| {
+            let _recorder = sup.recorder.lock().unwrap();
+            panic!("poisons the recorder");
+        });
+        assert!(sup.recorder.is_poisoned());
+
+        sup.check_capture(false);
+
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "it was asked, not skipped as busy");
+        assert!(sup.recorder.is_poisoned(), "the flag is left set");
+    }
+
+    #[test]
+    fn try_lock_on_a_lock_another_thread_holds_is_none_and_notes_nothing() {
+        let (sup, dir) = test_supervisor();
+        let held = sup.session.lock().unwrap();
+        let got = std::thread::scope(|scope| {
+            scope
+                .spawn(|| sup.try_lock(Lock::Session, &sup.session).is_some())
+                .join()
+                .unwrap()
+        });
+        drop(held);
+        assert!(!got, "a lock another thread holds is skipped");
+        assert!(sup.note_poisoned(Lock::Session), "nothing was noted for it");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

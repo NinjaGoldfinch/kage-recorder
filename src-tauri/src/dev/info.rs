@@ -125,7 +125,8 @@ pub fn dev_health(
 
     // One lock for every recorder field, so they describe the same moment.
     // Taken after the supervisor's status is read, never around it: the
-    // supervisor takes its own locks and then this one.
+    // supervisor takes this lock before its own (the order is on `Supervisor`),
+    // and the lock is not re-entrant.
     let supervisor = ctx.supervisor.status();
     let session = ctx.supervisor.dev_session_view();
     let (is_recording, recorder) = {

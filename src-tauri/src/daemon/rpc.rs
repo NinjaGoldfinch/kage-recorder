@@ -116,8 +116,8 @@ const NO_ID: u64 = 0;
 
 /// The daemon's event fan-out.
 ///
-/// Cloneable, so `lib.rs` can hand one clone to `Supervisor::set_event_sink`
-/// and keep another to make receivers from.
+/// Cloneable, so the daemon can hand one clone to the supervisor's event sink
+/// (`Callbacks::on_contract_event`) and keep another to make receivers from.
 #[derive(Clone)]
 pub struct Events(broadcast::Sender<Event>);
 
