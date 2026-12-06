@@ -52,7 +52,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::contract::events::{Event, LibraryChangeReason, ShutdownReason};
 use crate::recorder::Recorder;
-use crate::{core, db, fixtures, log, match_summary, retention, state_machine, trim};
+use crate::{core, db, fixtures, log, retention, state_machine, trim};
 use crate::{error, info, warn};
 
 /// The release build's identifier: `identifier` in `tauri.conf.json`.
@@ -614,6 +614,14 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         Err(e) => error!("db", "startup recovery failed: {e}"),
     }
 
+    // After recovery and before the folder scan: a trim a kill interrupted
+    // leaves its original beside the recording, or in place of it, and the
+    // scan would delete the row and import the leftovers as recordings.
+    let restored = trim::restore_interrupted_trims(&db);
+    if restored > 0 {
+        info!("trim", "put back the original of {restored} interrupted trim(s)");
+    }
+
     match db::reconcile::reconcile(&db, &paths.recordings, paths.ffmpeg.as_deref()) {
         Ok(report) if report.orphans_removed > 0 || report.imported > 0 => {
             info!(
@@ -662,7 +670,7 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         });
     }
 
-    wire_finalize_work(&supervisor, &events, &db, paths.ffmpeg.clone());
+    wire_settle(&supervisor, &events, &db, paths.ffmpeg.clone());
     supervisor.start();
 
     // **`new_cyclic`, because one of the seams needs the `Ctx` it lives in.**
@@ -869,131 +877,58 @@ async fn accept_until_shutdown(
     }
 }
 
-/// The three callbacks a finalize fires, which all need the async runtime and
-/// therefore cannot live in the supervisor.
+/// Installs what settles a recording, and picks up what an earlier run left
+/// unsettled.
 ///
-/// Each must return immediately: they are called from inside `stop_recording`,
-/// under the recorder lock, where blocking would hold up the 1 Hz status poll
-/// and the start of the next game.
-///
-/// **And each spawns through a handle taken here, never `tokio::spawn`.** A
-/// finalize is not always on the runtime: the one a lost capture triggers
-/// (#299) runs on a plain thread, where `tokio::spawn` panics for want of a
-/// runtime, under the recorder lock, poisoning it. That is how the first
-/// build of #299's resume stopped dead after the first recording. Must be
-/// called on the runtime, as `start` does.
-fn wire_finalize_work(
+/// The requester must return immediately: it is called from inside
+/// `stop_recording`, under the recorder lock, where blocking would hold up the
+/// 1 Hz status poll and the start of the next game. **So the `Settler` spawns
+/// through a handle taken here, never `tokio::spawn`.** A finalize is not
+/// always on the runtime: the one a lost capture triggers (#299) runs on a
+/// plain thread, where `tokio::spawn` panics for want of a runtime, under the
+/// recorder lock, poisoning it. Must be called on the runtime, as `start`
+/// does, and is not awaited.
+fn wire_settle(
     supervisor: &Arc<state_machine::Supervisor>,
     events: &snapshot::Stream,
     db: &Arc<db::Db>,
     ffmpeg: Option<PathBuf>,
 ) {
-    let runtime = tokio::runtime::Handle::current();
-    if let Some(ffmpeg) = ffmpeg {
-        let db = Arc::clone(db);
-        let events = events.clone();
-        let runtime = runtime.clone();
-        supervisor.set_trim_requester(Box::new(move |recording_id| {
-            let db = Arc::clone(&db);
-            let ffmpeg = ffmpeg.clone();
-            let events = events.clone();
-            runtime.spawn_blocking(move || match trim::trim_recording(&db, &ffmpeg, recording_id) {
-                Ok(report) => {
-                    // `head_removed_s` is a *measured* difference rather than a
-                    // decision, so a recording that began at or after the game
-                    // reports a few hundredths of a second instead of a clean
-                    // zero. Nothing was cut from the front in that case, and
-                    // `-0.0s loading screen` reads as a fault in a log that is
-                    // scanned for faults, so the two cases are said
-                    // differently (trim.rs's header has the reasoning).
-                    let head = if report.head_removed_s > 0.05 {
-                        format!("{:.1}s loading screen", report.head_removed_s)
-                    } else {
-                        "no loading screen".to_string()
-                    };
-                    info!(
-                        "trim",
-                        "cut {:.1}s off recording {recording_id} ({head}, {:.1}s post-game)",
-                        report.removed_s,
-                        report.tail_removed_s
-                    );
-                    // The card's length and size both changed.
-                    events.publish(Event::LibraryChanged {
-                        reason: LibraryChangeReason::Finalized,
-                    });
-                }
-                // Includes the ordinary "nothing to cut", which is what a
-                // reconnect and a client that reported the game late look like.
-                Err(e) => crate::debug!("trim", "no trim for recording {recording_id}: {e}"),
-            });
-        }));
-    }
+    use state_machine::supervisor::SettleRequest;
 
-    // Finishes patches an app exit interrupted, once a client is reachable
-    // again. The gold curve in particular is written by the deferred patch and
-    // by nothing else, so without this a quit inside its one-minute window
-    // loses it for good.
-    {
-        let db = Arc::clone(db);
+    let publisher = {
         let events = events.clone();
-        let runtime = runtime.clone();
-        // Weak: the closure lives inside the supervisor, and a strong
-        // reference back to it would be a cycle neither could drop.
-        let supervisor_ref = Arc::downgrade(supervisor);
-        supervisor.set_summary_resumer(Box::new(move |lockfile| {
-            let db = Arc::clone(&db);
-            let events = events.clone();
-            let supervisor_ref = supervisor_ref.clone();
-            runtime.spawn(async move {
-                let now_ms = || {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0)
-                };
-                if match_summary::resume_pending(&db, &lockfile, now_ms()).await > 0 {
-                    events.publish(Event::LibraryChanged {
-                        reason: LibraryChangeReason::Edited,
-                    });
-                }
-                // Then the recordings from before the document archive
-                // (#349), fetched a few seconds apart, and only while no
-                // game is on: the same rule the updater uses. It stops the
-                // moment one starts, and the next connect picks it up.
-                let is_quiet = || {
+        Arc::new(move |event| events.publish(event))
+    };
+    let settler = crate::settle::run::Settler::new(
+        Arc::clone(db),
+        publisher,
+        ffmpeg,
+        tokio::runtime::Handle::current(),
+    );
+    // Weak: the closure lives inside the supervisor, and a strong reference
+    // back to it would be a cycle neither could drop.
+    let supervisor_ref = Arc::downgrade(supervisor);
+    {
+        let settler = Arc::clone(&settler);
+        supervisor.set_settle_requester(Box::new(move |request| match request {
+            SettleRequest::Finalized { recording_id, summary } => {
+                settler.finalized(recording_id, summary.map(|request| *request))
+            }
+            SettleRequest::ClientConnected(lockfile) => {
+                let supervisor_ref = supervisor_ref.clone();
+                settler.client_connected(lockfile, move || {
                     supervisor_ref.upgrade().is_some_and(|s| {
                         matches!(
                             s.status().state,
                             state_machine::GameState::Idle | state_machine::GameState::ClientRunning
                         )
                     })
-                };
-                if crate::catch_up::run(&db, &lockfile, is_quiet, env!("CARGO_PKG_VERSION"), now_ms).await > 0 {
-                    events.publish(Event::LibraryChanged {
-                        reason: LibraryChangeReason::Edited,
-                    });
-                }
-            });
+                });
+            }
         }));
     }
-
-    {
-        let db = Arc::clone(db);
-        let events = events.clone();
-        supervisor.set_summary_fetcher(Box::new(move |request| {
-            let db = Arc::clone(&db);
-            let events = events.clone();
-            runtime.spawn(async move {
-                if match_summary::patch(&db, &request).await {
-                    // Nothing else will say so: the row changed minutes after
-                    // the library last looked at it.
-                    events.publish(Event::MatchSummaryPatched {
-                        recording_id: request.recording_id,
-                    });
-                }
-            });
-        }));
-    }
+    settler.pick_up_at_start();
 }
 
 #[cfg(test)]

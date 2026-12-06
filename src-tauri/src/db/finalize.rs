@@ -7,7 +7,7 @@
 use super::review::{self, GameFacts};
 use super::{
     delete_markers_in, delete_samples_in, finish_recording_in, insert_markers_in,
-    insert_recording_in, insert_samples_in, Db, DbError, NewMarker, NewRecording, NewSample,
+    insert_recording_in, insert_samples_in, set_settle_states_in, Db, DbError, NewMarker, NewRecording, NewSample,
 };
 
 /// Everything the finalize writes, owned so the decision can hand it over.
@@ -23,6 +23,8 @@ pub struct Finalize {
     pub samples: Vec<NewSample>,
     /// `recording_id` is filled in from the row that gets written.
     pub facts: GameFacts,
+    /// What the recording still owes, written with the row.
+    pub settle: crate::settle::States,
 }
 
 impl Db {
@@ -52,6 +54,7 @@ impl Db {
             }
             None => insert_recording_in(&tx, &f.row)?,
         };
+        set_settle_states_in(&tx, id, &f.settle)?;
         delete_markers_in(&tx, id)?;
         insert_markers_in(&tx, id, &f.markers)?;
         delete_samples_in(&tx, id)?;
@@ -75,6 +78,7 @@ mod tests {
     use super::*;
     use crate::db::reconcile;
     use crate::db::LiveMatch;
+    use crate::settle::{States, StepState};
 
     fn marker(video: f64) -> NewMarker {
         NewMarker {
@@ -108,6 +112,11 @@ mod tests {
                 champion: Some("Ahri".into()),
                 ended_at: Some(61_000),
                 ..Default::default()
+            },
+            settle: States {
+                remux: StepState::Done,
+                trim: StepState::Pending,
+                summary: StepState::Pending,
             },
         }
     }
@@ -148,6 +157,37 @@ mod tests {
         assert_eq!(markers, [20.0, 30.0], "replaced, not appended to");
         assert_eq!(db.get_samples(id).unwrap().len(), 3);
         assert_eq!(ended_at(&db, game), Some(61_000));
+    }
+
+    fn settle_of(db: &Db, id: i64) -> States {
+        db.settle_row(id).unwrap().unwrap().states
+    }
+
+    #[test]
+    fn the_settle_states_are_written_with_the_row() {
+        let db = Db::open_temporary().unwrap();
+        let id = db.begin_recording("expected.mp4", 1_000, None).unwrap();
+        assert_eq!(settle_of(&db, id), States::SETTLED, "an open row owes nothing yet");
+
+        db.finalize_recording(&finalize("actual.mp4", Some(id), None)).unwrap();
+
+        assert_eq!(
+            settle_of(&db, id),
+            States { remux: StepState::Done, trim: StepState::Pending, summary: StepState::Pending }
+        );
+        assert_eq!(db.unsettled_recordings().unwrap(), vec![id]);
+    }
+
+    #[test]
+    fn the_settle_states_roll_back_with_the_finalize() {
+        let db = Db::open_temporary().unwrap();
+        let id = db.begin_recording("expected.mp4", 1_000, None).unwrap();
+        refuse_samples(&db);
+
+        assert!(db.finalize_recording(&finalize("actual.mp4", Some(id), None)).is_err());
+
+        assert_eq!(settle_of(&db, id), States::SETTLED);
+        assert!(db.unsettled_recordings().unwrap().is_empty(), "and it is unfinished anyway");
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //! trim does (`trim::TailEvidence`, #305): a recording from before they said
 //! how its polls ended is not known to end in post-game, and keeps its end.
 
-use crate::trim::{trim_recording, TrimReport};
+use crate::trim::{trim_recording, TrimReport, Trimmed};
 
 pub fn dev_trim_lead_in(
     ctx: &crate::core::Ctx,
@@ -23,5 +23,9 @@ pub fn dev_trim_lead_in(
         .ffmpeg
         .as_deref()
         .ok_or_else(|| "no ffmpeg in this build, so nothing can cut a file".to_string())?;
-    trim_recording(&ctx.db, ffmpeg, recording_id)
+    match trim_recording(&ctx.db, ffmpeg, recording_id)? {
+        Trimmed::Cut(report) => Ok(report),
+        // The command's contract: a reason, as an error.
+        Trimmed::NothingToCut(reason) => Err(reason),
+    }
 }

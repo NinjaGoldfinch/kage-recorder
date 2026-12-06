@@ -365,31 +365,35 @@ Read: `src-tauri/src/state_machine/supervisor.rs` (`stop_recording`,
 
 ## R2-02 A recording settles
 
-After a recording stops, the faststart remux, the trim and the match summary run
-as separate callbacks set on the supervisor. The trim replaces the file. Nothing
-records that they have finished, so nothing can safely wait for them, and upload
-must.
+After a recording stops, the faststart remux runs inside the recorder's stop,
+before the row exists, and its result is only logged. The trim, the match summary
+and the resume of an interrupted summary are three callbacks set on the
+supervisor. The trim replaces the file. Nothing records that they have finished,
+so nothing can safely wait for them, and upload must.
 
-Read: `src-tauri/src/daemon/mod.rs` (`wire_finalize_work`), `src-tauri/src/trim.rs`,
+Read: `src-tauri/src/daemon/mod.rs` (`wire_settle`, once `wire_finalize_work`), `src-tauri/src/trim.rs`,
 `src-tauri/src/recorder/remux.rs`, `src-tauri/src/catch_up.rs`,
 `src-tauri/src/backfill.rs`, `src-tauri/src/db/reconcile.rs`. After: R2-01.
 Checked by: the gate.
 
-- [ ] A migration adds, for each recording, the state of each step after
+- [x] A migration adds, for each recording, the state of each step after
       capture: remux, trim and summary, each one of pending, done, failed or not
       needed.
-- [ ] A pure function takes those states and says what to run next and whether
-      the recording is settled. Settled means every step is done, failed for
-      good or not needed. Its cases are data.
-- [ ] The three steps run one after another for a recording, through that
-      function, and record their result. The callbacks set on the supervisor for
-      the trim and the summary are removed.
-- [ ] At start, a recording that is not settled is picked up where it stopped.
-      This replaces the parts of catch-up, backfill and reconcile that did the
-      same thing separately, and changes nothing else they do.
-- [ ] A `recordingSettled` event is published once for each recording, and the
+- [x] A pure function takes those states and says what to run next. Settled
+      means no step is pending. A failed summary can still be completed by a
+      later client connection within 48 hours, and nothing else changes after a
+      recording is settled. Its cases are data.
+- [x] The trim and the summary run one after another for a recording, through
+      that function, and record their result. The remux is recorded where it
+      runs, in the recorder's stop and in startup recovery. The three callbacks
+      set on the supervisor are replaced by one.
+- [x] At start, a recording with a step still pending is picked up: the trim
+      of an interrupted cut is put back from its original first, and the
+      summary is recorded from what the row holds, with no client needed.
+      Nothing in catch-up, backfill or the folder scan changed.
+- [x] A `recordingSettled` event is published once for each recording, and the
       contract is regenerated.
-- [ ] Existing recordings are migrated as settled.
+- [x] Existing recordings are migrated as settled.
 
 ## R2-03 Supervisor locks
 

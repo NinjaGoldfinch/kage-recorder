@@ -166,7 +166,7 @@ export function markerLabel(m: MarkerRow): string {
  * know that.** `video_time_s` is written live and resolved against whatever
  * alignment was known at that moment, falling back to 1:1 when none has been
  * proven yet. The finalize re-resolves every marker against the final
- * alignment, which is why `finish_recording` deletes and re-inserts them. A
+ * alignment, which is why `finalize_recording` deletes and re-inserts them. A
  * killed daemon never reaches the finalize, so the provisional times are the
  * ones that survive, and some of them name moments past the end of the file.
  *

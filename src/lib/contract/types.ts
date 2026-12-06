@@ -76,7 +76,7 @@ fileStem: string, startedAtMs: number, } | { "type": "recordingStopped", recordi
  * The Windows build it happened on, for the report the strip asks
  * for. `None` off Windows, or if it could not be read.
  */
-windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
+windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "recordingSettled", recordingId: number, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
 /**
  * The view to land on, in `router.ts`'s vocabulary, or `None` for
  * wherever the window was. `Some("settings")` is the Settings item.

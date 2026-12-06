@@ -481,7 +481,11 @@ impl Recorder for OwnRecorder {
         };
         problems.extend(problem::stop_problem(stopped));
 
-        Ok(RecordingOutput { path, audio, problems, duration_s })
+        // Recorded where it ran: the row does not exist yet.
+        let remux_state =
+            crate::settle::remux_result(remux.as_ref().map(|(result, _)| result));
+
+        Ok(RecordingOutput { path, audio, problems, duration_s, remux: remux_state })
     }
 
     fn is_recording(&self) -> bool {
