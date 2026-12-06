@@ -831,6 +831,9 @@ in `tauri.devtools.conf.json` and mirrored by `daemon::IDENTIFIER` under
 `--features devtools`. Everything under the app data folder is per build: the
 library, the recordings, fixtures, the Data Dragon cache and the logs.
 
+The first start also adopts the same build's ninja-recorder library, if there is
+one and Kage has none: [data-model.md](data-model.md#adopting-a-ninja-recorder-library).
+
 **Why.** The two builds install side by side and can run at once. If they
 shared a data folder, both daemons would see the same game start from the same
 client, derive the same file name from its start time, and record into one

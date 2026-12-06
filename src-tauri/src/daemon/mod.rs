@@ -90,6 +90,27 @@ pub const DEVTOOLS_IDENTIFIER: &str = "gg.kagerec.devtools";
 pub const IDENTIFIER: &str =
     if cfg!(feature = "devtools") { DEVTOOLS_IDENTIFIER } else { RELEASE_IDENTIFIER };
 
+/// The release build's ninja-recorder identifier. It exists only to adopt the
+/// old library on the first start (`db::adopt`); nothing else reads that folder.
+pub const LEGACY_RELEASE_IDENTIFIER: &str = "com.ninjarecorder.app";
+
+/// The devtools build's ninja-recorder identifier. It exists only to adopt the
+/// old library on the first start (`db::adopt`); nothing else reads that folder.
+pub const LEGACY_DEVTOOLS_IDENTIFIER: &str = "com.ninjarecorder.app.devtools";
+
+/// This build's ninja-recorder identifier: each build adopts only its own.
+const LEGACY_IDENTIFIER: &str = if cfg!(feature = "devtools") {
+    LEGACY_DEVTOOLS_IDENTIFIER
+} else {
+    LEGACY_RELEASE_IDENTIFIER
+};
+
+/// The library ninja-recorder left for this build, if the platform has a data
+/// directory. Not in [`Paths`]: it is read once, to adopt, and never again.
+fn legacy_library() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(LEGACY_IDENTIFIER).join("library.sqlite3"))
+}
+
 /// Why the daemon could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
@@ -512,6 +533,23 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     fixtures::init_from_env();
     if fixtures::enabled() {
         info!("fixtures", "capturing API responses to {}", paths.fixtures.display());
+    }
+
+    // Before the library is opened: once `Db::open` has migrated an empty file
+    // there is no longer "no database yet". Runs once; see `db::adopt`.
+    let legacy = legacy_library();
+    match db::adopt::adopt_on_first_start(&paths.db, legacy.as_deref()) {
+        db::adopt::Outcome::Nothing => {}
+        db::adopt::Outcome::Adopted { recordings } => info!(
+            "db",
+            "adopted {recordings} recording(s) from {}; the recordings stay where they are",
+            legacy.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
+        ),
+        db::adopt::Outcome::Failed(reason) => error!(
+            "db",
+            "could not adopt the library at {}: {reason}; starting with an empty library",
+            legacy.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
+        ),
     }
 
     let db = Arc::new(db::Db::open(&paths.db).map_err(|source| {
@@ -993,6 +1031,41 @@ mod tests {
             Some(IDENTIFIER),
             "daemon::IDENTIFIER must be the identifier this build's bundle is made with"
         );
+    }
+
+    /// Each build may play the recordings in its own ninja-recorder folder and
+    /// no other. The devtools overlay repeats the whole scope because the CLI's
+    /// `--config` merge replaces arrays wholesale. Nothing is served from the
+    /// old `audio-tracks`: stems are extracted into Kage's own folder.
+    #[test]
+    fn each_build_may_play_its_own_old_recordings() {
+        let scope = |conf: &str| -> Vec<String> {
+            let v: serde_json::Value = serde_json::from_str(conf).unwrap();
+            v["app"]["security"]["assetProtocol"]["scope"]
+                .as_array()
+                .expect("an assetProtocol scope")
+                .iter()
+                .map(|e| e.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let release = scope(include_str!("../../tauri.conf.json"));
+        let devtools = scope(include_str!("../../tauri.devtools.conf.json"));
+        let old = |id: &str| format!("$DATA/{id}/recordings/*");
+
+        assert!(release.contains(&old(LEGACY_RELEASE_IDENTIFIER)));
+        assert!(!release.contains(&old(LEGACY_DEVTOOLS_IDENTIFIER)));
+
+        assert!(devtools.contains(&old(LEGACY_DEVTOOLS_IDENTIFIER)));
+        assert!(!devtools.contains(&old(LEGACY_RELEASE_IDENTIFIER)));
+        for entry in release.iter().filter(|e| e.starts_with("$APPDATA")) {
+            assert!(devtools.contains(entry), "devtools scope lacks {entry}");
+        }
+        for entry in release.iter().chain(&devtools) {
+            assert!(
+                !(entry.starts_with("$DATA") && entry.contains("audio-tracks")),
+                "nothing is served from an old audio-tracks folder: {entry}"
+            );
+        }
     }
 
     /// The two builds keep their data apart (#222). While they shared one
