@@ -570,8 +570,10 @@ alignment_offset_s: number | null,
  */
 backend: string, 
 /**
- * What the finalize wrote. A count here that disagrees with the
- * `markers`/`samples` tables means an insert failed.
+ * What the finalize wrote. The row and its markers and samples are
+ * written in one transaction, so these are the counts it stored; a later
+ * difference from the tables is something written afterwards, such as
+ * the gold series.
  */
 markers: number, samples: number, 
 /**

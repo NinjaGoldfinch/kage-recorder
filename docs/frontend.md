@@ -1706,11 +1706,11 @@ truth and wins any disagreement.
 - **Two seek surfaces, one implementation.** The plain progress bar inside the
   player and the rich `#vod-timeline` below it both go through
   `Player.startScrub` and `Player.seekFromPointer` (over `pointerTime`),
-  which take the element to measure against. The in-player bar carries no marker ticks; the timeline keeps the
-  metric graph, marker glyphs and ruler. The timeline is *outside*
-  `.player-wrap`, so it is unavailable in fullscreen. There, marker
-  navigation is the `[` / `]` / `d` / `D` hotkeys, which are bound at the
-  document level and keep working.
+  which take the element to measure against. The in-player bar carries no
+  marker ticks; the timeline keeps the metric graph, marker glyphs and ruler.
+  The timeline is *outside* `.player-wrap`, so it is unavailable in
+  fullscreen. There, marker navigation is the `[` / `]` / `d` / `D` hotkeys,
+  which are bound at the document level and keep working.
 - **Speed and audio-track pickers sit behind the gear button**, in a popover
   that closes on outside pointerdown, on Escape, on `fullscreenchange` and in
   `closeReview`. Escape is guarded on the menu actually being open, so it

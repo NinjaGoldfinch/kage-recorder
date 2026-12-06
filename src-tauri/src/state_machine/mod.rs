@@ -1,6 +1,7 @@
 //! The game state machine that drives recording from League Client and
 //! Live Client Data events. DEVELOPMENT.md §3.4.
 
+pub mod finalize;
 pub mod machine;
 pub mod supervisor;
 

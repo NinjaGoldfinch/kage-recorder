@@ -466,8 +466,13 @@ pub(super) fn merge_blocks_in(tx: &Transaction, into: i64, from: i64) -> Result<
     Ok(())
 }
 
-/// `ensure_game_for_recording`, inside a transaction the caller owns: the
-/// importer matches recordings from before WS9 as part of its own.
+/// The game a recording belongs to, made from the recording if there is none,
+/// inside a transaction the caller owns: the finalize and the importer both
+/// run it as part of their own.
+///
+/// **No objectives are snapshotted** for a game made this way: which ones were
+/// active when it was played is not known, and the ones active now would be a
+/// guess dressed as history.
 pub(super) fn ensure_game_in(tx: &Transaction, recording_id: i64) -> Result<i64, DbError> {
     if let Some(id) = tx
         .query_row("SELECT id FROM games WHERE recording_id = ?1", [recording_id], |r| r.get(0))
@@ -515,6 +520,48 @@ pub(super) fn ensure_game_in(tx: &Transaction, recording_id: i64) -> Result<i64,
     let game_id = tx.last_insert_rowid();
     assign_block(tx, game_id, started_at)?;
     Ok(game_id)
+}
+
+/// Completes a game from what finalize knows, and widens its block to its
+/// end, inside a transaction the caller owns. A fact that is `None` leaves the
+/// column as it was.
+///
+/// `riot_game_id` is only taken if no other game holds it. Two games claiming
+/// one Riot game is a bug somewhere else, and refusing the whole finalize over
+/// it would lose the facts that are right.
+pub(super) fn finish_game_in(
+    tx: &Transaction,
+    game_id: i64,
+    facts: &GameFacts,
+) -> Result<(), DbError> {
+    tx.execute(
+        "UPDATE games SET
+            recording_id = COALESCE(recording_id, ?2),
+            riot_game_id = CASE
+                WHEN ?3 IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM games WHERE riot_game_id = ?3 AND id <> ?1)
+                THEN ?3 ELSE riot_game_id END,
+            champion = COALESCE(?4, champion),
+            matchup = COALESCE(?5, matchup),
+            result = COALESCE(?6, result),
+            ended_at = COALESCE(?7, ended_at)
+         WHERE id = ?1",
+        params![
+            game_id,
+            facts.recording_id,
+            facts.riot_game_id,
+            facts.champion,
+            facts.matchup,
+            facts.result,
+            facts.ended_at,
+        ],
+    )?;
+    let block_id: Option<i64> =
+        tx.query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| r.get(0))?;
+    if let Some(block_id) = block_id {
+        refit_block(tx, block_id)?;
+    }
+    Ok(())
 }
 
 /// Fills `games.recording_offset_ms` from the recording's markers and
@@ -634,53 +681,20 @@ impl Db {
         Ok(game_id)
     }
 
-    /// Completes a game from what finalize knows, and widens its block to
-    /// its end. A fact that is `None` leaves the column as it was.
-    ///
-    /// `riot_game_id` is only taken if no other game holds it. Two games
-    /// claiming one Riot game is a bug somewhere else, and refusing the whole
-    /// finalize over it would lose the facts that are right.
+    /// `finish_game_in` in its own transaction. Nothing in production calls
+    /// this: the finalize runs the helper inside `finalize_recording`.
+    #[cfg(test)]
     pub fn finish_game(&self, game_id: i64, facts: &GameFacts) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        tx.execute(
-            "UPDATE games SET
-                recording_id = COALESCE(recording_id, ?2),
-                riot_game_id = CASE
-                    WHEN ?3 IS NOT NULL
-                     AND NOT EXISTS (SELECT 1 FROM games WHERE riot_game_id = ?3 AND id <> ?1)
-                    THEN ?3 ELSE riot_game_id END,
-                champion = COALESCE(?4, champion),
-                matchup = COALESCE(?5, matchup),
-                result = COALESCE(?6, result),
-                ended_at = COALESCE(?7, ended_at)
-             WHERE id = ?1",
-            params![
-                game_id,
-                facts.recording_id,
-                facts.riot_game_id,
-                facts.champion,
-                facts.matchup,
-                facts.result,
-                facts.ended_at,
-            ],
-        )?;
-        let block_id: Option<i64> =
-            tx.query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| r.get(0))?;
-        if let Some(block_id) = block_id {
-            refit_block(&tx, block_id)?;
-        }
+        finish_game_in(&tx, game_id, facts)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// The game a recording belongs to, creating it from the recording if
-    /// there is none. That is every recording made before WS9, anything
-    /// `reconcile` imported, and a finalize whose start-insert failed.
-    ///
-    /// **No objectives are snapshotted** for a game made this way: which
-    /// ones were active when it was played is not known, and the ones active
-    /// now would be a guess dressed as history.
+    /// `ensure_game_in` in its own transaction. Nothing in production calls
+    /// this: the finalize runs the helper inside `finalize_recording`.
+    #[cfg(test)]
     pub fn ensure_game_for_recording(&self, recording_id: i64) -> Result<i64, DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;

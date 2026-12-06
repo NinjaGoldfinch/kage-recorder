@@ -420,7 +420,7 @@ pub fn reconcile(
             // is still importable here, and a finalize landing between the
             // lookup and the insert leaves the probed duration in place. That
             // costs a slightly short length on one recording, and
-            // `finish_recording` deletes the imported row when it lands.
+            // `finalize_recording` deletes the imported row when it lands.
             let duration_s = ffmpeg.and_then(|ffmpeg| crate::probe::duration_s(ffmpeg, &path));
             let modified = file_modified_millis(&metadata);
             db.insert_recording(&NewRecording {
