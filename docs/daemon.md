@@ -397,10 +397,10 @@ repaired and finished by id at once, with the file's own length
 stopped.
 
 That finalize runs on the async runtime's blocking pool, not on a thread of
-its own. The daemon's trim and summary callbacks call `tokio::spawn`, which
-panics on a thread with no runtime, and they run under the recorder lock, so a
+its own. The daemon's settle requester would call `tokio::spawn`, which
+panics on a thread with no runtime, and it runs under the recorder lock, so a
 panic there poisons the lock and stops the resume with nothing in the log. The
-callbacks therefore spawn through a handle captured at startup, the daemon logs
+`Settler` therefore spawns through a handle captured at startup, the daemon logs
 panics to `daemon.log`, and the check logs whether it is resuming.
 
 The restart is bounded, three per game (`machine::MAX_CAPTURE_RESTARTS`): a

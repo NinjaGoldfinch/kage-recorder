@@ -34,6 +34,7 @@ mod mp4;
 mod probe;
 mod recorder;
 mod retention;
+mod settle;
 mod state_machine;
 mod tray;
 mod trim;

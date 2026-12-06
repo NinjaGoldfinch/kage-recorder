@@ -122,6 +122,9 @@ erDiagram
         TEXT    scoreboard_json "JSON, all ten players as the game ended"
         INTEGER cs "our own creep score"
         INTEGER scoreboard_version "extraction that wrote the board; NULL = re-derive"
+        TEXT    remux_state "pending, done, failed or not_needed, default not_needed"
+        TEXT    trim_state "same four states, set done by apply_trim"
+        TEXT    summary_state "same four states, failed can still become done"
         TEXT    tier "ladder this game was played at; NULL unless ranked"
         TEXT    division "NULL at Master and above, where divisions do not exist"
         INTEGER lp_after "LP once the game settled, not a delta; nothing reports one"
@@ -304,6 +307,7 @@ user's own account of their sessions.
 | 16 | `recordings.scoreboard_version` (nullable), `champion_names` | Versioned re-derivation (#349): which version of the scoreboard extraction wrote a row, so a newer one re-derives it from the archive at the next start; and the client's champion id-to-name table, so that can happen with no client running. NULL is every row from before the migration, which is re-derived once |
 | 17 | `archive_attempts` | The fetch-once catch-up (#349): the last attempt to fetch a pre-archive recording's documents, with the app version that made it and whether the match document was `archived`, `missing` (the client answered 404) or `failed`. A missing game is asked about again only by a newer version, not on every connect |
 | 18 | `game_reviews.notes_converted` | The review rail's free-notes box was removed: a moment is a timed note, the game is a takeaway. A once-flag like `stamps_converted`: existing reviews start at 0, and their next open (`Db::open_game_for_review`) moves what is left of the free notes, after the stamps, into one takeaway and empties them. Reviews made after the migration start at 1, so a later use of the column is never swept into a takeaway |
+| 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep, which does not read the states |
 
 ### Derived data is re-derived from the archive
 
@@ -402,7 +406,7 @@ So a finalize records:
 | `ever_matched` | Whether we were ever found in `allPlayers`. `false` is the entire explanation for a NULL champion, a NULL KDA and an empty advantage curve |
 | `alignment_offset_s` | The offset markers were mapped through, or `null` if the clock never advanced. A marker that seeks to the wrong moment is this number being wrong |
 | `backend` | Which capture backend was live: on Windows possibly `FailedRecorder` carrying its init error |
-| `markers`, `samples` | What the finalize wrote. Disagreeing with the tables means an insert failed |
+| `markers`, `samples` | What the finalize wrote, in the same transaction as the row. A later difference from the tables is something written afterwards, such as the gold series |
 | `capture_problems` | What the recording lost to a capture failure (#10): a list of tagged `CaptureProblem`s (`sourceFailed`, `sourceEnded`, `endedEarly`), each with the failing call's own message and HRESULT, and, when the backend recognised it (#296), an `explained` object: the plain words, fix and whether a report is wanted that the UI and the notification say instead. **Left out when empty**, so a clean recording's JSON is what it was before, and a row from before it reads as empty. A source the preset names that simply was not there (Discord not running) is not in it |
 | `windows_build` | The Windows build the recording was made on, without which a capture problem is not a bug report. Left out when it could not be read, and off Windows |
 | `unreadable_polls` | Polls the Live Client endpoint answered but that could not be read as a snapshot (#305), not counted in `polls`. Left out when zero |
@@ -636,7 +640,7 @@ library entry and neither is one a killed daemon left behind (#150).
 stateDiagram-v2
     [*] --> Open: begin_recording<br/>finished_at = NULL
     Open --> Finished: finalize_recording<br/><small>by id, at finalize</small>
-    Open --> Open: finalize_recording fails<br/><small>rolled back; stays hidden</small>
+    Open --> Open: finalize_recording fails<br/><small>rolled back, stays hidden</small>
     Open --> Recovered: recover_unfinished<br/><small>daemon startup, file still there</small>
     Open --> [*]: recover_unfinished<br/><small>daemon startup, file gone</small>
     Finished --> [*]: reconcile<br/><small>orphan sweep, file gone</small>
@@ -692,7 +696,19 @@ leaves it alone.
 | Supervisor, per poll | `update_live_summary` | untouched: the row stays hidden while it fills in, summary columns, scoreboard and game identity alike |
 | Supervisor, at finalize | `finalize_recording` | set, and matched **by id**; in one transaction with the markers, samples and game |
 | `reconcile`, importing | `insert_recording` | set from the file's mtime |
-| `recover_unfinished` | `recover_recording` | set from the file's mtime. Fills a NULL audio layout from the file's track count |
+| `recover_unfinished` | `recover_recording` | set from the file's mtime. Fills a NULL audio layout from the file's track count, and writes the three step states in the same transaction |
+
+**What a finished recording still owes** is written with it, and read by
+`settle`. The finalize writes the remux outcome it was handed (`done`,
+`failed` or `not_needed`), the trim as `pending` when there are samples and
+`not_needed` otherwise, and the summary as `pending` when the game has an id.
+Recovery writes the remux outcome of its own repair (`done` when it remuxed or
+the file was already faststart, `failed` when the remux failed, there was no
+ffmpeg or the file could not be read), the trim as `not_needed` (a recovered
+file is never trimmed, because its samples carry provisional live positions)
+and the summary as `pending` when the row has a game id. Either way the first
+`recordingSettled` comes from the pass that follows, and a recovery that leaves
+nothing pending sends none.
 
 The finalize matches by id rather than upserting on `path` because the path a
 recording starts with is a prediction (`RecordConfig::expected_output_path`)

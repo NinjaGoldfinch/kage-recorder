@@ -1223,7 +1223,7 @@ variant be added to an existing topic without a client change.
 
 | Topic | Carries | Subscribed by |
 |---|---|---|
-| `recording` | `StateChanged`, `RecordingStarted`, `RecordingStopped`, `MarkerAdded`, `SampleBatch`, `CaptureProblems` | main UI, dev portal |
+| `recording` | `StateChanged`, `RecordingStarted`, `RecordingStopped`, `MarkerAdded`, `SampleBatch`, `CaptureProblems`, `RecordingSettled` | main UI, dev portal |
 | `lcu` | `LcuPhase` | main UI, dev portal |
 | `library` | `LibraryChanged`, `MatchSummaryPatched`, `RetentionRan` | main UI, dev portal |
 | `update` | `UpdateStatus` | main UI, dev portal |
@@ -1248,8 +1248,16 @@ Three details are load-bearing:
   with no id when there is no recording (`notStarted`, `notSaved`). It carries
   the Windows build and a list of tagged `CaptureProblem`s whose `reason` is a
   Windows call's own message: untrusted text. A source the preset names that
-  was simply not there is not a failure and is never in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). It is the fourteenth event; the other addition past Appendix B's
-  twelve is `ShowUi`.
+  was simply not there is not a failure and is never in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). It is the fourteenth event; the other additions past Appendix B's
+  twelve are `ShowUi` and `RecordingSettled`, the fifteenth.
+- **`RecordingSettled` is once per recording, from the pass that settled it**
+  (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b). It
+  carries the row's id and means no step after capture is pending: the file
+  will not change again. **It is never sent** for a row migrated as settled, an
+  import, or a recording that recovery finished with nothing pending. A crash
+  between the last state write and the publish loses it, so a reader takes the
+  states (`remux_state`, `trim_state`, `summary_state`) from the row at start
+  and uses the event for what settles afterwards.
 
 **Q7 is answered by the code rather than left open.** Issue #73 asks whether
 `LcuPhase` carries the full `gameflow-phase` enumeration or "the subset
@@ -1283,7 +1291,8 @@ discriminant is `type` and that is what a client switches on. The older channels
 | `RetentionRan` | the post-finalize enforcement pass | yes |
 | `UpdateStatus` | `record_update_result` in `lib.rs` | yes |
 | `SampleBatch` | nothing yet | no: the 5 s window needs a *subscriber* to batch for |
-| `MatchSummaryPatched` | `daemon/mod.rs`, when the deferred patch lands | yes |
+| `MatchSummaryPatched` | `settle/run.rs`, when the deferred patch lands | yes |
+| `RecordingSettled` | `settle/run.rs`, from the pass that took a recording from owing a step to owing none | yes |
 | `DaemonShuttingDown` | `daemon/mod.rs` and `daemon/update.rs`, as the daemon goes away | yes |
 | `Lagged` | `daemon/rpc.rs`, when a subscriber fell behind the broadcast | yes |
 

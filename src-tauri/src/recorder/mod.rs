@@ -97,6 +97,11 @@ pub struct RecordingOutput {
     /// `stop`, which would count the minutes nothing was recorded (#299).
     /// `None` for a clean stop, where the two agree.
     pub duration_s: Option<f64>,
+    /// How the faststart remux of the file came out. The remux runs inside
+    /// `stop`, before the row exists, so its outcome is carried here and
+    /// written with the row (`settle`). `NotNeeded` for a backend with no
+    /// file to remux.
+    pub remux: crate::settle::StepState,
 }
 
 #[derive(Debug, thiserror::Error)]

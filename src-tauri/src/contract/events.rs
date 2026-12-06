@@ -314,6 +314,15 @@ contract_events! {
         problems: Vec<crate::recorder::CaptureProblem>,
     } => Recording,
 
+    /// A recording went from owing a step (the remux, the trim, the summary)
+    /// to owing none (`crate::settle`), once, by the pass that settled it.
+    ///
+    /// **Never sent for** a row migrated as settled, an import, or a recording
+    /// that recovery finished with nothing pending. A crash between the last
+    /// state write and this event loses it, so a reader takes the states from
+    /// the row at start and uses the event for what settles afterwards.
+    RecordingSettled { recording_id: i64 } => Recording,
+
     /// The deferred LCU post-game patch landed on a row.
     MatchSummaryPatched { recording_id: i64 } => Library,
 
@@ -380,18 +389,19 @@ mod tests {
     /// variant appearing or disappearing should be a deliberate diff, not a
     /// silent one.
     ///
-    /// **Fourteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
+    /// **Fifteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
     /// addition, and it is one WS3.3 forced rather than one anybody wanted: the
     /// tray moved into the daemon, so Open and Settings have to reach a window
     /// in another process, and the pipe is the only channel between them.
     /// `CaptureProblems` is the other (#10): a capture failure has to reach the
     /// window as well as a toast, and no existing event carries one.
-    /// Appendix B calls itself a draft; this is what it looks like to depart
-    /// from it on purpose.
+    /// `RecordingSettled` is the third: a recording owing nothing more is not
+    /// any other event's meaning. Appendix B calls itself a draft; this is
+    /// what it looks like to depart from it on purpose.
     #[test]
-    fn the_event_surface_is_fourteen_variants() {
-        assert_eq!(event_names().len(), 14);
-        assert_eq!(event_manifest().len(), 14);
+    fn the_event_surface_is_fifteen_variants() {
+        assert_eq!(event_names().len(), 15);
+        assert_eq!(event_manifest().len(), 15);
     }
 
     /// Two lists generated from one table cannot disagree — but they can both

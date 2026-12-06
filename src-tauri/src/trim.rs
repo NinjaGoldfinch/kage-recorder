@@ -227,7 +227,7 @@ pub fn removal_is_plausible(requested_s: f64, removed_s: f64) -> bool {
 /// Audio tracks in a recording's stored layout, for the disposition flags.
 /// One when the layout is missing or unreadable, which is what a
 /// single-track file looks like.
-fn audio_track_count(audio_tracks_json: Option<&str>) -> usize {
+pub(crate) fn audio_track_count(audio_tracks_json: Option<&str>) -> usize {
     audio_tracks_json
         .and_then(|json| serde_json::from_str::<crate::recorder::audio::AudioLayout>(json).ok())
         .map(|layout| layout.tracks.len().max(1))
@@ -287,15 +287,82 @@ fn cut(
     Ok(())
 }
 
+/// What a trim that did not fail came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trimmed {
+    Cut(TrimReport),
+    /// Nothing was cut because there was nothing to cut, or nothing to cut it
+    /// by: the recording is gone, has no samples, or has no loading screen
+    /// worth the rewrite. The file is as it was, and the reason says which.
+    NothingToCut(String),
+}
+
+/// Where the original waits while its cut copy is swapped in.
+fn untrimmed_path(video: &Path) -> PathBuf {
+    video.with_extension("untrimmed.mp4")
+}
+
+/// Where the cut copy is written before it replaces the original.
+fn trim_tmp_path(video: &Path) -> PathBuf {
+    video.with_extension("trim.tmp.mp4")
+}
+
+/// Puts back the original of every trim a kill interrupted, at daemon start.
+///
+/// A recording whose `trim_state` is still `pending` never committed its
+/// rebase (`Db::apply_trim` writes `done` in the same transaction), so the
+/// `.untrimmed.mp4` beside it is the untouched original. Run again over a file
+/// that was already cut with samples not yet rebased, `trim_recording` would
+/// cut a second time and overwrite that backup. So the backup goes back over
+/// the recording's path, the temp file is removed, and the trim then starts
+/// from the original as if for the first time. Runs before `reconcile`, which
+/// would otherwise delete a row with nothing at its path and import both
+/// leftovers as recordings.
+///
+/// Returns how many recordings it put back.
+pub fn restore_interrupted_trims(db: &Db) -> usize {
+    let paths = match db.pending_trim_paths() {
+        Ok(paths) => paths,
+        Err(e) => {
+            warn!("trim", "could not look for interrupted trims: {e}");
+            return 0;
+        }
+    };
+    let mut restored = 0;
+    for path in paths {
+        let video = PathBuf::from(&path);
+        let backup = untrimmed_path(&video);
+        let tmp = trim_tmp_path(&video);
+        if backup.exists() {
+            match std::fs::rename(&backup, &video) {
+                Ok(()) => {
+                    info!("trim", "put back the original of an interrupted trim: {}", video.display());
+                    restored += 1;
+                }
+                Err(e) => {
+                    warn!("trim", "could not put back {}: {e}", backup.display());
+                    continue;
+                }
+            }
+        }
+        match std::fs::remove_file(&tmp) {
+            Ok(()) => info!("trim", "removed a stale trim temp file {}", tmp.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => warn!("trim", "could not remove stale {}: {e}", tmp.display()),
+        }
+    }
+    restored
+}
+
 /// Cuts the loading screen off one recording and rebases its markers and
 /// samples onto what is left.
 ///
-/// Every early return leaves the recording exactly as it was.
-pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimReport, String> {
-    let row = db
-        .get_recording(recording_id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("no recording {recording_id}"))?;
+/// `Err` is a failure, and every early return leaves the recording exactly as
+/// it was. A recording with nothing to cut is `Ok(NothingToCut)`.
+pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimmed, String> {
+    let Some(row) = db.get_recording(recording_id).map_err(|e| e.to_string())? else {
+        return Ok(Trimmed::NothingToCut(format!("no recording {recording_id}")));
+    };
     // What the polls saw after the last sample, stored by the finalize. The
     // post-game tail is cut only when it is `Clean` (#305).
     let evidence = TailEvidence::from_diagnostics(row.diagnostics_json.as_deref());
@@ -303,12 +370,13 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimR
     // The same number the player uses, from the same place: a sample carries
     // both a game clock and a video clock, and the gap between them is the
     // loading screen.
-    let game_starts_at = db
-        .sample_alignment_offset(recording_id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| {
-            "this recording has no samples, so nothing knows where its game started".to_string()
-        })?;
+    let Some(game_starts_at) =
+        db.sample_alignment_offset(recording_id).map_err(|e| e.to_string())?
+    else {
+        return Ok(Trimmed::NothingToCut(
+            "this recording has no samples, so nothing knows where its game started".to_string(),
+        ));
+    };
 
     let video = PathBuf::from(&row.path);
     let before = crate::probe::duration_s(ffmpeg, &video)
@@ -332,10 +400,10 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimR
     }
 
     if head.is_none() && tail.is_none() {
-        return Err(format!(
+        return Ok(Trimmed::NothingToCut(format!(
             "nothing worth cutting — the game starts {game_starts_at:.1}s in \
              and runs to the end of the file"
-        ));
+        )));
     }
 
     // Zero rather than `None` for the head: ffmpeg is asked for one cut
@@ -345,8 +413,8 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimR
     // the end, which is what makes `head_removed_s` uniform across both.
     let stop_at = tail.unwrap_or(before);
 
-    let tmp = video.with_extension("trim.tmp.mp4");
-    let backup = video.with_extension("untrimmed.mp4");
+    let tmp = trim_tmp_path(&video);
+    let backup = untrimmed_path(&video);
     cut(
         ffmpeg,
         &video,
@@ -426,7 +494,7 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimR
     }
 
     info!("trim", "cut {removed:.1}s off recording {recording_id} ({before:.1}s → {after:.1}s)");
-    Ok(TrimReport {
+    Ok(Trimmed::Cut(TrimReport {
         game_starts_at_s: game_starts_at,
         requested_s: requested,
         removed_s: removed,
@@ -436,12 +504,117 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<TrimR
         duration_after_s: after,
         size_before_bytes: row.size_bytes,
         size_after_bytes: new_size,
-    })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::NewRecording;
+    use crate::settle::{Step, StepState};
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kage-trim-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn row_at(db: &Db, video: &Path, trim: StepState) -> i64 {
+        let id = db
+            .insert_recording(&NewRecording {
+                path: video.display().to_string(),
+                started_at: 1,
+                finished_at: Some(2),
+                ..Default::default()
+            })
+            .unwrap();
+        db.record_settle_step(id, Step::Trim, trim).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_pending_trim_with_a_cut_file_at_the_path_gets_the_original_back() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp("restore-cut");
+        let video = dir.join("game.mp4");
+        std::fs::write(&video, b"the cut file").unwrap();
+        std::fs::write(untrimmed_path(&video), b"the original").unwrap();
+        std::fs::write(trim_tmp_path(&video), b"half a copy").unwrap();
+        row_at(&db, &video, StepState::Pending);
+
+        assert_eq!(restore_interrupted_trims(&db), 1);
+
+        assert_eq!(std::fs::read(&video).unwrap(), b"the original");
+        assert!(!untrimmed_path(&video).exists() && !trim_tmp_path(&video).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_pending_trim_with_nothing_at_the_path_gets_the_original_back_and_keeps_its_row() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp("restore-missing");
+        let video = dir.join("game.mp4");
+        std::fs::write(untrimmed_path(&video), b"the original").unwrap();
+        std::fs::write(trim_tmp_path(&video), b"the cut copy").unwrap();
+        let id = row_at(&db, &video, StepState::Pending);
+
+        assert_eq!(restore_interrupted_trims(&db), 1);
+
+        assert_eq!(std::fs::read(&video).unwrap(), b"the original");
+        assert!(!untrimmed_path(&video).exists() && !trim_tmp_path(&video).exists());
+        // What startup runs next: the row is not an orphan any more, and
+        // nothing is imported from the leftovers.
+        let report = crate::db::reconcile::reconcile(&db, &dir, None).unwrap();
+        assert_eq!((report.orphans_removed, report.imported), (0, 0));
+        assert_eq!(db.list_recordings().unwrap().len(), 1);
+        assert_eq!(db.list_recordings().unwrap()[0].id, id);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_pending_trim_with_only_a_temp_file_loses_the_temp_file_and_nothing_else() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp("restore-tmp");
+        let video = dir.join("game.mp4");
+        std::fs::write(&video, b"the recording").unwrap();
+        std::fs::write(trim_tmp_path(&video), b"half a copy").unwrap();
+        row_at(&db, &video, StepState::Pending);
+
+        assert_eq!(restore_interrupted_trims(&db), 0);
+
+        assert_eq!(std::fs::read(&video).unwrap(), b"the recording");
+        assert!(!trim_tmp_path(&video).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_trim_that_is_done_touches_nothing() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp("restore-done");
+        let video = dir.join("game.mp4");
+        std::fs::write(&video, b"the cut file").unwrap();
+        std::fs::write(untrimmed_path(&video), b"the original").unwrap();
+        row_at(&db, &video, StepState::Done);
+
+        assert_eq!(restore_interrupted_trims(&db), 0);
+
+        assert_eq!(std::fs::read(&video).unwrap(), b"the cut file");
+        assert!(untrimmed_path(&video).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_recording_with_no_samples_has_nothing_to_cut_and_a_gone_one_too() {
+        let db = Db::open_temporary().unwrap();
+        let id = row_at(&db, Path::new("/nowhere/game.mp4"), StepState::Pending);
+        let ffmpeg = Path::new("/no/ffmpeg");
+
+        let no_samples = trim_recording(&db, ffmpeg, id).unwrap();
+        assert!(matches!(no_samples, Trimmed::NothingToCut(_)), "{no_samples:?}");
+        let gone = trim_recording(&db, ffmpeg, id + 100).unwrap();
+        assert!(matches!(gone, Trimmed::NothingToCut(_)), "{gone:?}");
+    }
 
     #[test]
     fn keeps_a_lead_in_and_ignores_a_short_one() {

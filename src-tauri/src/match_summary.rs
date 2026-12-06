@@ -41,7 +41,7 @@ use std::time::Duration;
 /// A plain data struct on purpose: the supervisor builds one and passes it
 /// to a type-erased callback, so it never has to know that an HTTP client,
 /// an async runtime or a retry loop exist. See
-/// `state_machine::Supervisor::summary_fetcher`.
+/// `state_machine::supervisor::SettleRequest`.
 #[derive(Debug, Clone)]
 pub struct SummaryRequest {
     pub recording_id: i64,
@@ -544,39 +544,63 @@ pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) 
     info!("match-summary", "resuming {} unfinished patch(es)", pending.len());
     let mut completed = 0;
     for (recording_id, game_id) in pending {
-        // `is_custom: false` — the flag exists to skip a match-history
-        // request that a custom game will always 404, and nothing on the row
-        // records it. Being wrong costs one request that fails immediately,
-        // which is why this is a guess worth making rather than a column.
-        let summary = match lcu::fetch_match_summary(&client, game_id, false).await {
-            Ok(summary) => summary,
-            Err(e) => {
-                debug!("match-summary", "still nothing for game {game_id}: {e}");
-                continue;
-            }
-        };
-
-        let champion = match summary.champion_id {
-            Some(id) => lcu::champion_name(&client, lockfile, id).await,
-            None => None,
-        };
-
-        // The gold series first, matching `patch`: it is the slower half and
-        // the caller only learns "something changed" once.
-        archive_lcu_documents(db, &client, lockfile, recording_id, game_id, now_ms).await;
-        write_gold_series(db, &client, recording_id, game_id).await;
-        write_scoreboard(db, &client, lockfile, recording_id, game_id).await;
-
-        match db.update_match_metadata(recording_id, &to_metadata(&summary, champion)) {
-            Ok(0) => {}
-            Ok(_) => {
-                info!("match-summary", "resumed recording {recording_id} from game {game_id}");
-                completed += 1;
-            }
-            Err(e) => warn!("match-summary", "could not resume recording {recording_id}: {e}"),
+        if resume_one(db, &client, lockfile, recording_id, game_id, now_ms).await {
+            completed += 1;
+        }
+        // A summary the first pass left `failed` is `done` once the row is
+        // complete. Any other state is left as it is.
+        match db.complete_failed_summary(recording_id) {
+            Ok(true) => debug!("match-summary", "recording {recording_id}: summary is now done"),
+            Ok(false) => {}
+            Err(e) => warn!("match-summary", "could not record recording {recording_id}'s summary: {e}"),
         }
     }
     completed
+}
+
+/// One recording's resume attempt, single-shot. Whether it landed.
+async fn resume_one(
+    db: &Db,
+    client: &lcu::LcuHttpClient,
+    lockfile: &lcu::LockfileInfo,
+    recording_id: i64,
+    game_id: i64,
+    now_ms: i64,
+) -> bool {
+    // `is_custom: false` — the flag exists to skip a match-history
+    // request that a custom game will always 404, and nothing on the row
+    // records it. Being wrong costs one request that fails immediately,
+    // which is why this is a guess worth making rather than a column.
+    let summary = match lcu::fetch_match_summary(client, game_id, false).await {
+        Ok(summary) => summary,
+        Err(e) => {
+            debug!("match-summary", "still nothing for game {game_id}: {e}");
+            return false;
+        }
+    };
+
+    let champion = match summary.champion_id {
+        Some(id) => lcu::champion_name(client, lockfile, id).await,
+        None => None,
+    };
+
+    // The gold series first, matching `patch`: it is the slower half and
+    // the caller only learns "something changed" once.
+    archive_lcu_documents(db, client, lockfile, recording_id, game_id, now_ms).await;
+    write_gold_series(db, client, recording_id, game_id).await;
+    write_scoreboard(db, client, lockfile, recording_id, game_id).await;
+
+    match db.update_match_metadata(recording_id, &to_metadata(&summary, champion)) {
+        Ok(0) => false,
+        Ok(_) => {
+            info!("match-summary", "resumed recording {recording_id} from game {game_id}");
+            true
+        }
+        Err(e) => {
+            warn!("match-summary", "could not resume recording {recording_id}: {e}");
+            false
+        }
+    }
 }
 
 /// Fetches the summary for `request.game_id`, retrying on the schedule

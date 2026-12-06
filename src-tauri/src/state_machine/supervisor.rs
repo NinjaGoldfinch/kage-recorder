@@ -157,23 +157,33 @@ type EventNotifier = Box<dyn Fn(SupervisorEvent) + Send + Sync>;
 /// Type-erased for exactly the reason `on_event` is; see the field's comment.
 type EventSink = Box<dyn Fn(crate::contract::events::Event) + Send + Sync>;
 
-/// The seam for "this recording is written; go and find out what the LCU
-/// says about the game it was".
+/// What the supervisor asks of whoever settles recordings (`crate::settle`).
+pub enum SettleRequest {
+    /// A recording was written. Carries the request for its post-game summary
+    /// when the game and the client are both known, so the first attempt can
+    /// use the finalize's own data and the retry schedule. `None` when there
+    /// is nothing to ask the client by.
+    Finalized {
+        recording_id: i64,
+        summary: Option<Box<crate::match_summary::SummaryRequest>>,
+    },
+    /// A client became reachable, which is the only moment an interrupted
+    /// patch can be finished.
+    ClientConnected(lcu::LockfileInfo),
+}
+
+/// The seam for "this recording is written, or a client is here: settle what
+/// is owed".
 ///
 /// Type-erased for exactly the reason `on_event` is, and it matters more
 /// here: `stop_recording` is one of the few pieces of this file's async
 /// glue that is directly unit-tested, and a bare
 /// `tauri::async_runtime::spawn` in it would drag the Tauri runtime into a
-/// code path `cargo test` executes. The tests leave this `None`, so
-/// nothing spawns and the finalize path they drive is unchanged.
-type SummaryFetcher = Box<dyn Fn(crate::match_summary::SummaryRequest) + Send + Sync>;
-
-/// Takes a recording id and returns immediately. See `set_trim_requester`.
-type TrimRequester = Box<dyn Fn(i64) + Send + Sync>;
-/// Asks for any patches an app exit interrupted to be finished, now that a
-/// client is reachable again (#137). Takes the lockfile because that is the
-/// thing this module has and `match_summary` needs.
-type SummaryResumer = Box<dyn Fn(lcu::LockfileInfo) + Send + Sync>;
+/// code path `cargo test` executes. The tests leave this `None` or collect the
+/// requests, so nothing spawns. Whatever is installed **must return
+/// immediately**: a finalize calls it from `stop_recording`, under the recorder
+/// lock, so the work behind it is spawned through a runtime handle.
+type SettleRequester = Box<dyn Fn(SettleRequest) + Send + Sync>;
 
 /// Something the supervisor wants the rest of the app to know about.
 ///
@@ -650,20 +660,11 @@ pub struct Supervisor {
     /// `Event::StateChanged` can carry `since_ms` without a client timing it
     /// itself. Set by `dispatch_one` on every transition that actually moves.
     state_since_ms: Mutex<i64>,
-    /// Set once at startup from `lib.rs`, like `on_event`. `None` means a
+    /// Set once at startup from the daemon, like `on_event`. `None` means a
     /// finalized recording keeps whatever Live Client Data established and
-    /// is never revisited — which is what every unit test below wants, and
-    /// what a build with no League client running gets anyway.
-    summary_fetcher: Mutex<Option<SummaryFetcher>>,
-    summary_resumer: Mutex<Option<SummaryResumer>>,
-    /// Asks for the loading screen to be cut off a finished recording
-    /// (`crate::trim`).
-    ///
-    /// Type-erased and installed from `lib.rs` for the same two reasons as
-    /// `summary_fetcher`: this module stays free of the async runtime, and
-    /// left `None` a finalize spawns no process and rewrites no file, which
-    /// is what every unit test below wants.
-    trim_requester: Mutex<Option<TrimRequester>>,
+    /// is never revisited, no file is touched and no process is spawned,
+    /// which is what every unit test below wants.
+    settle_requester: Mutex<Option<SettleRequester>>,
 }
 
 impl Supervisor {
@@ -687,9 +688,7 @@ impl Supervisor {
             on_event: Mutex::new(None),
             on_contract_event: Mutex::new(None),
             state_since_ms: Mutex::new(timestamp_millis()),
-            summary_fetcher: Mutex::new(None),
-            summary_resumer: Mutex::new(None),
-            trim_requester: Mutex::new(None),
+            settle_requester: Mutex::new(None),
         })
     }
 
@@ -712,46 +711,21 @@ impl Supervisor {
         *self.on_contract_event.lock().unwrap() = Some(sink);
     }
 
-    /// Gives the supervisor somewhere to send post-game summary requests.
-    /// Called once from `lib.rs`'s `setup`, alongside `set_event_notifier`.
+    /// Gives the supervisor somewhere to send what a finalize and a client
+    /// connection ask for. Called once from the daemon's `wire_settle`.
     ///
-    /// Whatever is installed here **must return immediately** — it is
-    /// called from inside `stop_recording`, under the recorder lock. The
-    /// real one spawns a task and returns; see `crate::match_summary`.
-    /// Same shape and the same reason as `set_summary_fetcher`: the work
-    /// needs the async runtime, and this module stays out of it.
-    pub fn set_summary_resumer(&self, resume: SummaryResumer) {
-        *self.summary_resumer.lock().unwrap() = Some(resume);
+    /// **Whatever is installed here must return immediately**: the finalize
+    /// calls it from inside `stop_recording` under the recorder lock, which
+    /// would otherwise be held for as long as a stream copy of a file that can
+    /// be gigabytes, blocking `is_recording` (polled once a second) and
+    /// `start_recording`, which is how the next game begins.
+    pub fn set_settle_requester(&self, request: SettleRequester) {
+        *self.settle_requester.lock().unwrap() = Some(request);
     }
 
-    pub fn set_summary_fetcher(&self, fetch: SummaryFetcher) {
-        *self.summary_fetcher.lock().unwrap() = Some(fetch);
-    }
-
-    /// Gives the supervisor somewhere to send a finished recording to have
-    /// its loading screen cut off. Called once from `lib.rs`'s `setup`.
-    ///
-    /// **Whatever is installed here must return immediately**, exactly like
-    /// `set_summary_fetcher`, and for a sharper reason: this is called from
-    /// inside `stop_recording` under the recorder lock, and the work behind
-    /// it is a stream copy of a file that can be gigabytes. Done inline it
-    /// would hold that lock for as long as the copy takes — blocking
-    /// `is_recording`, which the header polls once a second, and
-    /// `start_recording`, which is how the *next* game begins.
-    pub fn set_trim_requester(&self, request: TrimRequester) {
-        *self.trim_requester.lock().unwrap() = Some(request);
-    }
-
-    /// Asks for the loading screen to be cut off the recording just
-    /// written, and returns.
-    ///
-    /// Sent *after* the markers and samples are in, because the trim is
-    /// expressed as a rebase of exactly those rows — the same path
-    /// `dev_trim_lead_in` takes for a recording made before this existed.
-    /// The diagnostics are in too, and the tail cut reads them (#305).
-    fn request_trim(&self, recording_id: i64) {
-        if let Some(request) = self.trim_requester.lock().unwrap().as_ref() {
-            request(recording_id);
+    fn request_settle_work(&self, request: SettleRequest) {
+        if let Some(requester) = self.settle_requester.lock().unwrap().as_ref() {
+            requester(request);
         }
     }
 
@@ -944,9 +918,7 @@ impl Supervisor {
         // interrupted patch can be finished. Deliberately here rather than at
         // startup: the app can start long before League does, and a sweep
         // that ran with no client would find nothing and never run again.
-        if let Some(resume) = self.summary_resumer.lock().unwrap().as_ref() {
-            resume(lockfile.clone());
-        }
+        self.request_settle_work(SettleRequest::ClientConnected(lockfile.clone()));
 
         let sup = Arc::clone(self);
         let handle = tauri::async_runtime::spawn(async move {
@@ -1655,16 +1627,12 @@ impl Supervisor {
                 problems: store.problems,
             });
         }
-        // Deliberately after retention: the LCU still has no stats for this
-        // game, so `queue`, `role` and `patch` are filled in later, off this
-        // path. `crate::match_summary` owns the waiting; this only hands over
-        // the identifiers.
-        self.request_summary(recording_id, store.game, &store.live);
-        // The size on the card is whatever the trim leaves behind, so this
-        // follows the library signal rather than delaying it.
-        if let Some(id) = recording_id {
-            self.request_trim(id);
-        }
+        // Deliberately after retention and the library signal: the LCU still
+        // has no stats for this game, so `queue`, `role` and `patch` are filled
+        // in later, off this path, and the size on the card is whatever the
+        // trim leaves behind. `crate::settle` owns the order and the waiting;
+        // this only hands over the identifiers.
+        self.request_settle(recording_id, store.game, &store.live);
     }
 
     /// The recorder could not finish the file. The user is mid-game with the
@@ -1720,31 +1688,27 @@ impl Supervisor {
         }
     }
 
-    /// Asks whoever is listening to fetch the LCU's post-game summary for
-    /// the recording just written.
+    /// Asks for the recording just written to be settled, and returns.
     ///
-    /// Silent when there is nothing to do. No `recording_id` means the row
-    /// write itself failed; no `game_id` means the gameflow read lost its
-    /// race or there was no client to ask, which is simply what Practice
-    /// Tool looks like. Neither is a problem worth a log line every game.
-    fn request_summary(
+    /// Nothing is sent when there is no `recording_id`: the row write itself
+    /// failed, and recovery finishes that row at the next start. The summary
+    /// request is built only when the game id and the lockfile are both known.
+    /// No `game_id` means the gameflow read lost its race or there was no
+    /// client to ask, which is simply what Practice Tool looks like, and the
+    /// settle then records the summary from what the row already holds.
+    fn request_settle(
         &self,
         recording_id: Option<i64>,
         game: lcu::GameIdentity,
         live: &LiveSummary,
     ) {
-        let (Some(recording_id), Some(game_id)) = (recording_id, game.game_id) else {
-            return;
-        };
+        let Some(recording_id) = recording_id else { return };
         // Stashed when the gameflow watch started, and deliberately not
-        // cleared by `stop_gameflow_watch` — the client is still running
-        // and this is exactly when it is needed.
-        let Some(lockfile) = self.lockfile.lock().unwrap().clone() else {
-            return;
-        };
-
-        if let Some(fetch) = self.summary_fetcher.lock().unwrap().as_ref() {
-            fetch(crate::match_summary::SummaryRequest {
+        // cleared by `stop_gameflow_watch`: the client is still running and
+        // this is exactly when it is needed.
+        let lockfile = self.lockfile.lock().unwrap().clone();
+        let summary = match (game.game_id, lockfile) {
+            (Some(game_id), Some(lockfile)) => Some(Box::new(crate::match_summary::SummaryRequest {
                 recording_id,
                 game_id,
                 is_custom: game.is_custom,
@@ -1759,8 +1723,10 @@ impl Supervisor {
                     .unwrap_or(0),
                 lockfile,
                 live: live.clone(),
-            });
-        }
+            })),
+            _ => None,
+        };
+        self.request_settle_work(SettleRequest::Finalized { recording_id, summary });
     }
 }
 
@@ -2531,6 +2497,7 @@ mod tests {
                 audio: crate::recorder::audio::AudioLayout { sources: vec![], tracks: vec![] },
                 problems: vec![refused_game_audio()],
                 duration_s: None,
+                remux: crate::settle::StepState::NotNeeded,
             })
         }
 
@@ -2673,6 +2640,7 @@ mod tests {
                 audio: crate::recorder::audio::AudioLayout { sources: vec![], tracks: vec![] },
                 problems: if lost { vec![worker_died()] } else { vec![] },
                 duration_s: lost.then_some(FILE_LENGTH_S),
+                remux: crate::settle::StepState::NotNeeded,
             })
         }
 
@@ -2729,16 +2697,18 @@ mod tests {
         // panics on a thread that has none. The first box run of #299 did
         // exactly that from the capture check's thread, under the recorder
         // lock, poisoning it so that the resume never started.
-        let trims = Arc::new(Mutex::new(Vec::new()));
+        let settles = Arc::new(Mutex::new(Vec::new()));
         // This thread stands in for the daemon's watcher tasks, which run on
         // the runtime; the capture check's thread gets no such help from it.
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let _on_the_runtime = runtime.enter();
         {
-            let trims = Arc::clone(&trims);
-            sup.set_trim_requester(Box::new(move |id| {
+            let settles = Arc::clone(&settles);
+            sup.set_settle_requester(Box::new(move |request| {
                 tokio::spawn(async {});
-                trims.lock().unwrap().push(id);
+                if let SettleRequest::Finalized { recording_id, .. } = request {
+                    settles.lock().unwrap().push(recording_id);
+                }
             }));
         }
         sup.dispatch(present());
@@ -2756,9 +2726,9 @@ mod tests {
         let installed = watch.lock().unwrap().clone().expect("start installed the watch");
         installed();
 
-        // The whole finalize, to the trim it asks for last, ran on a thread
+        // The whole finalize, to the settle it asks for last, ran on a thread
         // with a runtime.
-        eventually(|| trims.lock().unwrap().as_slice() == [opened]);
+        eventually(|| settles.lock().unwrap().as_slice() == [opened]);
         assert!(told.lock().unwrap().iter().any(|e| matches!(e, SupervisorEvent::Finalized(..))));
         assert!(!sup.recorder.is_poisoned(), "the finalize panicked under the recorder lock");
         assert_eq!(sup.status().state, GameState::WaitingForGame, "no longer Recording");
@@ -3021,6 +2991,7 @@ mod tests {
                 audio: without_discord(),
                 problems: vec![],
                 duration_s: None,
+                remux: crate::settle::StepState::NotNeeded,
             })
         }
 
@@ -3826,14 +3797,18 @@ mod tests {
         }
     }
 
+    type Settles = Arc<Mutex<Vec<(i64, Option<Box<crate::match_summary::SummaryRequest>>)>>>;
+
     /// Collects what `stop_recording` hands over, standing in for the
-    /// closure `lib.rs` installs — which spawns a task, which is exactly
+    /// closure the daemon installs, which spawns a task, which is exactly
     /// what must not happen in a test binary.
-    fn recording_fetcher(sup: &Supervisor) -> Arc<Mutex<Vec<crate::match_summary::SummaryRequest>>> {
+    fn recording_settler(sup: &Supervisor) -> Settles {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        sup.set_summary_fetcher(Box::new(move |request| {
-            sink.lock().unwrap().push(request);
+        sup.set_settle_requester(Box::new(move |request| {
+            if let SettleRequest::Finalized { recording_id, summary } = request {
+                sink.lock().unwrap().push((recording_id, summary));
+            }
         }));
         seen
     }
@@ -3845,7 +3820,7 @@ mod tests {
     #[test]
     fn a_finalize_asks_for_the_summary_of_the_game_it_identified() {
         let (sup, dir) = test_supervisor();
-        let seen = recording_fetcher(&sup);
+        let seen = recording_settler(&sup);
 
         sup.start_recording();
         sup.on_snapshot(fixture_snapshot("won"), None);
@@ -3864,17 +3839,19 @@ mod tests {
         sup.stop_recording();
 
         let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].game_id, 5147823901);
-        assert!(!seen[0].is_custom);
+        assert_eq!(seen.len(), 1, "exactly one settle request");
+        let (id, request) = &seen[0];
+        assert_eq!(*id, sup.db.list_recordings().unwrap()[0].id);
+        let request = request.as_ref().expect("the game and the client are known");
+        assert_eq!(request.game_id, 5147823901);
+        assert!(!request.is_custom);
         assert_eq!(
-            seen[0].recording_id,
-            sup.db.list_recordings().unwrap()[0].id,
+            request.recording_id, *id,
             "the request must name the row that was just written"
         );
         // Carried so the patch can report a disagreement rather than
         // silently overwriting one source with the other.
-        assert_eq!(seen[0].live.win, Some(true));
+        assert_eq!(request.live.win, Some(true));
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3885,13 +3862,15 @@ mod tests {
     #[test]
     fn no_game_id_means_no_summary_is_asked_for() {
         let (sup, dir) = test_supervisor();
-        let seen = recording_fetcher(&sup);
+        let seen = recording_settler(&sup);
         *sup.lockfile.lock().unwrap() = Some(a_lockfile());
 
         sup.start_recording();
         sup.stop_recording();
 
-        assert!(seen.lock().unwrap().is_empty());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "the recording still settles");
+        assert!(seen[0].1.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3901,7 +3880,7 @@ mod tests {
     #[test]
     fn no_lockfile_means_no_summary_is_asked_for() {
         let (sup, dir) = test_supervisor();
-        let seen = recording_fetcher(&sup);
+        let seen = recording_settler(&sup);
         *sup.pending_game.lock().unwrap() = lcu::GameIdentity {
             game_id: Some(5147823901),
             queue_id: Some(420),
@@ -3911,7 +3890,9 @@ mod tests {
         sup.start_recording();
         sup.stop_recording();
 
-        assert!(seen.lock().unwrap().is_empty());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "the recording still settles");
+        assert!(seen[0].1.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -4038,11 +4019,7 @@ mod tests {
     #[test]
     fn a_finalize_that_cannot_be_stored_leaves_the_row_for_recovery() {
         let (sup, seen, dir) = supervisor_with_sink();
-        let trims = Arc::new(Mutex::new(Vec::new()));
-        {
-            let trims = Arc::clone(&trims);
-            sup.set_trim_requester(Box::new(move |id| trims.lock().unwrap().push(id)));
-        }
+        let settles = recording_settler(&sup);
         sup.start_recording();
         sup.on_snapshot(snapshot(210.5, &[3]), None);
         let opened = sup.db.unfinished_recordings().unwrap()[0].id;
@@ -4079,7 +4056,7 @@ mod tests {
         });
         assert!(library.is_some() && stopped.is_some(), "{events:?}");
         assert!(library < stopped);
-        assert!(trims.lock().unwrap().is_empty(), "nothing to trim");
+        assert!(settles.lock().unwrap().is_empty(), "nothing to settle");
         std::fs::remove_dir_all(&dir).ok();
     }
 

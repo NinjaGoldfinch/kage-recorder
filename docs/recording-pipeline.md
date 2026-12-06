@@ -57,12 +57,13 @@ sequenceDiagram
     S->>S: Recording → Finalizing
     S->>R: stop()
     R-->>S: finalized MP4 path
-    S->>D: finalize_recording, one transaction: the row,<br/>markers + samples against the final alignment,<br/>and the game (champion, matchup, result, end; widen block)
+    S->>D: finalize_recording, one transaction: the row,<br/>markers + samples against the final alignment,<br/>and the game (champion, matchup, result, end, widen block)
     S->>D: archive the last raw snapshot with players (#349), after the commit
     S->>D: retention::enforce_now
     S-->>UI: emit "library-changed"
     UI->>D: list_recordings
     S->>S: Finalizing → ClientRunning
+    Note over S,D: settle, off this path: trim, then the summary,<br/>each result recorded, then recordingSettled
 ```
 
 ## 2. The state machine
@@ -578,7 +579,8 @@ owns:
    and the game in **one transaction** on the writer connection. The live
    document is archived after the commit, best effort.
 4. **Publish.** `last_finalized`, retention, `libraryChanged`, `Finalized`,
-   `recordingStopped`, `captureProblems`, then the summary and trim requests.
+   `recordingStopped`, `captureProblems`, then one settle request, which runs
+   the trim and the summary (section 4b).
 
 It is no longer the place the **row** is created. Since #150 the row exists
 from the moment capture starts, hidden from the library by a NULL
@@ -591,7 +593,7 @@ opened it", for the three writers and why this one matches by id.
 same run. The file stays on disk. `last_finalized` keeps the path and the
 markers with `recording_id: None`, and the events go out in the same order
 with `recording_id: None`: the "Recording saved" notification still shows, the
-About line says "DB WRITE FAILED", no summary or trim is requested, and the
+About line says "DB WRITE FAILED", no settle is requested, and the
 recording is not in the library until the next daemon start. What is left
 depends on how the row was written:
 
@@ -623,9 +625,10 @@ flowchart TB
     I --> J["emit library-changed"]
     J --> J2["notify Finalized, with its capture problems<br/><small>one toast: saved, or saved without …</small>"]
     J2 --> J3["publish recordingStopped,<br/>then captureProblems if it lost anything"]
-    J3 --> K["request_summary(recording_id, game_id)"]
-    K -.->|"only if both are known"| L["deferred LCU patch<br/><small>off this path; see below</small>"]
-    K --> T["request_trim(recording_id)<br/><small>off this path; the post-game tail only<br/>if unreadable_at_end is false (#305)</small>"]
+    J3 --> K["request_settle(recording_id, game_id)<br/><small>off this path, nothing is sent without an id</small>"]
+    K --> T["trim, the post-game tail only<br/>if unreadable_at_end is false (#305)"]
+    T --> L["deferred LCU patch<br/><small>only if the game and the client are known, see below</small>"]
+    L --> W["recordingSettled<br/><small>once the pass has recorded every step</small>"]
     style Z fill:#ffebee,stroke:#c62828
     style E fill:#fff3e0,stroke:#ef6c00
 ```
@@ -749,8 +752,8 @@ sequenceDiagram
     participant DB as recordings row
     participant UI as frontend
 
-    SUP->>MS: SummaryRequest {recording_id, game_id, is_custom, live}
-    Note over SUP: finalize returns; nothing waits
+    SUP->>MS: SummaryRequest {recording_id, game_id, is_custom, live}, after the trim
+    Note over SUP: finalize returns, nothing waits
     loop 2s · 4s · 8s · 15s · 15s · 15s, then give up
         MS->>EOG: GET (our own block, no participant join)
         EOG-->>MS: win · championId · KDA
@@ -794,10 +797,17 @@ row shows no sign of the gap, because champion, KDA and outcome all come from
 the live path at finalize. The failure therefore looks arbitrary, when what it
 turns on is "did the app stay open for a minute after the game ended" (#137).
 
-So the state is **derived rather than stored**: a *finished* recording with a
-`game_id` that is missing its `patch`, or that has live samples but no gold
-curve in a mode that can have one, *is* an unfinished patch. No column, no migration, nothing to keep in
-sync with reality, because the row already says everything needed.
+Two things are stored now and one is still derived. **Stored:** the first
+pass, as `summary_state` (section 4b), so a recording that has not finished its
+first pass is known to be unsettled. **Still derived, for the sweep:** a
+*finished* recording with a `game_id` that is missing its `patch`, or that has
+live samples but no gold curve in a mode that can have one, *is* an unfinished
+patch, and the row already says everything needed. That rule is written once,
+as the SQL both `Db::recordings_awaiting_summary` (the sweep's selection) and
+`Db::summary_complete` (the pass's per-row answer) use. The sweep also requires
+that no step is pending, so it never touches a recording whose first pass is
+still running, and after an attempt it turns a `failed` summary into `done`
+when the row is now complete.
 
 Those two signals are chosen because the patch can clear both (#201).
 `patch` is the one column only match history writes, so its absence means
@@ -823,7 +833,8 @@ never run again.
 Two bounds keep it from becoming a permanent tail of doomed work:
 
 - **48 hours.** The LCU forgets old games, so a recording it can never
-  complete has to drop out rather than be retried at every client start.
+  complete has to drop out rather than be retried at every client start. A
+  recording that drops out keeps the `failed` summary it already had.
   Settings → Storage → *fill in* stays the unbounded, deliberate version.
 - **Single-shot, not the retry schedule.** `patch` retries because it runs
   seconds after a game ends, while the client is still assembling the result.
@@ -980,6 +991,78 @@ The report counts every outcome rather than only the successes. "Nothing to
 fill in" and "nothing could be matched" look identical otherwise, and they mean
 opposite things. The second says the recordings are older than the client's
 own history, and re-running will never help.
+
+## 4b. A recording settles
+
+A recording is **settled** when no step after capture is pending. There are
+three steps, each with a stored state on the row (`remux_state`, `trim_state`,
+`summary_state`), one of `pending`, `done`, `failed` or `not_needed`. The
+decision is `settle::next`, pure, with the states as data and no clock and no
+client in it. It takes the first pending step in the order **remux, trim,
+summary**, and says run it, record it as failed (a remux or a trim with no
+ffmpeg), or settled. `settle::run::Settler` is the thin wrapper that does what
+it says and records each result as it lands.
+
+| Step | Where it runs | Written as |
+|---|---|---|
+| Remux | Inside the recorder's stop (Windows) and inside startup recovery, **before the row exists** | `done` or `failed` by the finalize or by recovery, `not_needed` for a backend with no file to remux. **Never pending**: it is recorded where it runs |
+| Trim | `trim::trim_recording`, after the row is stored | `pending` when the recording has samples (they say where the game began), otherwise `not_needed`. A cut is `done`, nothing worth cutting is `not_needed`, an error is `failed` |
+| Summary | `match_summary::patch`, with the request the finalize handed over | `pending` when the game has an id, otherwise `not_needed`. Complete is `done`, anything else is `failed` |
+
+The `Run(Remux)` arm exists so `next` is total, and a row set to pending by
+hand comes out faststart with `done`. Nothing writes that today.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: finalize or recovery writes it
+    [*] --> not_needed: nothing to do, or a row from before
+    pending --> done: ran and worked
+    pending --> failed: ran and did not, or no ffmpeg
+    pending --> not_needed: trim found nothing to cut
+    failed --> done: summary only, the connect sweep completes it
+```
+
+**One pass, no waiting.** After the finalize, the pass runs the trim and then
+the summary, one after the other, so the trim's rebase of the samples is over
+before the gold series is written. The summary has one attempt: with the
+request the finalize handed over, `patch` on its retry schedule, then the state
+is recorded from whether the row now has everything the summary fills in
+(`Db::summary_complete`). With no request (the start pickup, or a finalize with
+no client) nothing is asked and the state is recorded from the row at once. So
+every pass ends, and no pass waits for a client.
+
+**What `failed` means on the summary** is that the first pass ended without a
+complete summary. It is the one state that can still change: the connect sweep
+(`match_summary::resume_pending`) turns it into `done` when a later client
+answers, within `RESUME_WINDOW` (48 h). A custom game ends there every time,
+because match history never answers for one. The remux and trim states never
+change once they are not pending, and the file does not change after
+`recordingSettled`.
+
+**At start**, `Settler::pick_up_at_start` runs a pass for every finished
+recording with a pending step, which is a recording the last run did not
+finish settling (a kill during the trim, a recovered row owing its summary).
+Before the folder scan, `trim::restore_interrupted_trims` puts the original
+back for any recording whose trim is still pending and whose `.untrimmed.mp4`
+exists, and removes a stale `.trim.tmp.mp4`: a pending trim never committed its
+rebase (`apply_trim` writes `done` in its own transaction), so the backup is
+the untouched original, and trimming again from a file already cut would cut
+eleven more seconds of the game and overwrite the only copy of the original.
+A `done` trim with a backup beside it (a kill after the commit, before the
+backup was deleted) is left alone, and the folder scan still imports that
+leftover, as it always did.
+
+**`recordingSettled`** is published by the pass that takes a recording from
+not settled to settled, and by nothing else. It is never sent for a row
+migrated as settled, an import, or a recording that recovery finished with
+nothing pending. If a state cannot be written, the pass stops without
+publishing and the row stays pending for the next start. A crash between the
+last state write and the publish loses the event, so a reader takes the states
+from the row at start and uses the event for what settles afterwards.
+
+Nothing in catch-up, backfill or the folder scan changed. Catch-up still runs
+on every client connect after the sweep, backfill is still manual, and neither
+re-runs a remux, a trim or a summary pass.
 
 ## 5. Where recording can refuse to start
 

@@ -11,6 +11,7 @@ use crate::db::{self, finalize::Finalize};
 use crate::lcu::GameIdentity;
 use crate::live_client::{LiveSummary, Scoreboard};
 use crate::recorder::{CaptureProblem, RecordingOutput};
+use crate::settle::{States, StepState};
 use std::sync::Arc;
 
 /// What the recording session established, with the markers and samples
@@ -76,6 +77,12 @@ pub struct ToStore {
     pub live_document: Option<Arc<str>>,
     /// Things that went wrong without costing the row, for the caller to log.
     pub warnings: Vec<String>,
+}
+
+/// The steps a finalized recording owes, from what the finalize knows.
+fn settle_states(remux: StepState, has_samples: bool, has_game: bool) -> States {
+    let pending = |owed| if owed { StepState::Pending } else { StepState::NotNeeded };
+    States { remux, trim: pending(has_samples), summary: pending(has_game) }
 }
 
 pub(super) fn decide(
@@ -182,6 +189,10 @@ pub(super) fn decide(
     let ended_at = duration_s
         .map(|d| started_at + (d * 1000.0) as i64)
         .unwrap_or(ctx.now_ms);
+    // What the recording still owes. The remux already ran, inside the stop.
+    // The trim needs samples, because they are what says where the game
+    // began. The summary needs a game to ask the client about.
+    let settle = settle_states(output.remux, !samples.is_empty(), game.game_id.is_some());
     let facts = db::review::GameFacts {
         // Filled in by `finalize_recording`, from the row it writes.
         recording_id: None,
@@ -202,6 +213,7 @@ pub(super) fn decide(
             markers: markers.iter().map(marker_row).collect(),
             samples: samples.iter().map(sample_row).collect(),
             facts,
+            settle,
         },
         path,
         session_markers: markers,
@@ -231,6 +243,7 @@ mod tests {
             audio: AudioLayout { sources: vec![], tracks: vec![] },
             problems: vec![],
             duration_s: None,
+            remux: StepState::NotNeeded,
         }
     }
 
@@ -316,6 +329,29 @@ mod tests {
         assert_eq!((d.polls, d.ever_matched, d.unreadable_at_end), (0, false, None));
         assert_eq!(s.write.row.duration_s, None);
         assert_eq!(s.write.facts.ended_at, Some(NOW), "no duration: the end is now");
+    }
+
+    #[test]
+    fn the_steps_the_recording_owes_follow_its_samples_its_game_and_its_remux() {
+        let game = GameIdentity { game_id: Some(9), queue_id: None, is_custom: false };
+        let cases = [
+            ("samples and a game", true, Some(9), StepState::Done, StepState::Pending, StepState::Pending),
+            ("no samples, nothing to trim by", false, Some(9), StepState::Done, StepState::NotNeeded, StepState::Pending),
+            ("no game, nothing to ask the client", true, None, StepState::Done, StepState::Pending, StepState::NotNeeded),
+            ("neither", false, None, StepState::Failed, StepState::NotNeeded, StepState::NotNeeded),
+        ];
+        for (name, samples, game_id, remux, trim, summary) in cases {
+            let mut record = session();
+            if !samples {
+                record.samples.clear();
+            }
+            record.game = GameIdentity { game_id, ..game };
+            let out = RecordingOutput { remux, ..output() };
+
+            let s = stored(decide(Some(record), Ok(out), &ctx()));
+
+            assert_eq!(s.write.settle, States { remux, trim, summary }, "{name}");
+        }
     }
 
     #[test]

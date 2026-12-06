@@ -63,6 +63,7 @@ impl Recorder for StubRecorder {
             audio: AudioPreset::Game.layout(),
             problems: Vec::new(),
             duration_s: None,
+            remux: crate::settle::StepState::NotNeeded,
         })
     }
 

@@ -40,6 +40,7 @@
 
 use super::{Db, DbError, NewRecording};
 use crate::mp4::Summary;
+use crate::settle::{remux_result, States, StepState};
 use crate::recorder::audio::{AudioLayout, AudioTrackSpec};
 use crate::{info, warn};
 use serde::Serialize;
@@ -144,7 +145,7 @@ fn recover_unfinished_with(
         // Before the duration probe, so the probe reads the file the library
         // will play. Never fatal: the worst outcome is the file as the kill
         // left it, which is what recovery finished every row with before.
-        let audio_tracks = repair(path, ffmpeg, &metadata);
+        let (audio_tracks, remux) = repair(path, ffmpeg, &metadata);
 
         // A row begun by a build that stored no layout at the start (#311)
         // gets one from the file's track count, so the player still offers
@@ -163,12 +164,22 @@ fn recover_unfinished_with(
         let duration_s = ffmpeg.and_then(|ffmpeg| crate::probe::duration_s(ffmpeg, path));
         // Re-read: the remux and the tail cut both change it.
         let size_bytes = path.metadata().map_or(metadata.len(), |m| m.len());
+        // What the recovered recording still owes. The remux ran above, so
+        // its outcome is recorded here. A recovered file is never trimmed: its
+        // samples carry provisional live positions. The summary is owed when
+        // the game is known.
+        let settle = States {
+            remux,
+            trim: StepState::NotNeeded,
+            summary: if row.game_id.is_some() { StepState::Pending } else { StepState::NotNeeded },
+        };
         db.recover_recording(
             row.id,
             duration_s,
             size_bytes as i64,
             finished_at,
             layout.as_deref(),
+            &settle,
         )?;
         report.recovered += 1;
     }
@@ -266,7 +277,11 @@ pub fn recovery_action(summary: &Summary) -> RecoveryAction {
 /// Returns how many audio tracks the file's `moov` declares, when it has a
 /// whole one to read, for `recovered_layout`. Neither the cut nor the remux
 /// changes that number.
-fn repair(path: &Path, ffmpeg: Option<&Path>, metadata: &std::fs::Metadata) -> Option<usize> {
+fn repair(
+    path: &Path,
+    ffmpeg: Option<&Path>,
+    metadata: &std::fs::Metadata,
+) -> (Option<usize>, StepState) {
     // Ours (the own backend's), or not: `repair` answers by refusing a file
     // it did not write, which is an earlier release's recording and needs no
     // log line.
@@ -286,13 +301,14 @@ fn repair(path: &Path, ffmpeg: Option<&Path>, metadata: &std::fs::Metadata) -> O
         Ok(summary) => summary,
         Err(e) => {
             warn!("db", "recovery could not read {}: {e}", path.display());
-            return None;
+            return (None, StepState::Failed);
         }
     };
     let declared = summary.moov_complete.then_some(summary.audio_tracks as usize);
     let (audio_tracks, truncate_to) = match recovery_action(&summary) {
         RecoveryAction::Remux { audio_tracks, truncate_to } => (audio_tracks, truncate_to),
-        RecoveryAction::Leave => return declared,
+        // Already faststart, so there is nothing to remux and nothing wrong.
+        RecoveryAction::Leave => return (declared, StepState::Done),
         RecoveryAction::Unplayable => {
             warn!(
                 "db",
@@ -300,7 +316,7 @@ fn repair(path: &Path, ffmpeg: Option<&Path>, metadata: &std::fs::Metadata) -> O
                 path.display(),
                 summary.layout
             );
-            return declared;
+            return (declared, StepState::Failed);
         }
     };
 
@@ -325,12 +341,14 @@ fn repair(path: &Path, ffmpeg: Option<&Path>, metadata: &std::fs::Metadata) -> O
             "no ffmpeg, so recovered {} stays fragmented and will not scrub",
             path.display()
         );
-        return declared;
+        return (declared, remux_result(None));
     };
     // Inline at startup, so the time is worth knowing: a long recording is
     // a gigabyte or more of copying before the daemon is up.
     let started = Instant::now();
-    match crate::recorder::remux::remux_faststart(ffmpeg, path, audio_tracks) {
+    let remuxed = crate::recorder::remux::remux_faststart(ffmpeg, path, audio_tracks);
+    let state = remux_result(Some(&remuxed));
+    match remuxed {
         Ok(()) => {
             info!(
                 "db",
@@ -349,7 +367,7 @@ fn repair(path: &Path, ffmpeg: Option<&Path>, metadata: &std::fs::Metadata) -> O
             started.elapsed().as_millis()
         ),
     }
-    declared
+    (declared, state)
 }
 
 /// The repair and the remux both rewrite the file, so its mtime is now. Put
@@ -1010,6 +1028,87 @@ mod tests {
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 1);
         assert_eq!(std::fs::read(&file).unwrap(), bytes, "left as the kill left it");
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn settle_of(db: &Db, id: i64) -> States {
+        db.settle_row(id).unwrap().unwrap().states
+    }
+
+    /// What a recovered row owes: the remux outcome, no trim (its samples
+    /// carry provisional live positions), and the summary only with a game.
+    #[test]
+    fn a_recovered_row_records_its_remux_and_owes_a_summary_only_with_a_game() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp_dir("recover-settle");
+        let with_game = killed_file(&dir, "with-game.mp4", 1);
+        let without_game = killed_file(&dir, "without-game.mp4", 1);
+        let a = db.begin_recording(&with_game.to_string_lossy(), 1_000, None).unwrap();
+        let b = db.begin_recording(&without_game.to_string_lossy(), 2_000, None).unwrap();
+        db.update_live_summary(
+            a,
+            &crate::db::LiveMatch { game_id: Some(77), ..Default::default() },
+        )
+        .unwrap();
+
+        assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 2);
+
+        assert_eq!(
+            settle_of(&db, a),
+            States {
+                remux: StepState::Failed,
+                trim: StepState::NotNeeded,
+                summary: StepState::Pending
+            },
+            "no ffmpeg, so the remux failed"
+        );
+        assert_eq!(
+            settle_of(&db, b),
+            States {
+                remux: StepState::Failed,
+                trim: StepState::NotNeeded,
+                summary: StepState::NotNeeded
+            }
+        );
+        assert_eq!(db.unsettled_recordings().unwrap(), vec![a]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_recovered_file_that_cannot_be_read_records_a_failed_remux() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp_dir("recover-settle-unreadable");
+        let file = dir.join("junk.mp4");
+        std::fs::write(&file, b"not an mp4").unwrap();
+        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+
+        recover_unfinished(&db, None).unwrap();
+
+        assert_eq!(settle_of(&db, id).remux, StepState::Failed);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_recovered_remux_that_ran_records_done() {
+        let Some(ffmpeg) = fixtures::ffmpeg() else {
+            eprintln!("skipping: no ffmpeg on PATH");
+            return;
+        };
+        let dir = fixtures::dir("recover-settle-remux");
+        let whole = dir.join("whole.mp4");
+        if fixtures::fragmented(&ffmpeg, &whole, 2).is_none() {
+            return;
+        }
+        let (_, offset, size) =
+            fixtures::boxes(&whole).into_iter().filter(|b| b.0 == "mdat").nth(3).unwrap();
+        let file = dir.join("recording-1.mp4");
+        fixtures::truncated_copy(&whole, &file, offset + size / 2);
+        let db = Db::open_temporary().unwrap();
+        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+
+        recover_unfinished(&db, Some(&ffmpeg)).unwrap();
+
+        assert_eq!(settle_of(&db, id).remux, StepState::Done);
         std::fs::remove_dir_all(&dir).ok();
     }
 

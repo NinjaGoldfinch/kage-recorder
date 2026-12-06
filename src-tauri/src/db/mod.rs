@@ -523,6 +523,21 @@ static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::new(|| {
         ALTER TABLE game_reviews ADD COLUMN notes_converted INTEGER NOT NULL DEFAULT 1;
         UPDATE game_reviews SET notes_converted = 0;
         ",
+    ), M::up(
+        "
+        -- What a recording still owes after its row is written (`settle`).
+        -- The default is `not_needed`, so every row that exists before this
+        -- migration, and every row a path that does not run the pipeline
+        -- inserts (an import, an adoption, the hidden row a recording opens),
+        -- reads as settled. The finalize and startup recovery write the real
+        -- states.
+        ALTER TABLE recordings ADD COLUMN remux_state TEXT NOT NULL DEFAULT 'not_needed'
+            CHECK (remux_state IN ('pending', 'done', 'failed', 'not_needed'));
+        ALTER TABLE recordings ADD COLUMN trim_state TEXT NOT NULL DEFAULT 'not_needed'
+            CHECK (trim_state IN ('pending', 'done', 'failed', 'not_needed'));
+        ALTER TABLE recordings ADD COLUMN summary_state TEXT NOT NULL DEFAULT 'not_needed'
+            CHECK (summary_state IN ('pending', 'done', 'failed', 'not_needed'));
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)
@@ -970,14 +985,18 @@ impl Db {
         size_bytes: i64,
         finished_at: i64,
         audio_tracks_json: Option<&str>,
+        settle: &crate::settle::States,
     ) -> Result<(), DbError> {
-        let conn = self.pool.write();
-        conn.execute(
+        let mut conn = self.pool.write();
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE recordings SET duration_s = ?2, size_bytes = ?3, finished_at = ?4,
                 audio_tracks_json = COALESCE(audio_tracks_json, ?5)
              WHERE id = ?1",
             params![id, duration_s, size_bytes, finished_at, audio_tracks_json],
         )?;
+        set_settle_states_in(&tx, id, settle)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1475,12 +1494,122 @@ impl Db {
         // `size_bytes` moves with the file or the library over-reports its
         // own disk usage — and retention, which is driven by that total,
         // would delete recordings to free space that was already freed.
+        // `trim_state` moves in the same transaction, so a kill after the
+        // rebase cannot leave a cut file whose trim is still owed.
         tx.execute(
-            "UPDATE recordings SET duration_s = ?2, size_bytes = ?3 WHERE id = ?1",
+            "UPDATE recordings SET duration_s = ?2, size_bytes = ?3, trim_state = 'done'
+              WHERE id = ?1",
             params![recording_id, new_duration_s, new_size_bytes],
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// What `settle` needs to know about one recording, or `None` when it is
+    /// gone (retention, or the user, deleted it).
+    pub fn settle_row(&self, id: i64) -> Result<Option<SettleRow>, DbError> {
+        let conn = self.pool.read();
+        conn.query_row(
+            "SELECT remux_state, trim_state, summary_state, path, audio_tracks_json
+               FROM recordings WHERE id = ?1",
+            [id],
+            |row| {
+                let state = |i: usize| -> rusqlite::Result<crate::settle::StepState> {
+                    let text: String = row.get(i)?;
+                    crate::settle::StepState::parse(&text).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            i,
+                            rusqlite::types::Type::Text,
+                            format!("not a step state: {text}").into(),
+                        )
+                    })
+                };
+                Ok(SettleRow {
+                    states: crate::settle::States {
+                        remux: state(0)?,
+                        trim: state(1)?,
+                        summary: state(2)?,
+                    },
+                    path: row.get(3)?,
+                    audio_tracks_json: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(DbError::from)
+    }
+
+    /// Records one step's state. A recording deleted meanwhile changes no row,
+    /// which is not an error.
+    pub fn record_settle_step(
+        &self,
+        id: i64,
+        step: crate::settle::Step,
+        state: crate::settle::StepState,
+    ) -> Result<(), DbError> {
+        let conn = self.pool.write();
+        // The column name comes from a closed enum, never from input.
+        conn.execute(
+            &format!("UPDATE recordings SET {} = ?2 WHERE id = ?1", step.column()),
+            params![id, state.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Finished recordings with a step still pending: what a start picks up.
+    pub fn unsettled_recordings(&self) -> Result<Vec<i64>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM recordings
+              WHERE finished_at IS NOT NULL
+                AND 'pending' IN (remux_state, trim_state, summary_state)
+              ORDER BY started_at",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    /// The paths of finished recordings whose trim is still owed, for
+    /// `trim::restore_interrupted_trims`.
+    pub fn pending_trim_paths(&self) -> Result<Vec<String>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT path FROM recordings WHERE finished_at IS NOT NULL AND trim_state = 'pending'",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    /// Whether the row has everything the post-game summary fills in: the
+    /// per-row form of the rule `recordings_awaiting_summary` selects by.
+    /// A recording that is gone is not complete.
+    pub fn summary_complete(&self, id: i64) -> Result<bool, DbError> {
+        let conn = self.pool.read();
+        conn.query_row(
+            &format!(
+                "SELECT NOT ({SUMMARY_INCOMPLETE_SQL}) FROM recordings WHERE id = ?1"
+            ),
+            [id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(|complete| complete.unwrap_or(false))
+        .map_err(DbError::from)
+    }
+
+    /// Turns a summary that the first pass left `failed` into `done` once the
+    /// row is complete, which is what the connect sweep may achieve later.
+    /// Returns whether it changed the row.
+    pub fn complete_failed_summary(&self, id: i64) -> Result<bool, DbError> {
+        let conn = self.pool.write();
+        let changed = conn.execute(
+            &format!(
+                "UPDATE recordings SET summary_state = 'done'
+                  WHERE id = ?1 AND summary_state = 'failed' AND NOT ({SUMMARY_INCOMPLETE_SQL})"
+            ),
+            [id],
+        )?;
+        Ok(changed > 0)
     }
 
     /// How many markers and gold-bearing samples one recording carries.
@@ -1617,24 +1746,17 @@ impl Db {
         since_ms: i64,
     ) -> Result<Vec<(i64, i64)>, DbError> {
         let conn = self.pool.read();
-        let mut stmt = conn.prepare(
+        // `'pending' NOT IN (...)`: a recording whose first pass is still
+        // running is that pass's, so the sweep never races its trim.
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, game_id FROM recordings
               WHERE game_id IS NOT NULL
                 AND finished_at IS NOT NULL
                 AND started_at >= ?1
-                AND (patch IS NULL
-                     OR (COALESCE(game_mode, '') <> 'PRACTICETOOL'
-                         AND EXISTS (
-                             SELECT 1 FROM samples
-                              WHERE samples.recording_id = recordings.id
-                         )
-                         AND NOT EXISTS (
-                             SELECT 1 FROM samples
-                              WHERE samples.recording_id = recordings.id
-                                AND samples.gold_diff IS NOT NULL
-                         )))
-              ORDER BY started_at DESC",
-        )?;
+                AND 'pending' NOT IN (remux_state, trim_state, summary_state)
+                AND {SUMMARY_INCOMPLETE_SQL}
+              ORDER BY started_at DESC"
+        ))?;
         let rows = stmt.query_map([since_ms], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
     }
@@ -1805,6 +1927,44 @@ impl Db {
 /// Upserts on `path` rather than a plain `INSERT`, so that two writers naming
 /// the same file converge on one row instead of failing the `UNIQUE`
 /// constraint and dropping it.
+/// The rule for "the post-game summary has not fully landed", written once for
+/// `recordings_awaiting_summary` and `summary_complete`. A fragment over the
+/// `recordings` table, not aliased.
+const SUMMARY_INCOMPLETE_SQL: &str = "(patch IS NULL
+                     OR (COALESCE(game_mode, '') <> 'PRACTICETOOL'
+                         AND EXISTS (
+                             SELECT 1 FROM samples
+                              WHERE samples.recording_id = recordings.id
+                         )
+                         AND NOT EXISTS (
+                             SELECT 1 FROM samples
+                              WHERE samples.recording_id = recordings.id
+                                AND samples.gold_diff IS NOT NULL
+                         )))";
+
+/// What `settle` reads of a recording.
+#[derive(Debug, Clone)]
+pub struct SettleRow {
+    pub states: crate::settle::States,
+    pub path: String,
+    pub audio_tracks_json: Option<String>,
+}
+
+/// Writes the three step states of a recording, inside the caller's
+/// transaction.
+pub(crate) fn set_settle_states_in(
+    conn: &Connection,
+    id: i64,
+    states: &crate::settle::States,
+) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE recordings SET remux_state = ?2, trim_state = ?3, summary_state = ?4
+          WHERE id = ?1",
+        params![id, states.remux.as_str(), states.trim.as_str(), states.summary.as_str()],
+    )?;
+    Ok(())
+}
+
 fn insert_recording_in(conn: &Connection, new: &NewRecording) -> Result<i64, DbError> {
     conn.query_row(
         "INSERT INTO recordings
@@ -2092,11 +2252,11 @@ mod tests {
         let guessed = r#"{"sources":[],"tracks":[{"label":"Track 1","sources":[]}]}"#;
 
         let kept = db.begin_recording("C:/vods/kept.mp4", 1_000, Some(stored)).unwrap();
-        db.recover_recording(kept, None, 1, 2_000, Some(guessed)).unwrap();
+        db.recover_recording(kept, None, 1, 2_000, Some(guessed), &crate::settle::States::SETTLED).unwrap();
         assert_eq!(db.get_recording(kept).unwrap().unwrap().audio_tracks_json.as_deref(), Some(stored));
 
         let filled = db.begin_recording("C:/vods/filled.mp4", 1_000, None).unwrap();
-        db.recover_recording(filled, None, 1, 2_000, Some(guessed)).unwrap();
+        db.recover_recording(filled, None, 1, 2_000, Some(guessed), &crate::settle::States::SETTLED).unwrap();
         assert_eq!(db.get_recording(filled).unwrap().unwrap().audio_tracks_json.as_deref(), Some(guessed));
     }
 
@@ -2359,7 +2519,7 @@ mod tests {
         )
         .unwrap();
         // The daemon restarts and finishes the abandoned row from the file.
-        db.recover_recording(id, Some(42.0), 4_096, 5_000, None).unwrap();
+        db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
 
         let candidates = db.recordings_missing_metadata().unwrap();
         assert_eq!(candidates.len(), 1, "role, patch and win are still missing");
@@ -2388,7 +2548,7 @@ mod tests {
         )
         .unwrap();
         // The daemon is killed; the next one finishes the row from the file.
-        db.recover_recording(id, Some(42.0), 4_096, 5_000, None).unwrap();
+        db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
 
         let row = db.get_recording(id).unwrap().unwrap();
         assert_eq!(row.scoreboard_json.as_deref(), Some(r#"{"players":[]}"#));
@@ -2423,7 +2583,7 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let id = db.begin_recording("C:/vods/recording-6.mp4", 1_000, None).unwrap();
 
-        db.recover_recording(id, Some(42.0), 4_096, 5_000, None).unwrap();
+        db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
 
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
@@ -3166,6 +3326,108 @@ mod tests {
         assert_eq!(recent[0].1, 7, "and it carries the game id to ask about");
 
         assert_eq!(db.recordings_awaiting_summary(0).unwrap().len(), 2);
+    }
+
+    fn owing_row(db: &Db, path: &str, states: crate::settle::States) -> i64 {
+        let id = db
+            .insert_recording(&NewRecording {
+                path: path.into(),
+                started_at: 10_000,
+                game_id: Some(7),
+                finished_at: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+        set_settle_states_in(&db.pool.write(), id, &states).unwrap();
+        id
+    }
+
+    /// The first pass owns a recording until it ends: a sweep that ran meanwhile
+    /// would race the trim's rebase against the gold series.
+    #[test]
+    fn the_resume_sweep_skips_a_row_whose_first_pass_is_still_running() {
+        use crate::settle::{States, StepState};
+        let db = Db::open_temporary().unwrap();
+        let pending = States {
+            remux: StepState::Done,
+            trim: StepState::Pending,
+            summary: StepState::Pending,
+        };
+        let id = owing_row(&db, "/a.mp4", pending);
+        assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
+
+        let failed = States { trim: StepState::Done, summary: StepState::Failed, ..pending };
+        set_settle_states_in(&db.pool.write(), id, &failed).unwrap();
+        assert_eq!(db.recordings_awaiting_summary(0).unwrap(), vec![(id, 7)]);
+    }
+
+    #[test]
+    fn a_failed_summary_becomes_done_only_once_the_row_is_complete() {
+        use crate::settle::{States, StepState};
+        let db = Db::open_temporary().unwrap();
+        let failed = States {
+            remux: StepState::Done,
+            trim: StepState::NotNeeded,
+            summary: StepState::Failed,
+        };
+        let id = owing_row(&db, "/a.mp4", failed);
+        let summary_state = |db: &Db| db.settle_row(id).unwrap().unwrap().states.summary;
+        assert!(!db.summary_complete(id).unwrap());
+
+        assert!(!db.complete_failed_summary(id).unwrap(), "still no patch");
+        assert_eq!(summary_state(&db), StepState::Failed);
+
+        db.update_match_metadata(
+            id,
+            &MatchMetadata { patch: Some("14.1".into()), ..Default::default() },
+        )
+        .unwrap();
+        assert!(db.summary_complete(id).unwrap());
+        assert!(db.complete_failed_summary(id).unwrap());
+        assert_eq!(summary_state(&db), StepState::Done);
+        assert!(!db.complete_failed_summary(id).unwrap(), "a done state is left alone");
+        assert!(!db.summary_complete(id + 100).unwrap(), "a recording that is gone");
+    }
+
+    #[test]
+    fn a_row_from_before_the_settle_columns_reads_as_settled() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        let (migrations, latest) = &*MIGRATIONS;
+        migrations.to_version(&mut conn, (*latest - 1) as usize).unwrap();
+        conn.execute("INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)", [])
+            .unwrap();
+
+        Db::init(&mut conn).unwrap();
+
+        let states: (String, String, String) = conn
+            .query_row(
+                "SELECT remux_state, trim_state, summary_state FROM recordings",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(states, ("not_needed".into(), "not_needed".into(), "not_needed".into()));
+        let refused = conn.execute("UPDATE recordings SET trim_state = 'running'", []);
+        assert!(refused.is_err(), "a state outside the four is refused");
+    }
+
+    #[test]
+    fn a_trim_that_lands_records_itself_as_done_in_the_same_transaction() {
+        use crate::settle::{States, StepState};
+        let db = Db::open_temporary().unwrap();
+        let id = owing_row(
+            &db,
+            "/a.mp4",
+            States { remux: StepState::Done, trim: StepState::Pending, summary: StepState::NotNeeded },
+        );
+        assert_eq!(db.unsettled_recordings().unwrap(), vec![id]);
+        assert_eq!(db.pending_trim_paths().unwrap(), vec!["/a.mp4".to_string()]);
+
+        db.apply_trim(id, 10.0, 50.0, 1_000).unwrap();
+
+        assert_eq!(db.settle_row(id).unwrap().unwrap().states.trim, StepState::Done);
+        assert!(db.unsettled_recordings().unwrap().is_empty());
+        assert!(db.pending_trim_paths().unwrap().is_empty());
     }
 
     /// A recording that never reached match history has nothing to ask for,
