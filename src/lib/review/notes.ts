@@ -1,5 +1,5 @@
 /**
- * Timed notes (WS9 P1, #258): what each kind looks like, and where a note
+ * Timed notes: what each kind looks like, and where a note
  * sits in the recording.
  *
  * A note is stored in game time (`Note.ts_ms`), because it belongs to the game
@@ -10,7 +10,7 @@
 
 import type { MarkerRow, SampleRow } from "../../types";
 import type { Note, NoteKind } from "../contract/types";
-import { videoAt } from "./clock";
+import { noteTimeAt, videoAt } from "./clock";
 
 export interface NoteStyle {
   label: string;
@@ -56,4 +56,20 @@ export function placeNotes(
       videoTimeS: videoAt(note.ts_ms / 1000, recordingOffsetMs, markers, samples),
     }))
     .sort((a, b) => a.videoTimeS - b.videoTimeS || a.note.created_at - b.note.created_at);
+}
+
+/**
+ * The game time, in ms, a note made at `videoTimeS` is stamped with.
+ *
+ * `noteTimeAt` is the game clock where the player is, or the stored offset,
+ * or the video time for a recording nothing clocked. `placeNotes` reads it
+ * back through the same mapping.
+ */
+export function noteStampMs(
+  videoTimeS: number,
+  recordingOffsetMs: number | null,
+  markers: readonly MarkerRow[],
+  samples: readonly SampleRow[],
+): number {
+  return Math.round(noteTimeAt(videoTimeS, recordingOffsetMs, markers, samples) * 1000);
 }

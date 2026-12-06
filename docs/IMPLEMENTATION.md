@@ -264,12 +264,12 @@ Read: `src/lib/components/review/Review.svelte`, `src/lib/review/`,
 `src/lib/timeline/`, `src/lib/stores/review.svelte.ts`. After: R1-01. Checked by:
 the gate.
 
-- [ ] Playback state, keyboard handling and the seek and marker arithmetic move
-      into modules under `src/lib/review/`, as pure functions or rune stores,
-      each with unit tests.
-- [ ] `Review.svelte` is under 250 lines and holds markup, wiring and nothing
+- [x] Playback state, keyboard handling and the seek and marker arithmetic move
+      into modules under `src/lib/review/` and `src/lib/timeline/`, as pure
+      functions or rune stores, each with unit tests.
+- [x] `Review.svelte` is under 250 lines and holds markup, wiring and nothing
       that needs a test of its own.
-- [ ] No screenshot changes, and `Review.layout.test.ts` passes unchanged.
+- [x] No screenshot changes, and `Review.layout.test.ts` passes unchanged.
 
 ## R1-04 Restyle the shell
 

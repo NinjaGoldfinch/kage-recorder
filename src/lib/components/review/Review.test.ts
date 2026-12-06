@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * The imperative island.
  *
- * A `<video>`'s `currentTime` is not state anything should be diffing, so this
- * component holds a real element and talks to it directly. That makes it the
+ * A `<video>`'s `currentTime` is not state anything should be diffing, so the
+ * page holds a real element and talks to it directly. That makes it the
  * hardest part of the frontend to test and the part where a silent mistake
  * costs the most: the hotkeys are the **only** marker navigation available in
  * fullscreen, because the rich timeline is outside `.player-wrap`.
  *
- * jsdom implements no playback, so `test-setup.ts` makes the element inert.
- * What is tested here is the wiring: that a key reaches the right action, that
- * the guards hold, and that closing tears the session down.
+ * The logic lives in `review/player.svelte.ts`, with its own tests. This tests
+ * the page's wiring through its DOM: that a key reaches the right action, that
+ * the guards hold, and that closing tears the session down. jsdom implements
+ * no playback, so `test-setup.ts` makes the element inert.
  */
 
 const call = vi.hoisted(() => vi.fn());
@@ -403,6 +404,50 @@ describe("the controls", () => {
     key("Escape");
     await Promise.resolve();
     expect(panel()?.hidden).toBe(true);
+  });
+
+  it("never reloads the file for a change of speed, volume or mute", async () => {
+    // Each of these once re-ran the load effect: `src` was assigned again, which
+    // sends the video back to the start, and the game review was reopened.
+    const assigned = vi.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+    if (!descriptor) throw new Error("no src descriptor");
+    Object.defineProperty(HTMLMediaElement.prototype, "src", {
+      ...descriptor,
+      set(this: HTMLMediaElement, value: string) {
+        assigned(value);
+        descriptor.set?.call(this, value);
+      },
+    });
+    try {
+      const el = render();
+      await open();
+      await vi.waitFor(() => expect(assigned).toHaveBeenCalledTimes(1));
+
+      const select = el.querySelector<HTMLSelectElement>(".player-menu-panel select");
+      if (!select) throw new Error("no rate select");
+      select.value = "2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+
+      const slider = el.querySelector<HTMLInputElement>(".volume-slider");
+      if (!slider) throw new Error("no slider");
+      slider.value = "0.5";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+
+      el.querySelector<HTMLButtonElement>('[title^="Mute"]')?.click();
+      await Promise.resolve();
+      key("m");
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(video(el).playbackRate).toBe(2);
+      expect(assigned).toHaveBeenCalledTimes(1);
+      expect(client.open_game_for_recording).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(HTMLMediaElement.prototype, "src", descriptor);
+    }
   });
 });
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { MarkerRow } from "../../types";
 import type { Note } from "../contract/types";
-import { NOTE_KINDS, noteStyle, placeNotes } from "./notes";
+import { videoAt } from "./clock";
+import { NOTE_KINDS, noteStampMs, noteStyle, placeNotes } from "./notes";
 
 function note(id: number, ts_ms: number, created_at = id): Note {
   return { id, game_id: 1, ts_ms, kind: "note", body: `n${id}`, created_at };
@@ -42,5 +43,21 @@ describe("noteStyle", () => {
   it("styles every kind, with the neutral default first in the picker", () => {
     expect(NOTE_KINDS[0]).toBe("note");
     for (const kind of NOTE_KINDS) expect(noteStyle(kind).label).not.toBe("");
+  });
+});
+
+describe("noteStampMs", () => {
+  it("is the video time, in ms, for a recording nothing clocked", () => {
+    expect(noteStampMs(12.3456, null, [], [])).toBe(12346);
+  });
+
+  it("reads back through videoAt to where it was made", () => {
+    const markers = [marker(100, 130)];
+    const ms = noteStampMs(150, null, markers, []);
+    expect(videoAt(ms / 1000, null, markers)).toBeCloseTo(150, 2);
+  });
+
+  it("uses the stored offset when nothing clocks the recording", () => {
+    expect(noteStampMs(30, 5000, [], [])).toBe(35000);
   });
 });

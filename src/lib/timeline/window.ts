@@ -1,11 +1,8 @@
 /**
  * The viewing window: which slice of the file the player treats as the game.
  *
- * Extracted from `review.ts` by WS4.2, unchanged in behaviour. Everything
- * here was previously a module-level function reading module-level mutable
- * state (`gameStartsAt`, `gameEndsAt`, the `<video>` element), which is why
- * none of it had a test: exercising `windowEnd` meant constructing a review
- * view. Taking the state as arguments is the whole of the change.
+ * Everything here takes the state it reads as arguments, so none of it needs
+ * a review view or a `<video>` to be exercised.
  *
  * A recording is not the same thing as a game. Capture starts on the loading
  * screen and stops after the end-of-game screen, so the file has a lead-in
@@ -186,4 +183,57 @@ export function displayTime(videoTime: number, window: ViewingWindow): number {
 export function windowFraction(videoTime: number, window: ViewingWindow): number {
   if (window.span <= 0) return 0;
   return clamp((videoTime - window.start) / window.span, 0, 1);
+}
+
+/** How close to the window's end counts as parked there. */
+export const END_SLACK_S = 0.05;
+
+/**
+ * Where a seek to `videoTimeS` lands, or `null` when there is nowhere to land.
+ *
+ * Guarded on the window rather than on a duration, which is the same fact read
+ * from the other side: the window is empty until the duration is known, and
+ * clamping into an empty one would seek to 0 rather than do nothing.
+ */
+export function seekTarget(videoTimeS: number, window: ViewingWindow): number | null {
+  if (window.span <= 0) return null;
+  return clamp(videoTimeS, window.start, window.end);
+}
+
+/**
+ * The video time a pointer at `clientX` falls on along a track, or `null` for
+ * a track with no width (not laid out, or hidden).
+ */
+export function pointerTime(
+  clientX: number,
+  rect: { left: number; width: number },
+  window: ViewingWindow,
+): number | null {
+  if (rect.width === 0) return null;
+  const fraction = clamp((clientX - rect.left) / rect.width, 0, 1);
+  return window.start + fraction * window.span;
+}
+
+/**
+ * Whether playback has run to the window's end and should stop there, rather
+ * than into the black tail past it.
+ *
+ * False for a window that is not clipped (its end is the file's end) and for a
+ * duration that is not known yet.
+ */
+export function pastWindowEnd(
+  currentTimeS: number,
+  durationS: number,
+  window: ViewingWindow,
+): boolean {
+  if (!Number.isFinite(durationS)) return false;
+  return window.end < durationS && currentTimeS >= window.end;
+}
+
+/**
+ * Whether the playhead is parked at the window's end, where playing would stop
+ * again on the next frame.
+ */
+export function parkedAtEnd(currentTimeS: number, window: ViewingWindow): boolean {
+  return window.span > 0 && currentTimeS >= window.end - END_SLACK_S;
 }

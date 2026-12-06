@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { type HotkeyContext, hotkeyAction, ownsSpace } from "./hotkeys";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+import {
+  type HotkeyAction,
+  type HotkeyContext,
+  hotkeyAction,
+  hotkeyContext,
+  listenForHotkeys,
+  ownsSpace,
+} from "./hotkeys";
 
 const ctx = (over: Partial<HotkeyContext> = {}): HotkeyContext => ({
   reviewOpen: true,
@@ -113,5 +120,123 @@ describe("hotkeyAction", () => {
     // Null means "not ours", and the caller must not preventDefault on it.
     expect(hotkeyAction("k", ctx())).toBeNull();
     expect(hotkeyAction("Tab", ctx())).toBeNull();
+  });
+});
+
+describe("hotkeyContext", () => {
+  const el = (html: string) => {
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    return host.firstElementChild as Element;
+  };
+
+  it("says nothing is focused", () => {
+    expect(hotkeyContext(null, true, false)).toEqual({
+      reviewOpen: true,
+      typing: false,
+      onFormControl: false,
+      onArrowControl: false,
+      menuOpen: false,
+    });
+  });
+
+  it("calls an input and a textarea typing", () => {
+    expect(hotkeyContext(el("<input>"), true, false).typing).toBe(true);
+    expect(hotkeyContext(el("<textarea></textarea>"), true, false).typing).toBe(true);
+  });
+
+  it("gives Space to a button and a select, and the arrows to a select", () => {
+    const button = hotkeyContext(el("<button></button>"), true, false);
+    expect(button.onFormControl).toBe(true);
+    expect(button.onArrowControl).toBe(false);
+    const select = hotkeyContext(el("<select></select>"), true, false);
+    expect(select.onFormControl).toBe(true);
+    expect(select.onArrowControl).toBe(true);
+  });
+
+  it("leaves Space to the player on a button marked data-space-plays", () => {
+    expect(
+      hotkeyContext(el('<button data-space-plays="true"></button>'), true, false).onFormControl,
+    ).toBe(false);
+  });
+
+  it("carries the page's own state through", () => {
+    const ctx = hotkeyContext(null, false, true);
+    expect(ctx.reviewOpen).toBe(false);
+    expect(ctx.menuOpen).toBe(true);
+  });
+});
+
+describe("listenForHotkeys", () => {
+  const stops: (() => void)[] = [];
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+  });
+
+  function setup(state = { reviewOpen: true, menuOpen: false }) {
+    const handlers = Object.fromEntries(
+      [
+        "togglePlay",
+        "seekForward",
+        "seekBack",
+        "toggleFullscreen",
+        "toggleMute",
+        "nextMarker",
+        "prevMarker",
+        "nextDeath",
+        "prevDeath",
+        "toggleRail",
+        "noteAtPlayhead",
+        "leaveField",
+        "closeMenu",
+      ].map((name) => [name, vi.fn<() => void>()]),
+    ) as Record<HotkeyAction, Mock<() => void>>;
+    const stop = listenForHotkeys(document, () => state, handlers);
+    stops.push(stop);
+    return { handlers, stop, state };
+  }
+
+  const press = (key: string, init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true, ...init });
+    document.dispatchEvent(e);
+    return e;
+  };
+
+  it("runs the handler for the key and takes the key's default away", () => {
+    const { handlers } = setup();
+    const e = press("m");
+    expect(handlers.toggleMute).toHaveBeenCalledOnce();
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("leaves a key with no action alone", () => {
+    const { handlers } = setup();
+    const e = press("q");
+    expect(e.defaultPrevented).toBe(false);
+    for (const handler of Object.values(handlers)) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("reads the page's state at each keystroke", () => {
+    const { handlers, state } = setup({ reviewOpen: false, menuOpen: false });
+    expect(press("m").defaultPrevented).toBe(false);
+    state.reviewOpen = true;
+    expect(press("m").defaultPrevented).toBe(true);
+    expect(handlers.toggleMute).toHaveBeenCalledOnce();
+  });
+
+  it("answers Escape with closeMenu only while the menu is open", () => {
+    const { handlers, state } = setup();
+    press("Escape");
+    expect(handlers.closeMenu).not.toHaveBeenCalled();
+    state.menuOpen = true;
+    press("Escape");
+    expect(handlers.closeMenu).toHaveBeenCalledOnce();
+  });
+
+  it("stops listening once cleaned up", () => {
+    const { handlers, stop } = setup();
+    stop();
+    expect(press("m").defaultPrevented).toBe(false);
+    expect(handlers.toggleMute).not.toHaveBeenCalled();
   });
 });

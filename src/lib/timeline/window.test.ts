@@ -3,11 +3,16 @@ import type { SampleRow } from "../../types";
 import {
   clamp,
   displayTime,
+  END_SLACK_S,
   LEAD_IN_S,
   MAX_TAIL_CLIP_S,
   MIN_SKIP_S,
   measureGameEnd,
   measureGameStart,
+  parkedAtEnd,
+  pastWindowEnd,
+  pointerTime,
+  seekTarget,
   unreadableAtEnd,
   viewingWindow,
   windowFraction,
@@ -189,5 +194,74 @@ describe("clamp", () => {
     expect(clamp(-1, 0, 10)).toBe(0);
     expect(clamp(11, 0, 10)).toBe(10);
     expect(clamp(5, 0, 10)).toBe(5);
+  });
+});
+
+describe("seekTarget", () => {
+  const window = { start: 10, end: 110, span: 100 };
+
+  it("clamps into the window at both ends", () => {
+    expect(seekTarget(5, window)).toBe(10);
+    expect(seekTarget(50, window)).toBe(50);
+    expect(seekTarget(500, window)).toBe(110);
+  });
+
+  it("has nowhere to land in an empty window", () => {
+    // Clamping into it would seek to 0 rather than do nothing.
+    expect(seekTarget(50, { start: 0, end: 0, span: 0 })).toBeNull();
+  });
+});
+
+describe("pointerTime", () => {
+  const window = { start: 10, end: 110, span: 100 };
+  const rect = { left: 100, width: 200 };
+
+  it("maps a pointer along the track onto the window", () => {
+    expect(pointerTime(100, rect, window)).toBe(10);
+    expect(pointerTime(200, rect, window)).toBe(60);
+    expect(pointerTime(300, rect, window)).toBe(110);
+  });
+
+  it("holds at the ends for a pointer off the track", () => {
+    expect(pointerTime(-50, rect, window)).toBe(10);
+    expect(pointerTime(900, rect, window)).toBe(110);
+  });
+
+  it("is null for a track with no width", () => {
+    expect(pointerTime(100, { left: 0, width: 0 }, window)).toBeNull();
+  });
+});
+
+describe("pastWindowEnd", () => {
+  const clipped = { start: 0, end: 100, span: 100 };
+
+  it("is true at and past a clipped end", () => {
+    expect(pastWindowEnd(99.9, 120, clipped)).toBe(false);
+    expect(pastWindowEnd(100, 120, clipped)).toBe(true);
+    expect(pastWindowEnd(105, 120, clipped)).toBe(true);
+  });
+
+  it("is false while the duration is not known", () => {
+    expect(pastWindowEnd(105, Number.NaN, clipped)).toBe(false);
+    expect(pastWindowEnd(105, Number.POSITIVE_INFINITY, clipped)).toBe(false);
+  });
+
+  it("is false for a window that is not clipped", () => {
+    // The end of the file is the end of the video; the element stops itself.
+    expect(pastWindowEnd(120, 120, { start: 0, end: 120, span: 120 })).toBe(false);
+  });
+});
+
+describe("parkedAtEnd", () => {
+  const window = { start: 0, end: 100, span: 100 };
+
+  it("is true within the slack of the end", () => {
+    expect(parkedAtEnd(100 - END_SLACK_S, window)).toBe(true);
+    expect(parkedAtEnd(100, window)).toBe(true);
+    expect(parkedAtEnd(99.9, window)).toBe(false);
+  });
+
+  it("is false for an empty window", () => {
+    expect(parkedAtEnd(0, { start: 0, end: 0, span: 0 })).toBe(false);
   });
 });

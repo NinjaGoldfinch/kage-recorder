@@ -1,9 +1,8 @@
 /**
  * What went wrong with a file, and what the recording claims is in it.
  *
- * Extracted from `review.ts` by WS4.5. The error text in particular is the
- * app's only diagnosis of a file it cannot play, and it was written inside a
- * function that assigned three elements.
+ * The error text in particular is the app's only diagnosis of a file it
+ * cannot play.
  */
 
 import type { AudioLayout } from "../../types";
@@ -99,4 +98,16 @@ export function videoErrorReport(
   parts.push(`src: ${src}`);
 
   return { message, detail: parts.join(" — ") };
+}
+
+/**
+ * A video's aspect ratio as the string `--player-ratio` takes, or `null` while
+ * it is not known.
+ *
+ * Zero on an audio-only or still-loading file; a zero here would collapse the
+ * player to the `max()` floor.
+ */
+export function playerRatio(videoWidth: number, videoHeight: number): string | null {
+  if (!videoWidth || !videoHeight) return null;
+  return String(videoWidth / videoHeight);
 }

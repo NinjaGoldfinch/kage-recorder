@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MarkerRow } from "../../types";
-import { DEADBAND_S, nextMarker } from "./navigate";
+import { DEADBAND_S, isDeath, nextMarker } from "./navigate";
 
 const at = (video_time_s: number, kind = "kill"): MarkerRow =>
   ({
@@ -69,5 +69,17 @@ describe("nextMarker", () => {
   it("wraps within the filtered set, not the whole list", () => {
     const mixed = [at(10, "kill"), at(20, "death"), at(30, "kill")];
     expect(nextMarker(mixed, 999, 1, (m) => m.kind === "death")?.video_time_s).toBe(20);
+  });
+});
+
+describe("isDeath", () => {
+  it("is true for a death and nothing else", () => {
+    expect(isDeath(at(1, "death"))).toBe(true);
+    expect(isDeath(at(1, "kill"))).toBe(false);
+  });
+
+  it("picks the deaths out for nextMarker", () => {
+    const markers = [at(10, "death"), at(20, "kill"), at(30, "death")];
+    expect(nextMarker(markers, 10, 1, isDeath)?.video_time_s).toBe(30);
   });
 });
