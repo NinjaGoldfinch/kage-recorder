@@ -90,6 +90,11 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
 - Clippy runs without `--all-targets`, on purpose: a method only the tests call
   is dead code and fails the build.
 - Do not weaken a check to make it pass.
+- **A change to a view means running `just screenshots` on Linux and committing
+  the images it rewrites** (`screenshots/`). An image made on Windows or macOS
+  is never committed: fonts differ, and the suite refuses to run there. A
+  reviewer opens every changed image in the pull request. Only a Linux `just
+  check` compares them; CI runs on Windows and does not.
 
 ## Rules that are easy to break by accident
 

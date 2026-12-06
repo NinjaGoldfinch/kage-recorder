@@ -222,18 +222,20 @@ Read: `src/lib/transport/mock.ts`, `vitest.layout.config.ts`,
 `src/lib/components/library/Row.layout.test.ts`, `docs/frontend.md`. After:
 R0-01. Checked by: the gate.
 
-- [ ] A screenshot suite that renders the window in a real browser from the mock
-      transport's fixtures, with no daemon, and captures: the library (empty,
-      with rows, with a missing file), the review page (with markers, with
-      notes), each settings section, the setup and client states, an update
-      notice and a toast.
-- [ ] Each is captured at the window's smallest size and at a wide one. Time,
+- [x] A screenshot suite that renders the window in a real browser from the mock
+      transport's fixtures, with no daemon, and captures: the
+      library (empty, with rows), the review page (with markers, with notes),
+      each settings section, the objectives, the client states, an update notice
+      and a toast. A missing file shows only as the review page's "couldn't be
+      played" panel, which is in both review images. The window has no setup
+      state: the empty library with League closed is the first launch.
+- [x] Each is captured at the window's smallest size and at a wide one. Time,
       random ids and animation are fixed so two runs give identical images.
-- [ ] The images are committed under one folder, and `just screenshots` rewrites
+- [x] The images are committed under one folder, and `just screenshots` rewrites
       them. A test fails when a view no longer matches its committed image.
-- [ ] The images are produced on Linux only, and the suite says so: fonts differ
+- [x] The images are produced on Linux only, and the suite says so: fonts differ
       between systems, so an image made on Windows is never committed.
-- [ ] `CLAUDE.md` tells an agent that changes a view to run `just screenshots`
+- [x] `CLAUDE.md` tells an agent that changes a view to run `just screenshots`
       and commit the result, and tells a reviewer to open the changed images.
 
 ## R1-02 Tailwind and the shared tokens

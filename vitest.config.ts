@@ -61,7 +61,12 @@ export default defineConfig({
     // instead (#345). jsdom does no layout, so a test about where things are
     // drawn means nothing here, and keeping it out means `vitest run` still
     // needs no browser installed.
-    exclude: ["node_modules/**", "dist/**", "src/**/*.layout.test.ts"],
+    exclude: [
+      "node_modules/**",
+      "dist/**",
+      "src/**/*.layout.test.ts",
+      "src/**/*.screenshot.test.ts",
+    ],
 
     // `npm run coverage`. Scoped to `src/lib/`, and that is the whole point:
     // measuring the vanilla modules would report a number dominated by

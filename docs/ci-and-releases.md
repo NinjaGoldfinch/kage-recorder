@@ -47,8 +47,8 @@ smoke scripts need everything already compiled.
 
 | Step | What it runs | Gate |
 |---|---|---|
-| `just setup` | `npm ci`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
-| `just check` | Biome, both type checkers, the frontend tests, the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints |
+| `just setup` | `npm ci`, `npx playwright install chromium`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
+| `just check` | Biome, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints |
 | `cargo deny check` | | licences + advisories |
 | Build the binary to smoke test | `cargo build --bin kage --features devtools` | none |
 | `scripts/smoke-daemon.ps1` | | the daemon actually runs |
@@ -64,6 +64,14 @@ browser. Text width decides most of what it checks, so it pins the row's font
 stack: the real Segoe UI where installed (the Windows runner) and Selawik, the
 metric-compatible open font in `fixtures/fonts/`, anywhere else. To run it on a
 dev box, `npx playwright install chromium` once, then `npm run test:layout`.
+
+**The screenshot comparison runs only in a Linux `just check`.** `just
+test-screenshots` compares every view with the images in `screenshots/` (see
+[frontend.md](frontend.md#screenshots-of-every-view)). On Windows and macOS the
+recipe prints that it is skipped, because fonts differ between systems. CI runs
+on Windows only, so it never compares them: a pull request that changes a view
+without running `just screenshots` passes CI and is caught by a Linux check or
+by a reviewer.
 
 ### The tree is at zero Biome warnings, and that is the point
 
