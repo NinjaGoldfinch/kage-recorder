@@ -17,6 +17,7 @@
 //! whole game's poll sequence can be replayed in a test.
 
 use crate::{debug, error, info, warn};
+use super::finalize;
 use super::machine::{Action, GameState, StateEvent, StateMachine};
 use crate::db::{self, Db};
 use crate::lcu;
@@ -85,7 +86,7 @@ impl PendingMarker {
 /// are written twice now, once as they arrive during the game and once at
 /// finalize against the final alignment (#150). Two copies of this mapping
 /// would be two places for a column to be forgotten.
-fn marker_row(m: &SessionMarker) -> db::NewMarker {
+pub(super) fn marker_row(m: &SessionMarker) -> db::NewMarker {
     db::NewMarker {
         game_time_s: m.marker.game_time_s,
         video_time_s: m.video_time_s,
@@ -94,7 +95,7 @@ fn marker_row(m: &SessionMarker) -> db::NewMarker {
     }
 }
 
-fn sample_row(s: &SessionSample) -> db::NewSample {
+pub(super) fn sample_row(s: &SessionSample) -> db::NewSample {
     db::NewSample {
         game_time_s: s.game_time_s,
         video_time_s: s.video_time_s,
@@ -259,8 +260,10 @@ pub struct RecordingDiagnostics {
     /// `FailedRecorder` carrying its init error.
     pub backend: String,
 
-    /// What the finalize wrote. A count here that disagrees with the
-    /// `markers`/`samples` tables means an insert failed.
+    /// What the finalize wrote. The row and its markers and samples are
+    /// written in one transaction, so these are the counts it stored; a later
+    /// difference from the tables is something written afterwards, such as
+    /// the gold series.
     pub markers: usize,
     pub samples: usize,
 
@@ -499,6 +502,30 @@ impl RecordingSession {
         }
 
         added
+    }
+
+    /// What the finalize decides from, with the video positions resolved.
+    fn into_record(self) -> finalize::SessionRecord {
+        let markers = self.resolved_markers();
+        let samples = self.resolved_samples();
+        finalize::SessionRecord {
+            recording_id: self.recording_id,
+            game_id: self.game_id,
+            started_at_millis: self.started_at_millis,
+            markers,
+            samples,
+            live: self.live,
+            scoreboard: self.scoreboard,
+            game: self.game,
+            polls: self.polls,
+            first_game_time_s: self.first_game_time_s,
+            last_game_time_s: self.last_game_time_s,
+            ever_matched: self.ever_matched,
+            alignment_offset_s: self.align.current_offset_s(),
+            unreadable_polls: self.unreadable_polls,
+            unreadable_at_end: self.unreadable_since_sample,
+            live_document: self.live_document,
+        }
     }
 
     /// Markers with their video positions resolved. Called at finalize, and
@@ -1521,369 +1548,175 @@ impl Supervisor {
         self.live_client_task.lock().unwrap().is_some()
     }
 
-    /// Executes `Action::StopRecording`: stops the recorder, then writes
-    /// the recording + its markers to the VOD library DB (DEVELOPMENT.md
-    /// §4). A DB write failure is logged but doesn't lose the in-memory
-    /// copy — `last_finalized` is still set either way, just with
-    /// `recording_id: None`, so nothing already captured is thrown away
-    /// even if the row never made it to disk.
-    /// Completes this recording's game (WS9), making it from the recording
-    /// first if the start-insert failed. Logged, never fatal: the recording
-    /// row is already written, and a game can be made for it later by
-    /// opening its review.
-    fn finish_game(&self, game_id: Option<i64>, facts: &db::review::GameFacts) {
-        let game_id = match (game_id, facts.recording_id) {
-            (Some(id), _) => Ok(id),
-            (None, Some(recording_id)) => self.db.ensure_game_for_recording(recording_id),
-            (None, None) => return,
+    /// Executes `Action::StopRecording`: stops the recorder, decides what to
+    /// write (`finalize::decide`, pure), stores it in one transaction
+    /// (`Db::finalize_recording`) and publishes what happened.
+    ///
+    /// A store that fails is logged and costs the library row, not the
+    /// in-memory copy: `last_finalized` is set either way, with
+    /// `recording_id: None`. The file stays on disk, and an opened row stays
+    /// unfinished for `recover_unfinished` at the next start.
+    fn stop_recording(&self) {
+        let session = self.session.lock().unwrap().take();
+        // Read before the stop: stopping runs the recorder's shutdown and
+        // ffmpeg remux, which takes seconds on a long game, and every one of
+        // them would be counted as footage the library claims the file has.
+        let elapsed_s = session.as_ref().map(|s| s.record_started_at.elapsed().as_secs_f64());
+        let session = session.map(RecordingSession::into_record);
+
+        // Held to the end of the function, as it always was: the lock order
+        // with the database belongs to the supervisor's locking, not here.
+        let mut recorder = self.recorder.lock().unwrap();
+        let backend = recorder.backend_name();
+        let stopped = recorder.stop().map_err(|e| e.to_string());
+
+        let ctx = finalize::Context {
+            elapsed_s,
+            backend,
+            size_bytes: stopped
+                .as_ref()
+                .ok()
+                .and_then(|o| std::fs::metadata(&o.path).ok())
+                .map_or(0, |m| m.len() as i64),
+            now_ms: timestamp_millis(),
+            windows_build: crate::recorder::problem::windows_build(),
+            pending_game: *self.pending_game.lock().unwrap(),
         };
-        if let Err(e) = game_id.and_then(|id| self.db.finish_game(id, facts)) {
-            warn!("state_machine", "could not complete the game for this recording: {e}");
+        match finalize::decide(session, stopped, &ctx) {
+            finalize::Decision::NotSaved(problem) => self.publish_not_saved(problem, &ctx),
+            finalize::Decision::Store(store) => {
+                let recording_id = self.store_finalized(&store);
+                self.publish_finalized(recording_id, *store);
+            }
         }
     }
 
-    fn stop_recording(&self) {
-        let session = self.session.lock().unwrap().take();
-        // Read *before* the `match` below: that match holds the recorder
-        // lock for the whole of its body (the guard is a temporary in the
-        // scrutinee), and `std::sync::Mutex` is not reentrant, so asking
-        // the recorder anything inside it would deadlock the finalize.
-        let backend = self.recorder.lock().unwrap().backend_name();
-        // Read the clock here rather than after `stop()`: stopping runs the
-        // recorder's shutdown and ffmpeg remux, which takes seconds on a long
-        // game, and every one of them would be counted as footage the library
-        // claims the file contains.
-        let elapsed_s = session
-            .as_ref()
-            .map(|s| s.record_started_at.elapsed().as_secs_f64());
-        match self.recorder.lock().unwrap().stop() {
-            Ok(output) => {
-                // The file's own length when the backend knows the recording
-                // stopped short of this stop (#299): a capture worker that
-                // died at 2:58 of a game stopped at 3:46 made a 2:58 file,
-                // and the library should say so.
-                let duration_s = output.duration_s.or(elapsed_s);
-                let path = output.path;
-                // What the recording lost to a failure, stored with the row
-                // and said once the row is written (#10).
-                let problems = output.problems;
-                let windows_build = crate::recorder::problem::windows_build();
-                for problem in &problems {
-                    warn!(
-                        "state_machine",
-                        "the recording lost something: {}: {}",
-                        problem.headline(),
-                        problem.reason()
+    /// Writes a decided recording in one transaction, and archives the live
+    /// document after it. Returns the row's id, or `None` if the write failed.
+    fn store_finalized(&self, store: &finalize::ToStore) -> Option<i64> {
+        for warning in &store.warnings {
+            warn!("state_machine", "{warning}");
+        }
+        for problem in &store.problems {
+            warn!(
+                "state_machine",
+                "the recording lost something: {}: {}",
+                problem.headline(),
+                problem.reason()
+            );
+        }
+        let id = match self.db.finalize_recording(&store.write) {
+            Ok(id) => id,
+            Err(e) => {
+                error!("state_machine", "failed to store the finished recording: {e}");
+                return None;
+            }
+        };
+        // The last live snapshot, as it arrived: the one every re-derivation
+        // of this recording's live half reads, so it is written whatever the
+        // throttle says. Best effort, and outside the transaction.
+        if let Some(doc) = store.live_document.as_deref() {
+            self.archive_live_document(id, doc);
+        }
+        Some(id)
+    }
+
+    /// Everything that follows a stored (or unstorable) recording, in the
+    /// order a client sees it.
+    fn publish_finalized(&self, recording_id: Option<i64>, store: finalize::ToStore) {
+        *self.last_finalized.lock().unwrap() = Some(FinalizedRecording {
+            recording_id,
+            path: store.path,
+            markers: store.session_markers,
+        });
+        self.run_retention();
+
+        // After the row, its markers and samples, and any retention
+        // deletions: one notification for the whole finalize.
+        self.emit_library_changed(crate::contract::events::LibraryChangeReason::Finalized);
+        // Separate from the library signal because it carries what was
+        // written: the frontend refreshes off the first, a tray notification
+        // describes the second. Runs under the recorder lock, so whatever is
+        // behind this notifier must stay quick.
+        if let Some(finalized) = self.last_finalized.lock().unwrap().clone() {
+            self.emit(SupervisorEvent::Finalized(finalized, store.problems.clone()));
+        }
+        self.publish(crate::contract::events::Event::RecordingStopped {
+            recording_id,
+            outcome: crate::contract::events::StopOutcome::Clean,
+        });
+        // After the stop, so a client that correlates on the id has already
+        // heard the recording ended. Once per recording, and only when it
+        // lost something.
+        if !store.problems.is_empty() {
+            self.publish(crate::contract::events::Event::CaptureProblems {
+                recording_id,
+                windows_build: store.windows_build,
+                problems: store.problems,
+            });
+        }
+        // Deliberately after retention: the LCU still has no stats for this
+        // game, so `queue`, `role` and `patch` are filled in later, off this
+        // path. `crate::match_summary` owns the waiting; this only hands over
+        // the identifiers.
+        self.request_summary(recording_id, store.game, &store.live);
+        // The size on the card is whatever the trim leaves behind, so this
+        // follows the library signal rather than delaying it.
+        if let Some(id) = recording_id {
+            self.request_trim(id);
+        }
+    }
+
+    /// The recorder could not finish the file. The user is mid-game with the
+    /// window closed, and this is the one thing they cannot otherwise
+    /// discover.
+    fn publish_not_saved(&self, problem: crate::recorder::CaptureProblem, ctx: &finalize::Context) {
+        let crate::recorder::CaptureProblem::NotSaved { reason } = &problem else { return };
+        error!("state_machine", "failed to stop recording: {reason}");
+        self.emit(SupervisorEvent::RecordingFailed(format!(
+            "the recording could not be finished: {reason}"
+        )));
+        // No id: there was no output to write a row from. Whatever the
+        // recorder managed to write is still on disk, which is what
+        // `Crashed` says.
+        self.publish(crate::contract::events::Event::RecordingStopped {
+            recording_id: None,
+            outcome: crate::contract::events::StopOutcome::Crashed,
+        });
+        self.publish(crate::contract::events::Event::CaptureProblems {
+            recording_id: None,
+            windows_build: ctx.windows_build,
+            problems: vec![problem],
+        });
+    }
+
+    /// Retention, enforced right after every finalize in addition to app
+    /// start (`lib.rs`'s `setup`): this is what keeps disk usage bounded
+    /// during a long play session where the app never restarts.
+    fn run_retention(&self) {
+        let policy = match self.db.get_retention_policy() {
+            Ok(policy) => policy,
+            Err(e) => return error!("retention", "failed to load policy: {e}"),
+        };
+        match crate::retention::enforce_now(&self.db, &policy) {
+            Ok(report) => {
+                if !report.deleted.is_empty() {
+                    info!(
+                        "retention",
+                        "post-finalize enforcement: removed {} recording(s), freed {} bytes",
+                        report.deleted.len(),
+                        report.freed_bytes
                     );
                 }
-                // Video positions are computed here, not at ingest: the
-                // alignment is only fully known once the game is over.
-                let markers = session
-                    .as_ref()
-                    .map(|s| s.resolved_markers())
-                    .unwrap_or_default();
-                let samples = session
-                    .as_ref()
-                    .map(|s| s.resolved_samples())
-                    .unwrap_or_default();
-                let started_at = session
-                    .as_ref()
-                    .map(|s| s.started_at_millis)
-                    .unwrap_or_else(timestamp_millis);
-                // Whatever the Live Client Data polls managed to establish.
-                // Every field is independently optional, so a game that
-                // ended before the poller ever came up still writes a row —
-                // just an emptier one, exactly as it does today.
-                let live = session.as_ref().map(|s| s.live.clone()).unwrap_or_default();
-                let scoreboard = session.as_ref().and_then(|s| s.scoreboard.clone());
-                // Read from the supervisor, not the session: the identity
-                // is resolved when gameflow reaches InProgress, which is
-                // before this recording's session existed.
-                // The session's copy first, because it absorbed every read
-                // taken while the game ran; the supervisor's is what a
-                // recording with no successful poll has instead. Neither can
-                // erase the other, which is the point of `absorb`.
-                let game = {
-                    let mut identity = session.as_ref().map(|s| s.game).unwrap_or_default();
-                    identity.absorb(*self.pending_game.lock().unwrap());
-                    identity
-                };
-                let path_str = path.display().to_string();
-                let size_bytes = std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
-
-                // Serialized from what the backend reports it wrote, not
-                // from the preset we asked for — see `RecordingOutput`.
-                let audio_tracks_json = match serde_json::to_string(&output.audio) {
-                    Ok(json) => Some(json),
-                    Err(e) => {
-                        warn!("state_machine", "could not encode the audio track layout: {e}");
-                        None
-                    }
-                };
-
-                // What we saw while recording, as against what the file
-                // holds. Nothing else keeps any of it (#71).
-                let diagnostics = RecordingDiagnostics {
-                    game_id: game.game_id,
-                    queue_id: game.queue_id,
-                    is_custom: game.is_custom,
-                    polls: session.as_ref().map(|s| s.polls).unwrap_or(0),
-                    first_game_time_s: session.as_ref().and_then(|s| s.first_game_time_s),
-                    last_game_time_s: session.as_ref().and_then(|s| s.last_game_time_s),
-                    ever_matched: session.as_ref().is_some_and(|s| s.ever_matched),
-                    alignment_offset_s: session.as_ref().and_then(|s| s.align.current_offset_s()),
-                    backend,
-                    markers: markers.len(),
-                    samples: samples.len(),
-                    capture_problems: problems.clone(),
-                    windows_build,
-                    unreadable_polls: session.as_ref().map_or(0, |s| s.unreadable_polls),
-                    unreadable_at_end: session.as_ref().map(|s| s.unreadable_since_sample),
-                };
-                let diagnostics_json = match serde_json::to_string(&diagnostics) {
-                    Ok(json) => Some(json),
-                    // A row without diagnostics is worth strictly more than
-                    // no row, so this never fails the finalize.
-                    Err(e) => {
-                        warn!("state_machine", "could not encode the recording diagnostics: {e}");
-                        None
-                    }
-                };
-
-                let row = db::NewRecording {
-                    path: path_str.clone(),
-                    started_at,
-                    duration_s,
-                    game_id: game.game_id,
-                    queue: game.queue_id,
-                    champion: live.champion.clone(),
-                    role: live.role.clone(),
-                    win: live.win,
-                    kda_k: live.kda.map(|k| k.kills),
-                    kda_d: live.kda.map(|k| k.deaths),
-                    kda_a: live.kda.map(|k| k.assists),
-                    game_mode: live.game_mode.clone(),
-                    size_bytes,
-                    audio_tracks_json,
-                    diagnostics_json,
-                    // Serialization failing costs the scoreboard and
-                    // nothing else, exactly as it does for the two blobs
-                    // above — the row is written either way.
-                    scoreboard_json: scoreboard
-                        .as_ref()
-                        .and_then(|s| serde_json::to_string(s).ok()),
-                    cs: scoreboard
-                        .as_ref()
-                        .and_then(|s| s.players.iter().find(|p| p.is_us))
-                        .map(|p| p.cs),
-                    // **This is what puts the row in the library** (#150). A
-                    // row exists from the moment recording starts so markers
-                    // have somewhere to go; until this is set it is hidden,
-                    // which is what keeps a half-written file and a recording
-                    // a killed daemon abandoned out of the grid.
-                    finished_at: Some(timestamp_millis()),
-                    ..Default::default()
-                };
-
-                // **By id when there is one** (#150). The row was opened when
-                // recording started and already owns this game's markers, so
-                // it has to be the row that gets finished. `insert_recording`
-                // upserts on `path` instead, and the path a recording started
-                // with is only a prediction of the one it ends with: where the
-                // two differ it would finish a *different* row and strand the
-                // markers on an unfinished one nothing ever shows.
-                //
-                // The fallback is not dead code. A recording already in flight
-                // when this version started has no id, and neither has one
-                // whose start-insert failed; both finalize exactly as they did
-                // before, which is the behaviour this is a strict improvement
-                // on rather than a replacement for.
-                let started_id = session.as_ref().and_then(|s| s.recording_id);
-                let written = match started_id {
-                    Some(id) => self.db.finish_recording(id, &row).map(|()| id),
-                    None => self.db.insert_recording(&row),
-                };
-
-                let recording_id = match written {
-                    Ok(id) => {
-                        // Delete then insert, rather than append. Markers
-                        // written during the game were resolved against
-                        // whatever alignment was known at the time; the ones
-                        // captured before game time first advanced used a 1:1
-                        // fallback and are corrected here, against the
-                        // alignment the whole game proved. Appending would
-                        // leave both copies in the timeline.
-                        //
-                        // A delete that fails is worth reporting and worth
-                        // continuing past: duplicated markers are a worse
-                        // timeline than none, but both beat losing the row.
-                        if let Err(e) = self.db.delete_markers(id) {
-                            error!(
-                                "state_machine",
-                                "failed to clear the live markers for recording {id}: {e}"
-                            );
-                        }
-                        let new_markers: Vec<db::NewMarker> =
-                            markers.iter().map(marker_row).collect();
-                        if let Err(e) = self.db.insert_markers(id, &new_markers) {
-                            error!(
-                                "state_machine",
-                                "failed to insert markers for recording {id}: {e}"
-                            );
-                        }
-
-                        // Same delete-then-insert as the markers, and for the
-                        // same reason: the samples written during the game
-                        // resolved against whatever alignment was known then.
-                        if let Err(e) = self.db.delete_samples(id) {
-                            error!(
-                                "state_machine",
-                                "failed to clear the live samples for recording {id}: {e}"
-                            );
-                        }
-                        let new_samples: Vec<db::NewSample> =
-                            samples.iter().map(sample_row).collect();
-                        if let Err(e) = self.db.insert_samples(id, &new_samples) {
-                            error!(
-                                "state_machine",
-                                "failed to insert samples for recording {id}: {e}"
-                            );
-                        }
-
-                        let ended_at = duration_s
-                            .map(|d| started_at + (d * 1000.0) as i64)
-                            .unwrap_or_else(timestamp_millis);
-                        self.finish_game(
-                            session.as_ref().and_then(|s| s.game_id),
-                            &db::review::GameFacts {
-                                recording_id: Some(id),
-                                riot_game_id: game.game_id,
-                                champion: live.champion.clone(),
-                                matchup: scoreboard.as_ref().and_then(db::review::lane_opponent),
-                                result: live.win.map(|w| {
-                                    if w { db::review::GameResult::Win } else { db::review::GameResult::Loss }
-                                }),
-                                ended_at: Some(ended_at),
-                            },
-                        );
-                        // The last live snapshot, as it arrived (#349). The
-                        // one every re-derivation of this recording's live
-                        // half reads, so it is written whatever the throttle
-                        // says.
-                        if let Some(doc) = session.as_ref().and_then(|s| s.live_document.as_deref()) {
-                            self.archive_live_document(id, doc);
-                        }
-                        Some(id)
-                    }
-                    Err(e) => {
-                        error!("state_machine", "failed to insert recording row: {e}");
-                        None
-                    }
-                };
-
-                *self.last_finalized.lock().unwrap() = Some(FinalizedRecording {
-                    recording_id,
-                    path: path_str,
-                    markers,
-                });
-
-                // Retention (DEVELOPMENT.md §6): enforced right
-                // after every finalize, in addition to app-start
-                // (lib.rs's `setup`) — this is what actually keeps disk
-                // usage bounded during a long play session where the app
-                // never restarts.
-                match self.db.get_retention_policy() {
-                    Ok(policy) => match crate::retention::enforce_now(&self.db, &policy) {
-                        Ok(report) => {
-                            if !report.deleted.is_empty() {
-                                info!(
-                                    "retention",
-                                    "post-finalize enforcement: removed {} recording(s), freed {} bytes",
-                                    report.deleted.len(),
-                                    report.freed_bytes
-                                );
-                            }
-                            // Published even when nothing was deleted: "the
-                            // pass ran and took nothing" is the answer to
-                            // "why is my disk still full", and the log line
-                            // stays quiet for the same case so the two do
-                            // not have to agree about noise.
-                            self.publish(crate::contract::events::Event::RetentionRan {
-                                deleted: report.deleted.clone(),
-                                freed_bytes: report.freed_bytes,
-                            });
-                        }
-                        Err(e) => error!("retention", "post-finalize enforcement failed: {e}"),
-                    },
-                    Err(e) => error!("retention", "failed to load policy: {e}"),
-                }
-
-                // After the row, its markers/samples, and any retention
-                // deletions — one notification for the whole finalize.
-                self.emit_library_changed(
-                    crate::contract::events::LibraryChangeReason::Finalized,
-                );
-                // Separate from the library signal because it carries what was
-                // written: the frontend refreshes off the first, a tray
-                // notification describes the second.
-                //
-                // Note this still runs under the recorder lock, like the DB
-                // writes above — recorder-then-db, so no lock-order inversion.
-                // Whatever is behind this notifier must stay quick; it is not
-                // the place to do work.
-                if let Some(finalized) = self.last_finalized.lock().unwrap().clone() {
-                    self.emit(SupervisorEvent::Finalized(finalized, problems.clone()));
-                }
-                self.publish(crate::contract::events::Event::RecordingStopped {
-                    recording_id,
-                    outcome: crate::contract::events::StopOutcome::Clean,
-                });
-                // After the stop, so a client that correlates on the id has
-                // already heard the recording ended. Once per recording, with
-                // everything it lost, and only when it lost something.
-                if !problems.is_empty() {
-                    self.publish(crate::contract::events::Event::CaptureProblems {
-                        recording_id,
-                        windows_build,
-                        problems,
-                    });
-                }
-
-                // Last, and deliberately after retention: the LCU still
-                // has no stats for this game — it is in `WaitingForStats`
-                // — so `queue`, `role` and `patch` are filled in later,
-                // off this path entirely. `crate::match_summary` owns the
-                // waiting; this only hands over the identifiers.
-                self.request_summary(recording_id, game, &live);
-                // Same shape, same reason, and the size on the card is
-                // whatever the trim leaves behind — so this follows the
-                // library signal above rather than delaying it.
-                if let Some(id) = recording_id {
-                    self.request_trim(id);
-                }
-            }
-            Err(e) => {
-                error!("state_machine", "failed to stop recording: {e}");
-                // The user is mid-game with the window closed; a failed
-                // finalize is the one thing they cannot otherwise discover.
-                self.emit(SupervisorEvent::RecordingFailed(format!(
-                    "the recording could not be finished: {e}"
-                )));
-                // No id: the row is written from `stop`'s output, and there
-                // was none. Whatever the recorder managed to write is still
-                // on disk, which is what `Crashed` says.
-                self.publish(crate::contract::events::Event::RecordingStopped {
-                    recording_id: None,
-                    outcome: crate::contract::events::StopOutcome::Crashed,
-                });
-                self.publish(crate::contract::events::Event::CaptureProblems {
-                    recording_id: None,
-                    windows_build: crate::recorder::problem::windows_build(),
-                    problems: vec![crate::recorder::CaptureProblem::NotSaved {
-                        reason: e.to_string(),
-                    }],
+                // Published even when nothing was deleted: "the pass ran and
+                // took nothing" is the answer to "why is my disk still full",
+                // and the log line stays quiet for the same case.
+                self.publish(crate::contract::events::Event::RetentionRan {
+                    deleted: report.deleted.clone(),
+                    freed_bytes: report.freed_bytes,
                 });
             }
+            Err(e) => error!("retention", "post-finalize enforcement failed: {e}"),
         }
     }
 
@@ -4196,6 +4029,57 @@ mod tests {
         let recording_id = sup.status().last_finalized.unwrap().recording_id.unwrap();
         assert_eq!(sup.db.ensure_game_for_recording(recording_id).unwrap(), opened);
         assert!(sup.db.get_game_review(opened).unwrap().unwrap().game.ended_at.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The finalize is one transaction. When it cannot be stored, the row
+    /// stays unfinished (and hidden) for `recover_unfinished`, the file stays
+    /// where it is, and the events still go out, with no recording id.
+    #[test]
+    fn a_finalize_that_cannot_be_stored_leaves_the_row_for_recovery() {
+        let (sup, seen, dir) = supervisor_with_sink();
+        let trims = Arc::new(Mutex::new(Vec::new()));
+        {
+            let trims = Arc::clone(&trims);
+            sup.set_trim_requester(Box::new(move |id| trims.lock().unwrap().push(id)));
+        }
+        sup.start_recording();
+        sup.on_snapshot(snapshot(210.5, &[3]), None);
+        let opened = sup.db.unfinished_recordings().unwrap()[0].id;
+        // A game with no row: completing it fails inside the transaction,
+        // after the row, markers and samples have been written to it.
+        sup.session.lock().unwrap().as_mut().unwrap().game_id = Some(987_654);
+
+        sup.stop_recording();
+
+        let finalized = sup.status().last_finalized.unwrap();
+        assert_eq!(finalized.recording_id, None);
+        assert_eq!(finalized.markers.len(), 1, "the in-memory copy is kept");
+        let path = PathBuf::from(&finalized.path);
+        assert!(path.exists(), "the file is not touched");
+        assert!(sup.db.list_recordings().unwrap().is_empty());
+        let unfinished = sup.db.unfinished_recordings().unwrap();
+        assert_eq!(unfinished.len(), 1);
+        assert_eq!(unfinished[0].id, opened);
+        let live = sup.db.get_markers(opened).unwrap();
+        assert_eq!((live.len(), live[0].game_time_s), (1, 210.5), "the live marker is as it was");
+
+        let events = seen.lock().unwrap();
+        let library = events.iter().position(|e| {
+            matches!(e, ContractEvent::LibraryChanged { reason: LibraryChangeReason::Finalized })
+        });
+        let stopped = events.iter().position(|e| {
+            matches!(
+                e,
+                ContractEvent::RecordingStopped {
+                    recording_id: None,
+                    outcome: crate::contract::events::StopOutcome::Clean
+                }
+            )
+        });
+        assert!(library.is_some() && stopped.is_some(), "{events:?}");
+        assert!(library < stopped);
+        assert!(trims.lock().unwrap().is_empty(), "nothing to trim");
         std::fs::remove_dir_all(&dir).ok();
     }
 

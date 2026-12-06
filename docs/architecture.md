@@ -74,6 +74,7 @@ flowchart TB
 | `live_client/poller.rs` | 1 Hz poll loop with exponential backoff (cap 10 s) | `watch` |
 | `live_client/events.rs` | Snapshot → markers, team-advantage samples, the match summary, video-time alignment | `MarkerTracker`, `TimeAlignment`, `team_diff`, `self_summary` |
 | `state_machine/machine.rs` | The pure `(state, event) → (state, actions)` function | `StateMachine::handle` |
+| `state_machine/finalize.rs` | What a finalize writes, decided from what the stop produced: pure, no clock, file or lock | `decide` |
 | `state_machine/supervisor.rs` | Spawning/aborting watchers, driving the recorder, finalizing | `Supervisor` |
 | `recorder/mod.rs` | The `Recorder` trait and its config/error types | `Recorder`, `RecordConfig` |
 | `recorder/mod.rs` (`CaptureStatus`) | What Settings and the client card show about capture: the live backend, why it is encoding in software, why it cannot run here | `CaptureStatus`, `Recorder::unavailable` |
@@ -106,6 +107,7 @@ flowchart TB
 | `cdragon.rs` | Position icons from Community Dragon, the one kind of art Data Dragon lacks: pinned to Data Dragon's patch, reduced to their lit shapes, cached on disk | `position_icon` |
 | `db/mod.rs` | Schema, migrations, every query | `Db` |
 | `db/reconcile.rs` | Reconciling DB rows against files on disk, and finishing the recordings a dead daemon left open: an own-backend file repaired in Rust first (`mp4::write::repair`), then every file remuxed. A file still open elsewhere is left for a later start, and the scan sweeps stale remux temp files (#307) | `reconcile`, `recover_unfinished`, `recovery_action` |
+| `db/finalize.rs` | The one write that finishes a recording: row, markers, samples and game in one transaction | `finalize_recording` |
 | `db/in_use.rs` | Whether a file is still open in another process: an exclusive open (`share_mode(0)`) on Windows, retried for up to ten seconds by recovery; always free elsewhere | `is_free`, `wait_for_writer`, `wait_until_free` |
 | `probe.rs` | Reading a container's duration back out with ffmpeg, for files `reconcile` imported | `duration_s` |
 | `match_summary.rs` | Waiting out the LCU after a finalize, then patching the row with what it eventually says | `patch`, `next_delay` |
@@ -152,9 +154,9 @@ tested directly; the wrapper is deliberately kept too small to hide a bug.
 
 ```mermaid
 flowchart LR
-    A["Inputs<br/><small>rows, events, clock</small>"] --> B["Pure function<br/><small>select_for_deletion<br/>StateMachine::handle<br/>reconcile</small>"]
+    A["Inputs<br/><small>rows, events, clock</small>"] --> B["Pure function<br/><small>select_for_deletion<br/>StateMachine::handle<br/>finalize::decide<br/>reconcile</small>"]
     B --> C["Decision<br/><small>Vec&lt;Action&gt;, delete list</small>"]
-    C --> D["Thin I/O wrapper<br/><small>enforce_now, Supervisor::execute</small>"]
+    C --> D["Thin I/O wrapper<br/><small>enforce_now, Supervisor::execute,<br/>Db::finalize_recording</small>"]
     D --> E["Filesystem / SQLite / Recorder"]
     style B fill:#ede7f6,stroke:#5e35b1
     style D fill:#fff3e0,stroke:#ef6c00

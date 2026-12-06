@@ -7,6 +7,7 @@
 
 pub mod adopt;
 pub mod documents;
+pub mod finalize;
 mod in_use;
 pub mod pool;
 pub mod reconcile;
@@ -852,82 +853,15 @@ impl Db {
     /// `UNIQUE` constraint and silently dropping it (`stop_recording`'s
     /// `recording_id: None` case) even though the recording itself succeeded.
     ///
-    /// **This is no longer the supervisor's finalize path.** Since #150 a row
-    /// is opened when recording starts and completed by `finish_recording`,
-    /// **by id**, because the path a recording starts with is only a
-    /// prediction of the one it ends with. `insert_recording` remains the
-    /// writer for `reconcile`'s imports, and the finalize's fallback for a
-    /// recording that has no id: one already in flight when this version
-    /// started, or one whose start-insert failed.
+    /// This is the writer for `reconcile`'s imports, and the finalize's
+    /// fallback (`finalize_recording`, run on the same SQL) for a recording
+    /// that has no id: one already in flight when this version started, or one
+    /// whose start-insert failed. A recording that has an id is finished **by
+    /// id** instead, because the path it starts with is only a prediction of
+    /// the one it ends with.
     pub fn insert_recording(&self, new: &NewRecording) -> Result<i64, DbError> {
         let conn = self.pool.write();
-        conn.query_row(
-            "INSERT INTO recordings
-                (path, started_at, duration_s, game_id, queue, champion, role,
-                 win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
-                 audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                 finished_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20)
-             ON CONFLICT(path) DO UPDATE SET
-                started_at = excluded.started_at,
-                duration_s = excluded.duration_s,
-                game_id    = excluded.game_id,
-                queue      = excluded.queue,
-                champion   = excluded.champion,
-                role       = excluded.role,
-                win        = excluded.win,
-                kda_k      = excluded.kda_k,
-                kda_d      = excluded.kda_d,
-                kda_a      = excluded.kda_a,
-                patch      = excluded.patch,
-                pinned     = excluded.pinned,
-                size_bytes = excluded.size_bytes,
-                -- COALESCE, not a plain overwrite: `reconcile` upserts on
-                -- `path` with an all-default row, so a rescan landing after
-                -- a finalize would otherwise erase the track layout and the
-                -- game mode the recorder just established. A NULL never
-                -- wins for either of these two.
-                audio_tracks_json =
-                    COALESCE(excluded.audio_tracks_json, recordings.audio_tracks_json),
-                game_mode =
-                    COALESCE(excluded.game_mode, recordings.game_mode),
-                diagnostics_json =
-                    COALESCE(excluded.diagnostics_json, recordings.diagnostics_json),
-                scoreboard_json =
-                    COALESCE(excluded.scoreboard_json, recordings.scoreboard_json),
-                cs = COALESCE(excluded.cs, recordings.cs),
-                -- COALESCEd for the same reason as the columns above, with a
-                -- sharper consequence: a reconcile rescan landing while a
-                -- recording is in flight would otherwise mark it finished and
-                -- put a half-written file in the library.
-                finished_at = COALESCE(excluded.finished_at, recordings.finished_at)
-             RETURNING id",
-            params![
-                new.path,
-                new.started_at,
-                new.duration_s,
-                new.game_id,
-                new.queue,
-                new.champion,
-                new.role,
-                new.win,
-                new.kda_k,
-                new.kda_d,
-                new.kda_a,
-                new.patch,
-                new.pinned,
-                new.size_bytes,
-                new.audio_tracks_json,
-                new.game_mode,
-                new.diagnostics_json,
-                new.scoreboard_json,
-                new.cs,
-                new.finished_at,
-            ],
-            |row| row.get(0),
-        )
-        .map_err(DbError::from)
+        insert_recording_in(&conn, new)
     }
 
     /// Opens a row for a recording that has just started, and returns its id.
@@ -942,7 +876,7 @@ impl Db {
     /// only `Recorder::stop` knows what was really written. Storing it anyway
     /// is what lets `reconcile` recognise the growing file as ours and skip
     /// it, instead of importing a half-written recording as an "unknown
-    /// recording". `finish_recording` corrects it afterwards, **by id**.
+    /// recording". `finalize_recording` corrects it afterwards, **by id**.
     ///
     /// `audio_tracks_json` is the layout the backend reported when it started
     /// (`Recorder::current_audio`), or `None` if it cannot say. Written now
@@ -981,63 +915,14 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// Completes the row `begin_recording` opened, **by id**.
-    ///
-    /// Deliberately not `insert_recording`. That method upserts on `path`,
-    /// and the path a recording starts with is a prediction while the path it
-    /// ends with is a fact. If the two differ, upserting would leave the
-    /// unfinished row orphaned beside a new finished one: the markers written
-    /// during the game would stay attached to a row nothing ever shows. This
-    /// updates the row that already owns those markers.
-    ///
-    /// Any **other** row holding `new.path` is deleted first, inside the same
-    /// transaction. That is the `reconcile` race the upsert used to absorb: a
-    /// folder scan can import this file while the game is still running, and
-    /// without the delete the `UPDATE` would fail the `UNIQUE` constraint on
-    /// `path` and lose the finalize. Deleting the imported row is right on the
-    /// merits too, since it holds a guessed duration and no metadata, and this
-    /// one holds the session's.
-    ///
-    /// Unlike `insert_recording` nothing here COALESCEs. The caller is the
-    /// finalize, which knows more than any other writer about every column it
-    /// sets, so `None` means "not known" and should land as NULL.
+    /// Completes the row `begin_recording` opened, **by id**, in its own
+    /// transaction. Nothing in production calls this: the finalize runs
+    /// `finish_recording_in` inside `finalize_recording`'s transaction.
+    #[cfg(test)]
     pub fn finish_recording(&self, id: i64, new: &NewRecording) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM recordings WHERE path = ?1 AND id != ?2",
-            params![new.path, id],
-        )?;
-        tx.execute(
-            "UPDATE recordings SET
-                path = ?2, started_at = ?3, duration_s = ?4, game_id = ?5, queue = ?6,
-                champion = ?7, role = ?8, win = ?9, kda_k = ?10, kda_d = ?11, kda_a = ?12,
-                patch = ?13, size_bytes = ?14, audio_tracks_json = ?15, game_mode = ?16,
-                diagnostics_json = ?17, scoreboard_json = ?18, cs = ?19, finished_at = ?20
-             WHERE id = ?1",
-            params![
-                id,
-                new.path,
-                new.started_at,
-                new.duration_s,
-                new.game_id,
-                new.queue,
-                new.champion,
-                new.role,
-                new.win,
-                new.kda_k,
-                new.kda_d,
-                new.kda_a,
-                new.patch,
-                new.size_bytes,
-                new.audio_tracks_json,
-                new.game_mode,
-                new.diagnostics_json,
-                new.scoreboard_json,
-                new.cs,
-                new.finished_at,
-            ],
-        )?;
+        finish_recording_in(&tx, id, new)?;
         tx.commit()?;
         Ok(())
     }
@@ -1151,31 +1036,20 @@ impl Db {
         Ok(())
     }
 
-    /// Drops every marker for one recording.
-    ///
-    /// The finalize deletes and re-inserts rather than appending, because the
-    /// markers written during the game were resolved against whatever
-    /// alignment was known at the time. Most were resolved against the first
-    /// proven alignment and will not move; the ones captured during the
-    /// loading screen, before game time ever advanced, were resolved against a
-    /// 1:1 fallback and need the final answer. Re-inserting is how they get
-    /// it (#150).
+    /// `delete_markers_in` on its own connection. Nothing in production calls
+    /// this: the finalize runs the helper inside its own transaction.
+    #[cfg(test)]
     pub fn delete_markers(&self, recording_id: i64) -> Result<(), DbError> {
         let conn = self.pool.write();
-        conn.execute("DELETE FROM markers WHERE recording_id = ?1", [recording_id])?;
-        Ok(())
+        delete_markers_in(&conn, recording_id)
     }
 
-    /// Drops every advantage-curve sample for one recording.
-    ///
-    /// The counterpart to `delete_markers`, and for the identical reason: the
-    /// samples written during the game were resolved against whatever
-    /// alignment was known at the time, and the finalize re-inserts them
-    /// against the one the whole game proved.
+    /// `delete_samples_in` on its own connection. Nothing in production calls
+    /// this: the finalize runs the helper inside its own transaction.
+    #[cfg(test)]
     pub fn delete_samples(&self, recording_id: i64) -> Result<(), DbError> {
         let conn = self.pool.write();
-        conn.execute("DELETE FROM samples WHERE recording_id = ?1", [recording_id])?;
-        Ok(())
+        delete_samples_in(&conn, recording_id)
     }
 
     /// Patches the post-game columns of one existing row, and nothing
@@ -1241,52 +1115,17 @@ impl Db {
     pub fn insert_markers(&self, recording_id: i64, markers: &[NewMarker]) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO markers (recording_id, game_time_s, video_time_s, kind, payload_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for m in markers {
-                stmt.execute(params![
-                    recording_id,
-                    m.game_time_s,
-                    m.video_time_s,
-                    m.kind,
-                    m.payload_json
-                ])?;
-            }
-        }
+        insert_markers_in(&tx, recording_id, markers)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Inserts all `samples` for `recording_id` in one transaction —
-    /// same shape as `insert_markers`, but this runs with ~2100 rows on a
-    /// normal game, so the single-transaction batching matters more here.
+    /// Inserts all `samples` for `recording_id` in one transaction. A game
+    /// runs ~2100 rows, so the single-transaction batching matters here.
     pub fn insert_samples(&self, recording_id: i64, samples: &[NewSample]) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO samples
-                    (recording_id, game_time_s, video_time_s, our_team,
-                     gold_diff, kill_diff, cs_diff, our_gold, our_level)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )?;
-            for s in samples {
-                stmt.execute(params![
-                    recording_id,
-                    s.game_time_s,
-                    s.video_time_s,
-                    s.our_team,
-                    s.gold_diff,
-                    s.kill_diff,
-                    s.cs_diff,
-                    s.our_gold,
-                    s.our_level,
-                ])?;
-            }
-        }
+        insert_samples_in(&tx, recording_id, samples)?;
         tx.commit()?;
         Ok(())
     }
@@ -1958,6 +1797,209 @@ impl Db {
         let json = serde_json::to_string(preset).map_err(|e| DbError::Encode(e.to_string()))?;
         self.set_ui_pref(AUDIO_PRESET_KEY, &json)
     }
+}
+
+/// The upsert behind `insert_recording`, on a connection the caller holds so
+/// that the finalize can run it inside its own transaction.
+///
+/// Upserts on `path` rather than a plain `INSERT`, so that two writers naming
+/// the same file converge on one row instead of failing the `UNIQUE`
+/// constraint and dropping it.
+fn insert_recording_in(conn: &Connection, new: &NewRecording) -> Result<i64, DbError> {
+    conn.query_row(
+        "INSERT INTO recordings
+            (path, started_at, duration_s, game_id, queue, champion, role,
+             win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
+             audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
+             finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18, ?19, ?20)
+         ON CONFLICT(path) DO UPDATE SET
+            started_at = excluded.started_at,
+            duration_s = excluded.duration_s,
+            game_id    = excluded.game_id,
+            queue      = excluded.queue,
+            champion   = excluded.champion,
+            role       = excluded.role,
+            win        = excluded.win,
+            kda_k      = excluded.kda_k,
+            kda_d      = excluded.kda_d,
+            kda_a      = excluded.kda_a,
+            patch      = excluded.patch,
+            pinned     = excluded.pinned,
+            size_bytes = excluded.size_bytes,
+            -- COALESCE, not a plain overwrite: `reconcile` upserts on
+            -- `path` with an all-default row, so a rescan landing after
+            -- a finalize would otherwise erase the track layout and the
+            -- game mode the recorder just established. A NULL never
+            -- wins for either of these two.
+            audio_tracks_json =
+                COALESCE(excluded.audio_tracks_json, recordings.audio_tracks_json),
+            game_mode =
+                COALESCE(excluded.game_mode, recordings.game_mode),
+            diagnostics_json =
+                COALESCE(excluded.diagnostics_json, recordings.diagnostics_json),
+            scoreboard_json =
+                COALESCE(excluded.scoreboard_json, recordings.scoreboard_json),
+            cs = COALESCE(excluded.cs, recordings.cs),
+            -- COALESCEd for the same reason as the columns above, with a
+            -- sharper consequence: a reconcile rescan landing while a
+            -- recording is in flight would otherwise mark it finished and
+            -- put a half-written file in the library.
+            finished_at = COALESCE(excluded.finished_at, recordings.finished_at)
+         RETURNING id",
+        params![
+            new.path,
+            new.started_at,
+            new.duration_s,
+            new.game_id,
+            new.queue,
+            new.champion,
+            new.role,
+            new.win,
+            new.kda_k,
+            new.kda_d,
+            new.kda_a,
+            new.patch,
+            new.pinned,
+            new.size_bytes,
+            new.audio_tracks_json,
+            new.game_mode,
+            new.diagnostics_json,
+            new.scoreboard_json,
+            new.cs,
+            new.finished_at,
+        ],
+        |row| row.get(0),
+    )
+    .map_err(DbError::from)
+}
+
+/// The by-id completion behind `finish_recording`, on a connection (or a
+/// transaction) the caller holds. Both statements must land together, so the
+/// caller supplies the transaction.
+///
+/// Deliberately not `insert_recording_in`. That upserts on `path`, and the
+/// path a recording starts with is a prediction while the path it ends with is
+/// a fact. If the two differ, upserting would leave the unfinished row
+/// orphaned beside a new finished one: the markers written during the game
+/// would stay attached to a row nothing ever shows. This updates the row that
+/// already owns those markers.
+///
+/// Any **other** row holding `new.path` is deleted first. A folder scan can
+/// import this file while the game is still running, and without the delete
+/// the `UPDATE` would fail the `UNIQUE` constraint on `path`. Deleting the
+/// imported row is right on the merits too, since it holds a guessed duration
+/// and no metadata, and this one holds the session's.
+///
+/// Nothing here COALESCEs. The caller is the finalize, which knows more than
+/// any other writer about every column it sets, so `None` means "not known"
+/// and lands as NULL.
+fn finish_recording_in(conn: &Connection, id: i64, new: &NewRecording) -> Result<(), DbError> {
+    conn.execute(
+        "DELETE FROM recordings WHERE path = ?1 AND id != ?2",
+        params![new.path, id],
+    )?;
+    conn.execute(
+        "UPDATE recordings SET
+            path = ?2, started_at = ?3, duration_s = ?4, game_id = ?5, queue = ?6,
+            champion = ?7, role = ?8, win = ?9, kda_k = ?10, kda_d = ?11, kda_a = ?12,
+            patch = ?13, size_bytes = ?14, audio_tracks_json = ?15, game_mode = ?16,
+            diagnostics_json = ?17, scoreboard_json = ?18, cs = ?19, finished_at = ?20
+         WHERE id = ?1",
+        params![
+            id,
+            new.path,
+            new.started_at,
+            new.duration_s,
+            new.game_id,
+            new.queue,
+            new.champion,
+            new.role,
+            new.win,
+            new.kda_k,
+            new.kda_d,
+            new.kda_a,
+            new.patch,
+            new.size_bytes,
+            new.audio_tracks_json,
+            new.game_mode,
+            new.diagnostics_json,
+            new.scoreboard_json,
+            new.cs,
+            new.finished_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Drops every marker for one recording.
+///
+/// The finalize deletes and re-inserts rather than appending, because the
+/// markers written during the game were resolved against whatever alignment
+/// was known at the time. Most were resolved against the first proven
+/// alignment and will not move; the ones captured during the loading screen,
+/// before game time ever advanced, were resolved against a 1:1 fallback and
+/// need the final answer. Re-inserting is how they get it.
+fn delete_markers_in(conn: &Connection, recording_id: i64) -> Result<(), DbError> {
+    conn.execute("DELETE FROM markers WHERE recording_id = ?1", [recording_id])?;
+    Ok(())
+}
+
+/// Drops every advantage-curve sample for one recording. The counterpart to
+/// `delete_markers_in`, for the identical reason: the samples written during
+/// the game were resolved against whatever alignment was known then.
+fn delete_samples_in(conn: &Connection, recording_id: i64) -> Result<(), DbError> {
+    conn.execute("DELETE FROM samples WHERE recording_id = ?1", [recording_id])?;
+    Ok(())
+}
+
+fn insert_markers_in(
+    conn: &Connection,
+    recording_id: i64,
+    markers: &[NewMarker],
+) -> Result<(), DbError> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO markers (recording_id, game_time_s, video_time_s, kind, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for m in markers {
+        stmt.execute(params![
+            recording_id,
+            m.game_time_s,
+            m.video_time_s,
+            m.kind,
+            m.payload_json
+        ])?;
+    }
+    Ok(())
+}
+
+fn insert_samples_in(
+    conn: &Connection,
+    recording_id: i64,
+    samples: &[NewSample],
+) -> Result<(), DbError> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO samples
+            (recording_id, game_time_s, video_time_s, our_team,
+             gold_diff, kill_diff, cs_diff, our_gold, our_level)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    for s in samples {
+        stmt.execute(params![
+            recording_id,
+            s.game_time_s,
+            s.video_time_s,
+            s.our_team,
+            s.gold_diff,
+            s.kill_diff,
+            s.cs_diff,
+            s.our_gold,
+            s.our_level,
+        ])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

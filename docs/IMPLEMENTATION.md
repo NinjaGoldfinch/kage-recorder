@@ -354,14 +354,14 @@ Read: `src-tauri/src/state_machine/supervisor.rs` (`stop_recording`,
 `RecordingSession`), `src-tauri/src/db/mod.rs` (`finish_recording`),
 `docs/recording-pipeline.md`. After: R0-01. Checked by: the gate.
 
-- [ ] A pure function takes what the session and the recorder produced and
+- [x] A pure function takes what the session and the recorder produced and
       returns what to store: the recording row, its markers, its samples and the
       review facts. Its cases are data, including a recording with no session
       and one whose output could not be saved.
-- [ ] A thin wrapper in a module of its own writes that to the database in one
+- [x] A thin wrapper in a module of its own writes that to the database in one
       transaction. Today a failure part-way leaves a recording without markers.
-- [ ] `stop_recording` is under 80 lines: stop, decide, store, publish.
-- [ ] Every existing supervisor test passes unchanged.
+- [x] `stop_recording` is under 80 lines: stop, decide, store, publish.
+- [x] Every existing supervisor test passes unchanged.
 
 ## R2-02 A recording settles
 

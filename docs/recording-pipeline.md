@@ -57,9 +57,8 @@ sequenceDiagram
     S->>S: Recording → Finalizing
     S->>R: stop()
     R-->>S: finalized MP4 path
-    S->>D: finish_recording; rewrite markers + samples<br/>against the final alignment
-    S->>D: archive the last raw snapshot with players (#349)
-    S->>D: finish_game (champion, matchup, result, end; widen block)
+    S->>D: finalize_recording, one transaction: the row,<br/>markers + samples against the final alignment,<br/>and the game (champion, matchup, result, end; widen block)
+    S->>D: archive the last raw snapshot with players (#349), after the commit
     S->>D: retention::enforce_now
     S-->>UI: emit "library-changed"
     UI->>D: list_recordings
@@ -565,8 +564,21 @@ sample is only ever the state at the poll that took it.
 ## 4. Finalize
 
 `Supervisor::stop_recording` is the one place a recording becomes a library
-entry. It is deliberately fail-soft: every step that can fail logs and
-continues, because losing the footage is worse than losing its metadata.
+entry. It is four steps, and only the first and last do I/O the supervisor
+owns:
+
+1. **Stop.** Take the session, read its clock, stop the recorder, and read the
+   file's size, the time, the Windows build and the supervisor's copy of the
+   game identity.
+2. **Decide.** `state_machine::finalize::decide` is pure. From the session, what
+   `Recorder::stop` returned and those readings it returns either `NotSaved`
+   or everything to store: the row, the markers and samples with their
+   video positions resolved, the game's facts, and the warnings to log.
+3. **Store.** `Db::finalize_recording` writes the row, the markers, the samples
+   and the game in **one transaction** on the writer connection. The live
+   document is archived after the commit, best effort.
+4. **Publish.** `last_finalized`, retention, `libraryChanged`, `Finalized`,
+   `recordingStopped`, `captureProblems`, then the summary and trim requests.
 
 It is no longer the place the **row** is created. Since #150 the row exists
 from the moment capture starts, hidden from the library by a NULL
@@ -575,22 +587,38 @@ happens here is that the row is completed: see
 [data-model.md](data-model.md), "A recording row outlives the process that
 opened it", for the three writers and why this one matches by id.
 
+**A transaction that fails rolls back all of it**, and nothing retries in the
+same run. The file stays on disk. `last_finalized` keeps the path and the
+markers with `recording_id: None`, and the events go out in the same order
+with `recording_id: None`: the "Recording saved" notification still shows, the
+About line says "DB WRITE FAILED", no summary or trim is requested, and the
+recording is not in the library until the next daemon start. What is left
+depends on how the row was written:
+
+- **A row the session opened** stays unfinished and hidden, with the markers
+  and samples written during the game. At the next start `recover_unfinished`
+  finishes it from the file, looking at the path the row was opened with, which
+  is the final path for the shipped backend. What it gets back is the markers
+  and samples at their live positions, not the final alignment's; the live
+  summary and the audio layout from the start; a duration from ffmpeg's probe
+  of the file and `finished_at` from its mtime. What it does not get is
+  `diagnostics_json`, so no capture problems on the row and no tail evidence
+  for the trim, and its game still has no end time.
+- **A recording with no opened row** (written by path) keeps nothing but the
+  file. Its markers, samples and summary were only in memory, and `reconcile`
+  imports the file bare at the next start or rescan.
+
 ```mermaid
 flowchart TB
     S["take session; read its clock<br/><small>duration_s, before the remux inflates it</small>"] --> A["Recorder::stop()"]
-    A --> B{"ok?"}
-    B -->|"no"| Z["log; keep last_finalized empty<br/><small>toast; captureProblems: notSaved</small>"]
-    B -->|"yes"| C["stat file for size_bytes<br/><small>+ serialize the reported audio layout</small>"]
-    C --> D2["assemble RecordingDiagnostics<br/><small>polls, ever_matched, offset, backend,<br/>capture_problems, windows_build,<br/>unreadable_polls, unreadable_at_end</small>"]
-    D2 --> D["db.finish_recording(id)<br/><small>by id: the row was opened at start.<br/>insert_recording only when there is no id</small>"]
-    D -->|"err"| E["log; recording_id = None<br/><small>UI shows DB WRITE FAILED</small>"]
-    D -->|"ok"| F0["delete_markers<br/><small>the ones written during the game</small>"]
-    F0 --> F["insert_markers<br/><small>re-resolved against the final alignment</small>"]
-    F --> F1["delete_samples<br/><small>likewise, the live curve</small>"]
-    F1 --> G["insert_samples<br/><small>re-resolved the same way</small>"]
-    G --> G2["finish_game<br/><small>the session's game, or one made from the row</small>"]
+    A --> R["read file size, one clock reading,<br/>windows_build, pending game"]
+    R --> DEC{"finalize::decide<br/><small>pure</small>"}
+    DEC -->|"NotSaved"| Z["log; keep last_finalized empty<br/><small>toast; recordingStopped crashed;<br/>captureProblems: notSaved</small>"]
+    DEC -->|"store"| D["finalize_recording<br/><small>row by id (or by path when there is no id)<br/>+ markers + samples + game,<br/>one transaction</small>"]
+    D -->|"err"| E["recording_id = None<br/><small>row stays unfinished for recovery;<br/>UI shows DB WRITE FAILED</small>"]
+    D -->|"ok"| F["archive the live document<br/><small>best effort, after the commit</small>"]
     E --> H
-    G2 --> H["last_finalized = {path, markers}"]
+    F --> H["last_finalized = {path, markers}"]
     H --> I["retention::enforce_now"]
     I --> J["emit library-changed"]
     J --> J2["notify Finalized, with its capture problems<br/><small>one toast: saved, or saved without …</small>"]
@@ -634,15 +662,17 @@ transaction. The row is linked to the recording, placed in a block by the
 2-hour rule, and snapshotted against the objectives active at that moment.
 The snapshot is why this happens at start and not at finalize: an objective
 retired mid-game was still what the game was played against. At finalize
-`finish_game` copies the champion, lane opponent, result and end time onto the
-game and widens its block to cover it. Those copies are what the review
+`finalize_recording` copies the champion, lane opponent, result and end time
+onto the game and widens its block to cover it, in the same transaction as the
+row. Those copies are what the review
 keeps once the VOD is deleted; while the recording exists, the review form
 reads through to it, because the deferred LCU patch below corrects the
 recording, not the game.
 
-Both steps log and carry on. A game that failed to open is made from the
-recording at finalize by `ensure_game_for_recording`, with no objective
-snapshot, because which objectives were active by then is not known. See
+The start-insert logs and carries on. A game that failed to open is made from
+the recording inside the finalize's transaction, with no objective snapshot,
+because which objectives were active by then is not known. A failure in the
+finalize itself does not carry on: it rolls back with the row (see above). See
 [data-model.md](data-model.md), "The review tables outlive the recording".
 
 **Finalize rewrites markers, so their ids change.** A note linked to a marker
