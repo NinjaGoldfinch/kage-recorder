@@ -1046,16 +1046,20 @@ Before the folder scan, `trim::restore_interrupted_trims` puts the original
 back for any recording whose trim is still pending and whose `.untrimmed.mp4`
 exists, and removes a stale `.trim.tmp.mp4`: a pending trim never committed its
 rebase (`apply_trim` writes `done` in its own transaction), so the backup is
-the untouched original, and trimming again from a file already cut would cut
-eleven more seconds of the game and overwrite the only copy of the original.
+the untouched original, and trimming again from a file already cut would take
+the length of the loading screen off the game itself and overwrite the only
+copy of the original. `trim_recording` refuses a recording whose
+`.untrimmed.mp4` is still beside it for the same reason, so a restore that
+could not put the original back fails the trim and cuts nothing.
 A `done` trim with a backup beside it (a kill after the commit, before the
 backup was deleted) is left alone, and the folder scan still imports that
 leftover, as it always did.
 
 **`recordingSettled`** is published by the pass that takes a recording from
 not settled to settled, and by nothing else. It is never sent for a row
-migrated as settled, an import, or a recording that recovery finished with
-nothing pending. If a state cannot be written, the pass stops without
+migrated as settled, an import, or a recording that the finalize or recovery
+wrote with nothing pending (from the finalize, that is one with no samples and
+no game id). If a state cannot be written, the pass stops without
 publishing and the row stays pending for the next start. A crash between the
 last state write and the publish loses the event, so a reader takes the states
 from the row at start and uses the event for what settles afterwards.

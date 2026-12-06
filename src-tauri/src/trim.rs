@@ -379,6 +379,17 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     };
 
     let video = PathBuf::from(&row.path);
+    // An original still aside means an earlier cut never committed its
+    // rebase, so the file at the path may already be cut. Cutting it again
+    // would take the same length off the game itself, and the swap below
+    // would then replace the only copy of the original.
+    let backup = untrimmed_path(&video);
+    if backup.exists() {
+        return Err(format!(
+            "{} is still there from a trim that did not finish, so this file may already be cut",
+            backup.display()
+        ));
+    }
     let before = crate::probe::duration_s(ffmpeg, &video)
         .ok_or_else(|| "could not read the recording's duration".to_string())?;
 
@@ -414,7 +425,6 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     let stop_at = tail.unwrap_or(before);
 
     let tmp = trim_tmp_path(&video);
-    let backup = untrimmed_path(&video);
     cut(
         ffmpeg,
         &video,
@@ -601,6 +611,25 @@ mod tests {
 
         assert_eq!(std::fs::read(&video).unwrap(), b"the cut file");
         assert!(untrimmed_path(&video).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_recording_whose_original_is_still_aside_is_not_cut_again() {
+        let db = Db::open_temporary().unwrap();
+        let dir = temp("refuse-recut");
+        let video = dir.join("game.mp4");
+        std::fs::write(&video, b"the cut file").unwrap();
+        std::fs::write(untrimmed_path(&video), b"the original").unwrap();
+        let id = row_at(&db, &video, StepState::Pending);
+        let sample = crate::db::NewSample { video_time_s: 12.0, ..Default::default() };
+        db.insert_samples(id, &[sample]).unwrap();
+
+        let refused = trim_recording(&db, Path::new("/no/ffmpeg"), id).unwrap_err();
+
+        assert!(refused.contains("untrimmed.mp4"), "{refused}");
+        assert_eq!(std::fs::read(&video).unwrap(), b"the cut file");
+        assert_eq!(std::fs::read(untrimmed_path(&video)).unwrap(), b"the original");
         std::fs::remove_dir_all(&dir).ok();
     }
 

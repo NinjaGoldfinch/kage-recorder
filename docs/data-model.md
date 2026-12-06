@@ -307,7 +307,7 @@ user's own account of their sessions.
 | 16 | `recordings.scoreboard_version` (nullable), `champion_names` | Versioned re-derivation (#349): which version of the scoreboard extraction wrote a row, so a newer one re-derives it from the archive at the next start; and the client's champion id-to-name table, so that can happen with no client running. NULL is every row from before the migration, which is re-derived once |
 | 17 | `archive_attempts` | The fetch-once catch-up (#349): the last attempt to fetch a pre-archive recording's documents, with the app version that made it and whether the match document was `archived`, `missing` (the client answered 404) or `failed`. A missing game is asked about again only by a newer version, not on every connect |
 | 18 | `game_reviews.notes_converted` | The review rail's free-notes box was removed: a moment is a timed note, the game is a takeaway. A once-flag like `stamps_converted`: existing reviews start at 0, and their next open (`Db::open_game_for_review`) moves what is left of the free notes, after the stamps, into one takeaway and empties them. Reviews made after the migration start at 1, so a later use of the column is never swept into a takeaway |
-| 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep, which does not read the states |
+| 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep: it skips only a row with a step still pending, and a migrated row has none |
 
 ### Derived data is re-derived from the archive
 
@@ -706,9 +706,9 @@ Recovery writes the remux outcome of its own repair (`done` when it remuxed or
 the file was already faststart, `failed` when the remux failed, there was no
 ffmpeg or the file could not be read), the trim as `not_needed` (a recovered
 file is never trimmed, because its samples carry provisional live positions)
-and the summary as `pending` when the row has a game id. Either way the first
-`recordingSettled` comes from the pass that follows, and a recovery that leaves
-nothing pending sends none.
+and the summary as `pending` when the row has a game id. Either way the
+`recordingSettled` comes from the pass that follows, and a finalize or a
+recovery that leaves nothing pending sends none.
 
 The finalize matches by id rather than upserting on `path` because the path a
 recording starts with is a prediction (`RecordConfig::expected_output_path`)

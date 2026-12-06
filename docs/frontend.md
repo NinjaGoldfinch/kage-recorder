@@ -1254,7 +1254,8 @@ Three details are load-bearing:
   (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b). It
   carries the row's id and means no step after capture is pending: the file
   will not change again. **It is never sent** for a row migrated as settled, an
-  import, or a recording that recovery finished with nothing pending. A crash
+  import, or a recording that the finalize or recovery wrote with nothing
+  pending (no samples and no game id). A crash
   between the last state write and the publish loses it, so a reader takes the
   states (`remux_state`, `trim_state`, `summary_state`) from the row at start
   and uses the event for what settles afterwards.
@@ -1269,12 +1270,13 @@ narrowing a full type, not a narrow type. So the event carries it whole.
 
 ### What emits them
 
-`Supervisor::set_event_sink` installs the sink, from `lib.rs` and for the same
-reason `set_event_notifier` is installed there: `run()` is dead code in a `cargo
-test` build and gets stripped, which is what keeps Tauri's Wry window machinery,
-and the whole Win32 GUI import stack behind it, out of the test binary. The
-sink is a type-erased boxed closure, never an `AppHandle`
-([supervisor.rs](../src-tauri/src/state_machine/supervisor.rs)'s `on_event`
+The daemon gives the sink and the notifier to `Supervisor::with_callbacks` as
+the supervisor is built, in `Callbacks::on_contract_event` and
+`Callbacks::on_event`. They are closures the daemon makes, so `cargo test`
+never builds them, which is what keeps Tauri's Wry window machinery, and the
+whole Win32 GUI import stack behind it, out of the test binary. The sink is a
+type-erased boxed closure, never an `AppHandle`
+([supervisor.rs](../src-tauri/src/state_machine/supervisor.rs)'s `Callbacks`
 comment records what happens when that rule is broken: the test binary died at
 load with `STATUS_ENTRYPOINT_NOT_FOUND` before running a single test).
 

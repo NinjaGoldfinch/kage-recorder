@@ -391,8 +391,8 @@ Checked by: the gate.
       of an interrupted cut is put back from its original first, and the
       summary is recorded from what the row holds, with no client needed.
       Nothing in catch-up, backfill or the folder scan changed.
-- [x] A `recordingSettled` event is published once for each recording, and the
-      contract is regenerated.
+- [x] A `recordingSettled` event is published once for each recording that
+      owed a step, and the contract is regenerated.
 - [x] Existing recordings are migrated as settled.
 
 ## R2-03 Supervisor locks
@@ -404,14 +404,16 @@ process that must outlive the window.
 Read: `src-tauri/src/state_machine/supervisor.rs` (the `Supervisor` struct).
 After: R2-02. Checked by: the gate.
 
-- [ ] No `lock().unwrap()` remains in the file. A poisoned lock is recovered
-      and logged once.
-- [ ] Fields that are always read and written together share one lock. The plan
+- [x] No `lock().unwrap()` remains in the file outside `mod tests`. A poisoned
+      lock is recovered and logged once.
+- [x] Fields that are always read and written together share one lock. The plan
       lists which, and says why no ordering between the remaining locks can
       deadlock.
-- [ ] The callbacks that remain are set once at construction, not through
+- [x] The callbacks that remain are set once at construction, not through
       setters behind a mutex.
-- [ ] Every existing supervisor test passes unchanged.
+- [x] Every existing supervisor test passes with its assertions and the
+      sequence it drives unchanged. The five that installed a callback through
+      a setter pass it at construction.
 
 ## R2-04 The platform of a recording
 

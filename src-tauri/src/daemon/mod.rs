@@ -567,19 +567,7 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     info!("recorder", "backend: {}", backend.backend_name());
     let recorder: Arc<Mutex<Box<dyn Recorder>>> = Arc::new(Mutex::new(backend));
 
-    let supervisor = state_machine::Supervisor::new(
-        Arc::clone(&recorder),
-        paths.recordings.clone(),
-        Arc::clone(&db),
-    );
     let events = snapshot::Stream::new(rpc::Events::new());
-
-    // Every contract event the supervisor produces, onto the wire. This is the
-    // whole of what a connected client sees happen.
-    {
-        let events = events.clone();
-        supervisor.set_event_sink(Box::new(move |event| events.publish(event)));
-    }
 
     // Startup housekeeping, in the order `lib.rs` does it and for the same
     // reasons: a folder scan the app missed while it was closed, then a
@@ -670,20 +658,56 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         });
     }
 
-    wire_settle(&supervisor, &events, &db, paths.ffmpeg.clone());
-    supervisor.start();
+    let settler = settler(&events, &db, paths.ffmpeg.clone());
 
-    // **`new_cyclic`, because one of the seams needs the `Ctx` it lives in.**
+    // **`new_cyclic`, because the seams need things that do not exist yet.**
     // The update requester has to reach the supervisor and the database to
     // decide and to install, and `Ctx` owns the closure, so an owning handle
-    // would be a cycle that neither end ever drops. `new_cyclic` hands out a
-    // `Weak` before the value exists, which is the one way to close that loop
-    // without leaking it.
+    // would be a cycle that neither end ever drops. The supervisor's notifier
+    // needs the `Ctx`, which holds the supervisor, and its settle requester
+    // needs the supervisor itself. `new_cyclic` hands out a `Weak` before the
+    // value exists, which is the one way to close those loops without leaking
+    // them. The supervisor gets all three of its callbacks as it is built, so
+    // nothing it does can find one missing.
     let ctx = Arc::new_cyclic(|weak: &std::sync::Weak<core::Ctx>| {
+        let supervisor = state_machine::Supervisor::with_callbacks(
+            Arc::clone(&recorder),
+            paths.recordings.clone(),
+            Arc::clone(&db),
+            |me| state_machine::supervisor::Callbacks {
+                // Every contract event the supervisor produces, onto the wire.
+                // This is the whole of what a connected client sees happen.
+                on_contract_event: Some({
+                    let events = events.clone();
+                    Box::new(move |event| events.publish(event))
+                }),
+                // What a person is told about a game. The daemon's job for the
+                // reason the split exists: a notification is for the moment
+                // nobody is looking at a window, which is exactly when the UI
+                // is not running.
+                //
+                // **A `Weak`, not an `Arc`.** `Ctx` holds the supervisor and
+                // the supervisor holds this closure, so an owning handle would
+                // be a cycle: two objects keeping each other alive for the life
+                // of the process and dropped by neither. Upgrading per event
+                // costs nothing at the rate these fire, and `None` means the
+                // daemon is already tearing down, which is not a moment to
+                // raise a toast.
+                on_event: Some({
+                    let ctx = weak.clone();
+                    Box::new(move |event| {
+                        if let Some(ctx) = ctx.upgrade() {
+                            notify::on_supervisor_event(&ctx, event);
+                        }
+                    })
+                }),
+                settle_requester: Some(settle_requester(Arc::clone(&settler), me.clone())),
+            },
+        );
         let mut ctx = core::Ctx::new(
-            recorder,
-            Arc::clone(&supervisor),
-            db,
+            Arc::clone(&recorder),
+            supervisor,
+            Arc::clone(&db),
             paths.recordings.clone(),
             paths.assets.clone(),
             paths.ffmpeg.clone(),
@@ -735,24 +759,12 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         ctx
     });
 
-    // What a person is told about a game. The daemon's job for the reason the
-    // split exists: a notification is for the moment nobody is looking at a
-    // window, which is exactly when the UI is not running.
-    //
-    // **A `Weak`, not an `Arc`.** `Ctx` holds the supervisor and the supervisor
-    // would hold this closure, so an owning handle would be a cycle: two
-    // objects keeping each other alive for the life of the process and dropped
-    // by neither. Upgrading per event costs nothing at the rate these fire, and
-    // `None` means the daemon is already tearing down, which is not a moment to
-    // raise a toast.
-    {
-        let ctx = Arc::downgrade(&ctx);
-        supervisor.set_event_notifier(Box::new(move |event| {
-            if let Some(ctx) = ctx.upgrade() {
-                notify::on_supervisor_event(&ctx, event);
-            }
-        }));
-    }
+    // Last, once the `Ctx` is whole: pick up what an earlier run left
+    // unsettled, then start the always-on lockfile watch. Both after the
+    // callbacks are in place, which they have been since the supervisor was
+    // built.
+    settler.pick_up_at_start();
+    ctx.supervisor.start();
 
     // The update check, which belongs here for the reason the whole split
     // does: whether an install may run is decided by whether a game is being
@@ -877,58 +889,64 @@ async fn accept_until_shutdown(
     }
 }
 
-/// Installs what settles a recording, and picks up what an earlier run left
-/// unsettled.
+/// Builds what settles a recording: the `Settler`, which picks up what an
+/// earlier run left unsettled once `pick_up_at_start` is called.
 ///
-/// The requester must return immediately: it is called from inside
-/// `stop_recording`, under the recorder lock, where blocking would hold up the
-/// 1 Hz status poll and the start of the next game. **So the `Settler` spawns
-/// through a handle taken here, never `tokio::spawn`.** A finalize is not
-/// always on the runtime: the one a lost capture triggers (#299) runs on a
-/// plain thread, where `tokio::spawn` panics for want of a runtime, under the
-/// recorder lock, poisoning it. Must be called on the runtime, as `start`
-/// does, and is not awaited.
-fn wire_settle(
-    supervisor: &Arc<state_machine::Supervisor>,
+/// **The `Settler` spawns through a handle taken here, never `tokio::spawn`.**
+/// A finalize is not always on the runtime: the one a lost capture triggers
+/// (#299) runs on a plain thread, where `tokio::spawn` panics for want of a
+/// runtime, under the recorder lock. A panic there still costs that finalize,
+/// and the supervisor recovers the lock it poisoned rather than refusing every
+/// later start, but the handle is what keeps the finalize from panicking at
+/// all. Must be called on the runtime, as `start` does, and is not awaited.
+fn settler(
     events: &snapshot::Stream,
     db: &Arc<db::Db>,
     ffmpeg: Option<PathBuf>,
-) {
-    use state_machine::supervisor::SettleRequest;
-
+) -> Arc<crate::settle::run::Settler> {
     let publisher = {
         let events = events.clone();
         Arc::new(move |event| events.publish(event))
     };
-    let settler = crate::settle::run::Settler::new(
+    crate::settle::run::Settler::new(
         Arc::clone(db),
         publisher,
         ffmpeg,
         tokio::runtime::Handle::current(),
-    );
-    // Weak: the closure lives inside the supervisor, and a strong reference
-    // back to it would be a cycle neither could drop.
-    let supervisor_ref = Arc::downgrade(supervisor);
-    {
-        let settler = Arc::clone(&settler);
-        supervisor.set_settle_requester(Box::new(move |request| match request {
-            SettleRequest::Finalized { recording_id, summary } => {
-                settler.finalized(recording_id, summary.map(|request| *request))
-            }
-            SettleRequest::ClientConnected(lockfile) => {
-                let supervisor_ref = supervisor_ref.clone();
-                settler.client_connected(lockfile, move || {
-                    supervisor_ref.upgrade().is_some_and(|s| {
-                        matches!(
-                            s.status().state,
-                            state_machine::GameState::Idle | state_machine::GameState::ClientRunning
-                        )
-                    })
-                });
-            }
-        }));
-    }
-    settler.pick_up_at_start();
+    )
+}
+
+/// What the supervisor calls to ask for settling.
+///
+/// It must return immediately: it is called from inside `stop_recording`, under
+/// the recorder lock, where blocking would hold up the 1 Hz status poll and the
+/// start of the next game. It only spawns, through the `Settler`'s handle, and
+/// takes no supervisor lock when called.
+///
+/// `supervisor` is a `Weak` because the closure lives inside the supervisor, and
+/// a strong reference back to it would be a cycle neither could drop.
+fn settle_requester(
+    settler: Arc<crate::settle::run::Settler>,
+    supervisor: std::sync::Weak<state_machine::Supervisor>,
+) -> state_machine::supervisor::SettleRequester {
+    use state_machine::supervisor::SettleRequest;
+
+    Box::new(move |request| match request {
+        SettleRequest::Finalized { recording_id, summary } => {
+            settler.finalized(recording_id, summary.map(|request| *request))
+        }
+        SettleRequest::ClientConnected(lockfile) => {
+            let supervisor = supervisor.clone();
+            settler.client_connected(lockfile, move || {
+                supervisor.upgrade().is_some_and(|s| {
+                    matches!(
+                        s.status().state,
+                        state_machine::GameState::Idle | state_machine::GameState::ClientRunning
+                    )
+                })
+            });
+        }
+    })
 }
 
 #[cfg(test)]

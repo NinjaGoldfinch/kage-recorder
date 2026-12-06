@@ -557,7 +557,7 @@ flowchart LR
         EV["Events<br/><small>bounded broadcast, 512</small>"]
         LIS["rpc::Listener<br/><small>named pipe · Unix socket</small>"]
         RPC["rpc::serve<br/><small>one task per connection</small>"]
-        SUP -- set_event_sink --> ST
+        SUP -- event sink --> ST
         ST -- publish --> EV
         EV --> RPC
         LIS -- accept --> RPC
