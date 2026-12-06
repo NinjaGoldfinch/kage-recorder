@@ -16,15 +16,24 @@ set windows-shell := ["cmd.exe", "/d", "/c"]
 
 # After `setup`, `just check` needs no network. It does not install what the
 # machine must already have: Node 22, rustup 1.28 or newer, just itself, and on
-# Linux Tauri 2's system packages.
+# Linux Tauri 2's system packages and the system libraries Chromium needs.
 
 # Install what the gate needs and the machine may not have
-setup: npm-install rust-toolchain rust-crates
+setup: npm-install playwright-chromium rust-toolchain rust-crates
 
 # The npm packages, exactly as package-lock.json has them
 [private]
 npm-install:
     npm ci
+
+# The browser the screenshot suite and the layout gate run in. It lands in
+# Playwright's own cache, so nothing later fetches it. The system libraries it
+# needs are the machine's, like Tauri's.
+
+# The Chromium that Playwright drives
+[private]
+playwright-chromium:
+    npx --no-install playwright install chromium
 
 # It runs in `src-tauri` so rustup reads `rust-toolchain.toml` there; from the
 # root, with no argument, it would act on the default toolchain and install
@@ -54,13 +63,13 @@ rust-crates:
 # - `scripts/smoke-daemon.ps1` and `scripts/smoke-ui.ps1` start the Windows
 #   binary under Windows PowerShell.
 # - `scripts/measure.ps1` needs Windows PowerShell 5.1.
-# - The layout gate, `npm run test:layout`, needs the Chromium that Playwright
-#   downloads, so it needs the network. CI runs it.
+# - The layout gate, `npm run test:layout`, is not a step of `check`. It would
+#   need no network now, because `just setup` downloads its Chromium. CI runs it.
 # - `scripts/notices.mjs --check` needs cargo-about. It has its own CI job.
 # - No `cargo fmt` step: formatting the Rust tree is task R0-03.
 
 # The gate: every step, in order, stopping at the first failure
-check: lint typecheck typecheck-svelte test-frontend contract test-rust test-rust-devtools clippy clippy-devtools
+check: lint typecheck typecheck-svelte test-frontend test-screenshots contract test-rust test-rust-devtools clippy clippy-devtools
     echo all gates passed
 
 # The devtools build: the window, the daemon and the dev portal
@@ -88,6 +97,37 @@ typecheck-svelte:
 # Frontend tests (Vitest)
 test-frontend:
     npx --no-install vitest run
+
+# `--update=none`: a run that finds no reference image fails and writes nothing,
+# instead of writing one that nobody has looked at and passing the next time.
+
+# Compare every view with the images in `screenshots/`
+[linux]
+test-screenshots:
+    npx --no-install vitest run --config vitest.screenshots.config.ts --update=none
+
+# The comparison is skipped here: fonts differ between systems, so images made
+# on Windows or macOS would never match the Linux ones. CI runs on Windows only,
+# so it never compares them; only a Linux `just check` does.
+
+# Compare every view with the images (skipped off Linux)
+[windows]
+test-screenshots:
+    echo screenshots are compared on Linux only
+
+# Skipped for the same reason as on Windows.
+
+# Compare every view with the images (skipped off Linux)
+[macos]
+test-screenshots:
+    echo screenshots are compared on Linux only
+
+# Rewrites every image in `screenshots/`. Linux only; open each changed image
+# before committing it.
+
+# Rewrite the screenshots
+screenshots:
+    node scripts/screenshots.mjs
 
 # Re-emits the TypeScript from the Rust declaration and fails if it differs from
 # what is committed. `--locked` here and below makes a stale Cargo.lock fail

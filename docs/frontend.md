@@ -1578,6 +1578,64 @@ so deleting an empty block turns the importing module's `import` into an
 implicit `any`. The error is reported against the importer and never mentions
 the component.
 
+## Screenshots of every view
+
+`src/lib/App.screenshot.test.ts` mounts the whole window (`App.svelte` over the
+mock transport, no daemon) in the layout gate's Chromium and compares each state
+with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
+`npx vitest run` needs no browser. `just screenshots` rewrites the images;
+`just test-screenshots`, part of `just check` on Linux, compares them with
+`--update=none`, so a missing image fails instead of being written.
+
+**What is captured**, each at 960×640 and 1920×1080 (34 images): the library
+empty and with rows, the review page with markers and with notes, each settings
+section (the About one with the update notice), the objectives, the client card
+closed, in champion select and recording, and an info and an error toast. The
+smallest size is the window's `min_inner_size`. The wide one is the most common
+desktop resolution and is well past the library's 1400px column cap, so it shows
+the capped layout. With no native title bar the viewport is the window's inner
+size. Only the dark theme is recorded: the light theme is going.
+
+**Two states the task names do not exist as such.** "A library row with a missing
+file": `db::reconcile` removes a row whose file is gone and no row field marks
+one, so the window shows an unreachable file only as the review page's "couldn't
+be played" panel, which is in both review images. "The setup state": the window
+has no setup view. The empty library with League closed is the first launch.
+
+**Linux, x86_64 only.** Fonts and rasterisation differ between systems, so the
+config refuses to load elsewhere and an image made on Windows or macOS is never
+committed. Chromium's fontconfig file (`fixtures/fonts/screenshots.fonts.conf`)
+declares no font directory, so Chromium takes no font from the machine and
+every glyph comes from a font the suite loads: Selawik, under the Segoe UI
+names, and under the three names `--font-mono` lists, so mono text is drawn in
+Selawik. What is left that can differ is the Chromium build (fixed by the
+Playwright version in `package-lock.json`) and the CPU.
+
+**What is fixed.** The clock (`Date` only, set to 2025-08-20 12:00 UTC, so
+relative dates read the same and timers keep running); locale `en-GB`, time zone
+UTC, dark colour scheme and scale factor 1; animation, transitions and the caret
+(a style block, over `reducedMotion`); ids (the window draws none, and the
+mock's counter starts afresh with the file); the pointer (nothing is clicked
+except through the DOM, so no hover state carries over). The art is
+placeholder tiles: the mock has no `resolve_icons`, so the suite answers it with
+a flat colour per key. The review's duration is set by the suite
+(`setDuration(1700)`), because no file plays and the timeline would draw
+nothing. `.video-error code`, which holds the test server's port, is masked.
+
+**The tolerance** is pixelmatch's: `threshold: 0.1` per pixel, anti-aliased
+pixels ignored, and no mismatched pixel allowed. If a run differs from the
+last on one machine, something is not pinned; fix that rather than loosen this.
+
+**Glyphs the images do not show.** Selawik has none of `← → ✓ ✗ ✕ ★ ⭐ ● ◧ ▶ ⏸
+⚙ ⛶ ⤴ ✎ 🗑 📌 🔊 🔇 🔎 💀 🐉 🏰 👑 ⚔ 🩸 🔥 🤝 🦅 🪱 💠` or the non-breaking hyphen
+(U+2011). They draw as blank space, so both Back buttons lose their arrow, the
+player's play, mute, settings and fullscreen buttons are invisible, and every
+marker icon is empty. No font is added.
+
+**A new state** is an entry in `STATES` in the suite; `just screenshots` writes
+its images. Every image carries the settings button's dot, because the mock
+offers an update by default.
+
 ## Theming
 
 Every custom property lives in `src/lib/styles/tokens.css`, which `styles.css`
