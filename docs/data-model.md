@@ -635,7 +635,8 @@ library entry and neither is one a killed daemon left behind (#150).
 ```mermaid
 stateDiagram-v2
     [*] --> Open: begin_recording<br/>finished_at = NULL
-    Open --> Finished: finish_recording<br/><small>by id, at finalize</small>
+    Open --> Finished: finalize_recording<br/><small>by id, at finalize</small>
+    Open --> Open: finalize_recording fails<br/><small>rolled back; stays hidden</small>
     Open --> Recovered: recover_unfinished<br/><small>daemon startup, file still there</small>
     Open --> [*]: recover_unfinished<br/><small>daemon startup, file gone</small>
     Finished --> [*]: reconcile<br/><small>orphan sweep, file gone</small>
@@ -689,7 +690,7 @@ leaves it alone.
 |---|---|---|
 | Supervisor, at start | `begin_recording` | NULL, and upserts on `path` so a leftover row is reclaimed. Writes the audio layout too |
 | Supervisor, per poll | `update_live_summary` | untouched: the row stays hidden while it fills in, summary columns, scoreboard and game identity alike |
-| Supervisor, at finalize | `finish_recording` | set, and matched **by id** |
+| Supervisor, at finalize | `finalize_recording` | set, and matched **by id**; in one transaction with the markers, samples and game |
 | `reconcile`, importing | `insert_recording` | set from the file's mtime |
 | `recover_unfinished` | `recover_recording` | set from the file's mtime. Fills a NULL audio layout from the file's track count |
 

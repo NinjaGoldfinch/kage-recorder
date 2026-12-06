@@ -40,8 +40,8 @@ const heading = $derived(
 // When, how long, which queue and how it went, under the heading.
 const facts = $derived(review.recording ? reviewFacts(review.recording) : []);
 
-// What a capture failure cost this recording (#10), with every reason: the
-// library row's line in full. Text only; the reasons are untrusted.
+// What a capture failure cost this recording, with every reason: the library
+// row's line in full. Text only; the reasons are untrusted.
 const without = $derived(
   review.recording ? recordedWithout(review.recording.diagnostics_json) : null,
 );

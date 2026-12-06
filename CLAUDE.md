@@ -101,7 +101,8 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
 - **The recorder never injects into the game.** Windows.Graphics.Capture only.
   Riot's anti-cheat makes this a hard constraint, not a preference.
 - **Pure decision, thin I/O wrapper.** `state_machine::machine`,
-  `db::reconcile` and `retention::select_for_deletion` are pure and directly
+  `state_machine::finalize::decide`, `db::reconcile` and
+  `retention::select_for_deletion` are pure and directly
   tested. Adding I/O or a clock read to a pure function removes its coverage.
 - **Append migrations, never edit them.** Shipped builds have already run them.
 - **A `Db` method reads or it writes**, and the connection pool enforces which.
