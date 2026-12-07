@@ -48,6 +48,7 @@ flowchart TB
 | [ci-and-releases.md](ci-and-releases.md) | Touching `.github/workflows/`, or cutting a release |
 | [measurement.md](measurement.md) | Measuring memory, size or CPU, or looking for a result |
 | [windows-verification.md](windows-verification.md) | Sitting in front of the Windows box before a release |
+| [cloud.md](cloud.md) | Working on a K1 task: uploading to `kage-api` and keeping the two libraries in step |
 | [licensing.md](licensing.md) | Changing how ffmpeg is bundled, or the licence |
 | [decisions/](decisions/README.md) | About to argue with a decision |
 | [history.md](history.md) | Asking where Kage came from |

@@ -1,0 +1,737 @@
+# Cloud upload
+
+What the recorder needs to know to upload a recording to `kage-api` and keep
+its library in step with the cloud copy. Every K1 task in
+[IMPLEMENTATION.md](IMPLEMENTATION.md) reads a section of this file by its
+heading.
+
+Unlike the other documents here, this one describes a system that does not
+exist yet. Until the code lands:
+
+- **Module, table, command and setting names are proposals.** When the code
+  disagrees, the code is right and this file is corrected in the same change.
+- **Routes and their bodies were checked against `kage-api`'s code on
+  2026-12-07.** Where `kage-api` changes, it is right and this file is
+  corrected.
+- **Some parts belong to a later phase.** They are marked *later*. A K1 task
+  does not build them, and K1-27 does not declare their commands early.
+
+Capture is not touched. Everything here is additive and lives in the daemon,
+because the daemon is the process that is alive when no window is open. A
+recorder that is never linked behaves exactly as it does today and makes no
+call to `kage-api`. No token is ever logged, stored in the database or sent to
+the window.
+
+## Where it sits
+
+```mermaid
+flowchart LR
+    subgraph daemon["Kage daemon"]
+        SUP["state_machine::Supervisor<br/>existing"]
+        SET["settle<br/>existing"]
+        DB["db::Db<br/>existing, plus one migration"]
+        subgraph cloud["cloud:: new"]
+            ACC["account<br/>device token, /v1/me"]
+            PLAN["plan<br/>pure: what to do next"]
+            Q["queue<br/>thin I/O around plan"]
+            PREP["prepare<br/>pre-flight, hashes"]
+            XFER["transfer<br/>parts, ETags"]
+            SYNC["sync<br/>cloud library to local state"]
+        end
+        RPC["daemon pipe<br/>existing"]
+    end
+    Cred[("Windows<br/>Credential Manager")]
+    Api["kage-api"]
+    Store[("Object store")]
+    UI["Kage window"]
+
+    SUP -->|"phase changes"| Q
+    SET -->|"recordingSettled"| Q
+    Q --> PLAN
+    Q --> PREP
+    Q --> XFER
+    Q <--> DB
+    ACC <--> Cred
+    ACC --> Api
+    XFER --> Api
+    XFER ==>|"signed part URLs"| Store
+    SYNC --> Api
+    SYNC --> DB
+    UI <-->|"commands, events"| RPC
+    RPC <--> Q
+    RPC <--> ACC
+```
+
+The recorder's own rule applies: **a pure decision and a thin I/O wrapper.**
+`cloud::plan::next` takes the queue rows, the game phase, the settings, the
+account state, free disk space and the clock, and returns a list of actions. No
+I/O and no clock read inside it. It is where the unit tests go. `cloud::queue`
+only carries out the actions it returns.
+
+The bytes go straight from the recorder to the object store, through signed
+URLs that `kage-api` hands out. `kage-api` never relays video. The recorder does
+not know or care which storage provider is behind the URLs.
+
+## The upload state machine
+
+One row in `cloud_uploads` for each recording that is or was queued.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: the user clicks Upload
+    queued --> preparing: no game in progress, linked, settled
+    preparing --> uploading: pre-flight passed, server accepted, bytes reserved
+    preparing --> over_quota: 409 QUOTA_EXCEEDED or 413 VOD_TOO_LARGE
+    preparing --> failed: pre-flight refused the file
+    uploading --> paused: a game started, or the user paused
+    paused --> uploading: game over, or the user resumed
+    uploading --> completing: every part has an ETag
+    completing --> done: the server accepted the file
+    uploading --> done: the server says the upload already finished
+    uploading --> failed: attempts exhausted, or 410 and the retry also failed
+    completing --> uploading: 400, the store refused the part list
+    completing --> failed: 422 NOT_A_RECORDING, or 422 UPLOAD_MISMATCH twice
+    over_quota --> queued: quota changed, or the user retries
+    failed --> queued: the user retries
+    queued --> cancelled: the user cancels
+    preparing --> cancelled: the user cancels
+    uploading --> cancelled: the user cancels, server upload aborted
+    paused --> cancelled: the user cancels
+    done --> [*]
+    cancelled --> [*]
+```
+
+The states are exactly these nine: `queued`, `preparing`, `uploading`,
+`paused`, `completing`, `done`, `failed`, `over_quota`, `cancelled`.
+
+In K1 the only way into `queued` is the user asking. Automatic policies, which
+queue a recording when it settles, are *later*
+(see "What triggers an upload").
+
+### The rules `plan::next` encodes
+
+K1-22 has a test case, as data, for every row.
+
+| Rule | Detail |
+|---|---|
+| **Never during a game** | From champion select until the end-of-game screen, nothing is sent. A part in flight when a game starts is allowed to finish or is dropped after 5 seconds, whichever comes first. The Supervisor already knows the phase |
+| **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
+| One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
+| Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten attempts, then `failed` |
+| Resume, never restart | After a daemon restart or a crash, `GET /v1/uploads/{id}` lists the parts the store holds, with their ETags and sizes. Only the missing or wrong ones are sent. Local `cloud_upload_parts` is a hint; the server's list is the truth |
+| Already finished | A `403` on parts or cancel, a `ready` from `GET`, or a `200` repeat of `complete` all mean the upload finished, perhaps on an earlier attempt whose answer was lost. The row becomes `done` |
+| Expired or failed attempt | `410 UPLOAD_EXPIRED`, or a first `422 UPLOAD_MISMATCH`, clears the part list and creates a new upload under the same `client_vod_id`. The server answers with a new `vodId` and `uploadId` |
+| Unlinked | `401` on any call marks the account unlinked, pauses the queue and raises one notification. Nothing is retried until the user links again |
+| Client too old | `426 CLIENT_TOO_OLD` stops the queue and tells the user to update. Nothing is retried until the recorder's version changes |
+| Disk | A step that writes a copy of the file needs free space equal to the file. No room means stay `queued` and say why. In K1 nothing writes a copy (the audio remux is *later*), so the rule has a case but no K1 trigger |
+| The file moved or was deleted | The row goes `cancelled`; the server upload is aborted if one exists |
+
+## What triggers an upload
+
+**In K1: only the user.** The Upload action on a recording calls
+`upload_enqueue`. Linking an account does not start uploading anything.
+
+*Later*: a trigger policy, off by default.
+
+| Policy | Uploads |
+|---|---|
+| **Off** (default) | Nothing automatically. The Upload action works |
+| **Pinned only** | A recording when it is pinned |
+| **Ranked only** | Finished ranked games |
+| **Everything** | Every finished recording that is a real game, not the Practice Tool |
+
+Filters that would apply to every automatic policy: a minimum duration (default
+5 minutes, which drops remakes), and "not custom games" (on by default). An
+automatic policy queues a recording when `recordingSettled` arrives for it.
+
+## Tables
+
+One appended migration adds two tables. Nothing existing changes shape.
+
+```mermaid
+erDiagram
+    recordings ||--o| cloud_uploads : "uploaded as"
+    cloud_uploads ||--o{ cloud_upload_parts : "has"
+
+    recordings {
+        INTEGER id PK
+        TEXT path UK
+        INTEGER size_bytes
+        INTEGER pinned
+    }
+    cloud_uploads {
+        INTEGER recording_id PK "FK, ON DELETE CASCADE"
+        TEXT client_vod_id UK "UUID minted when the row is queued"
+        TEXT vod_id "nullable until the server answers"
+        TEXT upload_id "nullable"
+        TEXT state "one of the nine states"
+        TEXT source_path "the file being sent"
+        INTEGER source_bytes
+        INTEGER part_size "nullable, the server's choice"
+        INTEGER bytes_sent
+        INTEGER attempts
+        INTEGER next_attempt_at "nullable, unix millis"
+        TEXT last_error "nullable"
+        TEXT reason "auto or manual"
+        INTEGER queued_at "unix millis"
+        INTEGER done_at "nullable, unix millis"
+    }
+    cloud_upload_parts {
+        INTEGER recording_id PK "FK, ON DELETE CASCADE"
+        INTEGER part_number PK
+        TEXT etag
+        TEXT md5
+    }
+```
+
+- **`state` is a `CHECK`** over the nine states, as every enum in the schema is.
+- **`ON DELETE CASCADE` from `recordings` is deliberate.** When retention or the
+  user removes a local recording, its upload rows go with it. The cloud copy
+  does not: deleting a local file never deletes a cloud copy.
+- **The device token is not in SQLite.** It lives in Windows Credential Manager
+  and nowhere else. On other systems an in-memory store stands in, for tests.
+  The database holds only the device id and the display name, in `settings_kv`,
+  so the window can show "Linked as …".
+- `source_path` is the recording itself in K1. *Later*, when an audio choice
+  needs a remux, it is a copy written beside the recording as
+  `<stem>.upload.tmp`, deleted once the upload is done or cancelled.
+- *Later*: retention's `select_for_deletion` gains "uploaded" as a tie-breaker,
+  so a full disk sheds recordings that exist elsewhere first.
+
+## Creating an upload
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dm as Daemon
+    participant A as kage-api
+    participant S as Object store
+
+    Note over Dm: Queued, settled, linked, no game in progress
+    Dm->>Dm: Pre-flight: the recorder's own reader over the file
+    Dm->>A: POST /v1/uploads (clientVodId, sizeBytes, durationS, recordedAt, game, video, audio)
+    alt over quota or too large
+        A-->>Dm: 409 QUOTA_EXCEEDED or 413 VOD_TOO_LARGE
+        Note over Dm: The row parks as over_quota and the window says so
+    else room
+        A-->>Dm: 201 (vodId, uploadId, status, partSize, partCount, maxConcurrentParts, expiresAt)
+    end
+
+    loop batches of up to 100 part numbers
+        Dm->>A: POST /v1/uploads/{id}/parts (partNumbers)
+        A-->>Dm: 200 (urls, expiresAt)
+        par up to maxConcurrentParts at once
+            Dm->>S: PUT part n with Content-MD5
+            S-->>Dm: 200 with ETag
+        end
+        Dm->>Dm: Check each ETag, store n and ETag in cloud_upload_parts
+    end
+
+    Dm->>A: POST /v1/uploads/{id}/complete (every part number and ETag)
+    alt the size is right
+        A-->>Dm: 200 (vodId, status ready, verification, sizeBytes, readyAt)
+    else the store refused the part list
+        A-->>Dm: 400 VALIDATION, the upload is still usable
+    else wrong size
+        A-->>Dm: 422 UPLOAD_MISMATCH, the attempt has failed
+    end
+    Dm->>A: PUT /v1/vods/{id}/review
+```
+
+### The request
+
+`POST /v1/uploads`:
+
+```json
+{
+  "clientVodId": "5f0c6a1e-9d6b-4c1e-8f43-2a0b7f6d7c11",
+  "sizeBytes": 1843200000,
+  "durationS": 1806.4,
+  "recordedAt": 1764870000000,
+  "clientSha256": "…",
+  "game": {
+    "platformId": "OC1", "gameId": 712345678, "queueId": 420,
+    "gameMode": "CLASSIC", "isCustom": false,
+    "champion": "Lee Sin", "role": "JUNGLE", "win": true,
+    "kills": 7, "deaths": 3, "assists": 11, "patch": "16.23"
+  },
+  "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": 60, "bitrateKbps": 8000 },
+  "audio": [ { "index": 0, "name": "Everything", "codec": "aac", "bitrateKbps": 160 } ]
+}
+```
+
+**Required:** `clientVodId`, `sizeBytes`, `durationS`, `recordedAt`, `video`
+with all five of its fields, and `audio` with all four fields of each track.
+**Optional:** `clientSha256`, and `game` with every field in it.
+
+Where the recorder takes each field from:
+
+| Field | From |
+|---|---|
+| `clientVodId` | `cloud_uploads.client_vod_id` |
+| `sizeBytes` | The size of `source_path` when preparing starts |
+| `durationS`, `recordedAt` | `recordings.duration_s`, `recordings.started_at` |
+| `clientSha256` | The SHA-256 of the whole file, computed while preparing |
+| `game.platformId` | The recording's platform (R2-04). Absent when the recording has none |
+| `game.gameId`, `queueId`, `champion`, `role`, `win`, `patch` | `recordings.game_id`, `queue`, `champion`, `role`, `win`, `patch` |
+| `game.kills`, `deaths`, `assists` | `recordings.kda_k`, `kda_d`, `kda_a` |
+| `game.gameMode`, `game.isCustom` | Not stored on `recordings` today; unknown which task adds them, if any. A left-out `isCustom` is stored by the server as `false`, not as unknown |
+| `video`, `audio` | The recorder's own reader over the file, and `recordings.audio_tracks_json` for track names |
+
+A field of `game` the recorder does not know is left out, never sent as a
+guess. Because the server reads a missing `isCustom` as `false`, a recording
+known to be a custom game must say so.
+
+### The answer
+
+`201`, or `200` for a repeat:
+
+```json
+{
+  "vodId": "01JE4W3M7Y8QK2V9T1B6N0R5XH",
+  "uploadId": "01JE4W3M8A…",
+  "status": "uploading",
+  "partSize": 16777216,
+  "partCount": 110,
+  "maxConcurrentParts": 4,
+  "expiresAt": 1765042800000
+}
+```
+
+`status` is `uploading`, or `ready` on a repeat of an upload that has already
+finished. `expiresAt` is when the upload expires if nothing more happens.
+
+### The rules the server holds an upload to
+
+- **A repeat is safe.** `POST /v1/uploads` is idempotent on `clientVodId`: a
+  repeat while the VOD is `uploading` or `ready` answers `200` with the same
+  body. Only `sizeBytes` is compared; a different size is `400 VALIDATION`.
+  After an attempt that failed, expired or was cancelled, the same
+  `clientVodId` creates a new VOD and answers `201` with a new `vodId` and
+  `uploadId`. An `uploading` VOD already past its expiry is expired first, so
+  a repeat of it also answers `201`.
+- **The server chooses the part size.** The recorder never does. Every part but
+  the last has exactly `partSize` bytes. A file that would need more than
+  10,000 parts is `413 VOD_TOO_LARGE`.
+- **Parts in flight:** at most `maxConcurrentParts`, which is 4.
+- **A signed part URL lasts one hour.** The parts answer's `expiresAt` says
+  when. A part that needs a new URL asks for one.
+- **Integrity:** each part is sent with `Content-MD5`. The ETag that comes back
+  is that part's MD5 as quoted lower-case hexadecimal, double quotes included.
+  It is checked against the MD5, stored as received, and sent back as received
+  at `complete`. A mismatch is a failed part, retried with backoff.
+- **Idle expiry:** an upload with no activity for 48 hours is aborted by the
+  server. Asking for part URLs counts as activity, and so does a `complete` the
+  store refuses. A `GET` does not. A `complete` that succeeds ends the upload.
+- **Types are strict.** `"1"`, `1.0` and `true` are not integers: each is
+  `400 VALIDATION`. Unknown fields are ignored, so a newer recorder is not
+  refused.
+- **Body size:** a request body is at most 1 MiB, except the review data at
+  2 MiB. Over the cap is `400 VALIDATION`.
+- **No trailing slash** on a path. `/v1/vods/` is answered with a redirect
+  outside the error envelope, not with the route.
+
+| Field | Limit |
+|---|---|
+| `clientVodId` | 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` |
+| `sizeBytes` | An integer from 1 to 2^53 − 1 |
+| `durationS`, `video.fps` | A finite number above 0 |
+| `recordedAt`, `game.gameId`, `game.queueId`, `game.kills`, `game.deaths`, `game.assists`, `audio[].index` | An integer from 0 to 2^53 − 1 |
+| `video.bitrateKbps`, `audio[].bitrateKbps` | An integer from 1 to 2^53 − 1 |
+| `video.width`, `video.height` | An integer from 1 to 16384 |
+| `clientSha256` | 64 lower-case hexadecimal digits |
+| `game.platformId`, `game.gameMode`, `game.champion`, `game.role`, `game.patch` | At most 64 characters |
+| `video.codec`, `audio[].codec` | At most 32 characters |
+| `audio[].name` | At most 100 characters |
+| `audio` | 1 to 8 tracks |
+
+## Routes
+
+The device routes, the only ones a recorder calls. The base address is the
+`cloud.api_base` setting. Bodies are JSON with `camelCase` keys; times are Unix
+milliseconds; identifiers are 26-character ULIDs. Every answer carries
+`X-Request-Id`, equal to the `requestId` of an error.
+
+| Method and path | Does | Answers | Phase |
+|---|---|---|---|
+| `GET /v1/me` | Who this device belongs to, its plan, usage and the server's limits | `200` | K1 |
+| `DELETE /v1/device` | Unlink: revoke this device's own token | `204` | K1 |
+| `POST /v1/uploads` | Create a VOD and its multipart upload, and reserve its bytes | `201`, or `200` for a repeat | K1 |
+| `GET /v1/uploads/{id}` | The upload's state and the parts the store already holds | `200` | K1 |
+| `POST /v1/uploads/{id}/parts` | Signed part URLs for up to 100 part numbers | `200` | K1 |
+| `POST /v1/uploads/{id}/complete` | Finish: the server checks the size | `200` | K1 |
+| `DELETE /v1/uploads/{id}` | Abort, and release the reservation | `204` | K1 |
+| `PUT /v1/vods/{id}/review` | The review data, one document up to 2 MiB | `204` | K1 |
+| `GET /v1/vods` | This user's VODs, paged | `200` | K1 |
+| `DELETE /v1/vods/{id}` | Delete the cloud copy | `204` | K1 |
+| `POST /v1/device/code`, `POST /v1/device/token` | Link by a short code, in place of a pasted token | | *later* |
+| `POST /v1/vods/{id}/poster` | A signed PUT URL for a poster frame | | *later* |
+| `PATCH /v1/vods/{id}` | Change `pinned` or visibility from the recorder | | *later* |
+
+`{id}` under `/v1/uploads/` is the `uploadId`; under `/v1/vods/` it is the
+`vodId`.
+
+### Every call
+
+- **`Authorization: Bearer kgd_…`**, exactly one header with one token. Anything
+  else, or a token that is unknown or revoked, is `401`. A valid token that is
+  not a device token is `403 FORBIDDEN`.
+- **`X-Kage-Client: <app version>`**, exactly one, 1 to 64 characters. The
+  server reads it as a PEP 440 version and may refuse a recorder below a floor
+  with `426 CLIENT_TOO_OLD`. Once a floor is set, a missing, repeated or
+  unreadable header counts as too old. No floor is set today. The recorder's
+  version string must parse as PEP 440 (`0.3.0` and `0.3.0-alpha.1` both do),
+  and a test pins that it does. The token is checked first, so a bad token is `401`, not `426`.
+- **Rate limits.** Requests are counted per device token. A refused request is
+  `429 RATE_LIMITED` with `retryAfter` and a `Retry-After` header. Counted
+  answers carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and
+  `X-RateLimit-Reset`; a `401`, `403` or `426` is not counted. The recorder does
+  not need to know the limit: it waits `retryAfter`.
+- **`Cache-Control: no-store`** is on `/v1/me`, the parts answer and
+  `GET /v1/vods`.
+
+### `GET /v1/me`
+
+```json
+{
+  "user":   { "id": "…", "displayName": "…", "homeRegion": "…" },
+  "device": { "id": "…", "name": "…" },
+  "plan":   { "id": "…", "status": "…", "quotaBytes": 0, "maxVodBytes": 0,
+              "retentionDays": null, "maxDevices": 0 },
+  "usage":  { "usedBytes": 0, "reservedBytes": 0, "vodCount": 0 },
+  "limits": { "partSize": 16777216, "maxParts": 10000, "maxConcurrentParts": 4,
+              "partUrlTtlS": 3600, "uploadIdleExpiryH": 48, "maxReviewBytes": 2097152 }
+}
+```
+
+- The quota is `plan.quotaBytes`; used and reserved bytes are in `usage`.
+- `plan.maxVodBytes` is the limit behind `413 VOD_TOO_LARGE`, whose body carries
+  no figures. `plan.retentionDays` may be `null`.
+- `limits` are the server's current values. `partSize` and `uploadIdleExpiryH`
+  are server settings and can change; the recorder uses what an upload's own
+  answer says, and `limits` only to show the user.
+- `device` is always an object for a device token. `user.displayName` is what
+  the window shows as "Linked as …".
+
+### `DELETE /v1/device`
+
+`204`, no body. The token stops working at once; a repeat with it is `401`.
+
+### `GET /v1/uploads/{id}`
+
+```json
+{ "uploadId": "…", "vodId": "…", "status": "uploading", "partSize": 16777216,
+  "partCount": 110, "expiresAt": 1765042800000,
+  "parts": [ { "partNumber": 1, "etag": "\"<32 hex>\"", "sizeBytes": 16777216 } ] }
+```
+
+- `parts` lists every part the store holds, with its ETag and size. On resume
+  it replaces `cloud_upload_parts`: a part with the full size and the expected
+  ETag is kept, any other is sent again.
+- When `status` is `ready`, the upload has finished and `parts` is empty.
+- `410 UPLOAD_EXPIRED` for an attempt that has failed: idle expiry, or a
+  `422 UPLOAD_MISMATCH` earlier. A `GET` of an upload past its expiry expires it
+  and answers `410`.
+- `404` for an unknown id, another user's, or a cancelled upload.
+- A `GET` does not extend the expiry.
+
+### `POST /v1/uploads/{id}/parts`
+
+Request `{"partNumbers": [1, 2, 3]}`: 1 to 100 integers, each from 1 to
+`partCount`, with no repeats. Answer:
+
+```json
+{ "urls": [ { "partNumber": 1, "url": "…" } ], "expiresAt": 1765042800000 }
+```
+
+- `expiresAt` is when the URLs stop working, one hour from the call.
+- Each call extends the upload's idle expiry by 48 hours.
+- `403 FORBIDDEN` when the upload has already finished. This is not a failure:
+  `GET` the upload, and on `ready` the row becomes `done`.
+- `410` when the attempt has failed or expired; `404` when it was cancelled.
+
+### `POST /v1/uploads/{id}/complete`
+
+Request: every part, numbers 1 to `partCount` in ascending order, each with the
+ETag exactly as the store returned it:
+
+```json
+{ "parts": [ { "partNumber": 1, "etag": "\"<32 hex>\"" } ] }
+```
+
+Answer:
+
+```json
+{ "vodId": "…", "status": "ready", "verification": "pending",
+  "sizeBytes": 1843200000, "readyAt": 1765042800000 }
+```
+
+- **Repeatable.** On an upload already `ready` it answers `200` with the same
+  body, so a lost answer is asked for again.
+- **`400 VALIDATION` with a message starting "parts:"** means the store refused
+  the part list: a wrong ETag or a missing part. The upload is still usable.
+  `GET` it, send what is missing, and complete again.
+- **`422 UPLOAD_MISMATCH`** means the object is not the declared size. The
+  server deletes it, marks the attempt failed and releases its bytes. Starting
+  again is a new `POST /v1/uploads` under the same `clientVodId`, which answers
+  `201` with a new `vodId` and `uploadId`.
+- `410` and `404` as for parts; `503 STORE_UNAVAILABLE` if the store fails.
+
+### `DELETE /v1/uploads/{id}`
+
+- `204`, including for an upload already cancelled or failed.
+- `403 FORBIDDEN` when the upload has finished: the VOD is `ready`, and deleting
+  it is `DELETE /v1/vods/{id}`.
+- `503` if the store cannot be reached. Nothing has changed; retry.
+
+### `DELETE /v1/vods/{id}`
+
+- `204`, including for a VOD already being deleted or deleted. `404` for an
+  unknown id or another user's.
+- `403 FORBIDDEN` while the VOD is still uploading: cancel the upload instead.
+- The VOD becomes `deleting`, and is listed as such until the server has
+  removed its files.
+
+### Versioning
+
+`/v1` only grows: new routes and new optional fields do not change the version,
+and a field is never removed or retyped inside `/v1`. The recorder therefore
+ignores fields it does not know, and never fails on one. A breaking change
+ships as a new version, and the server can refuse a recorder older than a
+configured floor with `426 CLIENT_TOO_OLD`.
+
+## Errors the recorder handles
+
+Every error has one envelope:
+
+```json
+{ "error": { "code": "QUOTA_EXCEEDED", "message": "…", "requestId": "…",
+             "quotaBytes": 0, "usedBytes": 0, "reservedBytes": 0, "neededBytes": 0 } }
+```
+
+Extra figures, where a code has them, sit inside `error` beside `code`.
+`retryAfter`, in seconds, is present only on `429` and `503`. The `requestId`
+goes into the log line, so a report can be matched to the server's log.
+
+The codes and statuses are the server's. The state each one leads to is
+proposed here, from the server's advice to clients.
+
+| Code | Status | Where | What the recorder does |
+|---|---|---|---|
+| `UNAUTHORIZED` | 401 | Any call | Mark the account unlinked, once; pause the queue; one notification |
+| `FORBIDDEN` | 403 | Any call | A token that is not a device token: unlink, as for `401` |
+| `FORBIDDEN` | 403 | Parts, cancel | The upload has already finished. `GET` it; on `ready` the row becomes `done` |
+| `FORBIDDEN` | 403 | Deleting a VOD | It is still uploading: cancel the upload instead |
+| `ACCOUNT_READ_ONLY` | 403 | Create | Park the upload and tell the user: watching works, uploading does not |
+| `NOT_FOUND` | 404 | Any call | `failed`, no retry. During resume, the upload is gone: treat as `410` |
+| `VALIDATION` | 400 | Complete, message starting "parts:" | The store refused the part list. `GET` the upload, send what is missing, complete again |
+| `VALIDATION` | 400 | Anything else | `failed`, no retry. A recorder bug: log the message |
+| `QUOTA_EXCEEDED` | 409 | Create | `over_quota`, with the figures from the error for the window |
+| `VOD_TOO_LARGE` | 413 | Create | `over_quota`. The body carries no figures: the reason is the plan's `maxVodBytes` from `/v1/me`, or more than 10,000 parts |
+| `UPLOAD_EXPIRED` | 410 | Get, parts, complete | Clear the part list; a new `POST /v1/uploads` under the same `clientVodId`. If that also fails, `failed` |
+| `UPLOAD_MISMATCH` | 422 | Complete | Start again once, as for `410`; `failed` if it repeats |
+| `NOT_A_RECORDING` | 422 | Complete | `failed` with the check the message names. Not retried until the file changes |
+| `CLIENT_TOO_OLD` | 426 | Any call | Stop the queue; tell the user to update |
+| `RATE_LIMITED` | 429 | Any call | Wait `retryAfter` |
+| `STORE_UNAVAILABLE` | 503 | Create, complete, cancel | Wait `retryAfter`, then go on with the backoff |
+| `INTERNAL` | 500 | Any call | Retry once, then back off; log the `requestId` |
+| No answer, or a network error | | | Back off. The queue waits; recording is never affected |
+
+A failed part `PUT` to the object store is not an error from `kage-api`: it is
+retried with the plan function's backoff, and a part whose ETag does not match
+its MD5 counts as failed.
+
+## Sending the review data
+
+After `complete` answers `200`, one call: `PUT /v1/vods/{id}/review`, with what
+the recorder already has in its library for that recording.
+
+| Sent | Type | From | Used for |
+|---|---|---|---|
+| `recordingOffsetMs` | Integer, may be negative. Required | `games.recording_offset_ms` | Turning any game-clock time into a video time |
+| `markers` | Array of objects. Required | `markers`: `kind`, `game_time_s`, `video_time_s`, `payload_json` | The clickable timeline under the player |
+| `samples` | Array. Required | `samples`: the gold, kill and CS differences over time | The advantage graph |
+| `scoreboard` | Object or `null` | `recordings.scoreboard_json` | The stats panel |
+| `schemaVersion` | Integer from 1. Required | A constant | So a reader knows what shape it holds |
+
+- The answer is `204`, no body.
+- `Content-Type` is `application/json`. The whole body is at most 2 MiB
+  (2,097,152 bytes) as sent; over it is `400 VALIDATION`.
+- No number in the document may be `NaN` or infinite: that is `400`. A value the
+  recorder has no number for is sent as `null`.
+- It is accepted while the VOD is `uploading` or `ready`; in any other state it
+  is `404`.
+- The server does not look inside `markers` and `samples`. Their shape is
+  pinned by the recorder's own tests and by `schemaVersion`.
+
+**Never sent:** `diagnostics_json`, the archived match documents, and
+everything in the review tables (ratings, notes, objectives, takeaways). A test
+pins the exact set of fields.
+
+The call is repeatable, and the server replaces the document. When the recorder
+re-derives markers for a recording that is uploaded, it sends the document
+again.
+
+## Keeping the two libraries in step
+
+`cloud::sync` runs at daemon start, after each completed upload, and every 30
+minutes while linked. It reads `GET /v1/me` for the plan and usage, and pages
+`GET /v1/vods` for the VODs. The reconciling is a pure function with a case for
+each row.
+
+`GET /v1/vods` takes `limit` (1 to 200, default 100) and `cursor`, the previous
+page's `nextCursor`. It answers `{"vods": [ … ], "nextCursor": "…"}`, oldest VOD
+first. A page can hold fewer than `limit` VODs with more to come: sync stops
+only when `nextCursor` is `null`. Each VOD:
+
+```json
+{ "id": "…", "clientVodId": "…", "deviceId": "…", "status": "ready",
+  "verification": "pending", "visibility": "private", "sizeBytes": 0, "durationS": 0.0,
+  "recordedAt": 0, "createdAt": 0, "readyAt": null,
+  "game": { "platformId": null, "gameId": null, "queueId": null, "gameMode": null,
+            "isCustom": false, "champion": null, "role": null, "win": null,
+            "kills": null, "deaths": null, "assists": null, "patch": null },
+  "hasPoster": false, "pinned": false,
+  "review": { "schemaVersion": 1, "updatedAt": 0 } }
+```
+
+- A recorder sees four statuses: `uploading`, `ready`, `failed` and `deleting`.
+  A deleted VOD is not listed. `deleting` counts as absent.
+- **One `clientVodId` can appear more than once:** a `failed` or `deleting` VOD
+  and the newer one made under the same id after it. Sync matches on the
+  `ready` or `uploading` one.
+- `deviceId` names the device that uploaded it, or is `null`. `review` is `null`
+  until review data has been sent, which tells sync whether to send it.
+  `readyAt` is `null` until `ready`.
+
+| Cloud says | Local says | Result |
+|---|---|---|
+| `ready`, and its `clientVodId` matches a local row | `uploading` or `completing` | Local becomes `done`. The answer to `complete` was lost |
+| `ready`, `review` is `null` | `done` | Send the review data |
+| Absent, `deleting` or only `failed` | `done` | The local upload row is removed; the recording shows as not uploaded |
+| `ready` | No local recording | Nothing. The cloud copy outlives the local file, by design |
+| Plan and usage, from `/v1/me` | Cached values | Replaced; `over_quota` rows are queued again if there is room now |
+
+**The cloud never causes a local file to be deleted, and a local delete never
+causes a cloud delete.** The two are joined only by the "uploaded" badge.
+
+## What the server checks, and what the recorder does about it
+
+The server does not trust the recorder, and does not need to. Two checks run on
+the server; in the recorder they are states to show, not work to do.
+
+| Server check | When | What the recorder sees | What it does |
+|---|---|---|---|
+| File shape | At `complete` | `422 NOT_A_RECORDING` naming the failing check | `failed` with that reason. Not retried for the same file. A file the recorder made failing here is a recorder bug |
+| Match verification | Minutes to hours after upload | `verification` on each VOD in `GET /v1/vods` | *Later*: shown on the library row. Nothing else |
+
+Neither is built in `kage-api` yet. Today `complete` checks only the size and
+never answers `NOT_A_RECORDING`, and `verification` stays `pending`. The
+recorder handles both from the start, so nothing changes in it when they arrive.
+
+The recorder sends nothing extra for verification. The platform and game id it
+already sends name the match.
+
+### The shape check, run first by the recorder
+
+Before an upload starts, the recorder runs its own reader (`mp4/read.rs`) over
+the file and refuses locally what the server would refuse, with the same
+reason, so a failed faststart remux is caught before 2 GB is sent and not
+after. A file that fails is marked `failed` without a byte being sent.
+
+| Check | Passes when |
+|---|---|
+| Container | `ftyp` is first, with an MP4 brand |
+| Index position | `moov` comes before the first `mdat` |
+| Video | Exactly one video track, `avc1` (H.264) |
+| Audio | One to eight audio tracks, all `mp4a` (AAC) |
+| Duration | Within 2 seconds of the declared `durationS`, and at most 3 hours |
+| Frame size | At most 3840 × 2160 |
+| Average bitrate | `size × 8 / duration` between 0.5 and 40 Mbps |
+
+Two readers can drift, so both are tested against one set of fixture files with
+one table of expected results: real recordings, and files broken one check at a
+time. The fixtures live in this repository; `kage-api`'s tests copy them.
+
+## Contract additions
+
+Declared once in Rust and generated into TypeScript, as every other command and
+event is. The mock transport answers every K1 command from fixtures.
+
+| Command | Does | Phase |
+|---|---|---|
+| `cloud_status` | Linked or not, display name, plan, quota and usage | K1 |
+| `cloud_link_with_token` | Accept a pasted device token | K1 only |
+| `cloud_unlink` | Revoke the token on the server, then delete it locally. Deletes it locally even if the server cannot be reached | K1 |
+| `upload_enqueue` | Queue one recording by id | K1 |
+| `upload_cancel`, `upload_retry` | One upload | K1 |
+| `upload_pause_all`, `upload_resume_all` | The whole queue | K1 |
+| `upload_list` | The queue, for the Uploads view | K1 |
+| `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
+| `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
+| `cloud_set_policy` | Trigger policy, filters, audio choice, bandwidth cap | *later* |
+
+| Event | When | Phase |
+|---|---|---|
+| `cloudAccountChanged` | Linked, unlinked, or the plan or quota changed | K1 |
+| `uploadStateChanged` | Any transition in the state machine | K1 |
+| `uploadProgress` | At most twice a second: bytes sent, rate, time remaining | K1 |
+
+The token goes in through `cloud_link_with_token` and never comes back out: no
+command or event carries it.
+
+## Settings
+
+Stored in `settings_kv`, as the other preferences are.
+
+| Key | Default | Meaning | Phase |
+|---|---|---|---|
+| `cloud.api_base` | `https://api.kagerec.gg` | Where `kage-api` is. Overridable for development and self-hosting | K1 |
+| `cloud.policy` | `off` | The trigger policy | *later* |
+| `cloud.min_duration_s` | `300` | Shortest recording uploaded automatically | *later* |
+| `cloud.include_custom` | `false` | Whether custom games upload automatically | *later* |
+| `cloud.audio` | `mix` | Which audio tracks are uploaded: `mix`, `game`, or `all` | *later* |
+| `cloud.max_upload_kbps` | none | A cap on upload rate; none means unlimited | *later* |
+| `cloud.metered` | `pause` | What to do on a connection Windows marks as metered | *later* |
+
+`cloud.api_base` being a setting is deliberate. The recorder is open source and
+someone may point it at their own server.
+
+### Which audio is uploaded (*later*)
+
+A browser plays only the first audio track of an MP4, and the recorder's first
+track is the full mix. A recording made with Discord or another application as
+a source holds other people's voices. *Later*, `cloud.audio` chooses between the
+mix only, the game stem only (no microphone and no voice chat leave the
+machine), and every track, with a plain note beside the choice. Until then the
+file is uploaded as recorded, with every track it has.
+
+## What the window shows
+
+- **Library row:** a cloud badge with three states: uploaded; uploading, with a
+  percentage; failed, with the reason.
+- **Recording:** an Upload action.
+- **Uploads view:** the queue, with pause, retry and cancel.
+- **Settings → Cloud:** link by pasted token, unlink, the plan and a usage bar.
+- **Notifications, from the daemon:** one when the first upload finishes, one
+  for "storage is full", one for "this PC was unlinked". Not one per upload.
+- *Later*: the verification state on a row, the trigger policy, the audio
+  choice and the bandwidth cap in settings, and linking by code.
+
+Each new view and state is in the screenshot suite.
+
+## Testing without a server
+
+The devtools build gains a fake `kage-api` and a fake object store, the same
+ones the tests of `cloud::transfer` and `cloud::queue` use. From the dev portal
+a person can stall a part, expire an upload, return `409 QUOTA_EXCEEDED` and
+start a game in the middle of an upload. None of it is compiled into a build
+without `devtools`.
+
+## What this does not change
+
+Capture, the `Recorder` trait, the state machine's existing transitions, the
+existing tables, local retention's policy, the updater, and the split between
+the daemon and the window. Recording depends on none of the cloud: if
+`kage-api`, the object store or the network is down, the queue waits and
+recording carries on.
