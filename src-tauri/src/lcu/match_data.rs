@@ -1567,7 +1567,6 @@ mod tests {
         let mut doc: serde_json::Value = serde_json::from_str(PAIRED_DOC).unwrap();
         let id = doc["gameId"].as_i64().unwrap();
         doc.as_object_mut().unwrap().remove("platformId");
-        assert!(PAIRED_DOC.matches("platformId").count() > 1, "the players carry one");
         let text = doc.to_string();
         assert!(text.contains("platformId"), "the players still carry one");
         assert_eq!(platform_from_match_document(&text, id), None);

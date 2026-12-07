@@ -210,7 +210,15 @@ jobs:
       - name: Setup (just setup)
         run: just setup
 
+      # KAGE_TEST_RECORDING_DIR makes the four-track software-encoder test
+      # leave game-mic.mp4 there (win/tests.rs) for the frame step below. It is
+      # set on the step because the `runner` context is not available in
+      # job-level `env`. The gate runs the Rust tests twice (test-rust, then
+      # test-rust-devtools) and the test deletes any file at that path before
+      # it writes, so what is left is the last run that reached the test.
       - name: The gate (just check)
+        env:
+          KAGE_TEST_RECORDING_DIR: ${{ runner.temp }}/kage-test-recording
         run: just check
 
       # Licences and advisories. This is the licence exit's instrument, not
@@ -301,6 +309,66 @@ jobs:
 
       - name: Layout gate
         run: npm run test:layout
+
+      # --- A frame from the test recording ---------------------------------
+      #
+      # These run last, so no step above sees a real ffmpeg.exe under
+      # src-tauri/target/ffmpeg, and each runs when an earlier step failed:
+      # a file that failed its checks is the one a person most wants to look
+      # at. `build` does not run on a pull request, so this job stages the
+      # pinned ffmpeg itself, from the same script and pin. The cache path and
+      # key are `build`'s, character for character: a cache's path is part of
+      # its identity, so any other folder would never hit the entry `build`
+      # saves on main.
+      - name: Restore ffmpeg
+        if: ${{ !cancelled() }}
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: src-tauri/target/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/ffmpeg-pin.json', 'scripts/stage-ffmpeg.ps1') }}
+
+      - name: Stage ffmpeg (pinned) and its licence texts
+        if: ${{ !cancelled() && steps.ffmpeg-cache.outputs.cache-hit != 'true' }}
+        id: ffmpeg-stage
+        shell: pwsh
+        run: ./scripts/stage-ffmpeg.ps1
+
+      - name: Save ffmpeg
+        if: ${{ !cancelled() && steps.ffmpeg-stage.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: src-tauri/target/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Check the staged ffmpeg against its pin
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/stage-ffmpeg.ps1 -Verify
+
+      # The extraction is this job's, not the app's: it decodes H.264 and
+      # encodes a PNG, which the app's ffmpeg never does (docs/licensing.md,
+      # section 3), so it lives in a script and not behind `ffmpeg_command`.
+      # It fails the job if there is no file or no frame.
+      - name: A frame from the test recording
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          KAGE_TEST_RECORDING_DIR: ${{ runner.temp }}/kage-test-recording
+        run: ./scripts/test-recording-frame.ps1
+
+      # The file, its stream listing and the frame, or whichever exist. A
+      # missing file is `warn`, not `error`: the frame step has already failed
+      # the job and said why.
+      - name: Upload the test recording and its frame
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-recording-${{ matrix.platform }}-${{ github.sha }}
+          path: ${{ runner.temp }}/kage-test-recording
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true
 
   # The notices gate. THIRD_PARTY_NOTICES.txt ships in the installer, and
   # `scripts/notices.mjs --check` regenerates it from Cargo.lock (cargo-about)

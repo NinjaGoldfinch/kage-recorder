@@ -1,5 +1,13 @@
 //! The own backend against real Windows.
 //!
+//! **The four-track test leaves its file for the CI `test` job.** With
+//! `KAGE_TEST_RECORDING_DIR` set it writes `game-mic.mp4` in that folder before
+//! any assertion and does not delete it; the job then extracts a frame and the
+//! stream listing with the staged ffmpeg and uploads them. Unset, it writes in
+//! a scratch folder under the temp folder and deletes it, as the other tests
+//! do. In that job a skip (no Media Foundation, no software H.264 MFT) is no
+//! longer harmless: it leaves no file, and the job fails at the frame step.
+//!
 //! What a hosted runner can run is the encoding half: a WARP device, a
 //! synthetic frame and **the software H.264 MFT, synchronous**, plus one AAC
 //! MFT per audio track, through the same `output::Output` a recording uses,
@@ -47,7 +55,7 @@
 
 use std::fs::File;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D11::{
@@ -276,27 +284,27 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
 #[test]
 fn the_software_encoder_writes_a_video_only_file() {
     let layout = AudioLayout { sources: vec![], tracks: vec![] };
-    encode_test("video-only", &layout, false);
+    encode_test("video-only", &layout, false, false);
 }
 
 /// The Game preset: one AAC track, fed one source through the mixer.
 #[test]
 fn the_software_encoder_writes_the_game_track() {
-    encode_test("game", &AudioPreset::Game.layout(), false);
+    encode_test("game", &AudioPreset::Game.layout(), false, false);
 }
 
 /// Game + mic: the mix and two stems, a four-track file (video and three
 /// audio), which Media Foundation's sink writer could not hold (#239).
 #[test]
 fn the_software_encoder_writes_a_four_track_file() {
-    encode_test("game-mic", &AudioPreset::GameMic { mic_device_id: None }.layout(), false);
+    encode_test("game-mic", &AudioPreset::GameMic { mic_device_id: None }.layout(), false, true);
 }
 
 /// Game + mic + Discord: the mix and three stems, five tracks.
 #[test]
 fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
     let layout = AudioPreset::GameMicDiscord { mic_device_id: None }.layout();
-    encode_test("game-mic-discord", &layout, false);
+    encode_test("game-mic-discord", &layout, false, false);
 }
 
 /// The asynchronous path: the hardware encoder `select::rank` picks on this
@@ -307,12 +315,41 @@ fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
 #[ignore = "needs a hardware H.264 encoder; run by hand on a Windows box with a GPU"]
 fn hardware_encoder_writes_every_track() {
     let layout = AudioPreset::GameMicDiscord { mic_device_id: None }.layout();
-    encode_test("hardware", &layout, true);
+    encode_test("hardware", &layout, true, false);
 }
 
-fn encode_test(name: &str, layout: &AudioLayout, hardware: bool) {
-    let dir = scratch_dir(name);
+/// Where the four-track test leaves its file, when this names a folder. The
+/// CI `test` job sets it and extracts a frame from the file afterwards.
+const KEEP_ENV: &str = "KAGE_TEST_RECORDING_DIR";
+
+/// Where `keep` puts the file: `$KAGE_TEST_RECORDING_DIR/<name>.mp4`, with any
+/// file already there removed, so that an earlier run's cannot stand in for
+/// this one's. `None` when `keep` is off or the variable is unset or empty.
+fn kept_path(name: &str, keep: bool) -> Option<PathBuf> {
+    if !keep {
+        return None;
+    }
+    let dir = PathBuf::from(std::env::var_os(KEEP_ENV).filter(|d| !d.is_empty())?);
+    std::fs::create_dir_all(&dir).expect("the folder for the kept recording");
     let out = dir.join(format!("{name}.mp4"));
+    if out.exists() {
+        std::fs::remove_file(&out).expect("remove the recording an earlier run left");
+    }
+    report(&format!("writing {} for the job to read back ({name})", out.display()));
+    Some(out)
+}
+
+fn encode_test(name: &str, layout: &AudioLayout, hardware: bool, keep: bool) {
+    let kept = kept_path(name, keep);
+    let dir = match kept {
+        Some(_) => None,
+        None => Some(scratch_dir(name)),
+    };
+    let out = match (&kept, &dir) {
+        (Some(path), _) => path.clone(),
+        (None, Some(dir)) => dir.join(format!("{name}.mp4")),
+        (None, None) => unreachable!("a scratch folder or a kept path"),
+    };
 
     // SAFETY: once on this test's thread, before any COM use; paired below.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok();
@@ -366,7 +403,9 @@ fn encode_test(name: &str, layout: &AudioLayout, hardware: bool) {
         }
         Err(e) => panic!("the encoding path failed: {e}"),
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    if let Some(dir) = dir {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A full decode of every stream with ffmpeg, if one is on `PATH`, which the

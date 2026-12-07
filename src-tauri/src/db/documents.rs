@@ -316,15 +316,22 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let listed = a_finished_game(&db, "/a.mp4", Some(7));
         db.put_document(listed, DocumentKind::Match, "{}", 0).unwrap();
-        let no_document = a_finished_game(&db, "/b.mp4", Some(8));
+        // A game id and no match document.
+        a_finished_game(&db, "/b.mp4", Some(8));
         let custom = a_finished_game(&db, "/c.mp4", None);
         db.put_document(custom, DocumentKind::Match, "{}", 0).unwrap();
         let has_platform = a_finished_game(&db, "/d.mp4", Some(9));
         db.put_document(has_platform, DocumentKind::Match, "{}", 0).unwrap();
         db.fill_platform(has_platform, "OC1").unwrap();
+        // Still recording, with a game id and a document: only `finished_at`
+        // keeps it out.
         let open = db.begin_recording("/e.mp4", 3000, None).unwrap();
+        db.update_match_metadata(
+            open,
+            &crate::db::MatchMetadata { game_id: Some(10), ..Default::default() },
+        )
+        .unwrap();
         db.put_document(open, DocumentKind::Match, "{}", 0).unwrap();
-        let _ = no_document;
 
         assert_eq!(db.recordings_missing_platform().unwrap(), vec![(listed, 7)]);
     }

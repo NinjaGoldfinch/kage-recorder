@@ -318,6 +318,8 @@ unit-tested on Linux). That is what a GPU-less machine does for real, and it is
 what lets CI run the whole software path end to end: a WARP device, a
 synthetic frame, the synchronous H.264 MFT and three AAC MFTs into a
 four-track file, read back with `mp4::summarize` (`own/win/tests.rs`). The
+four-track file is left for the CI job, which uploads a frame from it; nothing
+decodes it in the tests, because the runner has no ffmpeg on `PATH`. The
 asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
 and runs on the box.
 

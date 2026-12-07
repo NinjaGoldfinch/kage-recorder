@@ -401,6 +401,13 @@ builds fixtures with a developer's system ffmpeg, in `#[cfg(test)]` code, and
 never runs against the bundled one. `mp4/write.rs`'s `Command::new(ffmpeg)`
 calls are in its `#[cfg(test)]` module for the same reason.
 
+That rule is the app's. The CI `test` job has one use of its own: it runs the
+staged ffmpeg in `scripts/test-recording-frame.ps1` to decode the test
+recording's H.264 and encode one PNG, so that a person can look at what the
+encoder wrote. That is outside the app, never goes through `ffmpeg_command`,
+and ships nothing. The PNG encoder is FFmpeg's own LGPL code; the frame step
+is what shows it is in the pinned `lgpl` build.
+
 ### Why that is compatible with an MIT app
 
 - **A separate process, not a link.** ninja-recorder does not link any ffmpeg
