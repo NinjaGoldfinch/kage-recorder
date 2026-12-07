@@ -490,7 +490,7 @@ Read: `src-tauri/src/recorder/own/win/tests.rs` (its header and that test),
       no error. The plan says where the job stages it, and what the smoke build
       and the smoke scripts see once a real `ffmpeg.exe` is in the resource
       folder.
-- [ ] The test runs in the `test` job with the software encoder forced, and
+- [x] The test runs in the `test` job with the software encoder forced, and
       uploads a frame from the recorded window as an artifact, as R2-06 does.
 - [x] It is run twenty times on the hosted runner before it is made a required
       part of the job. The pull request gives the count of passes and the reason
@@ -516,16 +516,16 @@ Read: `src-tauri/src/recorder/own/win/device.rs`, `session.rs` (`bring_up`),
 `convert.rs`, `scale.rs`, `tests.rs` (the window test and its header),
 `docs/capture.md`. After: R2-07. Checked by: Windows CI.
 
-- [ ] When the software encoder is chosen and the adapter refuses a device with
+- [x] When the software encoder is chosen and the adapter refuses a device with
       video support, the backend makes one without it, and its log line says
       which device it got and why. The hardware path is unchanged: it still
       needs video support, and fails as today without it.
-- [ ] Which device to ask for next is a pure function, with unit tests that run
+- [x] Which device to ask for next is a pure function, with unit tests that run
       on any machine.
-- [ ] With no video processor, frames reach the encoder through the CPU
+- [x] With no video processor, frames reach the encoder through the CPU
       conversion, and a window whose size differs from the output is still
       recorded. The plan says how, and what the picture looks like.
-- [ ] The window test is counted again on the hosted runner, twenty runs, with
+- [x] The window test is counted again on the hosted runner, twenty runs, with
       `scripts/window-capture-runs.ps1`, as R2-07 did. If it passes every time,
       it runs in the `test` job as a required step and uploads its frame. If it
       does not, it stays switched off and its comment says what failed. Either

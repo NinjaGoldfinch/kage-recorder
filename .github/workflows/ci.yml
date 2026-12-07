@@ -219,8 +219,8 @@ jobs:
       # cache's path is part of its identity, so any other folder would never
       # hit the entry `build` saves on main.
       #
-      # It is put on PATH for the gate step, not for the job. The steps after
-      # it find it as an installed build does:
+      # It is put on PATH for the gate step and the window step, not for the
+      # job. The steps after it find it as an installed build does:
       # the crate's build script (tauri_build) copies each file under the
       # `target/ffmpeg` resource folder to `target/<profile>/ffmpeg/` when it
       # runs, which is once per feature set and again only when a file it
@@ -281,19 +281,25 @@ jobs:
           just check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # The window test, counted on the hosted runner: twenty runs, one
-      # `cargo test` process each, with scripts/window-capture-runs.ps1 (R2-10;
-      # R2-07 counted it the same way and every run failed at `prepare`). The
-      # step may fail without failing the job; the last step of the job reports
-      # the count and fails on purpose, so the count is the thing the job shows.
-      # The folder is inside the one the upload step takes, so every run's file,
-      # frame and logs (`test.log`, `worker-devtools.log`) are in the artifact.
-      # The script's own defaults bound it: 60 s a run, no new run after 14
-      # minutes. The staged ffmpeg is on PATH for this step only, as for the
-      # gate.
-      - name: Count the window test (R2-10)
-        continue-on-error: true
-        timeout-minutes: 20
+      # Licences and advisories. This is the licence exit's instrument, not
+      # hygiene: `deny.toml` allows GPL for exactly one named thing, this
+      # crate, and deleting that is what proves no other copyleft crept in.
+      # See docs/provenance.md.
+      - name: Licences and advisories (cargo-deny)
+        working-directory: src-tauri
+        run: cargo deny check
+
+      # The window test: one `cargo test` process through
+      # scripts/window-capture-runs.ps1, which fails when no test ran, bounds
+      # the run, kills and reports a leftover worker, and extracts the frame
+      # to `window/run-01/frame.png`. The folder is inside the one the upload
+      # step takes, so the file, frame and logs (`test.log`,
+      # `worker-devtools.log`) are in the artifact. The software encoder is
+      # forced, as the hosted runner has no hardware one. It is required: no
+      # `continue-on-error`, no `if:`. The staged ffmpeg is on PATH for this
+      # step, as for the gate.
+      - name: The window test (software encoder)
+        timeout-minutes: 10
         shell: pwsh
         env:
           KAGE_FORCE_SOFTWARE_ENCODER: "1"
@@ -304,16 +310,8 @@ jobs:
           if ($found -ne (Join-Path $staged 'ffmpeg.exe')) {
             throw "ffmpeg on PATH is '$found', not the staged ffmpeg.exe in $staged"
           }
-          ./scripts/window-capture-runs.ps1 -Folder "${{ runner.temp }}/kage-test-recording/window"
+          ./scripts/window-capture-runs.ps1 -Runs 1 -Folder "${{ runner.temp }}/kage-test-recording/window"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      # Licences and advisories. This is the licence exit's instrument, not
-      # hygiene: `deny.toml` allows GPL for exactly one named thing, this
-      # crate, and deleting that is what proves no other copyleft crept in.
-      # See docs/provenance.md.
-      - name: Licences and advisories (cargo-deny)
-        working-directory: src-tauri
-        run: cargo deny check
 
       # --- Does it actually run? -------------------------------------------
       #
@@ -428,73 +426,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
           overwrite: true
-
-      # Fails on purpose, with no `if:`, so it is the failed step of this job
-      # and the count is in the last lines of its log, which is what the next
-      # round is shown. It prints, in this order: one row per run, each
-      # distinct reason with how many runs had it, each distinct warm line
-      # from the workers' logs and how many runs had it, and last the image,
-      # the date and the count. Under 80 lines and 8,000 characters: the two
-      # middle parts are cut shorter until it fits, the last is never cut.
-      - name: The window test's count (fails on purpose)
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'kage-test-recording/window'
-          $runsMd = Join-Path $dir 'runs.md'
-          $rows = @()
-          if (Test-Path -LiteralPath $runsMd) {
-            foreach ($line in (Get-Content -LiteralPath $runsMd)) {
-              $c = @($line.Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
-              if ($c.Count -ge 4 -and $c[0] -match '^(\d+|-)$') {
-                $rows += [pscustomobject]@{ Run = $c[0]; Result = $c[1]; Seconds = $c[2]; Reason = ($c[3..($c.Count - 1)] -join ' ') }
-              }
-            }
-          }
-          function Cut([string]$t, [int]$n) { if ($t.Length -gt $n) { $t.Substring(0, $n) + '...' } else { $t } }
-          $logs = @()
-          if (Test-Path -LiteralPath $dir) { $logs = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter 'worker*.log' -ErrorAction SilentlyContinue) }
-          $warm = @{}
-          $cpu = 0
-          $vp = 0
-          foreach ($l in $logs) {
-            $text = Get-Content -LiteralPath $l.FullName -Raw
-            if ($text -match 'converted on the CPU') { $cpu++ }
-            if ($text -match 'converted by the video processor') { $vp++ }
-            $seen = @{}
-            foreach ($m in [regex]::Matches($text, 'own backend warm:[^\r\n]*')) { $seen[$m.Value] = 1 }
-            foreach ($k in $seen.Keys) { $warm[$k] = 1 + [int]$warm[$k] }
-          }
-          $pass = @($rows | Where-Object { $_.Result -eq 'pass' }).Count
-          $notrun = @($rows | Where-Object { $_.Result -like 'not run*' }).Count
-          $fail = $rows.Count - $pass - $notrun
-          $build = {
-            param([int]$cap)
-            $out = [System.Collections.Generic.List[string]]::new()
-            $out.Add('--- runs: run, result, seconds, reason (100 characters) ---')
-            if ($rows.Count -eq 0) { $out.Add("no runs.md in $dir, or no row in it") }
-            foreach ($r in $rows) { $out.Add("$($r.Run) | $($r.Result) | $($r.Seconds) | $(Cut $r.Reason 100)") }
-            $out.Add("--- each distinct reason, with how many runs ($cap characters) ---")
-            $groups = @($rows | Where-Object { $_.Reason } | Group-Object Reason | Sort-Object Count -Descending)
-            if ($groups.Count -eq 0) { $out.Add('none') }
-            foreach ($g in $groups) { $out.Add("$($g.Count) run(s): $(Cut $g.Name $cap)") }
-            $out.Add("--- each distinct warm line from the workers' logs, with how many runs ($cap characters) ---")
-            if ($logs.Count -eq 0) { $out.Add('no worker log was found') }
-            foreach ($k in ($warm.Keys | Sort-Object)) { $out.Add("$($warm[$k]) run(s): $(Cut $k $cap)") }
-            $out.Add("worker logs: $($logs.Count); converted on the CPU: $cpu; converted by the video processor: $vp")
-            $out
-          }
-          $lines = & $build 700
-          foreach ($cap in 300, 120, 60) {
-            if (($lines -join "`n").Length -le 7000 -and $lines.Count -le 70) { break }
-            $lines = & $build $cap
-          }
-          $lines | ForEach-Object { Write-Host $_ }
-          Write-Host "ImageOS: $env:ImageOS"
-          Write-Host "ImageVersion: $env:ImageVersion"
-          Write-Host "UTC date: $([DateTime]::UtcNow.ToString('yyyy-MM-dd'))"
-          Write-Host "$pass passed, $fail failed, $notrun not run, of $($rows.Count)"
-          Write-Host "::error::The window test's count, printed above, is the result of this round; this step fails on purpose."
-          exit 1
 
   # The notices gate. THIRD_PARTY_NOTICES.txt ships in the installer, and
   # `scripts/notices.mjs --check` regenerates it from Cargo.lock (cargo-about)
