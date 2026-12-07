@@ -318,9 +318,10 @@ contract_events! {
     /// to owing none (`crate::settle`), once, by the pass that settled it.
     ///
     /// **Never sent for** a row migrated as settled, an import, or a recording
-    /// that the finalize or recovery wrote with nothing pending. A crash between the last
-    /// state write and this event loses it, so a reader takes the states from
-    /// the row at start and uses the event for what settles afterwards.
+    /// that the finalize or recovery wrote with nothing pending. A crash
+    /// between the last state write and this event loses it, so a reader takes
+    /// the states from the row at start and uses the event for what settles
+    /// afterwards.
     RecordingSettled { recording_id: i64 } => Recording,
 
     /// The deferred LCU post-game patch landed on a row.

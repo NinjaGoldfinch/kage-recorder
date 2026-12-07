@@ -93,6 +93,7 @@ const recording = (over: Record<string, unknown> = {}) => ({
   lp_after: null,
   lp_before: null,
   lp_delta: null,
+  platform: null,
   ...over,
 });
 

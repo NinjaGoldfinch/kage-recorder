@@ -130,6 +130,7 @@ erDiagram
         INTEGER lp_after "LP once the game settled, not a delta; nothing reports one"
         INTEGER lp_before "LP when the game started; the other end of the measurement"
         INTEGER lp_delta "what the game moved; NULL where a number would be wrong"
+        TEXT    platform "nullable; match document's platformId, e.g. OC1"
     }
     markers {
         INTEGER id PK
@@ -308,6 +309,7 @@ user's own account of their sessions.
 | 17 | `archive_attempts` | The fetch-once catch-up (#349): the last attempt to fetch a pre-archive recording's documents, with the app version that made it and whether the match document was `archived`, `missing` (the client answered 404) or `failed`. A missing game is asked about again only by a newer version, not on every connect |
 | 18 | `game_reviews.notes_converted` | The review rail's free-notes box was removed: a moment is a timed note, the game is a takeaway. A once-flag like `stamps_converted`: existing reviews start at 0, and their next open (`Db::open_game_for_review`) moves what is left of the free notes, after the stamps, into one takeaway and empties them. Reviews made after the migration start at 1, so a later use of the column is never swept into a takeaway |
 | 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep: it skips only a row with a step still pending, and a migrated row has none |
+| 20 | `recordings.platform` (nullable) | The match document's top-level `platformId` as the client spells it (`OC1` in both recorded fixtures), with no list of known values and no mapping. With `game_id` it names a match outside this machine. NULL means no platform: a custom game (it never reaches match history), a recording made before the migration whose document is not archived, one whose summary never landed, an import, or a document that has none. Only the column is added, because SQL cannot read the gzipped documents; older rows are filled at the daemon's start from the archive (see "Derived data is re-derived from the archive") |
 
 ### Derived data is re-derived from the archive
 
@@ -330,6 +332,29 @@ board where there is one, taking what only the live capture knew through
 `carry_live_fields`. Champion ids resolve through `champion_names`, kept
 whenever the client's table is read; a champion nothing can name leaves the row
 as it is rather than writing a blank.
+
+**The platform is read from the archive too, and is not part of any rule of
+what a recording owes.** `recordings.platform` is the match document's
+top-level `platformId`. The document exists only after the game, so a row has no
+platform from the finalize until the post-game summary lands. These write it:
+the deferred patch (`match_summary::patch`) and the connect-time sweep, both
+through `to_metadata` and `update_match_metadata`, where a new value replaces
+the old one, as `game_id` does, and a `None` never erases it; the backfill
+button (`backfill::run_for`), where the list's entry carries one, which no
+fixture shows; and `derive::rederive_outdated`, at the daemon's start and after
+a catch-up. That last pass selects finished rows with a game id, no platform and
+an archived match document (`Db::recordings_missing_platform`), reads the
+document's top-level key (`lcu::platform_from_match_document`, which also
+requires the document's `gameId` to be the row's) and fills only where the
+column is NULL (`Db::fill_platform`). It needs no League client. A document
+with no platform, or of another game, is read again at each start, a few
+milliseconds a row. The recording's start, the finalize, startup recovery,
+imports, adoption and a summary that has only the end-of-game block do not write
+it. A missing platform is not in `SUMMARY_INCOMPLETE_SQL` nor in the backfill's
+list: if it were, every old row and every custom game would be asked about again
+on each connect. **Unknown:** only an OC1 client has been seen, so whether every
+platform's client sends the field is not known. A client that omits it leaves
+the column empty and nothing else waits on it.
 
 **Recordings from before the archive are caught up once, automatically.**
 They have no documents, so nothing can re-derive them. Whenever the League

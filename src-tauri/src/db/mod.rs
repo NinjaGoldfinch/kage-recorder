@@ -538,6 +538,16 @@ static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::new(|| {
         ALTER TABLE recordings ADD COLUMN summary_state TEXT NOT NULL DEFAULT 'not_needed'
             CHECK (summary_state IN ('pending', 'done', 'failed', 'not_needed'));
         ",
+    ), M::up(
+        "
+        -- The match document's top-level `platformId`, as the client spells
+        -- it. With `game_id` it names a match outside this machine. NULL
+        -- means no platform: a custom game, a recording whose summary never
+        -- landed, an import, or a document that has none. Only the column is
+        -- added here, because SQL cannot read the gzipped documents; the
+        -- daemon fills older rows from them at start (`derive`).
+        ALTER TABLE recordings ADD COLUMN platform TEXT;
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)
@@ -663,6 +673,9 @@ pub struct RecordingRow {
     /// `None` wherever a number would have been wrong rather than merely
     /// unknown — see `lcu::ranked::lp_delta`.
     pub lp_delta: Option<i64>,
+    /// The match document's `platformId`, as the client spells it. `None`
+    /// until match history answers, and always `None` for a custom game.
+    pub platform: Option<String>,
 }
 
 /// The post-game columns `update_match_metadata` may fill in, once the LCU
@@ -698,6 +711,10 @@ pub struct MatchMetadata {
     /// in #54. Overwriting a good name with a second source's spelling
     /// would split one champion into two everywhere in the UI.
     pub champion: Option<String>,
+    /// The match document's `platformId`. Written whenever it is `Some`, like
+    /// `game_id`: with it, it names the match, so a write that sets one must
+    /// bring the other from the same document. A `None` never erases it.
+    pub platform: Option<String>,
 }
 
 /// What Live Client Data has established about a game *so far*, written to
@@ -797,6 +814,7 @@ fn row_to_recording(row: &rusqlite::Row) -> rusqlite::Result<RecordingRow> {
         lp_after: row.get(22)?,
         lp_before: row.get(23)?,
         lp_delta: row.get(24)?,
+        platform: row.get(25)?,
     })
 }
 
@@ -956,7 +974,7 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta
+                    tier, division, lp_after, lp_before, lp_delta, platform
              FROM recordings
              WHERE finished_at IS NULL
              ORDER BY started_at DESC",
@@ -1083,7 +1101,8 @@ impl Db {
     /// Every field COALESCEs, so a `None` never erases what is already
     /// there: the summary arrives seconds after the row, and the columns
     /// it cannot fill were filled by Live Client Data during the game.
-    /// `champion` COALESCEs the *other way* — see `MatchMetadata`.
+    /// `champion` COALESCEs the *other way* — see `MatchMetadata`. `platform`
+    /// goes with `game_id`: a new value replaces the old.
     ///
     /// Returns the number of rows changed. **Zero is a normal outcome, not
     /// an error**: retention runs during the same finalize, and the user
@@ -1112,7 +1131,8 @@ impl Db {
                 kda_a    = COALESCE(?9, kda_a),
                 -- Reversed on purpose: the existing value wins. See
                 -- `MatchMetadata::champion`.
-                champion = COALESCE(champion, ?10)
+                champion = COALESCE(champion, ?10),
+                platform = COALESCE(?11, platform)
              WHERE id = ?1",
             params![
                 recording_id,
@@ -1125,6 +1145,7 @@ impl Db {
                 meta.kda_d,
                 meta.kda_a,
                 meta.champion,
+                meta.platform,
             ],
         )?;
         Ok(changed)
@@ -1181,7 +1202,7 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta
+                    tier, division, lp_after, lp_before, lp_delta, platform
              FROM recordings
              -- **In-progress recordings are not library entries** (#150). A
              -- row exists from the moment recording starts so markers have
@@ -1855,7 +1876,7 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta
+                    tier, division, lp_after, lp_before, lp_delta, platform
              FROM recordings WHERE id = ?1",
             [id],
             row_to_recording,
@@ -1923,7 +1944,9 @@ impl Db {
 
 /// The rule for "the post-game summary has not fully landed", written once for
 /// `recordings_awaiting_summary` and `summary_complete`. A fragment over the
-/// `recordings` table, not aliased.
+/// `recordings` table, not aliased. The platform is not part of it: a row
+/// that lacks only a platform owes nothing, and asking about every old row and
+/// custom game on each connect would be wrong.
 const SUMMARY_INCOMPLETE_SQL: &str = "(patch IS NULL
                      OR (COALESCE(game_mode, '') <> 'PRACTICETOOL'
                          AND EXISTS (
@@ -3008,6 +3031,7 @@ mod tests {
                     kda_d: Some(2),
                     kda_a: Some(5),
                     champion: Some("MonkeyKing".into()),
+                    platform: Some("OC1".into()),
                 },
             )
             .unwrap();
@@ -3054,6 +3078,46 @@ mod tests {
             db.get_recording(id).unwrap().unwrap().champion.as_deref(),
             Some("Wukong")
         );
+    }
+
+    #[test]
+    fn a_platform_is_written_replaced_and_never_erased_by_a_none() {
+        let db = Db::open_temporary().unwrap();
+        let id = a_finalized_row(&db);
+        assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
+        let write = |platform: Option<&str>| {
+            db.update_match_metadata(
+                id,
+                &MatchMetadata { platform: platform.map(str::to_string), ..Default::default() },
+            )
+            .unwrap();
+            db.get_recording(id).unwrap().unwrap().platform
+        };
+        assert_eq!(write(Some("OC1")).as_deref(), Some("OC1"));
+        assert_eq!(write(None).as_deref(), Some("OC1"), "a None does not erase it");
+        assert_eq!(write(Some("EUW1")).as_deref(), Some("EUW1"), "the later document wins");
+    }
+
+    /// A row that lacks only a platform owes nothing: neither the summary rule
+    /// nor the backfill's list changes with it.
+    #[test]
+    fn a_missing_platform_makes_a_recording_owe_nothing() {
+        let db = Db::open_temporary().unwrap();
+        let id = a_finalized_row(&db);
+        db.update_match_metadata(
+            id,
+            &MatchMetadata { game_id: Some(9), patch: Some("14.1".into()), ..Default::default() },
+        )
+        .unwrap();
+        let before = db.recordings_missing_metadata().unwrap().len();
+
+        assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
+        assert_eq!(db.list_recordings().unwrap()[0].platform, None);
+        assert!(db.summary_complete(id).unwrap());
+        assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
+
+        db.fill_platform(id, "OC1").unwrap();
+        assert_eq!(db.recordings_missing_metadata().unwrap().len(), before);
     }
 
     /// The other half of that rule: a game whose Live Client Data poller

@@ -687,8 +687,9 @@ pub struct Callbacks {
 ///
 /// A lock a panic poisoned is recovered, not propagated: the guard is taken
 /// from the poison error and used, and the supervisor logs it once for that
-/// lock (`note_poisoned`). Before, one panic made every later `lock().unwrap()`
-/// panic too, and the daemon stopped recording until it was restarted.
+/// lock (`note_poisoned`). A lock that panicked on poison instead would turn
+/// one panic into a panic on every later call, and the daemon would stop
+/// recording until it was restarted.
 ///
 /// - **The flag is left set.** Nothing calls `clear_poison`, so
 ///   `Mutex::is_poisoned` stays true. For the recorder, which the daemon shares,
@@ -1615,10 +1616,9 @@ impl Supervisor {
     /// thread that reads the worker's replies. **On the async runtime's
     /// blocking pool, not a plain thread**, because the finalize it runs calls
     /// the callbacks the daemon gives, and those spawn tasks: on a thread with
-    /// no runtime that panicked under the recorder lock, which cost that
-    /// finalize and, before the supervisor recovered poisoned locks, every
-    /// later start (#299). Holds the supervisor weakly, because the recorder that holds this closure is held by the
-    /// supervisor.
+    /// no runtime that panics under the recorder lock, which costs that
+    /// finalize and the resume after it (#299). Holds the supervisor weakly,
+    /// because the recorder that holds this closure is held by the supervisor.
     fn capture_watch(self: &Arc<Self>) -> crate::recorder::CaptureWatch {
         let supervisor = Arc::downgrade(self);
         Arc::new(move || {
@@ -4300,6 +4300,12 @@ mod tests {
         assert!(sup.session.is_poisoned());
         assert!(sup.machine.is_poisoned());
         assert!(sup.recorder.is_poisoned());
+        // Each was noted by the call that recovered it, so none of these is
+        // the first. A lock no panic touched was never noted.
+        assert!(!sup.note_poisoned(Lock::Session));
+        assert!(!sup.note_poisoned(Lock::Machine));
+        assert!(!sup.note_poisoned(Lock::Recorder));
+        assert!(sup.note_poisoned(Lock::PendingGame));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -4357,6 +4363,42 @@ mod tests {
 
         assert_eq!(asked.load(Ordering::Relaxed), 1, "it was asked, not skipped as busy");
         assert!(sup.recorder.is_poisoned(), "the flag is left set");
+        assert!(!sup.note_poisoned(Lock::Recorder), "`try_lock` noted it");
+    }
+
+    /// The other side of the rule on `Callbacks`: the notifier is called with
+    /// no supervisor lock held but the recorder, so one that reads `status()`
+    /// does not wait for a lock its own caller holds.
+    #[test]
+    fn the_notifier_is_called_with_no_lock_held_but_the_recorder() {
+        let me: Arc<std::sync::OnceLock<Weak<Supervisor>>> = Arc::default();
+        let free: Arc<Mutex<Vec<(bool, bool)>>> = Arc::default();
+        let (sup, dir) = test_supervisor_with(Callbacks {
+            on_event: Some({
+                let me = Arc::clone(&me);
+                let free = Arc::clone(&free);
+                Box::new(move |event| {
+                    let Some(sup) = me.get().and_then(Weak::upgrade) else { return };
+                    let all_free = sup.machine.try_lock().is_ok()
+                        && sup.last_finalized.try_lock().is_ok()
+                        && sup.session.try_lock().is_ok()
+                        && sup.pending_game.try_lock().is_ok();
+                    let finalized = matches!(event, SupervisorEvent::Finalized(..));
+                    free.lock().unwrap().push((finalized, all_free));
+                })
+            }),
+            ..Callbacks::default()
+        });
+        me.set(Arc::downgrade(&sup)).unwrap();
+
+        sup.start_recording();
+        sup.on_snapshot(snapshot(210.5, &[3]), None);
+        sup.stop_recording();
+
+        let free = free.lock().unwrap();
+        assert!(free.iter().any(|(finalized, _)| *finalized), "the finalize was told");
+        assert!(free.iter().all(|(_, all_free)| *all_free), "{free:?}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

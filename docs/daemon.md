@@ -251,8 +251,9 @@ toast, and now names the Windows build as well.
 ### One notifier, one seam
 
 `Supervisor` has a single notifier (`Callbacks::on_event`, given at
-construction) over a `SupervisorEvent` enum of `LibraryChanged`, `RecordingStarted`, `Finalized` and `RecordingFailed`,
-rather than a callback per signal. The finalize toast needed to know *what* was
+construction) over a `SupervisorEvent` enum of `LibraryChanged`,
+`RecordingStarted`, `Finalized` and `RecordingFailed`, rather than a callback
+per signal. The finalize toast needed to know *what* was
 written, which a bare "something changed" callback cannot say, and adding a
 second one-off notifier would have meant a third later. `Finalized` carries the
 recording's capture problems beside it, for the same reason. When the recorder moves
@@ -451,8 +452,8 @@ panics on a thread with no runtime, and it runs under the recorder lock, so a
 panic there poisons the lock and costs that finalize. The supervisor recovers
 the lock and logs it ([The supervisor's locks](#the-supervisors-locks)), so
 later starts still work, but the resume the panic cut short does not happen.
-The `Settler` therefore spawns through a handle captured at startup, the daemon logs
-panics to `daemon.log`, and the check logs whether it is resuming.
+The `Settler` therefore spawns through a handle captured at startup, the daemon
+logs panics to `daemon.log`, and the check logs whether it is resuming.
 
 The restart is bounded, three per game (`machine::MAX_CAPTURE_RESTARTS`): a
 worker that dies on every first frame would otherwise cost a short file and a

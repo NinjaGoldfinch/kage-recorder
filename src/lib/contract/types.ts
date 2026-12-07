@@ -243,7 +243,12 @@ lp_before: number | null,
  * `None` wherever a number would have been wrong rather than merely
  * unknown — see `lcu::ranked::lp_delta`.
  */
-lp_delta: number | null, };
+lp_delta: number | null, 
+/**
+ * The match document's `platformId`, as the client spells it. `None`
+ * until match history answers, and always `None` for a custom game.
+ */
+platform: string | null, };
 
 export type RetentionPolicy = { max_total_bytes: number | null, max_age_days: number | null, };
 

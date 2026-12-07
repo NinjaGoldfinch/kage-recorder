@@ -150,6 +150,7 @@ pub fn to_metadata(summary: &MatchSummary, champion: Option<String>) -> MatchMet
         kda_d: summary.deaths,
         kda_a: summary.assists,
         champion,
+        platform: summary.platform.clone(),
     }
 }
 
@@ -1162,6 +1163,7 @@ mod tests {
                 assists: Some(5),
                 role: Some("Middle".into()),
                 patch: Some("15.3.412.9873".into()),
+                platform: Some("OC1".into()),
             },
             None,
         );
@@ -1178,6 +1180,7 @@ mod tests {
                 kda_d: Some(2),
                 kda_a: Some(5),
                 champion: None,
+                platform: Some("OC1".into()),
             }
         );
     }
