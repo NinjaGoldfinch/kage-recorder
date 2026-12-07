@@ -461,17 +461,18 @@ R0-01, R1-07. Checked by: Windows CI, then the owner's PC.
 ## R2-06 A frame from the test recording
 
 The Windows job already records a synthetic picture with the software encoder
-and decodes the result. Nothing lets a person look at it.
+and reads the file back with the recorder's own reader. It does not decode it,
+because the runner has no ffmpeg on PATH, and nothing lets a person look at it.
 
 Read: `src-tauri/src/recorder/own/win/tests.rs`, `.github/workflows/ci.yml`.
 After: R0-01. Checked by: Windows CI.
 
-- [ ] The four-track software-encoder test leaves its file where the job can
+- [x] The four-track software-encoder test leaves its file where the job can
       find it.
-- [ ] The job extracts one frame from the middle of it with the staged ffmpeg
+- [x] The job extracts one frame from the middle of it with the staged ffmpeg
       and uploads the frame and the file's stream listing as an artifact, on
       success and on failure.
-- [ ] The job fails if the frame cannot be extracted.
+- [x] The job fails if the frame cannot be extracted.
 
 ## R2-07 Window capture on the hosted runner
 

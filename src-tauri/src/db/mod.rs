@@ -3104,20 +3104,26 @@ mod tests {
     fn a_missing_platform_makes_a_recording_owe_nothing() {
         let db = Db::open_temporary().unwrap();
         let id = a_finalized_row(&db);
+        // Every column the backfill's list asks for, so that the platform is
+        // the only thing the row lacks.
         db.update_match_metadata(
             id,
-            &MatchMetadata { game_id: Some(9), patch: Some("14.1".into()), ..Default::default() },
+            &MatchMetadata {
+                game_id: Some(9),
+                queue: Some(420),
+                role: Some("Middle".into()),
+                patch: Some("14.1".into()),
+                ..Default::default()
+            },
         )
         .unwrap();
-        let before = db.recordings_missing_metadata().unwrap().len();
+        db.write_derived_scoreboard(id, "{\"players\":[]}", Some(197), 1).unwrap();
 
         assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
         assert_eq!(db.list_recordings().unwrap()[0].platform, None);
         assert!(db.summary_complete(id).unwrap());
         assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
-
-        db.fill_platform(id, "OC1").unwrap();
-        assert_eq!(db.recordings_missing_metadata().unwrap().len(), before);
+        assert!(db.recordings_missing_metadata().unwrap().is_empty());
     }
 
     /// The other half of that rule: a game whose Live Client Data poller

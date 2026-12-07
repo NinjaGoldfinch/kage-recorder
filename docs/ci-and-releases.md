@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · just check<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · just check<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>stage ffmpeg (cache) · a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / manual dispatch"]
@@ -55,6 +55,51 @@ smoke scripts need everything already compiled.
 | `scripts/smoke-ui.ps1` | | the UI starts and finds it |
 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
 | `npx playwright install chromium`, then `npm run test:layout` | | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 |
+| Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
+| `scripts/test-recording-frame.ps1` | | a frame and the stream listing can be extracted from the four-track test's file |
+| Upload the test recording and its frame | `actions/upload-artifact` | none |
+
+The last three rows run when an earlier step failed, and after every step that
+runs the binary, so none of those sees a real `ffmpeg.exe` under
+`src-tauri/target/ffmpeg`.
+
+#### A frame from the test recording
+
+The gate step sets `KAGE_TEST_RECORDING_DIR` to a folder under the runner's
+temp folder. With it set, `the_software_encoder_writes_a_four_track_file`
+writes `game-mic.mp4` there, before any assertion, and does not delete it, so a
+run that fails its checks still leaves the file. Unset or empty, the test
+writes in a scratch folder and deletes it, as the other encoder tests do, on a
+developer's machine too. The other three encoder tests never keep a file.
+
+The gate runs the Rust tests twice (`test-rust`, `test-rust-devtools`), so the
+test runs twice at the same path. Each run deletes the file already there
+before it writes, so the file uploaded is the last run that reached the test:
+`test-rust-devtools`'s when the gate got that far, and the failing run's
+otherwise. Each run's `[own backend test] writing ...` line names the path.
+
+`scripts/test-recording-frame.ps1` (PowerShell 7) then writes `streams.txt`, the
+output of `ffmpeg -i` on the file, and `frame.png`, the frame 2.5 s in: the
+middle of 300 frames at 60 fps. It fails the job with one of two messages:
+
+- `No recording at <path>`: no file was left. Either the gate stopped before
+  the Rust tests ran, or the test skipped. The encoder tests skip, and say why,
+  on an image with no Media Foundation or no software H.264 MFT. In this job
+  that is no longer harmless: the skip leaves no file, so the job fails here.
+  The gate's log has the test's `RAN` or `SKIPPED` line.
+- `ffmpeg could not extract a frame from <path>`: the file exists and ffmpeg
+  could not decode a frame from it, or wrote none.
+
+The artifact is `test-recording-windows-latest-<sha>`, kept seven days, and
+holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. The
+frame should show eight vertical colour bars at 320 by 240. Nothing else in the
+job decodes the file: the tests' own `decode` needs an ffmpeg on `PATH`, which
+the runner has not.
+
+The ffmpeg is the one `build` stages, from the same script and pin, under the
+same cache path and key, so a pull request can restore the entry `build` saved
+on main. On a miss the job downloads the pinned archive and stages it, which
+`build` does too; the time has not been measured.
 
 **The layout gate is the only frontend test that measures a pixel.** Every
 other one runs in jsdom, where every box is zero by zero, which is how #342
@@ -432,7 +477,8 @@ match its pin.
 that fetches ffmpeg, and [`scripts/ffmpeg-pin.json`](../scripts/ffmpeg-pin.json)
 is the only place its version is written. The script downloads the pinned
 asset from the pinned BtbN release, refuses it unless its SHA-256 is the
-pinned one, and stages five files into `src-tauri/target/ffmpeg/`:
+pinned one, and stages five files into `src-tauri/target/ffmpeg/`. Both `build`
+and `test` stage from this one script and pin:
 
 | File | What it is |
 |---|---|
