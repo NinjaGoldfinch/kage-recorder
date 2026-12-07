@@ -105,7 +105,13 @@ flowchart TB
 | `mp4/write.rs` | The own backend's fragmented-MP4 muxer: one H.264 track and any number of AAC tracks, a `moof`+`mdat` per flush, an `mfra` at the end, and `repair` for a killed file. Pure Rust, no ffmpeg. Written through by the own backend's `own::mux` since #239, and `repair` is what startup recovery and a dead worker's `stop` run first ([capture.md](capture.md#audio-tracks)) | `Writer`, `Track`, `repair` |
 | `ddragon.rs` | Champion, item, spell and rune art from Data Dragon, fetched on first use and cached on disk | `champion_icon`, `resolve_icons` |
 | `cdragon.rs` | Position icons from Community Dragon, the one kind of art Data Dragon lacks: pinned to Data Dragon's patch, reduced to their lit shapes, cached on disk | `position_icon` |
-| `db/mod.rs` | Schema, migrations, every query | `Db` |
+| `db/mod.rs` | The database module's front door: `Db`, `DbError`, `init`, the pool wiring and the re-exports of the row types | `Db`, `DbError` |
+| `db/migrations.rs` | The schema as an ordered list of migrations, appended to and never edited | `MIGRATIONS` |
+| `db/recordings.rs` | Recordings: the row and input types, and the queries that insert, finish, patch, read and delete them | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` |
+| `db/markers_samples.rs` | Markers and the 1 Hz samples: the types and their queries | `NewMarker`, `NewSample`, `MarkerRow`, `SampleRow` |
+| `db/settings.rs` | The `settings_kv` store: UI preferences and the audio preset | `get_ui_prefs`, `set_ui_pref`, `get_audio_preset` |
+| `db/retention.rs` | The retention policy and the disk-usage total, over the single-row `settings` table | `RetentionPolicy` |
+| `db/settle_states.rs` | The settle step states of a recording and the rule for a summary that has not fully landed | `SettleRow`, `settle_row`, `recordings_awaiting_summary` |
 | `db/reconcile.rs` | Reconciling DB rows against files on disk, and finishing the recordings a dead daemon left open: an own-backend file repaired in Rust first (`mp4::write::repair`), then every file remuxed. A file still open elsewhere is left for a later start, and the scan sweeps stale remux temp files (#307) | `reconcile`, `recover_unfinished`, `recovery_action` |
 | `db/finalize.rs` | The one write that finishes a recording: row, markers, samples and game in one transaction | `finalize_recording` |
 | `db/in_use.rs` | Whether a file is still open in another process: an exclusive open (`share_mode(0)`) on Windows, retried for up to ten seconds by recovery; always free elsewhere | `is_free`, `wait_for_writer`, `wait_until_free` |

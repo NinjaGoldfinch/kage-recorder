@@ -5,10 +5,12 @@
 //! its game, in a single transaction on the writer connection.
 
 use super::review::{self, GameFacts};
-use super::{
-    delete_markers_in, delete_samples_in, finish_recording_in, insert_markers_in,
-    insert_recording_in, insert_samples_in, set_settle_states_in, Db, DbError, NewMarker, NewRecording, NewSample,
+use super::markers_samples::{
+    delete_markers_in, delete_samples_in, insert_markers_in, insert_samples_in,
 };
+use super::recordings::{finish_recording_in, insert_recording_in};
+use super::settle_states::set_settle_states_in;
+use super::{Db, DbError, NewMarker, NewRecording, NewSample};
 
 /// Everything the finalize writes, owned so the decision can hand it over.
 #[derive(Debug, Clone)]
