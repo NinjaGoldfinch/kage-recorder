@@ -1,15 +1,18 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Extracts one frame and the stream listing from the test recording.
+  Extracts one frame and the stream listing from a test recording.
 
 .DESCRIPTION
-  The CI `test` job runs this after the gate. The four-track software-encoder
-  test (`the_software_encoder_writes_a_four_track_file`) leaves `game-mic.mp4`
-  in $KAGE_TEST_RECORDING_DIR; this writes beside it:
+  The CI `test` job runs this after the gate, and once per run of the window
+  test. A test leaves its file in a folder (the four-track software-encoder
+  test, `the_software_encoder_writes_a_four_track_file`, leaves `game-mic.mp4`
+  in $KAGE_TEST_RECORDING_DIR; the window test,
+  `own_backend_records_a_window`, leaves `window.mp4`); this writes beside it:
 
     streams.txt  what `ffmpeg -i` says about the file's streams
-    frame.png    the frame 2.5 s in (eight vertical colour bars, 320x240)
+    frame.png    the frame -At seconds in (by default 2.5 s: eight vertical
+                 colour bars, 320x240)
 
   It exits 1, with a GitHub `::error::` line, if there is no file, no staged
   ffmpeg, no stream in the listing or no frame.
@@ -29,19 +32,32 @@
 
 .PARAMETER Name
   The file's name in Folder.
+
+.PARAMETER At
+  Seconds into the file for the frame. The four-track test records five
+  seconds, so 2.5 is its middle; the window test records two.
+
+.PARAMETER Test
+  Which test should have left the file, for the error message.
+
+.PARAMETER Why
+  What to say, in the error message, about why there may be no file.
+
+.PARAMETER Expect
+  What the frame should show, for the last line printed.
 #>
 [CmdletBinding()]
 param(
     [string]$Folder = $env:KAGE_TEST_RECORDING_DIR,
     [string]$Ffmpeg = (Join-Path $PSScriptRoot '../src-tauri/target/ffmpeg/ffmpeg.exe'),
-    [string]$Name = 'game-mic.mp4'
+    [string]$Name = 'game-mic.mp4',
+    [string]$At = '2.5',
+    [string]$Test = 'the four-track software-encoder test (the_software_encoder_writes_a_four_track_file)',
+    [string]$Why = 'Either the gate stopped before the Rust tests ran, or the test skipped because this image has no Media Foundation or no software H.264 MFT; the gate''s log has its RAN or SKIPPED line.',
+    [string]$Expect = 'eight vertical colour bars at 320x240'
 )
 
 $ErrorActionPreference = 'Stop'
-
-# Five seconds of the test: 300 frames (`TICKS` in tests.rs) at 60 fps
-# (`session::FPS`). 2.5 s is frame 150, the middle.
-$FrameAt = '2.5'
 
 function Invoke-Ffmpeg([string[]]$Arguments) {
     $psi = [System.Diagnostics.ProcessStartInfo]::new($Ffmpeg)
@@ -70,7 +86,7 @@ if ([string]::IsNullOrWhiteSpace($Folder)) {
 
 $file = Join-Path $Folder $Name
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-    Fail "No recording at ${file}: the four-track software-encoder test (the_software_encoder_writes_a_four_track_file) left none. Either the gate stopped before the Rust tests ran, or the test skipped because this image has no Media Foundation or no software H.264 MFT; the gate's log has its RAN or SKIPPED line."
+    Fail "No recording at ${file}: $Test left none. $Why"
 }
 if (-not (Test-Path -LiteralPath $Ffmpeg -PathType Leaf)) {
     Fail "No staged ffmpeg at ${Ffmpeg}: scripts/stage-ffmpeg.ps1 did not leave one."
@@ -92,7 +108,7 @@ if ($listing.Text -notmatch 'Stream #0:') {
 $frame = Join-Path $Folder 'frame.png'
 $result = Invoke-Ffmpeg @(
     '-hide_banner', '-v', 'error', '-y', '-i', $file, '-map', '0:v:0',
-    '-ss', $FrameAt, '-frames:v', '1', '-update', '1', '-c:v', 'png', $frame)
+    '-ss', $At, '-frames:v', '1', '-update', '1', '-c:v', 'png', $frame)
 if ($result.ExitCode -ne 0) {
     Fail "ffmpeg could not extract a frame from $file (exit $($result.ExitCode)): $($result.Text)"
 }
@@ -105,4 +121,4 @@ if (-not (Test-Path -LiteralPath $frame -PathType Leaf) -or (Get-Item -LiteralPa
 $head = [System.IO.File]::ReadAllBytes($frame)[0..23]
 $w = ([int]$head[16] -shl 24) + ([int]$head[17] -shl 16) + ([int]$head[18] -shl 8) + [int]$head[19]
 $h = ([int]$head[20] -shl 24) + ([int]$head[21] -shl 16) + ([int]$head[22] -shl 8) + [int]$head[23]
-Write-Host "frame.png is ${w}x${h}; it should show eight vertical colour bars at 320x240."
+Write-Host "frame.png is ${w}x${h}; it should show $Expect."

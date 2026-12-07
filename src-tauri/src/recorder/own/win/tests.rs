@@ -1,12 +1,18 @@
 //! The own backend against real Windows.
 //!
-//! **The four-track test leaves its file for the CI `test` job.** With
-//! `KAGE_TEST_RECORDING_DIR` set it writes `game-mic.mp4` in that folder before
-//! any assertion and does not delete it; the job then extracts a frame and the
-//! stream listing with the staged ffmpeg and uploads them. Unset, it writes in
-//! a scratch folder under the temp folder and deletes it, as the other tests
-//! do. In that job a skip (no Media Foundation, no software H.264 MFT) is no
-//! longer harmless: it leaves no file, and the job fails at the frame step.
+//! **Two tests can leave their file for the CI `test` job.** With
+//! `KAGE_TEST_RECORDING_DIR` set, the four-track test writes `game-mic.mp4`
+//! and the window test writes `window.mp4` in that folder, before any
+//! assertion, and neither deletes it; the job's frame step extracts a frame
+//! and the stream listing with the staged ffmpeg and the job uploads them.
+//! Unset, each writes in a scratch folder under the temp folder and deletes
+//! it, as the other tests do. In that job a skip of the four-track test (no
+//! Media Foundation, no software H.264 MFT) is not harmless: it leaves no
+//! file, and the job fails at the frame step. The job runs the window test
+//! in no step, so only the four-track file is there.
+//!
+//! **The CI gate step puts the staged ffmpeg on `PATH`**, so `decode` runs
+//! there: every stream of each encoder test's file is decoded, with no error.
 //!
 //! What a hosted runner can run is the encoding half: a WARP device, a
 //! synthetic frame and **the software H.264 MFT, synchronous**, plus one AAC
@@ -35,8 +41,10 @@
 //! WARP nor the runner's Basic Render Driver offers, so that test skips there
 //! and says so, and runs on a box with a GPU.
 //!
-//! A WGC capture needs a desktop to composite a window on; that test is
-//! `#[ignore]`d until it proves stable on the runner, and runs by hand with
+//! A WGC capture needs a desktop to composite a window on. That test,
+//! `own_backend_records_a_window`, stays `#[ignore]`d, so `cargo test` skips it
+//! everywhere, and CI's `test` job does not run it: on the hosted runner it
+//! fails at `prepare`. Its doc comment says what was tried. By hand:
 //! `cargo test own_backend_records_a_window -- --ignored`.
 //!
 //! Process loopback and the endpoints need an audio engine and devices, which
@@ -52,6 +60,10 @@
 //! at all: #237's floor test, and `spikes/p0c-audio/README.md` has the full
 //! one), and `cargo test endpoints_capture -- --ignored` opens the default
 //! microphone and the desktop in loopback.
+//!
+//! **Three tests no hosted runner can run**, `hardware_encoder_writes_every_track`,
+//! `process_loopback_activates` and `endpoints_capture`, are checks to run by
+//! hand before a release: `docs/windows-verification.md`.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -318,8 +330,9 @@ fn hardware_encoder_writes_every_track() {
     encode_test("hardware", &layout, true, false);
 }
 
-/// Where the four-track test leaves its file, when this names a folder. The
-/// CI `test` job sets it and extracts a frame from the file afterwards.
+/// Where the four-track test and the window test leave their files, when this
+/// names a folder. The CI `test` job sets it and extracts a frame from the
+/// four-track file afterwards; it runs the window test in no step.
 const KEEP_ENV: &str = "KAGE_TEST_RECORDING_DIR";
 
 /// Where `keep` puts the file: `$KAGE_TEST_RECORDING_DIR/<name>.mp4`, with any
@@ -340,15 +353,13 @@ fn kept_path(name: &str, keep: bool) -> Option<PathBuf> {
 }
 
 fn encode_test(name: &str, layout: &AudioLayout, hardware: bool, keep: bool) {
-    let kept = kept_path(name, keep);
-    let dir = match kept {
-        Some(_) => None,
-        None => Some(scratch_dir(name)),
-    };
-    let out = match (&kept, &dir) {
-        (Some(path), _) => path.clone(),
-        (None, Some(dir)) => dir.join(format!("{name}.mp4")),
-        (None, None) => unreachable!("a scratch folder or a kept path"),
+    // A kept file has no scratch folder to delete afterwards.
+    let (out, dir) = match kept_path(name, keep) {
+        Some(out) => (out, None),
+        None => {
+            let dir = scratch_dir(name);
+            (dir.join(format!("{name}.mp4")), Some(dir))
+        }
     };
 
     // SAFETY: once on this test's thread, before any COM use; paired below.
@@ -408,8 +419,9 @@ fn encode_test(name: &str, layout: &AudioLayout, hardware: bool, keep: bool) {
     }
 }
 
-/// A full decode of every stream with ffmpeg, if one is on `PATH`, which the
-/// hosted runner's image may or may not have. Reports which way it went.
+/// A full decode of every stream with ffmpeg, if one is on `PATH`: the CI gate
+/// step puts the staged ffmpeg there, and a developer's machine may not have
+/// one. Reports which way it went.
 fn decode(file: &Path, streams: u32) {
     let ffmpeg = Path::new("ffmpeg");
     let probe = crate::ffmpeg_command(ffmpeg).arg("-version").output();
@@ -622,12 +634,35 @@ fn video_processor_device() -> Result<(device::Device, String), String> {
 
 /// The whole backend against a window of the game's class: prepare, start,
 /// two seconds, stop, through a real capture worker. Needs a desktop session
-/// for WGC, so it is ignored until it proves stable on a runner.
+/// for WGC, so `cargo test` skips it; by hand,
+/// `cargo test own_backend_records_a_window -- --ignored`.
+///
+/// **Tried on the hosted runner, and switched off.** It was run twenty times
+/// in one `test` job (`scripts/window-capture-runs.ps1`, a devtools build, the
+/// software encoder forced with `KAGE_FORCE_SOFTWARE_ENCODER=1`, each run a
+/// `cargo test` process of its own) on the image `win25-vs2026`, version
+/// `20261129.326.1`, on 2026-12-07. None of the twenty passed. Every one
+/// panicked at `prepare` with `Backend("D3D11CreateDevice failed: The
+/// specified de...`, the log cutting the message there, so no run reached
+/// `start`. The frame it would have left, and the encoder assertion below,
+/// were therefore not exercised there. The script stays so a person can
+/// count again.
+///
+/// The window's client area is one flat colour (`CONTENT`), so the frame the
+/// job extracts has a known picture. With `KAGE_TEST_RECORDING_DIR` set the
+/// file is `window.mp4` in that folder, written before any assertion and kept.
+///
+/// **It asserts the encoder it got.** With `KAGE_FORCE_SOFTWARE_ENCODER=1` in a
+/// devtools build, the backend must report the software fallback with the
+/// forced reason; the worker is `kage.exe` beside the harness, built with the
+/// same features as this run. Without the override (a hand run) it only reports
+/// the encoder.
 #[test]
-#[ignore = "needs a desktop session for WGC; run by hand on a Windows box"]
+#[ignore = "fails at prepare on the hosted runner (D3D11CreateDevice); by hand, `cargo test own_backend_records_a_window -- --ignored`"]
 fn own_backend_records_a_window() {
     use crate::recorder::{RecordConfig, Recorder};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
@@ -646,9 +681,19 @@ fn own_backend_records_a_window() {
     let pump = std::thread::spawn(move || {
         // SAFETY: a null module name is this process's own image.
         let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.expect("module handle");
+        // The class owns its background brush, and Windows frees it when the
+        // class is unregistered, which the process's end does; it is never
+        // deleted here. The colour is `CONTENT`, as a COLORREF (0x00BBGGRR).
+        // SAFETY: plain GDI call with no pointers.
+        let background = unsafe {
+            CreateSolidBrush(COLORREF(
+                u32::from(CONTENT[2]) | u32::from(CONTENT[1]) << 8 | u32::from(CONTENT[0]) << 16,
+            ))
+        };
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
+            hbrBackground: background,
             lpszClassName: w!("RiotWindowClass"),
             ..Default::default()
         };
@@ -689,38 +734,85 @@ fn own_backend_records_a_window() {
         let _ = unsafe { DestroyWindow(hwnd) };
     });
 
-    let dir = scratch_dir("wgc");
-    // The capture runs in the worker, which is `kage.exe` itself:
-    // this test's own executable is the harness, so name the built binary
-    // beside it (`target/<profile>/deps/..`). `cargo build` first.
+    // The kept file, or a scratch folder that is deleted at the end.
+    let (output_dir, file_stem, scratch) = match kept_path("window", true) {
+        Some(kept) => (
+            kept.parent().expect("the kept file's folder").to_path_buf(),
+            "window".to_string(),
+            None,
+        ),
+        None => {
+            let dir = scratch_dir("wgc");
+            (dir.clone(), "wgc".to_string(), Some(dir))
+        }
+    };
+    // The capture runs in the worker, which is `kage.exe` itself: this test's
+    // own executable is the harness, so name the built binary beside it
+    // (`target/<profile>/deps/..`). A `cargo test` that includes the
+    // integration tests builds it, because `tests/capture_worker.rs` uses
+    // `CARGO_BIN_EXE_kage`.
     let exe = std::env::current_exe()
         .ok()
         .and_then(|harness| Some(harness.parent()?.parent()?.join("kage.exe")))
         .filter(|exe| exe.exists())
-        .expect("no kage.exe beside the test harness: run `cargo build` first");
+        .expect(
+            "no kage.exe beside the test harness: a `cargo test` that includes the integration \
+             tests builds it (tests/capture_worker.rs uses CARGO_BIN_EXE_kage)",
+        );
     let mut recorder = super::OwnRecorder::with_worker(Some(exe), None);
     recorder.prepare().expect("prepare");
     report(&format!("prepared: {}", recorder.backend_name()));
-    let config =
-        RecordConfig { output_dir: dir.clone(), file_stem: "wgc".into(), ..Default::default() };
+    let expected = output_dir.join(format!("{file_stem}.mp4"));
+    let config = RecordConfig { output_dir, file_stem, ..Default::default() };
     recorder.start(config).expect("start");
+    // Saved now, asserted after `stop`, so a failed check still leaves a
+    // finalised file.
+    let backend = recorder.backend_name();
     std::thread::sleep(std::time::Duration::from_secs(2));
     let output = recorder.stop().expect("stop");
-    report(&format!("recorded with {}", recorder.backend_name()));
+    report(&format!("recorded with {backend}"));
+    let software = recorder.software_encoding();
     recorder.release();
     stop.store(true, std::sync::atomic::Ordering::Release);
     pump.join().expect("pump");
 
+    assert_eq!(output.path, expected, "the file is where the job reads it");
     let mut file = File::open(&output.path).expect("file");
     let summary = mp4::summarize(&mut file).expect("summarize");
-    report(&format!("WGC run: {} bytes, layout {}", summary.file_len, summary.layout));
     assert!(summary.structurally_playable(), "{summary:?}");
     // The window is this test's, owned by no `League of Legends.exe`, so
     // the Game preset's one source cannot open: video only, and reported as
     // such.
     assert!(output.audio.tracks.is_empty());
     assert_eq!(summary.audio_tracks, 0, "{summary:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+
+    // The encoder it got, not the one it was asked for.
+    let override_set = std::env::var(select::FORCE_SOFTWARE_ENV).ok().as_deref() == Some("1");
+    let forced = select::software_forced_in_this_build(|name| std::env::var(name).ok());
+    assert!(
+        forced || !override_set,
+        "{} is set but this build has no devtools feature, so it would have no effect",
+        select::FORCE_SOFTWARE_ENV
+    );
+    if forced {
+        assert!(
+            backend.starts_with("own (software encoding: ")
+                && backend.ends_with(&format!("because {})", select::FORCED_SOFTWARE_REASON)),
+            "the software encoder was forced, but the backend says: {backend}"
+        );
+        assert_eq!(software.as_deref(), Some(select::FORCED_SOFTWARE_REASON));
+    } else {
+        report(&format!("the software encoder was not forced; the backend says: {backend}"));
+    }
+
+    decode(&output.path, 1);
+    report(&format!(
+        "RAN the window test: {backend}, {} bytes, layout {}",
+        summary.file_len, summary.layout
+    ));
+    if let Some(dir) = scratch {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// Process loopback activates and starts on this build of Windows, on this

@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · just check<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>stage ffmpeg (cache) · a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / manual dispatch"]
@@ -48,20 +48,57 @@ smoke scripts need everything already compiled.
 | Step | What it runs | Gate |
 |---|---|---|
 | `just setup` | `npm ci`, `npx playwright install chromium`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
-| `just check` | Biome, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints |
+| Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
+| `just check`, with the staged ffmpeg on `PATH` | Biome, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints; and every stream of each encoder test's file decodes with no error |
 | `cargo deny check` | | licences + advisories |
-| Build the binary to smoke test | `cargo build --bin kage --features devtools` | none |
+| Build the binary to smoke test | `cargo build --bin kage --features devtools`, then prints whether `target/debug/ffmpeg/ffmpeg.exe` exists | none |
 | `scripts/smoke-daemon.ps1` | | the daemon actually runs |
 | `scripts/smoke-ui.ps1` | | the UI starts and finds it |
 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
 | `npx playwright install chromium`, then `npm run test:layout` | | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 |
-| Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
 | `scripts/test-recording-frame.ps1` | | a frame and the stream listing can be extracted from the four-track test's file |
 | Upload the test recording and its frame | `actions/upload-artifact` | none |
 
-The last three rows run when an earlier step failed, and after every step that
-runs the binary, so none of those sees a real `ffmpeg.exe` under
-`src-tauri/target/ffmpeg`.
+The last two rows run when an earlier step failed.
+
+**ffmpeg is staged before the gate and is on `PATH` for one step only**: the
+gate. `PATH` is set inside the step, not in `$GITHUB_PATH`, and the gate step fails unless `ffmpeg` resolves to the
+staged `ffmpeg.exe`, so a missing one fails loudly and not as a test's "no ffmpeg on
+PATH" line. What the later steps see is the copy beside the binary: the crate's
+build script (`tauri_build`) copies each file under the `target/ffmpeg`
+resource folder to `target/<profile>/ffmpeg/` when it runs, which is once per
+feature set and again only when a file it named changes. The smoke build step
+prints whether `target/debug/ffmpeg/ffmpeg.exe` exists, which is the
+observation; this paragraph is from reading the code. The smoke daemon and UI
+resolve ffmpeg as an installed build does (`daemon::ffmpeg`,
+`lib.rs::ffmpeg_path`). Neither script records, so nothing starts it. By the
+code, `recover_unfinished`, `reconcile` and the settler are handed the path
+and have an empty library to work on; that was read, not observed.
+
+With ffmpeg on `PATH`, the tests that needed one run in the gate. The four
+software encoder tests each decode every stream of their file, in both runs of
+the Rust tests, so the gate's log has eight `decoded all N stream(s)` lines.
+`a_failed_remux_leaves_the_original_alone` runs. The fixture tests in
+`remux.rs`, `settle/run.rs` and `db/reconcile.rs` still skip, because the
+LGPL build has no libx264, and the tests in `mp4/write.rs` still skip, because
+`ffprobe` is not staged.
+
+**The layout gate is the only frontend test that measures a pixel.** Every
+other one runs in jsdom, where every box is zero by zero, which is how #342
+shipped with the whole list above green. `src/**/*.layout.test.ts` runs under
+its own config (`vitest.layout.config.ts`), so `npx vitest run` still needs no
+browser. Text width decides most of what it checks, so it pins the row's font
+stack: the real Segoe UI where installed (the Windows runner) and Selawik, the
+metric-compatible open font in `fixtures/fonts/`, anywhere else. To run it on a
+dev box, `npx playwright install chromium` once, then `npm run test:layout`.
+
+**The screenshot comparison runs only in a Linux `just check`.** `just
+test-screenshots` compares every view with the images in `screenshots/` (see
+[frontend.md](frontend.md#screenshots-of-every-view)). On Windows and macOS the
+recipe prints that it is skipped, because fonts differ between systems. CI runs
+on Windows only, so it never compares them: a pull request that changes a view
+without running `just screenshots` passes CI and is caught by a Linux check or
+by a reviewer.
 
 #### A frame from the test recording
 
@@ -85,38 +122,43 @@ middle of 300 frames at 60 fps. It fails the job with one of two messages:
 - `No recording at <path>`: no file was left. Either the gate stopped before
   the Rust tests ran, or the test skipped. The encoder tests skip, and say why,
   on an image with no Media Foundation or no software H.264 MFT. In this job
-  that is no longer harmless: the skip leaves no file, so the job fails here.
+  a skip is not harmless: it leaves no file, so the job fails here.
   The gate's log has the test's `RAN` or `SKIPPED` line.
 - `ffmpeg could not extract a frame from <path>`: the file exists and ffmpeg
   could not decode a frame from it, or wrote none.
 
 The artifact is `test-recording-windows-latest-<sha>`, kept seven days, and
-holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. The
-frame should show eight vertical colour bars at 320 by 240. Nothing else in the
-job decodes the file: the tests' own `decode` needs an ffmpeg on `PATH`, which
-the runner has not.
+holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. On a pull request `<sha>` is the merge commit
+GitHub tested, not the head of the branch. The frame should show eight vertical
+colour bars at 320 by 240. The gate's own `decode` also decodes every stream of
+the file, with the same ffmpeg.
 
 The ffmpeg is the one `build` stages, from the same script and pin, under the
 same cache path and key, so a pull request can restore the entry `build` saved
 on main. On a miss the job downloads the pinned archive and stages it, which
-`build` does too; the time has not been measured.
+`build` does too; the time has not been measured. It happens before the gate
+now, so a failed download or a pin mismatch stops the job there.
 
-**The layout gate is the only frontend test that measures a pixel.** Every
-other one runs in jsdom, where every box is zero by zero, which is how #342
-shipped with the whole list above green. `src/**/*.layout.test.ts` runs under
-its own config (`vitest.layout.config.ts`), so `npx vitest run` still needs no
-browser. Text width decides most of what it checks, so it pins the row's font
-stack: the real Segoe UI where installed (the Windows runner) and Selawik, the
-metric-compatible open font in `fixtures/fonts/`, anywhere else. To run it on a
-dev box, `npx playwright install chromium` once, then `npm run test:layout`.
+#### The window test is not run in CI
 
-**The screenshot comparison runs only in a Linux `just check`.** `just
-test-screenshots` compares every view with the images in `screenshots/` (see
-[frontend.md](frontend.md#screenshots-of-every-view)). On Windows and macOS the
-recipe prints that it is skipped, because fonts differ between systems. CI runs
-on Windows only, so it never compares them: a pull request that changes a view
-without running `just screenshots` passes CI and is caught by a Linux check or
-by a reviewer.
+`own_backend_records_a_window` is `#[ignore]`d, so `cargo test` skips it, on a
+developer's machine too, where there may be no desktop session. It was tried
+on the hosted runner: twenty `cargo test` processes in one `test` job, each
+with `--ignored`, the `devtools` feature and `KAGE_FORCE_SOFTWARE_ENCODER=1`
+(which only a devtools build reads), by `scripts/window-capture-runs.ps1`. On
+the image `win25-vs2026`, version `20261129.326.1`, on 2026-12-07, 0 of 20
+passed. Every run panicked at `prepare` with `D3D11CreateDevice failed: The
+specified de...`; the log cut the message there. No run reached `start`, so no
+window frame was recorded and the encoder assertion was not exercised. The
+twenty runs are one VM and one image, so they say nothing about other
+machines.
+
+So the step is not in the job, and the test stays switched off. The script is
+kept: it builds once, runs a test N times with a timeout each, and writes
+`runs.md`, a table of run, result, seconds and reason, with each run's
+`window.mp4`, `streams.txt`, `frame.png` (1.0 s in) and `test.log`. Run it
+from a Windows box with a desktop, or add a step that calls it, to count again.
+The test's doc comment says what was tried.
 
 ### The tree is at zero Biome warnings, and that is the point
 
@@ -298,6 +340,10 @@ The steps `just check` runs are claims about types, units and framing. None of t
 app. The daemon, though, is a *process*: `main.rs`, `Paths::resolve`, the
 single-instance check, the log file and the pipe's security descriptor only
 exist once something is launched, and every one of those had shipped unrun.
+
+Since ffmpeg is staged before the gate, the smoke scripts find it beside
+`kage.exe` (`target/debug/ffmpeg/ffmpeg.exe`), as an installed build does.
+Neither records, so nothing starts it.
 
 `scripts/smoke-daemon.ps1` launches `--daemon` on the runner and asserts what
 can be asserted without a person at a desktop:
