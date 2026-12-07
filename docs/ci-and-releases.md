@@ -62,9 +62,10 @@ smoke scripts need everything already compiled.
 The last two rows run when an earlier step failed.
 
 **ffmpeg is staged before the gate and is on `PATH` for one step only**: the
-gate. `PATH` is set inside the step, not in `$GITHUB_PATH`, and the gate step fails unless `ffmpeg` resolves to the
-staged `ffmpeg.exe`, so a missing one fails loudly and not as a test's "no ffmpeg on
-PATH" line. What the later steps see is the copy beside the binary: the crate's
+gate. `PATH` is set inside the step, not in `$GITHUB_PATH`, and the gate step
+fails unless `ffmpeg` resolves to the staged `ffmpeg.exe`, so a missing one
+fails loudly and not as a test's "no ffmpeg on PATH" line. What the later
+steps see is the copy beside the binary: the crate's
 build script (`tauri_build`) copies each file under the `target/ffmpeg`
 resource folder to `target/<profile>/ffmpeg/` when it runs, which is once per
 feature set and again only when a file it named changes. The smoke build step
@@ -128,10 +129,11 @@ middle of 300 frames at 60 fps. It fails the job with one of two messages:
   could not decode a frame from it, or wrote none.
 
 The artifact is `test-recording-windows-latest-<sha>`, kept seven days, and
-holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. On a pull request `<sha>` is the merge commit
-GitHub tested, not the head of the branch. The frame should show eight vertical
-colour bars at 320 by 240. The gate's own `decode` also decodes every stream of
-the file, with the same ffmpeg.
+holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. On a
+pull request `<sha>` is the merge commit GitHub tested, not the head of the
+branch. The frame should show eight vertical colour bars at 320 by 240. The
+gate's own `decode` also decodes every stream of the file, with the same
+ffmpeg.
 
 The ffmpeg is the one `build` stages, from the same script and pin, under the
 same cache path and key, so a pull request can restore the entry `build` saved
@@ -148,15 +150,34 @@ with `--ignored`, the `devtools` feature and `KAGE_FORCE_SOFTWARE_ENCODER=1`
 (which only a devtools build reads), by `scripts/window-capture-runs.ps1`. On
 the image `win25-vs2026`, version `20261129.326.1`, on 2026-12-07, 0 of 20
 passed. Every run panicked at `prepare` with `D3D11CreateDevice failed: The
-specified de...`; the log cut the message there. No run reached `start`, so no
-window frame was recorded and the encoder assertion was not exercised. The
-twenty runs are one VM and one image, so they say nothing about other
-machines.
+specified device interface or feature level is not supported on this system.
+(0x887A0004)`. No run reached `start`, so no window frame was recorded and the
+encoder assertion was not exercised. The twenty runs are one VM and one image,
+so they say nothing about other machines.
 
-So the step is not in the job, and the test stays switched off. The script is
+What failed is the backend's own device, before WGC was asked for anything, so
+the runs say nothing about WGC on the runner either. DXGI lists two adapters
+there, both the Microsoft Basic Render Driver, and `device::create_device` is
+refused on each with that error: the video-processor test's `SKIPPED` line in
+the gate's log of the same job says so. The backend asks an adapter DXGI lists
+for a device with video support and does not try again without it
+(`session::bring_up`); only the tests' own WARP device does. Not known: whether
+the Basic Render Driver gives a device when video support is not asked for,
+and whether WGC captures there once it does.
+
+R2-10 changed the backend to ask for a device without video support when the
+software encoder is in use and the adapter refuses it, and counts the test
+again: a step after the gate runs the script (twenty runs, devtools build,
+`KAGE_FORCE_SOFTWARE_ENCODER=1`), and the job's last step prints the count and
+fails on purpose. Each run's folder has `worker-devtools.log`, where the warm
+line says which device the backend got. This section is rewritten with the
+result.
+
+Until that result is written, the test stays switched off. The script is
 kept: it builds once, runs a test N times with a timeout each, and writes
 `runs.md`, a table of run, result, seconds and reason, with each run's
-`window.mp4`, `streams.txt`, `frame.png` (1.0 s in) and `test.log`. Run it
+`window.mp4`, `streams.txt`, `frame.png` (1.0 s in), `test.log` and the
+worker's log. Run it
 from a Windows box with a desktop, or add a step that calls it, to count again.
 The test's doc comment says what was tried.
 

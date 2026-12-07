@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::HMODULE;
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
+};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
@@ -152,7 +154,11 @@ pub fn removed(device: &Device) -> Option<String> {
     Some(format!("{name}: {reason}"))
 }
 
-/// A device on `adapter`.
+/// A device on `adapter`, with video support asked for: the first request.
+/// The hardware path needs it, and the software path asks for it first so a
+/// GPU with a video processor keeps GPU scaling and conversion. Asking for it
+/// does not promise it: the video processor is looked for on the device when
+/// scaling or conversion needs one (`scale.rs`, `convert.rs`).
 pub fn create_device(adapter: &IDXGIAdapter1) -> Result<Device, String> {
     let adapter: IDXGIAdapter =
         adapter.cast().map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
@@ -166,12 +172,26 @@ pub fn create_device(adapter: &IDXGIAdapter1) -> Result<Device, String> {
     )
 }
 
+/// A device on `adapter` with video support not asked for. For the software
+/// encoder only, after the adapter refused [`create_device`]: that encoder
+/// reads system memory, and `convert.rs` converts on the CPU.
+pub fn create_device_without_video(adapter: &IDXGIAdapter1) -> Result<Device, String> {
+    let adapter: IDXGIAdapter =
+        adapter.cast().map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
+    create(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+}
+
+/// A WARP device with video support not asked for: the last request for the
+/// software encoder, for a machine whose adapters refuse every device.
+pub fn create_warp_device_without_video() -> Result<Device, String> {
+    create(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+}
+
 /// A WARP (software rasteriser) device, for the CI test that has no GPU.
 /// Video support is asked for first and dropped if WARP refuses it; the
 /// software encoder does not need it.
 #[cfg(test)]
 pub fn create_warp_device() -> Result<Device, String> {
-    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
     create(
         None,
         D3D_DRIVER_TYPE_WARP,

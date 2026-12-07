@@ -4,8 +4,9 @@
   Extracts one frame and the stream listing from a test recording.
 
 .DESCRIPTION
-  The CI `test` job runs this after the gate, and once per run of the window
-  test. A test leaves its file in a folder (the four-track software-encoder
+  The CI `test` job runs this after the gate, and
+  scripts/window-capture-runs.ps1 runs it once per run of the window test. A
+  test leaves its file in a folder (the four-track software-encoder
   test, `the_software_encoder_writes_a_four_track_file`, leaves `game-mic.mp4`
   in $KAGE_TEST_RECORDING_DIR; the window test,
   `own_backend_records_a_window`, leaves `window.mp4`); this writes beside it:

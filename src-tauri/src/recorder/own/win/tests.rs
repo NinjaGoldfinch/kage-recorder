@@ -643,14 +643,26 @@ fn video_processor_device() -> Result<(device::Device, String), String> {
 /// `cargo test` process of its own) on the image `win25-vs2026`, version
 /// `20261129.326.1`, on 2026-12-07. None of the twenty passed. Every one
 /// panicked at `prepare` with `Backend("D3D11CreateDevice failed: The
-/// specified de...`, the log cutting the message there, so no run reached
-/// `start`. The frame it would have left, and the encoder assertion below,
-/// were therefore not exercised there. The script stays so a person can
-/// count again.
+/// specified device interface or feature level is not supported on this
+/// system. (0x887A0004)")`, so no run reached `start`. The frame it would
+/// have left, and the encoder assertion below, were therefore not exercised
+/// there. The script stays so a person can count again.
 ///
-/// The window's client area is one flat colour (`CONTENT`), so the frame the
-/// job extracts has a known picture. With `KAGE_TEST_RECORDING_DIR` set the
-/// file is `window.mp4` in that folder, written before any assertion and kept.
+/// **What failed is the backend's own device, before WGC was asked for
+/// anything**, so the runs say nothing about WGC on the runner. DXGI lists
+/// two adapters there, both the Microsoft Basic Render Driver, and
+/// `device::create_device` is refused on each with that error: the
+/// video-processor test's `SKIPPED` line in the same job's gate says so.
+/// `session::bring_up` calls `create_device` on an adapter DXGI lists, with
+/// video support asked for and no second try; only `create_warp_device`,
+/// which the tests alone use, drops it. Not known: whether the Basic Render
+/// Driver gives a device when video support is not asked for, and whether WGC
+/// captures there once it does.
+///
+/// The window's client area is one flat colour (`CONTENT`), so a frame taken
+/// from the file has a known picture; the script takes one. With
+/// `KAGE_TEST_RECORDING_DIR` set the file is `window.mp4` in that folder,
+/// written before any assertion and kept.
 ///
 /// **It asserts the encoder it got.** With `KAGE_FORCE_SOFTWARE_ENCODER=1` in a
 /// devtools build, the backend must report the software fallback with the

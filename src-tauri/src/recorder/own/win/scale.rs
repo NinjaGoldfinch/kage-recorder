@@ -541,6 +541,10 @@ impl Fitter {
         }
         let what = match placement {
             Placement::Copy => "copied as is".to_string(),
+            // With the processor already found unavailable, a scale is a crop.
+            Placement::Scale(_) if self.unavailable.is_some() => {
+                "cropped from the top-left over black (no video processor to scale it)".to_string()
+            }
             Placement::Scale(r) => format!(
                 "scaled to {}x{} at ({}, {}), black around it",
                 r.width, r.height, r.left, r.top

@@ -256,15 +256,46 @@ impl Session {
                 .or(adapters.first())
                 .ok_or("DXGI reports no adapter at all")?,
         };
-        let device = device::create_device(&adapter.adapter)?;
+        // The device, in `select::next_device`'s order: this is only the I/O.
+        let mut refused: Vec<(select::DeviceAsk, String)> = Vec::new();
+        let (device, got) = loop {
+            let asked: Vec<select::DeviceAsk> = refused.iter().map(|(a, _)| *a).collect();
+            let Some(ask) = select::next_device(&choice, &asked) else {
+                // The hardware path asks once: its error, as it always was.
+                return Err(match refused.as_slice() {
+                    [(_, error)] => error.clone(),
+                    _ => select::join_refusals(&refused),
+                });
+            };
+            let made = match (ask.source, ask.video) {
+                (select::DeviceSource::ChosenAdapter, true) => device::create_device(&adapter.adapter),
+                (select::DeviceSource::ChosenAdapter, false) => {
+                    device::create_device_without_video(&adapter.adapter)
+                }
+                (select::DeviceSource::Warp, _) => device::create_warp_device_without_video(),
+            };
+            match made {
+                Ok(device) => break (device, ask),
+                Err(error) => refused.push((ask, error)),
+            }
+        };
         info!(
             "recorder",
             "own backend warm: capture on {}; encoder {}; offered: {}",
-            adapter.info.name,
+            select::describe_device(&adapter.info.name, got, &refused),
             Status::from_choice(&choice, &encoders).backend_name(),
             offered(&encoders)
         );
-        let adapter = adapter.info.name.clone();
+        if !refused.is_empty() {
+            warn!(
+                "recorder",
+                "own backend: the device was made without asking for video support, because the \
+                 adapter refused it with; if the device has no video processor, frames are \
+                 converted on the CPU and a resized window is cropped from its top-left corner \
+                 over black, not scaled"
+            );
+        }
+        let adapter = select::device_label(&adapter.info.name, got);
         Ok(Warm { adapters: infos, encoders, choice, device, adapter })
     }
 

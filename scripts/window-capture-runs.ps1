@@ -27,6 +27,14 @@
     window.mp4   the recording
     streams.txt  what ffmpeg says about its streams
     frame.png    the frame 1.0 s in, the middle of two seconds
+    worker-devtools.log
+                 the capture worker's log, where `bring_up` says which device it
+                 got ("own backend warm: capture on ...") and how frames are
+                 converted. The worker never echoes its log to stderr, so
+                 test.log does not have those lines; the script sets
+                 KAGE_CAPTURE_WORKER_LOG_DIR to the run's folder, which the
+                 test's worker inherits. After each run the lines containing
+                 `own backend warm:` or `converted` are printed.
 
   A run is killed, with its process tree, after -TimeoutSeconds. Once
   -BudgetMinutes have passed since the first run began, no more runs start and
@@ -122,6 +130,7 @@ try {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $log = Join-Path $dir 'test.log'
         $env:KAGE_TEST_RECORDING_DIR = $dir
+        $env:KAGE_CAPTURE_WORKER_LOG_DIR = $dir
 
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $reason = $null
@@ -165,6 +174,19 @@ try {
             }
         } catch {
             $reason = "the run itself failed: $($_.Exception.Message)"
+        }
+
+        # The worker's own log, which test.log does not have: which device the
+        # backend got and how frames were converted.
+        $workerLogs = @(Get-ChildItem -LiteralPath $dir -Filter 'worker*.log' -ErrorAction SilentlyContinue)
+        if ($workerLogs.Count -eq 0) {
+            Write-Host "Run ${label}: no worker log was found in $dir"
+        } else {
+            foreach ($wl in $workerLogs) {
+                Get-Content -LiteralPath $wl.FullName |
+                    Where-Object { $_ -match 'own backend warm:|converted' } |
+                    ForEach-Object { Write-Host "[$($wl.Name)] $_" }
+            }
         }
 
         # The frame, for a file that exists, whatever the test said. A missing

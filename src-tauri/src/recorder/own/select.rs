@@ -251,6 +251,90 @@ pub fn choose(adapters: &[Adapter], encoders: &[Encoder], force_software: bool) 
     }
 }
 
+/// Where a D3D11 device is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceSource {
+    /// The adapter the session chose.
+    ChosenAdapter,
+    /// WARP, Windows' software rasteriser, which every Windows has.
+    Warp,
+}
+
+/// One request for a device: where, and whether video support is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceAsk {
+    pub source: DeviceSource,
+    pub video: bool,
+}
+
+/// The device to ask for next, or `None` when there is nothing left to try.
+///
+/// The hardware path asks once, on its adapter, with video support: its
+/// encoder and its scaling need it, and a refusal is an error. The software
+/// fallback asks for video support first, so a GPU that has a video processor
+/// keeps GPU scaling and conversion; then for the same adapter without it,
+/// which is the adapter already chosen and (on the hosted runner) WARP behind
+/// a driver interface; then for WARP itself, which no GPU is needed for. The
+/// software encoder reads system memory and converts on the CPU, so none of
+/// the later requests needs video support. `refused` is every request
+/// already made, in any order. An unavailable backend asks for nothing.
+pub fn next_device(choice: &Choice, refused: &[DeviceAsk]) -> Option<DeviceAsk> {
+    let ask = |source, video| DeviceAsk { source, video };
+    let sequence: &[DeviceAsk] = match choice {
+        Choice::Hardware { .. } => &[ask(DeviceSource::ChosenAdapter, true)],
+        Choice::SoftwareFallback { .. } => &[
+            ask(DeviceSource::ChosenAdapter, true),
+            ask(DeviceSource::ChosenAdapter, false),
+            ask(DeviceSource::Warp, false),
+        ],
+        Choice::Unavailable { .. } => &[],
+    };
+    sequence.iter().copied().find(|a| !refused.contains(a))
+}
+
+/// What the start line says the capture runs on: the adapter's name alone
+/// when the first request worked, as it always was, and otherwise the name
+/// (or `WARP`) with what was asked.
+pub fn device_label(adapter: &str, got: DeviceAsk) -> String {
+    let name = match got.source {
+        DeviceSource::ChosenAdapter => adapter,
+        DeviceSource::Warp => "WARP",
+    };
+    if got.video {
+        name.to_string()
+    } else {
+        format!("{name} (video support not asked for)")
+    }
+}
+
+fn ask_text(ask: DeviceAsk) -> &'static str {
+    match (ask.source, ask.video) {
+        (DeviceSource::ChosenAdapter, true) => "the adapter, with video support",
+        (DeviceSource::ChosenAdapter, false) => "the adapter, without video support",
+        (DeviceSource::Warp, true) => "WARP, with video support",
+        (DeviceSource::Warp, false) => "WARP, without video support",
+    }
+}
+
+/// What the warm-up line says the capture runs on, and why: [`device_label`],
+/// then each request that was refused first and its error. Whether the device
+/// then has a video processor is not known from what was asked, so this says
+/// what was asked, not what the device has.
+pub fn describe_device(adapter: &str, got: DeviceAsk, refused: &[(DeviceAsk, String)]) -> String {
+    let label = device_label(adapter, got);
+    if refused.is_empty() {
+        return label;
+    }
+    format!("{label}, made without asking for video support (refused: {})", join_refusals(refused))
+}
+
+/// Every refusal as one string, for the error when no request was accepted.
+pub fn join_refusals(refused: &[(DeviceAsk, String)]) -> String {
+    let parts: Vec<String> =
+        refused.iter().map(|(ask, error)| format!("{}: {error}", ask_text(*ask))).collect();
+    parts.join("; ")
+}
+
 /// The audio layout the own backend records for `preset`, or why it cannot.
 ///
 /// **Every preset, since #238.** Each source the layout names is captured by
@@ -271,6 +355,88 @@ pub fn audio_layout(preset: &AudioPreset) -> Result<AudioLayout, String> {
 mod tests {
     use super::*;
     use crate::recorder::audio::{AudioSourceKind, AudioTrackSpec};
+
+    fn ask(source: DeviceSource, video: bool) -> DeviceAsk {
+        DeviceAsk { source, video }
+    }
+
+    fn software_choice() -> Choice {
+        Choice::SoftwareFallback { encoder: 0, reason: "r".to_string() }
+    }
+
+    #[test]
+    fn the_hardware_path_asks_once_with_video_support() {
+        let choice = Choice::Hardware { encoder: 0, adapter: 0 };
+        let first = ask(DeviceSource::ChosenAdapter, true);
+        assert_eq!(next_device(&choice, &[]), Some(first));
+        assert_eq!(next_device(&choice, &[first]), None);
+    }
+
+    #[test]
+    fn the_software_path_drops_video_support_then_tries_warp() {
+        let choice = software_choice();
+        let a = ask(DeviceSource::ChosenAdapter, true);
+        let b = ask(DeviceSource::ChosenAdapter, false);
+        let c = ask(DeviceSource::Warp, false);
+        assert_eq!(next_device(&choice, &[]), Some(a));
+        assert_eq!(next_device(&choice, &[a]), Some(b));
+        assert_eq!(next_device(&choice, &[a, b]), Some(c));
+        assert_eq!(next_device(&choice, &[a, b, c]), None);
+    }
+
+    #[test]
+    fn the_next_device_is_the_first_not_yet_refused_whatever_the_order() {
+        let choice = software_choice();
+        let a = ask(DeviceSource::ChosenAdapter, true);
+        let b = ask(DeviceSource::ChosenAdapter, false);
+        assert_eq!(next_device(&choice, &[b, a]), Some(ask(DeviceSource::Warp, false)));
+        assert_eq!(next_device(&choice, &[b]), Some(a));
+        // A request that is not in the sequence changes nothing.
+        assert_eq!(next_device(&choice, &[ask(DeviceSource::Warp, true)]), Some(a));
+    }
+
+    #[test]
+    fn an_unavailable_backend_asks_for_no_device() {
+        let choice = Choice::Unavailable { reason: "none".to_string() };
+        assert_eq!(next_device(&choice, &[]), None);
+    }
+
+    #[test]
+    fn a_device_that_came_first_time_is_named_as_it_always_was() {
+        let first = ask(DeviceSource::ChosenAdapter, true);
+        assert_eq!(device_label("NVIDIA GeForce", first), "NVIDIA GeForce");
+        assert_eq!(describe_device("NVIDIA GeForce", first, &[]), "NVIDIA GeForce");
+    }
+
+    #[test]
+    fn a_device_made_without_video_support_says_what_was_refused() {
+        let a = ask(DeviceSource::ChosenAdapter, true);
+        let b = ask(DeviceSource::ChosenAdapter, false);
+        let w = ask(DeviceSource::Warp, false);
+        assert_eq!(
+            device_label("Microsoft Basic Render Driver", b),
+            "Microsoft Basic Render Driver (video support not asked for)"
+        );
+        assert_eq!(device_label("Microsoft Basic Render Driver", w), "WARP (video support not asked for)");
+        let line = describe_device(
+            "Microsoft Basic Render Driver",
+            b,
+            &[(a, "D3D11CreateDevice failed: (0x887A0004)".to_string())],
+        );
+        assert_eq!(
+            line,
+            "Microsoft Basic Render Driver (video support not asked for), made without asking \
+             for video support (refused: the adapter, with video support: D3D11CreateDevice \
+             failed: (0x887A0004))"
+        );
+        let line = describe_device("X", w, &[(a, "e1".to_string()), (b, "e2".to_string())]);
+        assert!(line.starts_with("WARP (video support not asked for)"), "{line}");
+        assert!(line.contains("the adapter, with video support: e1; the adapter, without video support: e2"), "{line}");
+        assert_eq!(
+            join_refusals(&[(a, "e1".to_string()), (w, "e3".to_string())]),
+            "the adapter, with video support: e1; WARP, without video support: e3"
+        );
+    }
 
     fn gpu(name: &str, vendor: u32) -> Adapter {
         Adapter { name: name.to_string(), vendor, software: false }
