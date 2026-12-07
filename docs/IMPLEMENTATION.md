@@ -461,8 +461,9 @@ R0-01, R1-07. Checked by: Windows CI, then the owner's PC.
 ## R2-06 A frame from the test recording
 
 The Windows job already records a synthetic picture with the software encoder
-and reads the file back with the recorder's own reader. It does not decode it,
-because the runner has no ffmpeg on PATH, and nothing lets a person look at it.
+and reads the file back with the recorder's own reader. It did not decode it,
+because the runner had no ffmpeg on PATH (R2-07 stages one and puts it on PATH
+for the gate), and nothing let a person look at it.
 
 Read: `src-tauri/src/recorder/own/win/tests.rs`, `.github/workflows/ci.yml`.
 After: R0-01. Checked by: Windows CI.
@@ -484,6 +485,11 @@ can check capture at all.
 Read: `src-tauri/src/recorder/own/win/tests.rs` (its header and that test),
 `.github/workflows/ci.yml`. After: R2-06. Checked by: Windows CI.
 
+- [ ] The pinned ffmpeg is on `PATH` for the gate step, so the encoder tests'
+      own `decode` runs on the runner: every stream of each file decodes with
+      no error. The plan says where the job stages it, and what the smoke build
+      and the smoke scripts see once a real `ffmpeg.exe` is in the resource
+      folder.
 - [ ] The test runs in the `test` job with the software encoder forced, and
       uploads a frame from the recorded window as an artifact, as R2-06 does.
 - [ ] It is run twenty times on the hosted runner before it is made a required

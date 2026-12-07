@@ -210,16 +210,104 @@ jobs:
       - name: Setup (just setup)
         run: just setup
 
+      # --- ffmpeg, staged before the gate ----------------------------------
+      #
+      # The pinned ffmpeg is staged first so that the gate's own `decode` (in
+      # win/tests.rs) can run on the runner. `build` does not run on a pull
+      # request, so this job stages it itself, from the same script and pin.
+      # The cache path and key are `build`'s, character for character: a
+      # cache's path is part of its identity, so any other folder would never
+      # hit the entry `build` saves on main.
+      #
+      # It is put on PATH for the gate step and the window capture step, not
+      # for the job. The steps after them find it as an installed build does:
+      # the crate's build script (tauri_build) copies each file under the
+      # `target/ffmpeg` resource folder to `target/<profile>/ffmpeg/` when it
+      # runs, which is once per feature set and again only when a file it
+      # named changes. The smoke build step prints whether that copy exists.
+      - name: Restore ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: src-tauri/target/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/ffmpeg-pin.json', 'scripts/stage-ffmpeg.ps1') }}
+
+      - name: Stage ffmpeg (pinned) and its licence texts
+        if: ${{ steps.ffmpeg-cache.outputs.cache-hit != 'true' }}
+        id: ffmpeg-stage
+        shell: pwsh
+        run: ./scripts/stage-ffmpeg.ps1
+
+      - name: Save ffmpeg
+        if: ${{ steps.ffmpeg-stage.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: src-tauri/target/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Check the staged ffmpeg against its pin
+        shell: pwsh
+        run: ./scripts/stage-ffmpeg.ps1 -Verify
+
       # KAGE_TEST_RECORDING_DIR makes the four-track software-encoder test
       # leave game-mic.mp4 there (win/tests.rs) for the frame step below. It is
       # set on the step because the `runner` context is not available in
       # job-level `env`. The gate runs the Rust tests twice (test-rust, then
       # test-rust-devtools) and the test deletes any file at that path before
       # it writes, so what is left is the last run that reached the test.
+      #
+      # The staged ffmpeg is on PATH for this step. It fails here unless
+      # `ffmpeg` resolves to that file, so a missing one is loud and not a
+      # test's "no ffmpeg on PATH" line. With it, the four software encoder
+      # tests each decode every stream of their file in both runs, so the log
+      # has eight `decoded all N stream(s)` lines. Other tests see it too:
+      # `a_failed_remux_leaves_the_original_alone` runs, and the fixture tests
+      # in remux.rs, settle/run.rs and db/reconcile.rs still skip, because the
+      # LGPL build has no libx264 ("this ffmpeg could not write an
+      # H.264/AAC fixture"). The tests in mp4/write.rs also need `ffprobe`,
+      # which is not staged, so they still skip.
       - name: The gate (just check)
+        shell: pwsh
         env:
           KAGE_TEST_RECORDING_DIR: ${{ runner.temp }}/kage-test-recording
-        run: just check
+        run: |
+          $staged = Join-Path $env:GITHUB_WORKSPACE 'src-tauri\target\ffmpeg'
+          $env:PATH = "$staged;$env:PATH"
+          $found = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+          if ($found -ne (Join-Path $staged 'ffmpeg.exe')) {
+            throw "ffmpeg on PATH is '$found', not the staged ffmpeg.exe in $staged"
+          }
+          (& ffmpeg -version)[0]
+          just check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The window capture, counted and not required.
+      #
+      # `own_backend_records_a_window` is `#[ignore]`d, so `cargo test` skips it
+      # everywhere; this step runs it with `--ignored`, twenty times, each in a
+      # `cargo test` process of its own (scripts/window-capture-runs.ps1). It
+      # is the devtools build because only that one reads
+      # KAGE_FORCE_SOFTWARE_ENCODER=1, and the test asserts the encoder it got.
+      # The capture runs in the worker, `kage.exe` beside the test harness,
+      # which a `cargo test` that includes the integration tests builds with
+      # that run's features (tests/capture_worker.rs uses CARGO_BIN_EXE_kage).
+      # The runs are sequential and each call builds before it runs anything,
+      # so none races another over one kage.exe.
+      #
+      # `continue-on-error`: while the count is taken, a failure here is a
+      # result to read and must not fail the job. Each run keeps window.mp4, a
+      # frame, its stream listing and its log under `window/` in the folder the
+      # upload step takes.
+      - name: Window capture (counted, not required)
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          KAGE_FORCE_SOFTWARE_ENCODER: "1"
+        run: |
+          $staged = Join-Path $env:GITHUB_WORKSPACE 'src-tauri\target\ffmpeg'
+          $env:PATH = "$staged;$env:PATH"
+          ./scripts/window-capture-runs.ps1 -Folder "${{ runner.temp }}/kage-test-recording/window"
 
       # Licences and advisories. This is the licence exit's instrument, not
       # hygiene: `deny.toml` allows GPL for exactly one named thing, this
@@ -247,7 +335,10 @@ jobs:
       # What this covers is everything that can be asserted without one.
       - name: Build the binary to smoke test
         working-directory: src-tauri
-        run: cargo build --bin kage --features devtools
+        run: |
+          cargo build --bin kage --features devtools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "target/debug/ffmpeg/ffmpeg.exe exists: $(Test-Path target/debug/ffmpeg/ffmpeg.exe)"
 
       # `powershell` rather than the default `pwsh`: `PipeStream.GetAccessControl`
       # is an instance method in Windows PowerShell and moved to a static helper
@@ -312,40 +403,10 @@ jobs:
 
       # --- A frame from the test recording ---------------------------------
       #
-      # These run last, so no step above sees a real ffmpeg.exe under
-      # src-tauri/target/ffmpeg, and each runs when an earlier step failed:
-      # a file that failed its checks is the one a person most wants to look
-      # at. `build` does not run on a pull request, so this job stages the
-      # pinned ffmpeg itself, from the same script and pin. The cache path and
-      # key are `build`'s, character for character: a cache's path is part of
-      # its identity, so any other folder would never hit the entry `build`
-      # saves on main.
-      - name: Restore ffmpeg
-        if: ${{ !cancelled() }}
-        id: ffmpeg-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: src-tauri/target/ffmpeg
-          key: ffmpeg-${{ runner.os }}-${{ hashFiles('scripts/ffmpeg-pin.json', 'scripts/stage-ffmpeg.ps1') }}
-
-      - name: Stage ffmpeg (pinned) and its licence texts
-        if: ${{ !cancelled() && steps.ffmpeg-cache.outputs.cache-hit != 'true' }}
-        id: ffmpeg-stage
-        shell: pwsh
-        run: ./scripts/stage-ffmpeg.ps1
-
-      - name: Save ffmpeg
-        if: ${{ !cancelled() && steps.ffmpeg-stage.outcome == 'success' }}
-        uses: actions/cache/save@v6
-        with:
-          path: src-tauri/target/ffmpeg
-          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
-
-      - name: Check the staged ffmpeg against its pin
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: ./scripts/stage-ffmpeg.ps1 -Verify
-
+      # These run last, and each runs when an earlier step failed: a file that
+      # failed its checks is the one a person most wants to look at. The
+      # ffmpeg is the one staged before the gate.
+      #
       # The extraction is this job's, not the app's: it decodes H.264 and
       # encodes a PNG, which the app's ffmpeg never does (docs/licensing.md,
       # section 3), so it lives in a script and not behind `ffmpeg_command`.
@@ -369,6 +430,35 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
           overwrite: true
+
+      # The count, for the person who reads this log. It runs only when every
+      # step above passed (no `if:`), and then fails on purpose, so the log
+      # that the next round is given ends in this report.
+      - name: The count is in (this revision is not for merging)
+        shell: pwsh
+        run: |
+          $runs = Join-Path $env:RUNNER_TEMP 'kage-test-recording/window/runs.md'
+          Write-Host "ImageOS: $env:ImageOS"
+          Write-Host "ImageVersion: $env:ImageVersion"
+          Write-Host "Date (UTC): $([DateTime]::UtcNow.ToString('yyyy-MM-dd'))"
+          if (Test-Path -LiteralPath $runs) {
+            $rows = @(Get-Content -LiteralPath $runs | Select-Object -Skip 2)
+            $passed = @($rows | Where-Object { $_ -match '^\| \S+ \| pass \|' }).Count
+            Write-Host "$passed of $($rows.Count) passed"
+            Write-Host '| Run | Result | Seconds | Reason |'
+            Write-Host '|---|---|---|---|'
+            foreach ($row in $rows) {
+              $line = ($row -replace '[\r\n]+', ' ')
+              if ($line.Length -gt 200) { $line = $line.Substring(0, 200) + '...' }
+              Write-Host $line
+            }
+          } else {
+            Write-Host "no runs.md at $runs"
+          }
+          $copy = Join-Path $env:GITHUB_WORKSPACE 'src-tauri/target/debug/ffmpeg/ffmpeg.exe'
+          Write-Host "src-tauri/target/debug/ffmpeg/ffmpeg.exe exists: $(Test-Path -LiteralPath $copy)"
+          Write-Host '::error::This failure is deliberate: the window-capture count is above, and this revision is not for merging.'
+          exit 1
 
   # The notices gate. THIRD_PARTY_NOTICES.txt ships in the installer, and
   # `scripts/notices.mjs --check` regenerates it from Cargo.lock (cargo-about)
