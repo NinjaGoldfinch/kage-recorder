@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / manual dispatch"]
@@ -51,6 +51,7 @@ smoke scripts need everything already compiled.
 | Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
 | `just check`, with the staged ffmpeg on `PATH` | Biome, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints; and every stream of each encoder test's file decodes with no error |
 | `cargo deny check` | | licences + advisories |
+| `scripts/window-capture-runs.ps1 -Runs 1`, with the staged ffmpeg on `PATH` and `KAGE_FORCE_SOFTWARE_ENCODER=1` | one `cargo test --ignored` process of `own_backend_records_a_window`, in a devtools build, with a 10-minute step timeout | a real window is recorded through a capture worker and passes the test's assertions |
 | Build the binary to smoke test | `cargo build --bin kage --features devtools`, then prints whether `target/debug/ffmpeg/ffmpeg.exe` exists | none |
 | `scripts/smoke-daemon.ps1` | | the daemon actually runs |
 | `scripts/smoke-ui.ps1` | | the UI starts and finds it |
@@ -59,11 +60,13 @@ smoke scripts need everything already compiled.
 | `scripts/test-recording-frame.ps1` | | a frame and the stream listing can be extracted from the four-track test's file |
 | Upload the test recording and its frame | `actions/upload-artifact` | none |
 
-The last two rows run when an earlier step failed.
+The last two rows run when an earlier step failed. A failure of the window
+step skips the smoke steps, the `measure.ps1` check and the layout gate in that
+run; the frame step and the upload still run.
 
-**ffmpeg is staged before the gate and is on `PATH` for one step only**: the
-gate. `PATH` is set inside the step, not in `$GITHUB_PATH`, and the gate step
-fails unless `ffmpeg` resolves to the staged `ffmpeg.exe`, so a missing one
+**ffmpeg is staged before the gate and is on `PATH` for two steps only**: the
+gate and the window step. `PATH` is set inside each step, not in
+`$GITHUB_PATH`, and each step fails unless `ffmpeg` resolves to the staged `ffmpeg.exe`, so a missing one
 fails loudly and not as a test's "no ffmpeg on PATH" line. What the later
 steps see is the copy beside the binary: the crate's
 build script (`tauri_build`) copies each file under the `target/ffmpeg`
@@ -129,7 +132,9 @@ middle of 300 frames at 60 fps. It fails the job with one of two messages:
   could not decode a frame from it, or wrote none.
 
 The artifact is `test-recording-windows-latest-<sha>`, kept seven days, and
-holds `game-mic.mp4`, `streams.txt` and `frame.png`, or whichever exist. On a
+holds `game-mic.mp4`, `streams.txt` and `frame.png`, and a `window/` folder
+with `runs.md` and `run-01/` (`window.mp4`, `streams.txt`, `frame.png`,
+`test.log` and `worker-devtools.log`), or whichever exist. On a
 pull request `<sha>` is the merge commit GitHub tested, not the head of the
 branch. The frame should show eight vertical colour bars at 320 by 240. The
 gate's own `decode` also decodes every stream of the file, with the same
@@ -141,45 +146,49 @@ on main. On a miss the job downloads the pinned archive and stages it, which
 `build` does too; the time has not been measured. It happens before the gate
 now, so a failed download or a pin mismatch stops the job there.
 
-#### The window test is not run in CI
+#### The window test runs in CI
 
-`own_backend_records_a_window` is `#[ignore]`d, so `cargo test` skips it, on a
-developer's machine too, where there may be no desktop session. It was tried
-on the hosted runner: twenty `cargo test` processes in one `test` job, each
-with `--ignored`, the `devtools` feature and `KAGE_FORCE_SOFTWARE_ENCODER=1`
-(which only a devtools build reads), by `scripts/window-capture-runs.ps1`. On
-the image `win25-vs2026`, version `20261129.326.1`, on 2026-12-07, 0 of 20
-passed. Every run panicked at `prepare` with `D3D11CreateDevice failed: The
+`own_backend_records_a_window` records a real window through a capture worker.
+It is `#[ignore]`d, so `cargo test` skips it, because a developer's machine may
+have no desktop session. The `test` job runs it in a step of its own after
+`cargo deny check`: `scripts/window-capture-runs.ps1 -Runs 1`, which builds
+once and runs one `cargo test` process with `--ignored`, the `devtools` feature
+and `KAGE_FORCE_SOFTWARE_ENCODER=1` (which only a devtools build reads). The
+staged ffmpeg is on `PATH` for the step, checked as the gate's is, and the step
+has a 10-minute timeout. The step is required: it has no `continue-on-error`
+and no `if:`. The script is why it is not a bare `cargo test`: it fails when no
+test ran, bounds the run, kills and reports a leftover worker, and extracts the
+frame.
+
+**Passed** means the test's own assertions held: the file is structurally
+playable, it has video only, the encoder is the forced software one, and every
+stream decodes. The picture is not asserted. `window/run-01/frame.png` is
+uploaded in the artifact for a person to open, and it should show a flat
+orange client area (R 220 G 160 B 40) with no title bar; a mouse pointer or a
+thin capture border on it does not make the frame wrong. Nobody has opened one
+yet.
+
+The record: 20 of 20 on win25-vs2026 20261129.326.1 on 2026-12-07. Every run's
+worker log has the warm line `own backend warm: capture on Microsoft Basic
+Render Driver (video support not asked for), ...` (an excerpt), which also
+says the adapter refused a device with video support (0x887A0004). The
+worker logs say "converted on the CPU" and never "converted by the video
+processor". Before the device change, R2-07's count on the same image was 0
+of 20: every run panicked at `prepare` with `D3D11CreateDevice failed: The
 specified device interface or feature level is not supported on this system.
-(0x887A0004)`. No run reached `start`, so no window frame was recorded and the
-encoder assertion was not exercised. The twenty runs are one VM and one image,
-so they say nothing about other machines.
+(0x887A0004)`. These are one VM image, so they say nothing about other
+machines.
 
-What failed is the backend's own device, before WGC was asked for anything, so
-the runs say nothing about WGC on the runner either. DXGI lists two adapters
-there, both the Microsoft Basic Render Driver, and `device::create_device` is
-refused on each with that error: the video-processor test's `SKIPPED` line in
-the gate's log of the same job says so. The backend asks an adapter DXGI lists
-for a device with video support and does not try again without it
-(`session::bring_up`); only the tests' own WARP device does. Not known: whether
-the Basic Render Driver gives a device when video support is not asked for,
-and whether WGC captures there once it does.
+The test never changes its window's size, so the runs show the CPU conversion
+on the backend's own device and do not show the crop; that is
+`a_frame_is_copied_or_cropped_over_black_without_a_video_processor`, on a WARP
+device in the gate.
 
-R2-10 changed the backend to ask for a device without video support when the
-software encoder is in use and the adapter refuses it, and counts the test
-again: a step after the gate runs the script (twenty runs, devtools build,
-`KAGE_FORCE_SOFTWARE_ENCODER=1`), and the job's last step prints the count and
-fails on purpose. Each run's folder has `worker-devtools.log`, where the warm
-line says which device the backend got. This section is rewritten with the
-result.
-
-Until that result is written, the test stays switched off. The script is
-kept: it builds once, runs a test N times with a timeout each, and writes
-`runs.md`, a table of run, result, seconds and reason, with each run's
-`window.mp4`, `streams.txt`, `frame.png` (1.0 s in), `test.log` and the
-worker's log. Run it
-from a Windows box with a desktop, or add a step that calls it, to count again.
-The test's doc comment says what was tried.
+The script's `-Runs` default is for counting by hand: it builds once, runs the
+test N times with a timeout each, and writes `runs.md`, a table of run, result,
+seconds and reason, with each run's `window.mp4`, `streams.txt`, `frame.png`
+(1.0 s in), `test.log` and the worker's log. Run it from a Windows box with a
+desktop to count again.
 
 ### The tree is at zero Biome warnings, and that is the point
 

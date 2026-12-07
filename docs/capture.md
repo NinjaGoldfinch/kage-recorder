@@ -348,12 +348,13 @@ four-track file is left for the CI job, which uploads a frame from it, and the
 tests also decode every stream of each encoder test's file, with the staged
 ffmpeg that the gate step puts on `PATH`. The window test,
 `own_backend_records_a_window`, records a real window through a worker. It stays
-`#[ignore]`d: twenty runs on the hosted runner all failed at `prepare`, where
-the Basic Render Driver refused the device the backend asks for
-(`D3D11CreateDevice`, 0x887A0004), so CI does not run it
-([ci-and-releases.md](ci-and-releases.md#the-window-test-is-not-run-in-ci)).
-So the backend itself has not come up on a machine with no GPU: what runs
-there is the encoding half, on a WARP device the tests make.
+`#[ignore]`d, because a developer's machine may have no desktop, and CI's
+`test` job runs it in a step after the gate, through
+`scripts/window-capture-runs.ps1`, with the software encoder forced
+([ci-and-releases.md](ci-and-releases.md#the-window-test-runs-in-ci)). On the
+runner the backend comes up on the Basic Render Driver without video support
+and converts on the CPU. The test never changes its window's size, so it shows
+the CPU conversion on the backend's own device and does not show the crop.
 The asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
 and runs on the box.
 

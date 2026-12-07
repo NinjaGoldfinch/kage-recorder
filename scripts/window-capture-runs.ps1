@@ -4,9 +4,9 @@
   Runs the window-capture test several times and counts the passes.
 
 .DESCRIPTION
-  CI does not run this: the twenty runs it made on the hosted runner all failed
-  at `prepare` (see the test's doc comment). To count again, add a CI step that
-  runs it after the gate, or run it on a Windows box. Each run is one
+  CI runs this: the `test` job's window step runs it after the gate with
+  `-Runs 1`. A person can run it with more runs on a Windows box, to count.
+  Each run is one
   `cargo test` process, so nothing carries over from one to the next:
 
     KAGE_TEST_RECORDING_DIR=<Folder>/run-NN
