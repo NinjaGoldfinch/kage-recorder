@@ -7,6 +7,7 @@
 //! user touches the recordings folder directly.
 
 pub mod adopt;
+mod cloud;
 pub mod documents;
 pub mod finalize;
 mod in_use;

@@ -587,11 +587,11 @@ sent to the window.
 Read: `docs/cloud.md` ("The upload state machine", "Tables"). After: R2-09.
 Checked by: the gate.
 
-- [ ] One migration adds `cloud_uploads`, one row for each recording that is or
+- [x] One migration adds `cloud_uploads`, one row for each recording that is or
       was queued, and `cloud_upload_parts`.
-- [ ] The states are exactly the design's: queued, preparing, uploading, paused,
+- [x] The states are exactly the design's: queued, preparing, uploading, paused,
       completing, done, failed, over quota, cancelled.
-- [ ] Deleting a recording removes its upload rows.
+- [x] Deleting a recording removes its upload rows.
 
 ## K1-21 The account
 

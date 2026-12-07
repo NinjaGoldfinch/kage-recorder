@@ -27,13 +27,14 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | `settings.rs` | The `settings_kv` store: UI preferences and the audio preset |
 | `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
 | `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
+| `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal. No queries yet |
 | `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
 | `tests.rs` | The tests written before the split, kept whole |
 
 Adding to the database follows one recipe:
 
 1. **A new migration** is the last `M::up` in `db/migrations.rs`, and nowhere
-   else. `user_version` follows from the list's length (20 entries today), so
+   else. `user_version` follows from the list's length (21 entries today), so
    there is no number to update. An existing entry is never edited.
 2. **A new group of queries** is a new file `db/<name>.rs` holding its types and
    an `impl Db` block, as `documents.rs` does. It is declared in `mod.rs` as a
@@ -117,6 +118,8 @@ erDiagram
     recordings ||--o{ samples : "has"
     recordings ||--o{ game_documents : "derived from"
     recordings ||--o| archive_attempts : "fetched once"
+    recordings ||--o| cloud_uploads : "uploaded as"
+    cloud_uploads ||--o{ cloud_upload_parts : "has"
     recordings |o--o| games : "VOD of, SET NULL"
     blocks ||--o{ games : "groups"
     games ||--o| game_reviews : "has"
@@ -178,6 +181,29 @@ erDiagram
         TEXT    app_version
         INTEGER attempted_at "unix millis"
         TEXT    outcome "archived, missing, failed"
+    }
+    cloud_uploads {
+        INTEGER recording_id PK "and FK, ON DELETE CASCADE"
+        TEXT    client_vod_id "UNIQUE"
+        TEXT    vod_id "nullable"
+        TEXT    upload_id "nullable"
+        TEXT    state "CHECK: queued, preparing, uploading, paused, completing, done, failed, over_quota, cancelled"
+        TEXT    source_path
+        INTEGER source_bytes
+        INTEGER part_size "nullable"
+        INTEGER bytes_sent "default 0"
+        INTEGER attempts "default 0"
+        INTEGER next_attempt_at "nullable, unix millis"
+        TEXT    last_error "nullable"
+        TEXT    reason "CHECK: auto, manual"
+        INTEGER queued_at "unix millis"
+        INTEGER done_at "nullable, unix millis"
+    }
+    cloud_upload_parts {
+        INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
+        INTEGER part_number PK "CHECK: 1 to 10000"
+        TEXT    etag
+        TEXT    md5
     }
     game_documents {
         INTEGER recording_id PK "and FK, ON DELETE CASCADE"
@@ -339,6 +365,7 @@ user's own account of their sessions.
 | 18 | `game_reviews.notes_converted` | The review rail's free-notes box was removed: a moment is a timed note, the game is a takeaway. A once-flag like `stamps_converted`: existing reviews start at 0, and their next open (`Db::open_game_for_review`) moves what is left of the free notes, after the stamps, into one takeaway and empties them. Reviews made after the migration start at 1, so a later use of the column is never swept into a takeaway |
 | 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep: it skips only a row with a step still pending, and a migrated row has none |
 | 20 | `recordings.platform` (nullable) | The match document's top-level `platformId` as the client spells it (`OC1` in both recorded fixtures), with no list of known values and no mapping. With `game_id` it names a match outside this machine. NULL means no platform: a custom game (it never reaches match history), a recording made before the migration whose document is not archived, one whose summary never landed, an import, or a document that has none. Only the column is added, because SQL cannot read the gzipped documents; older rows are filled at the daemon's start from the archive (see "Derived data is re-derived from the archive") |
+| 21 | `cloud_uploads`, `cloud_upload_parts` | One row for each recording that is or was queued for the cloud, and the parts of its transfer. `state` and `reason` are CHECKs (the nine states and `auto`/`manual`; `db/cloud.rs` keeps the Rust spellings equal to them). CASCADE from `recordings`, so a local delete removes the upload rows and never the cloud copy. The parts' key points at `cloud_uploads`, not at `recordings`: no part exists without its upload, and an upload row can be removed on its own (docs/cloud.md, "Keeping the two libraries in step": the cloud copy is gone and the local row is `done`), which takes its parts with it. A new attempt keeps the upload row and clears its parts ("Expired or failed attempt"), so nothing cascades there. `part_number` is capped at the server's 10,000. No token is stored. Nothing reads or writes the tables yet; [cloud.md](cloud.md) has the state machine |
 
 ### Derived data is re-derived from the archive
 

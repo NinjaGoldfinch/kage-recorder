@@ -495,6 +495,44 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         -- daemon fills older rows from them at start (`derive`).
         ALTER TABLE recordings ADD COLUMN platform TEXT;
         ",
+    ), M::up(
+        "
+        -- One row for each recording that is or was queued for the cloud, and
+        -- the parts of its transfer. The cascade from `recordings` means a
+        -- local delete removes the upload rows and never the cloud copy.
+        -- The parts hang off the upload, not the recording: no part exists
+        -- without its upload, and an upload row can be removed on its own
+        -- (the cloud copy is gone and the local row is done), which takes
+        -- its parts with it. A recording's removal reaches both through that
+        -- chain. The parts are only a hint for resuming, because the
+        -- server's list is the truth. Part numbers stop at the server's
+        -- limit of 10,000 parts. The state machine is in docs/cloud.md.
+        CREATE TABLE cloud_uploads (
+            recording_id     INTEGER PRIMARY KEY REFERENCES recordings(id) ON DELETE CASCADE,
+            client_vod_id    TEXT NOT NULL UNIQUE,
+            vod_id           TEXT,
+            upload_id        TEXT,
+            state            TEXT NOT NULL
+                CHECK (state IN ('queued', 'preparing', 'uploading', 'paused', 'completing', 'done', 'failed', 'over_quota', 'cancelled')),
+            source_path      TEXT NOT NULL,
+            source_bytes     INTEGER NOT NULL,
+            part_size        INTEGER,
+            bytes_sent       INTEGER NOT NULL DEFAULT 0,
+            attempts         INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at  INTEGER, -- unix millis
+            last_error       TEXT,
+            reason           TEXT NOT NULL CHECK (reason IN ('auto', 'manual')),
+            queued_at        INTEGER NOT NULL, -- unix millis
+            done_at          INTEGER -- unix millis
+        );
+        CREATE TABLE cloud_upload_parts (
+            recording_id  INTEGER NOT NULL REFERENCES cloud_uploads(recording_id) ON DELETE CASCADE,
+            part_number   INTEGER NOT NULL CHECK (part_number BETWEEN 1 AND 10000),
+            etag          TEXT NOT NULL,
+            md5           TEXT NOT NULL,
+            PRIMARY KEY (recording_id, part_number)
+        );
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

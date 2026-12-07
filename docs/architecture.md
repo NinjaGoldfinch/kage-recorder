@@ -112,6 +112,7 @@ flowchart TB
 | `db/settings.rs` | The `settings_kv` store: UI preferences and the audio preset | `get_ui_prefs`, `set_ui_pref`, `get_audio_preset` |
 | `db/retention.rs` | The retention policy and the disk-usage total, over the single-row `settings` table | `RetentionPolicy` |
 | `db/settle_states.rs` | The settle step states of a recording and the rule for a summary that has not fully landed | `SettleRow`, `settle_row`, `recordings_awaiting_summary` |
+| `db/cloud.rs` | The cloud upload queue's states and reasons, as the `cloud_uploads` CHECKs spell them; the queries arrive with the code that uses them | `UploadState`, `UploadReason` |
 | `db/reconcile.rs` | Reconciling DB rows against files on disk, and finishing the recordings a dead daemon left open: an own-backend file repaired in Rust first (`mp4::write::repair`), then every file remuxed. A file still open elsewhere is left for a later start, and the scan sweeps stale remux temp files (#307) | `reconcile`, `recover_unfinished`, `recovery_action` |
 | `db/finalize.rs` | The one write that finishes a recording: row, markers, samples and game in one transaction | `finalize_recording` |
 | `db/in_use.rs` | Whether a file is still open in another process: an exclusive open (`share_mode(0)`) on Windows, retried for up to ten seconds by recovery; always free elsewhere | `is_free`, `wait_for_writer`, `wait_until_free` |
