@@ -679,10 +679,11 @@ pub fn set_autostart(ctx: &Ctx, enabled: bool) -> Result<AutostartStatus, String
 /// Whether the app can safely exit into an installer right now, as the two
 /// halves that know see it.
 ///
-/// A poisoned recorder lock counts as *recording*. It cannot actually happen
-/// — nothing in the recorder path panics while holding it — but the failure
-/// mode if it ever did is asymmetric: guessing "idle" wrong ends a game's
-/// capture, and guessing "busy" wrong costs a click.
+/// A poisoned recorder lock counts as *recording*. The supervisor carries on
+/// with such a lock and leaves it poisoned (see `Supervisor`), so this reads
+/// "busy" until the daemon restarts. The failure mode is asymmetric: guessing
+/// "idle" wrong ends a game's capture, and guessing "busy" wrong costs a
+/// click.
 fn update_gate(ctx: &Ctx) -> Result<(), String> {
     let busy = is_recording(ctx).unwrap_or(true);
     update::installable(&ctx.supervisor.status().state, busy)

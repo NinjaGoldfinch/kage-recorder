@@ -645,7 +645,8 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     }
 
     // Recordings an older extraction wrote are re-derived from their archived
-    // documents (#349): locally, no client, no network. Off the runtime and
+    // documents (#349), and a missing platform is read from the archived match
+    // document: locally, no client, no network. Off the runtime and
     // not awaited, so a large library never delays the pipe coming up; rows
     // update in the open library through the event, like any other edit.
     {

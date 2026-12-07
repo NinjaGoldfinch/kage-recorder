@@ -108,6 +108,7 @@ function row(id: number, over: Partial<RecordingRow> = {}): RecordingRow {
     lp_after: null,
     lp_before: null,
     lp_delta: null,
+    platform: null,
     ...over,
   } as RecordingRow;
 }

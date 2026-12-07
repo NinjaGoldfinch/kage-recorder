@@ -6,6 +6,10 @@
 //! own documents, with no League client and no network. Nothing is ever
 //! backfilled by hand.
 //!
+//! The platform of a recording (`recordings.platform`) is also read from the
+//! archive, for rows the match document reached before the column existed. It
+//! has no version: it is filled where it is missing and never replaced.
+//!
 //! The scoreboard is the first derivation. It is derived exactly as the live
 //! path builds it: the live snapshot's board, replaced by the match-history
 //! board where there is one, which takes what only the live capture knew
@@ -20,7 +24,7 @@ use crate::db::Db;
 use crate::live_client::{self, AllGameData, Scoreboard};
 use crate::match_summary::{board_player, carry_live_fields, runes_of};
 use crate::{debug, info, warn};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The version of the scoreboard extraction. **Bump it whenever
 /// `derive_scoreboard`'s output changes for the same documents**: every
@@ -116,36 +120,87 @@ fn name_by_line(board: &Scoreboard, p: &crate::lcu::ParticipantSummary) -> Optio
     }
 }
 
-/// Re-derives every finished recording an older extraction wrote, from its
-/// archived documents. Returns how many rows changed. Run at daemon start,
-/// off the async runtime: it is database and CPU work, a few milliseconds a
-/// recording.
+/// Re-derives from the archived documents, locally, with no client: the
+/// scoreboard of every finished recording an older extraction wrote, and the
+/// platform of every finished recording with a match document and none
+/// (`fill_platform`, which never replaces one). Returns how many distinct rows
+/// changed by either, so a caller that tests `> 0` knows the library moved.
+/// Run at daemon start and after a catch-up, off the async runtime: it is
+/// database and CPU work, a few milliseconds a recording.
 pub fn rederive_outdated(db: &Db) -> usize {
+    let mut changed: HashSet<i64> = HashSet::new();
+    rederive_scoreboards(db, &mut changed);
+    fill_platforms(db, &mut changed);
+    changed.len()
+}
+
+fn rederive_scoreboards(db: &Db, changed: &mut HashSet<i64>) {
     let ids = match db.recordings_to_rederive(SCOREBOARD_VERSION) {
         Ok(ids) => ids,
         Err(e) => {
             warn!("derive", "could not list recordings to re-derive: {e}");
-            return 0;
+            return;
         }
     };
     if ids.is_empty() {
-        return 0;
+        return;
     }
     let names = db.champion_names().unwrap_or_default();
-    let mut changed = 0;
+    let mut done = 0;
     for id in &ids {
         match rederive_one(db, *id, &names) {
-            Ok(true) => changed += 1,
+            Ok(true) => {
+                done += 1;
+                changed.insert(*id);
+            }
             Ok(false) => {}
             Err(e) => warn!("derive", "could not re-derive recording {id}: {e}"),
         }
     }
     info!(
         "derive",
-        "re-derived {changed} of {} recording(s) to scoreboard version {SCOREBOARD_VERSION}",
+        "re-derived {done} of {} recording(s) to scoreboard version {SCOREBOARD_VERSION}",
         ids.len()
     );
-    changed
+}
+
+/// Reads the platform out of each archived match document that has not given
+/// it yet. A document that names none, or another game, is left and read
+/// again at the next start.
+fn fill_platforms(db: &Db, changed: &mut HashSet<i64>) {
+    let rows = match db.recordings_missing_platform() {
+        Ok(rows) => rows,
+        Err(e) => {
+            warn!("derive", "could not list recordings missing a platform: {e}");
+            return;
+        }
+    };
+    if rows.is_empty() {
+        return;
+    }
+    let mut filled = 0;
+    for (id, game_id) in &rows {
+        let text = match db.get_document(*id, DocumentKind::Match) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!("derive", "could not read the match document of recording {id}: {e}");
+                continue;
+            }
+        };
+        let Some(platform) = crate::lcu::platform_from_match_document(&text, *game_id) else {
+            continue;
+        };
+        match db.fill_platform(*id, &platform) {
+            Ok(true) => {
+                filled += 1;
+                changed.insert(*id);
+            }
+            Ok(false) => {}
+            Err(e) => warn!("derive", "could not write the platform of recording {id}: {e}"),
+        }
+    }
+    info!("derive", "filled the platform of {filled} of {} recording(s)", rows.len());
 }
 
 fn rederive_one(db: &Db, id: i64, names: &HashMap<i64, String>) -> Result<bool, crate::db::DbError> {
@@ -354,6 +409,38 @@ mod tests {
 
         // Current now, so a second start does nothing.
         assert_eq!(rederive_outdated(&db), 0);
+    }
+
+    /// Archive only, no client: the platform comes from the match document
+    /// and fills once.
+    #[test]
+    fn the_platform_is_filled_from_the_archived_match_document_once() {
+        let db = Db::open_temporary().unwrap();
+        let id = finished(&db);
+        let game_id = serde_json::from_str::<serde_json::Value>(MATCH).unwrap()["gameId"].as_i64().unwrap();
+        db.update_match_metadata(
+            id,
+            &crate::db::MatchMetadata { game_id: Some(game_id), ..Default::default() },
+        )
+        .unwrap();
+        db.put_document(id, DocumentKind::Match, MATCH, 0).unwrap();
+        // The scoreboard is current, so only the platform is left to do.
+        db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION).unwrap();
+
+        assert_eq!(rederive_outdated(&db), 1);
+        assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
+        assert_eq!(rederive_outdated(&db), 0);
+    }
+
+    /// A row with a game id but no match document is not touched.
+    #[test]
+    fn a_row_with_no_match_document_keeps_no_platform() {
+        let db = Db::open_temporary().unwrap();
+        let id = finished(&db);
+        db.update_match_metadata(id, &crate::db::MatchMetadata { game_id: Some(5), ..Default::default() })
+            .unwrap();
+        assert_eq!(rederive_outdated(&db), 0);
+        assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
     }
 
     /// A recording with no documents is left for the fetch-once catch-up,

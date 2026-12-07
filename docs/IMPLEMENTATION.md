@@ -424,15 +424,19 @@ Read: `src-tauri/src/lcu/` (`GameIdentity`, `gameflow.rs`, `match_data.rs`),
 `src-tauri/src/db/mod.rs` (`recordings`), `fixtures/`. After: R2-01. Checked by:
 the gate.
 
-- [ ] The plan says where the platform comes from in the League client's local
+- [x] The plan says where the platform comes from in the League client's local
       API, with a recorded fixture that shows it. If no fixture shows it, stop
       and say so.
-- [ ] A migration adds a nullable platform to `recordings`. It is filled when a
-      recording starts or finishes, and backfilled for old recordings where an
-      archived match document has it.
-- [ ] The recording row in the contract carries it, and the contract is
+- [x] A migration adds a nullable platform to `recordings`. It is filled when
+      the post-game summary from match history lands (the deferred patch and the
+      connect sweep, and the backfill button where the list's entry carries
+      one, which no fixture shows), because the match document does not exist
+      when a recording starts or finishes. It is filled for older recordings
+      from an archived match document at the daemon's start. A custom game and a
+      recording whose summary never landed have none.
+- [x] The recording row in the contract carries it, and the contract is
       regenerated.
-- [ ] A recording with no platform is still listed and playable.
+- [x] A recording with no platform is still listed and playable.
 
 ## R2-05 Video bitrate as a setting
 

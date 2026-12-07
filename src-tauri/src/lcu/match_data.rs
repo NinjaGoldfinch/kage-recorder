@@ -295,6 +295,11 @@ struct PlayerIdentity {
 struct GameDto {
     #[serde(rename = "gameId")]
     game_id: i64,
+    /// The platform the match was played on, as the client spells it. The
+    /// document's top level only: the `platformId` and `currentPlatformId`
+    /// on each participant's identity describe that player's account.
+    #[serde(rename = "platformId", default)]
+    platform_id: Option<String>,
     #[serde(rename = "queueId")]
     queue_id: i64,
     /// `"15.3.412.9873"`. Stored whole rather than trimmed to `15.3`: the
@@ -456,6 +461,9 @@ pub struct MatchSummary {
     pub role: Option<String>,
     /// `gameVersion`, e.g. `"15.3.412.9873"`.
     pub patch: Option<String>,
+    /// The match document's top-level `platformId`, e.g. `"OC1"`, as the
+    /// client spells it. Only match history carries it.
+    pub platform: Option<String>,
 }
 
 impl MatchSummary {
@@ -474,6 +482,7 @@ impl MatchSummary {
         self.assists = self.assists.or(other.assists);
         self.role = self.role.take().or(other.role);
         self.patch = self.patch.take().or(other.patch);
+        self.platform = self.platform.take().or(other.platform);
     }
 
     /// Whether this is worth writing to a row at all. A summary that
@@ -905,7 +914,33 @@ fn extract_summary(me: &CurrentSummoner, game: &GameDto) -> Result<MatchSummary,
         assists: Some(participant.stats.assists),
         role: position(participant.timeline.as_ref()),
         patch: non_empty(&game.game_version).map(str::to_string),
+        platform: platform(&game.platform_id),
     })
+}
+
+/// A platform as the client spelled it. Only an empty string is no platform:
+/// it is not trimmed or case-folded, because it is stored as received.
+fn platform(raw: &Option<String>) -> Option<String> {
+    raw.clone().filter(|p| !p.is_empty())
+}
+
+/// The platform a match document names, for a recording whose game id is
+/// `game_id`. Pure. `None` for text that is not JSON, a document with no
+/// top-level `platformId` or an empty one, and a document of another game:
+/// a platform names a match only beside the game id it came with.
+pub fn platform_from_match_document(text: &str, game_id: i64) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(rename = "gameId")]
+        game_id: Option<i64>,
+        #[serde(rename = "platformId", default)]
+        platform_id: Option<String>,
+    }
+    let head: Head = serde_json::from_str(text).ok()?;
+    if head.game_id != Some(game_id) {
+        return None;
+    }
+    platform(&head.platform_id)
 }
 
 #[cfg(test)]
@@ -1186,6 +1221,7 @@ mod tests {
                 assists: Some(5),
                 role: None,
                 patch: None,
+                platform: None,
             }
         );
     }
@@ -1475,8 +1511,10 @@ mod tests {
             assists: Some(1),
             role: Some("Middle".to_string()),
             patch: Some("15.3.412.9873".to_string()),
+            platform: Some("OC1".to_string()),
         });
 
+        assert_eq!(summary.platform.as_deref(), Some("OC1"), "the eog block has none");
         assert_eq!(summary.win, Some(true), "the un-joined source wins");
         assert_eq!(summary.champion_id, Some(99));
         assert_eq!(summary.kills, Some(7));
@@ -1485,6 +1523,75 @@ mod tests {
         assert_eq!(summary.queue_id, Some(420));
         assert_eq!(summary.role.as_deref(), Some("Middle"));
         assert_eq!(summary.patch.as_deref(), Some("15.3.412.9873"));
+    }
+
+    #[test]
+    fn a_summary_carrying_only_a_platform_is_still_empty() {
+        let summary = MatchSummary { platform: Some("OC1".to_string()), ..Default::default() };
+        assert!(summary.is_empty());
+    }
+
+    const GAME_DOC: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/lcu/match-history-game.json"
+    ));
+    const PAIRED_DOC: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/lcu/match-history-paired.json"
+    ));
+
+    fn game_id_of(doc: &str) -> i64 {
+        serde_json::from_str::<serde_json::Value>(doc).unwrap()["gameId"].as_i64().unwrap()
+    }
+
+    #[test]
+    fn the_summary_carries_the_documents_platform() {
+        let game = real_game();
+        let summary = extract_summary(&real_me(), &game).unwrap();
+        assert_eq!(summary.platform.as_deref(), Some("OC1"));
+        let summary = extract_summary(&real_me(), &paired_game()).unwrap();
+        assert_eq!(summary.platform.as_deref(), Some("OC1"));
+    }
+
+    #[test]
+    fn a_match_document_names_its_platform() {
+        for doc in [GAME_DOC, PAIRED_DOC] {
+            assert_eq!(platform_from_match_document(doc, game_id_of(doc)).as_deref(), Some("OC1"));
+        }
+    }
+
+    /// The participants' identities carry a `platformId` too, and it is an
+    /// account's, not the match's.
+    #[test]
+    fn only_the_top_level_key_is_the_platform() {
+        let mut doc: serde_json::Value = serde_json::from_str(PAIRED_DOC).unwrap();
+        let id = doc["gameId"].as_i64().unwrap();
+        doc.as_object_mut().unwrap().remove("platformId");
+        assert!(PAIRED_DOC.matches("platformId").count() > 1, "the players carry one");
+        let text = doc.to_string();
+        assert!(text.contains("platformId"), "the players still carry one");
+        assert_eq!(platform_from_match_document(&text, id), None);
+    }
+
+    #[test]
+    fn a_platform_is_stored_as_spelled_and_empty_is_none() {
+        let id = game_id_of(PAIRED_DOC);
+        let with = |value: &str| {
+            let mut doc: serde_json::Value = serde_json::from_str(PAIRED_DOC).unwrap();
+            doc["platformId"] = serde_json::Value::String(value.to_string());
+            doc.to_string()
+        };
+        assert_eq!(platform_from_match_document(&with(""), id), None);
+        assert_eq!(platform_from_match_document(&with("euw1"), id).as_deref(), Some("euw1"));
+        assert_eq!(platform_from_match_document(&with(" OC1"), id).as_deref(), Some(" OC1"));
+    }
+
+    #[test]
+    fn a_document_of_another_game_or_no_json_has_no_platform() {
+        let id = game_id_of(PAIRED_DOC);
+        assert_eq!(platform_from_match_document(PAIRED_DOC, id + 1), None);
+        assert_eq!(platform_from_match_document("not json", id), None);
+        assert_eq!(platform_from_match_document("{}", id), None);
     }
 
     /// A summary that established nothing is not an answer. Writing one

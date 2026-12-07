@@ -215,6 +215,34 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Finished recordings with a game id, no platform and an archived match
+    /// document: `(id, game_id)`, the platform pass's work list
+    /// (`derive::rederive_outdated`). A custom game has no match document, and
+    /// a row with none has nothing to read, so neither is listed. Not a rule
+    /// of what a recording owes: a missing platform asks nothing of the client.
+    pub fn recordings_missing_platform(&self) -> Result<Vec<(i64, i64)>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.game_id FROM recordings r
+             WHERE r.finished_at IS NOT NULL AND r.platform IS NULL AND r.game_id IS NOT NULL
+               AND EXISTS (SELECT 1 FROM game_documents d
+                           WHERE d.recording_id = r.id AND d.kind = 'match')
+             ORDER BY r.started_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Writes a platform read from the archive, only where the row has none.
+    /// A platform already there came from a live answer about the same game
+    /// id; the archive fills a gap and never corrects.
+    pub fn fill_platform(&self, recording_id: i64, platform: &str) -> Result<bool, DbError> {
+        Ok(self.pool.write().execute(
+            "UPDATE recordings SET platform = ?2 WHERE id = ?1 AND platform IS NULL",
+            params![recording_id, platform],
+        )? > 0)
+    }
+
     /// Records the last catch-up attempt for a recording.
     pub fn record_archive_attempt(
         &self,
@@ -270,6 +298,44 @@ mod tests {
         let packed = compress(text);
         assert_eq!(decompress(&packed).as_deref(), Some(text));
         assert!(packed.len() * 4 < text.len(), "{} of {} bytes", packed.len(), text.len());
+    }
+
+    fn a_finished_game(db: &Db, path: &str, game_id: Option<i64>) -> i64 {
+        db.insert_recording(&crate::db::NewRecording {
+            path: path.into(),
+            started_at: 1000,
+            finished_at: Some(2000),
+            game_id,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn recordings_missing_a_platform_are_those_with_a_match_document_to_read() {
+        let db = Db::open_temporary().unwrap();
+        let listed = a_finished_game(&db, "/a.mp4", Some(7));
+        db.put_document(listed, DocumentKind::Match, "{}", 0).unwrap();
+        let no_document = a_finished_game(&db, "/b.mp4", Some(8));
+        let custom = a_finished_game(&db, "/c.mp4", None);
+        db.put_document(custom, DocumentKind::Match, "{}", 0).unwrap();
+        let has_platform = a_finished_game(&db, "/d.mp4", Some(9));
+        db.put_document(has_platform, DocumentKind::Match, "{}", 0).unwrap();
+        db.fill_platform(has_platform, "OC1").unwrap();
+        let open = db.begin_recording("/e.mp4", 3000, None).unwrap();
+        db.put_document(open, DocumentKind::Match, "{}", 0).unwrap();
+        let _ = no_document;
+
+        assert_eq!(db.recordings_missing_platform().unwrap(), vec![(listed, 7)]);
+    }
+
+    #[test]
+    fn the_archive_fills_a_platform_and_never_replaces_one() {
+        let db = Db::open_temporary().unwrap();
+        let id = a_finished_game(&db, "/a.mp4", Some(7));
+        assert!(db.fill_platform(id, "OC1").unwrap());
+        assert!(!db.fill_platform(id, "EUW1").unwrap());
+        assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
     }
 
     #[test]
