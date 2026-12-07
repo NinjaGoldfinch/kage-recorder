@@ -1,0 +1,70 @@
+//! The `settings_kv` store: UI preferences and the audio preset.
+
+use super::{Db, DbError};
+use crate::recorder::audio::AudioPreset;
+use crate::warn;
+use rusqlite::{params, OptionalExtension};
+use std::collections::HashMap;
+
+/// `settings_kv` key holding the JSON `AudioPreset`. Lives in the same
+/// unseeded store as `theme` — a missing key means "use the default", which
+/// is what keeps adding a preference a zero-migration change.
+pub(super) const AUDIO_PRESET_KEY: &str = "audio_preset";
+
+impl Db {
+    /// Every UI preference in one round trip — the frontend reads the whole
+    /// set once at boot, so N separate `get_ui_pref` calls would just be
+    /// N times the IPC for the same data.
+    pub fn get_ui_prefs(&self) -> Result<HashMap<String, String>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare("SELECT key, value FROM settings_kv")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<HashMap<_, _>, _>>()
+            .map_err(DbError::from)
+    }
+
+    pub fn set_ui_pref(&self, key: &str, value: &str) -> Result<(), DbError> {
+        let conn = self.pool.write();
+        conn.execute(
+            "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// The audio capture preset, read through `serde` rather than as a raw
+    /// `settings_kv` string.
+    ///
+    /// Unlike `theme`, a value we can't parse here doesn't just look wrong —
+    /// it decides what gets recorded, including whether a microphone is
+    /// live. So the fallback is explicit and loud rather than silent: an
+    /// unreadable row records game audio only, which is the safe answer, and
+    /// says so on stderr.
+    pub fn get_audio_preset(&self) -> Result<AudioPreset, DbError> {
+        let conn = self.pool.read();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings_kv WHERE key = ?1",
+                [AUDIO_PRESET_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        Ok(match raw {
+            None => AudioPreset::default(),
+            Some(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                warn!(
+                    "db",
+                    "unreadable {AUDIO_PRESET_KEY} preference ({e}), recording game audio only: {json}"
+                );
+                AudioPreset::default()
+            }),
+        })
+    }
+
+    pub fn set_audio_preset(&self, preset: &AudioPreset) -> Result<(), DbError> {
+        let json = serde_json::to_string(preset).map_err(|e| DbError::Encode(e.to_string()))?;
+        self.set_ui_pref(AUDIO_PRESET_KEY, &json)
+    }
+}

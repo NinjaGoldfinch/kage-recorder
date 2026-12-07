@@ -14,6 +14,35 @@ exception is a library adopted from ninja-recorder, whose rows point into the
 old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 `rusqlite_migration`: **append a migration, never edit an existing one**.
 
+## Where the code is
+
+`src-tauri/src/db/` is split by what each part stores.
+
+| File | Holds |
+|---|---|
+| `mod.rs` | The front door: the `mod` declarations, the re-exports of the row and input types, `Db`, `DbError`, `init` and the pool wiring |
+| `migrations.rs` | The migration list, paired with its length |
+| `recordings.rs` | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` and the queries that write and read recordings |
+| `markers_samples.rs` | `NewMarker`, `NewSample`, `MarkerRow`, `SampleRow` and their queries |
+| `settings.rs` | The `settings_kv` store: UI preferences and the audio preset |
+| `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
+| `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
+| `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
+| `tests.rs` | The tests written before the split, kept whole |
+
+Adding to the database follows one recipe:
+
+1. **A new migration** is the last `M::up` in `db/migrations.rs`, and nowhere
+   else. `user_version` follows from the list's length (20 entries today), so
+   there is no number to update. An existing entry is never edited.
+2. **A new group of queries** is a new file `db/<name>.rs` holding its types and
+   an `impl Db` block, as `documents.rs` does. It is declared in `mod.rs` as a
+   private `mod`, and its public types are re-exported there with `pub use`, so
+   callers write `crate::db::Name`.
+3. **Its tests** go in that module's own `#[cfg(test)] mod tests`, as
+   `documents.rs` and `review.rs` have, not in `db/tests.rs`. Tests under `db/`
+   can reach `Db::init`, `db.pool` and `crate::db::MIGRATIONS`.
+
 ---
 
 ## Connections

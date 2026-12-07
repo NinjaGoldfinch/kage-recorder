@@ -563,10 +563,10 @@ functions over every table.
 
 Read: `src-tauri/src/db/`. After: R2-02, R2-04. Checked by: the gate.
 
-- [ ] Migrations are in a module of their own, in order, unchanged.
-- [ ] Functions are grouped into modules by what they store: recordings, markers
+- [x] Migrations are in a module of their own, in order, unchanged.
+- [x] Functions are grouped into modules by what they store: recordings, markers
       and samples, settings, retention. `Db`'s public interface is unchanged.
-- [ ] No SQL changes. Every existing test passes unchanged.
+- [x] No SQL changes. Every existing test passes unchanged.
 
 ---
 
