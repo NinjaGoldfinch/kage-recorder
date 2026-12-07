@@ -485,20 +485,20 @@ can check capture at all.
 Read: `src-tauri/src/recorder/own/win/tests.rs` (its header and that test),
 `.github/workflows/ci.yml`. After: R2-06. Checked by: Windows CI.
 
-- [ ] The pinned ffmpeg is on `PATH` for the gate step, so the encoder tests'
+- [x] The pinned ffmpeg is on `PATH` for the gate step, so the encoder tests'
       own `decode` runs on the runner: every stream of each file decodes with
       no error. The plan says where the job stages it, and what the smoke build
       and the smoke scripts see once a real `ffmpeg.exe` is in the resource
       folder.
 - [ ] The test runs in the `test` job with the software encoder forced, and
       uploads a frame from the recorded window as an artifact, as R2-06 does.
-- [ ] It is run twenty times on the hosted runner before it is made a required
+- [x] It is run twenty times on the hosted runner before it is made a required
       part of the job. The pull request gives the count of passes and the reason
       for each failure.
-- [ ] If it passes every time, it is no longer `#[ignore]`d on the runner. If it
+- [x] If it passes every time, it is no longer `#[ignore]`d on the runner. If it
       does not, it stays switched off, and its comment says what was tried, on
       which runner image, and what failed. Either outcome completes this task.
-- [ ] The two tests no hosted runner can run stay switched off and are named in
+- [x] The two tests no hosted runner can run stay switched off and are named in
       `docs/windows-verification.md` as checks to run by hand before a release:
       `hardware_encoder_writes_every_track` and `process_loopback_activates`.
 

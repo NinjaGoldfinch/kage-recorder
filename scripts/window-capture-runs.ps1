@@ -4,8 +4,10 @@
   Runs the window-capture test several times and counts the passes.
 
 .DESCRIPTION
-  The CI `test` job runs this in a step of its own, after the gate. Each run
-  is one `cargo test` process, so nothing carries over from one to the next:
+  CI does not run this: the twenty runs it made on the hosted runner all failed
+  at `prepare` (see the test's doc comment). To count again, add a CI step that
+  runs it after the gate, or run it on a Windows box. Each run is one
+  `cargo test` process, so nothing carries over from one to the next:
 
     KAGE_TEST_RECORDING_DIR=<Folder>/run-NN
     cargo test --locked --features devtools --tests own_backend_records_a_window -- --ignored --nocapture

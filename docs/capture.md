@@ -321,9 +321,10 @@ four-track file, read back with `mp4::summarize` (`own/win/tests.rs`). The
 four-track file is left for the CI job, which uploads a frame from it, and the
 tests also decode every stream of each encoder test's file, with the staged
 ffmpeg that the gate step puts on `PATH`. The window test,
-`own_backend_records_a_window`, records a real window through a worker and runs
-in a step of CI's own with the software encoder forced; the step is not yet
-required, while its count is taken ([ci-and-releases.md](ci-and-releases.md)).
+`own_backend_records_a_window`, records a real window through a worker. It stays
+`#[ignore]`d: twenty runs on the hosted runner all failed at `prepare` with a
+`D3D11CreateDevice` error, so CI does not run it
+([ci-and-releases.md](ci-and-releases.md)).
 The asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
 and runs on the box.
 

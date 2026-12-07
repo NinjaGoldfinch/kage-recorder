@@ -1,14 +1,15 @@
 //! The own backend against real Windows.
 //!
-//! **Two tests leave their file for the CI `test` job.** With
+//! **Two tests can leave their file for the CI `test` job.** With
 //! `KAGE_TEST_RECORDING_DIR` set, the four-track test writes `game-mic.mp4`
 //! and the window test writes `window.mp4` in that folder, before any
-//! assertion, and neither deletes it; the job then extracts a frame and the
-//! stream listing with the staged ffmpeg and uploads them. Unset, each writes
-//! in a scratch folder under the temp folder and deletes it, as the other
-//! tests do. In that job a skip of the four-track test (no Media Foundation,
-//! no software H.264 MFT) is not harmless: it leaves no file, and the job
-//! fails at the frame step.
+//! assertion, and neither deletes it; the job's frame step extracts a frame
+//! and the stream listing with the staged ffmpeg and the job uploads them.
+//! Unset, each writes in a scratch folder under the temp folder and deletes
+//! it, as the other tests do. In that job a skip of the four-track test (no
+//! Media Foundation, no software H.264 MFT) is not harmless: it leaves no
+//! file, and the job fails at the frame step. The job runs the window test
+//! in no step, so only the four-track file is there.
 //!
 //! **The CI gate step puts the staged ffmpeg on `PATH`**, so `decode` runs
 //! there: every stream of each encoder test's file is decoded, with no error.
@@ -42,10 +43,8 @@
 //!
 //! A WGC capture needs a desktop to composite a window on. That test,
 //! `own_backend_records_a_window`, stays `#[ignore]`d, so `cargo test` skips it
-//! on a machine with no desktop session. CI's `test` job runs it in a step of
-//! its own, with `--ignored`, a devtools build and the software encoder forced
-//! (`KAGE_FORCE_SOFTWARE_ENCODER=1`), and twenty times while the count is taken
-//! (`scripts/window-capture-runs.ps1`). By hand:
+//! everywhere, and CI's `test` job does not run it: on the hosted runner it
+//! fails at `prepare`. Its doc comment says what was tried. By hand:
 //! `cargo test own_backend_records_a_window -- --ignored`.
 //!
 //! Process loopback and the endpoints need an audio engine and devices, which
@@ -332,8 +331,8 @@ fn hardware_encoder_writes_every_track() {
 }
 
 /// Where the four-track test and the window test leave their files, when this
-/// names a folder. The CI `test` job sets it and extracts a frame from each
-/// file afterwards.
+/// names a folder. The CI `test` job sets it and extracts a frame from the
+/// four-track file afterwards; it runs the window test in no step.
 const KEEP_ENV: &str = "KAGE_TEST_RECORDING_DIR";
 
 /// Where `keep` puts the file: `$KAGE_TEST_RECORDING_DIR/<name>.mp4`, with any
@@ -635,9 +634,19 @@ fn video_processor_device() -> Result<(device::Device, String), String> {
 
 /// The whole backend against a window of the game's class: prepare, start,
 /// two seconds, stop, through a real capture worker. Needs a desktop session
-/// for WGC, so `cargo test` skips it. CI's `test` job runs it in a step of its
-/// own with `--ignored`; by hand,
+/// for WGC, so `cargo test` skips it; by hand,
 /// `cargo test own_backend_records_a_window -- --ignored`.
+///
+/// **Tried on the hosted runner, and switched off.** It was run twenty times
+/// in one `test` job (`scripts/window-capture-runs.ps1`, a devtools build, the
+/// software encoder forced with `KAGE_FORCE_SOFTWARE_ENCODER=1`, each run a
+/// `cargo test` process of its own) on the image `win25-vs2026`, version
+/// `20261129.326.1`, on 2026-12-07. None of the twenty passed. Every one
+/// panicked at `prepare` with `Backend("D3D11CreateDevice failed: The
+/// specified de...`, the log cutting the message there, so no run reached
+/// `start`. The frame it would have left, and the encoder assertion below,
+/// were therefore not exercised there. The script stays so a person can
+/// count again.
 ///
 /// The window's client area is one flat colour (`CONTENT`), so the frame the
 /// job extracts has a known picture. With `KAGE_TEST_RECORDING_DIR` set the
@@ -649,7 +658,7 @@ fn video_processor_device() -> Result<(device::Device, String), String> {
 /// same features as this run. Without the override (a hand run) it only reports
 /// the encoder.
 #[test]
-#[ignore = "needs a desktop session for WGC; CI runs it in its own step; by hand, `cargo test own_backend_records_a_window -- --ignored`"]
+#[ignore = "fails at prepare on the hosted runner (D3D11CreateDevice); by hand, `cargo test own_backend_records_a_window -- --ignored`"]
 fn own_backend_records_a_window() {
     use crate::recorder::{RecordConfig, Recorder};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};

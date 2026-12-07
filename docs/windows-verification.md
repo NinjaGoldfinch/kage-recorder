@@ -8,7 +8,7 @@ What a person has to do before an alpha build is promoted. Everything a test now
 - [ ] Run the app's capture check. **R2-08 has not built it yet**; this line applies once it lands, and until then it cannot be ticked.
 - [ ] Record one real game.
 - [ ] Confirm it reports no capture problem (no strip above the views, no "recorded without" line on the recording) and that it plays and scrubs in the review player.
-- [ ] Run the tests no hosted runner can run, from `src-tauri` on a Windows box with a GPU, speakers and a microphone: `cargo test hardware_encoder_writes_every_track -- --ignored`, `cargo test process_loopback_activates -- --ignored` and `cargo test endpoints_capture -- --ignored`. Each passes, and its `[own backend test]` lines say what ran. This line stays until R2-08's check replaces it.
+- [ ] Run the tests no hosted runner can run, from `src-tauri` on a Windows box with a GPU, speakers and a microphone: `cargo test hardware_encoder_writes_every_track -- --ignored`, `cargo test process_loopback_activates -- --ignored` and `cargo test endpoints_capture -- --ignored`, and `cargo test own_backend_records_a_window -- --ignored` (the hosted runner cannot create a D3D11 device for it). Each passes, and its `[own backend test]` lines say what ran. This line stays until R2-08's check replaces it.
 
 ## The first build only
 
