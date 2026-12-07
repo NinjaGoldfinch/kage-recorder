@@ -737,6 +737,29 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // on waiting for Ctrl-C. That is a dev-box shape rather than a shipped
         // one: `pump::run` already refused on this platform and said so.
         ctx.set_quit_requester(Box::new(pump::stop));
+        // The device token goes in Credential Manager. Elsewhere the daemon
+        // keeps the in-memory store `Ctx::new` gave it, which forgets the link
+        // when the process ends: there is nothing to keep a secret in, and a
+        // dev box is not a shipped one.
+        #[cfg(target_os = "windows")]
+        ctx.cloud.set_store(Box::new(
+            crate::cloud::account::credential_manager::CredentialStore::new(),
+        ));
+        // Said once, when the server stops accepting the token. Only the
+        // server's 401 gets here: unlinking by hand does not.
+        {
+            let weak = weak.clone();
+            ctx.cloud.set_on_unlinked(Box::new(move || {
+                if let Some(ctx) = weak.upgrade() {
+                    notify::notify(
+                        &ctx,
+                        core::NotifyKind::CloudUnlinked,
+                        "Kage account unlinked",
+                        "This PC was unlinked from your Kage account. You can link it again in Settings.",
+                    );
+                }
+            }));
+        }
         // Start-on-login. `None` here is what the settings row renders as
         // "not available in this build", which is what it said on every build
         // between WS3.4 and #151: the commands moved to this process and the

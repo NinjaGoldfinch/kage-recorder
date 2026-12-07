@@ -455,6 +455,12 @@ dispatch_table! {
     ctx_result  merge_blocks(into_block_id: i64, from_block_id: i64) -> ();
     /// Imports rows of the review spreadsheet, as the Objectives view parsed them from a CSV, in one transaction. Safe to run twice: rows match existing games within five minutes, and only empty fields are filled.
     ctx_result  import_review_rows(rows: Vec<crate::db::review_import::ImportRow>) -> crate::db::review_import::ImportReport;
+    /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, asked of the server. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
+    ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
+    /// Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
+    ctx_async   cloud_link_with_token(token: String) -> crate::cloud::account::CloudStatus;
+    /// Revokes this PC's token on the server, then deletes it locally, and deletes it locally even if the server cannot be reached. Revokes at the address the token was issued by.
+    ctx_async   cloud_unlink() -> crate::cloud::account::CloudStatus;
 }
 
 #[cfg(test)]
@@ -677,6 +683,10 @@ mod tests {
             // refuses before it can reach anything, which is the same reason
             // the update commands are safe to drive here.
             "quit_recorder" => json!({ "force": false }),
+            // Refused before any request: it is not shaped like a device
+            // token. A well-formed one would make this suite call the
+            // production server.
+            "cloud_link_with_token" => json!({ "token": "not-a-device-token" }),
             // The review commands mostly refuse here, on ids that do not
             // exist; what the round trip checks is that they parsed.
             "open_game_for_recording" => json!({ "recordingId": 1 }),
@@ -1141,6 +1151,7 @@ mod tests {
             NotifyKind::RecordingFinished,
             NotifyKind::RecordingFailed,
             NotifyKind::CloseToTray,
+            NotifyKind::CloudUnlinked,
         ] {
             assert!(!p.allows(kind), "{kind:?} should be silenced");
         }

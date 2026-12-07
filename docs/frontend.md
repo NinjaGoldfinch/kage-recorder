@@ -1143,6 +1143,7 @@ a shipped build.
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card, About block |
 | `game_state_status` | `SupervisorStatus` | the client pill and card, About block |
+| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | nothing in the UI yet; the dev portal's Commands panel drives them. None returns the device token |
 | `dev_open_portal` | nothing | the header's dev button, and the 🔎 on each library row (which passes a `recordingId` so the portal opens on it) |
 | `get_update_status` | `UpdateStatus` | settings → About (version + changelog), and the badge on the gear |
 | none | the `updateChannel` pref | the channel dropdown rides `get_ui_prefs`/`set_ui_pref`, so it needs no command of its own |

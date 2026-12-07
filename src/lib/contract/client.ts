@@ -8,7 +8,7 @@
 //   events    src-tauri/src/contract/events.rs (contract_events!)
 //   types     src-tauri/src/contract/types.rs  (the boundary list)
 
-import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureStatus, DiskUsage, EnforcementReport, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus } from "./types";
+import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureStatus, CloudStatus, DiskUsage, EnforcementReport, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus } from "./types";
 
 /**
  * How a command reaches the backend. Supplied by the caller rather
@@ -118,5 +118,11 @@ export function createClient(invoke: Invoke) {
       invoke("merge_blocks", { intoBlockId, fromBlockId }) as Promise<null>,
     import_review_rows: (rows: Array<ImportRow>): Promise<ImportReport> =>
       invoke("import_review_rows", { rows }) as Promise<ImportReport>,
+    cloud_status: (): Promise<CloudStatus> =>
+      invoke("cloud_status", {}) as Promise<CloudStatus>,
+    cloud_link_with_token: (token: string): Promise<CloudStatus> =>
+      invoke("cloud_link_with_token", { token }) as Promise<CloudStatus>,
+    cloud_unlink: (): Promise<CloudStatus> =>
+      invoke("cloud_unlink", {}) as Promise<CloudStatus>,
   };
 }

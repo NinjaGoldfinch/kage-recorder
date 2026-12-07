@@ -84,9 +84,26 @@ function isDirectCommand(command: string): boolean {
   return command === "open_recordings_folder" || DIRECT.has(command);
 }
 
+/**
+ * What the Log panel is shown of a call's arguments. A pasted device token is
+ * a bearer credential, and the portal is the only way to link until the window
+ * has a Cloud section, so it never reaches the ring buffer that `Log.svelte`
+ * shows and `lib/dev/log.ts` searches. `invoke` still gets the real arguments.
+ */
+function loggedArgs(
+  command: string,
+  args: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (command === "cloud_link_with_token" && args && "token" in args) {
+    return { ...args, token: "<redacted>" };
+  }
+  return args;
+}
+
 /** `invoke`, plus timing and a log entry. Errors still throw. */
 export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const started = performance.now();
+  const shown = loggedArgs(command, args);
   try {
     // The log below records the *logical* command, not `rpc`, so the panel
     // still shows what was actually asked for.
@@ -97,7 +114,7 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       id: nextId++,
       at: Date.now(),
       command,
-      args,
+      args: shown,
       ok: true,
       ms: performance.now() - started,
       result,
@@ -108,7 +125,7 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       id: nextId++,
       at: Date.now(),
       command,
-      args,
+      args: shown,
       ok: false,
       ms: performance.now() - started,
       error: String(err),

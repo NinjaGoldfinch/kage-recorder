@@ -599,13 +599,13 @@ Read: `docs/cloud.md` ("Contract additions", "Settings", "Routes"). After:
 K1-20. Checked by: Windows
 CI.
 
-- [ ] The device token is kept in Windows Credential Manager and nowhere else.
+- [x] The device token is kept in Windows Credential Manager and nowhere else.
       On other systems an in-memory store stands in, for tests.
-- [ ] `cloud_link_with_token`, `cloud_unlink` and `cloud_status` exist. Unlink
+- [x] `cloud_link_with_token`, `cloud_unlink` and `cloud_status` exist. Unlink
       revokes the token on the server, then deletes it locally, and deletes it
       locally even if the server cannot be reached.
-- [ ] A `401` from any call marks the account unlinked, once.
-- [ ] `cloud.api_base` is a setting with the production address as its default.
+- [x] A `401` from any call marks the account unlinked, once.
+- [x] `cloud.api_base` is a setting with the production address as its default.
 
 ## K1-22 The plan function
 

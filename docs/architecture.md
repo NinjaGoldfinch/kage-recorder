@@ -105,6 +105,7 @@ flowchart TB
 | `mp4/write.rs` | The own backend's fragmented-MP4 muxer: one H.264 track and any number of AAC tracks, a `moof`+`mdat` per flush, an `mfra` at the end, and `repair` for a killed file. Pure Rust, no ffmpeg. Written through by the own backend's `own::mux` since #239, and `repair` is what startup recovery and a dead worker's `stop` run first ([capture.md](capture.md#audio-tracks)) | `Writer`, `Track`, `repair` |
 | `ddragon.rs` | Champion, item, spell and rune art from Data Dragon, fetched on first use and cached on disk | `champion_icon`, `resolve_icons` |
 | `cdragon.rs` | Position icons from Community Dragon, the one kind of art Data Dragon lacks: pinned to Data Dragon's patch, reduced to their lit shapes, cached on disk | `position_icon` |
+| `cloud/account/` | The device account: `Account` (link with a pasted token, unlink, status, and the rule that a 401 unlinks once), the `TokenStore` trait with its in-memory store, and `credential_manager.rs`, the Windows Credential Manager store ([daemon.md](daemon.md#the-device-account)) | `Account`, `CloudStatus` |
 | `db/mod.rs` | The database module's front door: `Db`, `DbError`, `init`, the pool wiring and the re-exports of the row types | `Db`, `DbError` |
 | `db/migrations.rs` | The schema as an ordered list of migrations, appended to and never edited | `MIGRATIONS` |
 | `db/recordings.rs` | Recordings: the row and input types, and the queries that insert, finish, patch, read and delete them | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` |

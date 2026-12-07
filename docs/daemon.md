@@ -205,6 +205,11 @@ one-time "still running in the tray" notice the first time the window is
 closed. A master switch silences everything including that notice, because off
 has to mean off.
 
+A fifth, **unlinked**, is raised when the server stops accepting this PC's
+device token ([the device account](#the-device-account)). It is gated by the
+master switch only: it says uploads have stopped, and a person has no other way
+to find out. Unlinking by hand raises nothing.
+
 "Reset one-time notices" **blanks** the key rather than deleting it: `set_ui_pref`
 only writes, and adding a delete command would mean editing the dispatch table
 and the dev registry for one button. So an empty value counts as unseen. There
@@ -473,6 +478,41 @@ builds. The updater's `Recorder::release` before install sends it `Release` and 
 **What CI covers.** CI spawns the real binary in this mode on
 `windows-latest` (`tests/capture_worker.rs`): the handshake, a `prepare`, a
 clean exit on `Release` and on EOF. The worker appearing and going with the client, a killed worker mid-game and a killed daemon have been run on hardware ([measurement.md](measurement.md#63-the-exit-run)).
+
+---
+
+### The device account
+
+Which Kage account this PC uploads to is the daemon's, because an upload outlives
+the window. The code is `src-tauri/src/cloud/account/`; the routes and the
+server's side are in [cloud.md](cloud.md#routes).
+
+- **One secret, one place.** The device token is kept in a `TokenStore`: Windows
+  Credential Manager in a shipped daemon (`credential_manager.rs`, a generic
+  credential persisted for this machine, target `<identifier>/cloud/device-token`
+  so a devtools build never reads the release build's), and in memory everywhere
+  else and in every unit test. It is never in SQLite, a log line, an event, a
+  command result or an error message. `DeviceToken` has no `Display` and no
+  `Serialize`, and prints as redacted.
+- **Pinned to its address.** The token is stored with the `cloud.api_base` it
+  was issued by. If the setting has changed since, every call refuses and sends
+  nothing; unlinking is the exception, and revokes at the stored address, so
+  the token is not left live on a server this PC can no longer reach by
+  accident. The address must be `https` (`http` only to this machine) and no
+  redirect is followed.
+- **Link, status, unlink.** `cloud_link_with_token` stores a token only after
+  `GET /v1/me` accepts it as a device token. `cloud_unlink` sends
+  `DELETE /v1/device`, then deletes the token locally whatever the server
+  answered, including no answer. `cloud_status` sends nothing when not linked.
+  Linked means a token is stored, and nothing else.
+- **A `401` unlinks, once.** Any call made through `Account::send` that gets a
+  `401` removes the token only if it is still the one that was rejected, so
+  several calls failing together, or a late one for a replaced token, unlink at
+  most once and never remove a newer link. The caller that removed it raises the
+  one "unlinked" notification. A `403` is handled only when linking.
+- **Not proved by the Linux gate.** The in-memory store covers the logic;
+  `cloud::account::credential_manager::tests` is the check for the real store,
+  and only the Windows CI job runs it.
 
 ---
 
