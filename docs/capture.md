@@ -36,6 +36,16 @@ A resize scales and does not crop ([0007](decisions/0007-a-resize-scales.md)). T
 stays a plain GPU copy: a window of the recording's own size (give or take the
 odd pixel it was rounded down by) is never scaled.
 
+**With no video processor a resize crops, and does not scale.** `scale::Fitter`
+looks for the processor at the first resize. If the device has none (a machine
+with no GPU, or a device made without asking for video support, below), the
+log says why and the recording crops for the rest of it: a window larger than
+the recording shows its top-left part, cut off at the right and bottom, and a
+smaller one sits at the top-left over black. Neither is scaled or letterboxed.
+This is the one case where [0007](decisions/0007-a-resize-scales.md) does not
+hold, and it was already the fallback in `scale.rs`; a device without a video
+processor is what reaches it.
+
 The game window closing does not end the recording ([0008](decisions/0008-window-close-does-not-end-recording.md)).
 
 ## The faststart remux and ffmpeg
@@ -310,6 +320,22 @@ Media Foundation's sink writer holds one audio stream, so the backend does not u
   `MF_MT_AAC_PAYLOAD_TYPE` 0 (raw frames, which is what `mp4a` carries).
 - **`status::check_loaded` still checks what was activated** against the ranking ([Encoders and defaults](#encoders-and-defaults)), from the transform's own attributes.
 
+**A device the adapter refused with video support is asked for again without
+it, for the software encoder only.** `session::bring_up` asks for devices in
+the order `select::next_device` gives: the chosen adapter with video support,
+then the same adapter without it, then WARP without it. The hardware path asks
+once, with video support, and fails with the adapter's error as before. The
+first request is the one a GPU with a video processor keeps, so it still scales
+and converts on the GPU. What was asked is not what the device has: whether
+there is a video processor is found on the device, by `convert.rs` (which falls
+back to the CPU conversion) and `scale.rs` (which falls back to the crop). The
+capture worker's log (`worker.log`) has the line, "own backend warm: capture on
+<device>", which names a device made without asking for video support and gives
+each refusal with its error, followed by a warning saying what then happens. The
+start line, which `daemon.log` has a copy of, ends the device name with
+"(video support not asked for)". The backend's name and the recording's
+diagnostics do not change.
+
 **Where there is no video processor, the CPU converts.** The hosted CI runner
 has WARP and the Basic Render Driver, neither of which offers the D3D11 video
 DDI, and the software MFT reads system memory anyway, so `convert.rs` reads
@@ -322,9 +348,12 @@ four-track file is left for the CI job, which uploads a frame from it, and the
 tests also decode every stream of each encoder test's file, with the staged
 ffmpeg that the gate step puts on `PATH`. The window test,
 `own_backend_records_a_window`, records a real window through a worker. It stays
-`#[ignore]`d: twenty runs on the hosted runner all failed at `prepare` with a
-`D3D11CreateDevice` error, so CI does not run it
-([ci-and-releases.md](ci-and-releases.md)).
+`#[ignore]`d: twenty runs on the hosted runner all failed at `prepare`, where
+the Basic Render Driver refused the device the backend asks for
+(`D3D11CreateDevice`, 0x887A0004), so CI does not run it
+([ci-and-releases.md](ci-and-releases.md#the-window-test-is-not-run-in-ci)).
+So the backend itself has not come up on a machine with no GPU: what runs
+there is the encoding half, on a WARP device the tests make.
 The asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
 and runs on the box.
 

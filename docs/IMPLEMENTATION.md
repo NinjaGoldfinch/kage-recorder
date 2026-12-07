@@ -502,6 +502,35 @@ Read: `src-tauri/src/recorder/own/win/tests.rs` (its header and that test),
       `docs/windows-verification.md` as checks to run by hand before a release:
       `hardware_encoder_writes_every_track` and `process_loopback_activates`.
 
+## R2-10 The backend on a machine with no GPU
+
+The backend's device always asks for video support (`device::create_device`:
+BGRA and video support, on the chosen adapter) and has no other way. On the
+hosted runner DXGI lists two adapters, both the Microsoft Basic Render Driver,
+and both refuse that device (`0x887A0004`), so `prepare` fails: the window test
+passed 0 of 20 there (R2-07). The software encoder needs no video processor,
+because frames for it can be converted on the CPU (`convert.rs`). So a machine
+with no GPU, the case the software fallback exists for, cannot record at all.
+
+Read: `src-tauri/src/recorder/own/win/device.rs`, `session.rs` (`bring_up`),
+`convert.rs`, `scale.rs`, `tests.rs` (the window test and its header),
+`docs/capture.md`. After: R2-07. Checked by: Windows CI.
+
+- [ ] When the software encoder is chosen and the adapter refuses a device with
+      video support, the backend makes one without it, and its log line says
+      which device it got and why. The hardware path is unchanged: it still
+      needs video support, and fails as today without it.
+- [ ] Which device to ask for next is a pure function, with unit tests that run
+      on any machine.
+- [ ] With no video processor, frames reach the encoder through the CPU
+      conversion, and a window whose size differs from the output is still
+      recorded. The plan says how, and what the picture looks like.
+- [ ] The window test is counted again on the hosted runner, twenty runs, with
+      `scripts/window-capture-runs.ps1`, as R2-07 did. If it passes every time,
+      it runs in the `test` job as a required step and uploads its frame. If it
+      does not, it stays switched off and its comment says what failed. Either
+      outcome completes this task.
+
 ## R2-08 A capture check in the app
 
 What no runner can test is checked by hand on the owner's PC before a release.
@@ -510,8 +539,8 @@ three tests run from a terminal.
 
 Read: `src-tauri/src/recorder/own/win/tests.rs` (the three `#[ignore]`d tests),
 `src-tauri/src/recorder/problem.rs`, `src-tauri/src/mp4/read.rs`,
-`src/lib/components/settings/`. After: R0-01, R1-07. Checked by: Windows CI,
-then the owner's PC.
+`src/lib/components/settings/`. After: R0-01, R1-07, R2-10. Checked by: Windows
+CI, then the owner's PC.
 
 - [ ] A `capture_check` command records about ten seconds of a window the app
       opens itself, with the encoder and the audio sources the current settings
