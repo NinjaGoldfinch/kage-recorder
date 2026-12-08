@@ -638,13 +638,13 @@ handles"). After: K1-21, K1-22. Checked by: the gate.
 Read: `docs/cloud.md` ("Where it sits", "What triggers an upload"). After:
 K1-23, R2-02, R2-04. Checked by: the gate, then the owner's PC.
 
-- [ ] `cloud::queue` only carries out what the plan function returns.
-- [ ] It listens for `recordingSettled` and for the supervisor's phase changes.
+- [x] `cloud::queue` only carries out what the plan function returns.
+- [x] It listens for `recordingSettled` and for the supervisor's phase changes.
       From champion select until the end-of-game screen, nothing is sent; a part
       in flight is given five seconds, then dropped.
-- [ ] The only trigger in this phase is the user asking. Automatic policies are a
+- [x] The only trigger in this phase is the user asking. Automatic policies are a
       later phase.
-- [ ] The pull request says what the owner should try: start a game during an
+- [x] The pull request says what the owner should try: start a game during an
       upload, and quit the daemon during one.
 
 ## K1-25 Review data

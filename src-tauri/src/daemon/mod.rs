@@ -741,15 +741,19 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // keeps the in-memory store `Ctx::new` gave it, which forgets the link
         // when the process ends: there is nothing to keep a secret in, and a
         // dev box is not a shipped one.
+        //
+        // Built as a local and shared afterwards: the upload queue's task
+        // holds a second handle on it, and the setters need it unshared.
+        let mut account = crate::cloud::account::Account::new();
         #[cfg(target_os = "windows")]
-        ctx.cloud.set_store(Box::new(
+        account.set_store(Box::new(
             crate::cloud::account::credential_manager::CredentialStore::new(),
         ));
         // Said once, when the server stops accepting the token. Only the
         // server's 401 gets here: unlinking by hand does not.
         {
             let weak = weak.clone();
-            ctx.cloud.set_on_unlinked(Box::new(move || {
+            account.set_on_unlinked(Box::new(move || {
                 if let Some(ctx) = weak.upgrade() {
                     notify::notify(
                         &ctx,
@@ -760,6 +764,7 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 }
             }));
         }
+        ctx.cloud = Arc::new(account);
         // Start-on-login. `None` here is what the settings row renders as
         // "not available in this build", which is what it said on every build
         // between WS3.4 and #151: the commands moved to this process and the
@@ -788,6 +793,30 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // callbacks are in place, which they have been since the supervisor was
     // built.
     settler.pick_up_at_start();
+
+    // The upload queue. Before the supervisor starts, so the first phase it
+    // publishes is heard. Nothing is stopped on shutdown: dropping the
+    // runtime drops the run, and the parts the store holds stay on the row for
+    // the resume.
+    {
+        let (handle, _task) = crate::cloud::queue::spawn(
+            Arc::clone(&db),
+            Arc::clone(&ctx.cloud),
+            Arc::new(crate::cloud::queue::Unreadable),
+            paths.recordings.clone(),
+            Arc::new(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            }),
+            crate::cloud::queue::Timing::default(),
+        );
+        let heard = handle.clone();
+        events.set_tap(Box::new(move |event| heard.on_event(event)));
+        if ctx.uploads.set(handle).is_err() {
+            warn!("cloud", "the upload queue was already set");
+        }
+    }
     ctx.supervisor.start();
 
     // The update check, which belongs here for the reason the whole split

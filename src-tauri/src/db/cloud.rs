@@ -1,7 +1,6 @@
 //! The cloud upload queue's group: the states and reasons `cloud_uploads`
 //! holds, spelled as its `CHECK`s spell them. docs/cloud.md has the state
-//! machine. The queries `cloud::transfer` makes are here; the queue's arrive
-//! with the queue.
+//! machine. The queries `cloud::transfer` and `cloud::queue` make are here.
 
 /// Generates an enum from one list of `Variant => "spelling"`, with the list
 /// of all its values, its database spelling and the parse from it. One list
@@ -9,18 +8,15 @@
 macro_rules! spelled_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
         $(#[$meta])*
-        // The tests are the only caller until the queue's reads and writes
-        // land, and clippy runs without `--all-targets`.
-        #[cfg_attr(not(test), allow(dead_code))]
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum $name {
             $($variant),+
         }
 
-        // Same reason as the enum: no caller outside the tests yet.
-        #[cfg_attr(not(test), allow(dead_code))]
         impl $name {
-            /// Every value, in the order the `CHECK` lists them.
+            /// Every value, in the order the `CHECK` lists them. Only the
+            /// drift test reads it, and clippy runs without `--all-targets`.
+            #[cfg_attr(not(test), allow(dead_code))]
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
             /// The spelling the database holds.
@@ -67,7 +63,6 @@ spelled_enum! {
 }
 
 /// One row of `cloud_uploads`, as `cloud::transfer` reads it.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadRow {
     pub recording_id: i64,
@@ -86,12 +81,34 @@ pub struct UploadRow {
 
 /// One row of `cloud_upload_parts`: a part the store has, with its ETag as the
 /// store returned it and the MD5 the recorder computed, in lower-case hex.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadPart {
     pub part_number: u32,
     pub etag: String,
     pub md5: String,
+}
+
+/// A row of `cloud_uploads` with the facts of its recording that the queue's
+/// plan reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueRow {
+    pub upload: UploadRow,
+    pub reason: UploadReason,
+    pub queued_at: i64,
+    /// `recordings.finished_at IS NOT NULL`.
+    pub finished: bool,
+    pub settle: crate::settle::States,
+}
+
+/// What `upload_enqueue` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enqueued {
+    /// A row that did not exist.
+    New,
+    /// A `cancelled`, `failed` or `over_quota` row, queued again.
+    Requeued,
+    /// A row already live or done: nothing changed.
+    AlreadyQueued,
 }
 
 /// `bytes_sent` is what the part rows add up to: every part is `part_size`
@@ -105,9 +122,6 @@ const RECOUNT_BYTES_SENT: &str = "UPDATE cloud_uploads SET bytes_sent = COALESCE
         FROM cloud_upload_parts p WHERE p.recording_id = cloud_uploads.recording_id), 0)
      WHERE recording_id = ?1 AND part_size > 0";
 
-// No caller outside the tests until the queue lands, and clippy runs without
-// `--all-targets`.
-#[cfg_attr(not(test), allow(dead_code))]
 impl Db {
     pub fn upload_row(&self, recording_id: i64) -> Result<Option<UploadRow>, DbError> {
         let conn = self.pool.read();
@@ -282,8 +296,184 @@ impl Db {
         Ok(())
     }
 
-    /// A queued row, as the queue will make one. `upload_enqueue` is not
-    /// written yet.
+    /// Every row, oldest queued first, with the facts about its recording that
+    /// `plan::next` reads. A row whose settle columns hold a spelling this
+    /// build does not know is an error, not a guess.
+    pub fn upload_queue_rows(&self) -> Result<Vec<QueueRow>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT u.recording_id, u.client_vod_id, u.vod_id, u.upload_id, u.state,
+                    u.source_path, u.source_bytes, u.part_size, u.bytes_sent, u.attempts,
+                    u.next_attempt_at, u.last_error, u.reason, u.queued_at,
+                    r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state
+             FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
+             ORDER BY u.queued_at, u.recording_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            fn bad(column: usize, what: &str) -> rusqlite::Error {
+                rusqlite::Error::FromSqlConversionFailure(
+                    column,
+                    rusqlite::types::Type::Text,
+                    format!("an unknown {what}").into(),
+                )
+            }
+            let state: String = r.get(4)?;
+            let reason: String = r.get(12)?;
+            let step = |i: usize| -> rusqlite::Result<crate::settle::StepState> {
+                let text: String = r.get(i)?;
+                crate::settle::StepState::parse(&text).ok_or_else(|| bad(i, "step state"))
+            };
+            Ok(QueueRow {
+                upload: UploadRow {
+                    recording_id: r.get(0)?,
+                    client_vod_id: r.get(1)?,
+                    vod_id: r.get(2)?,
+                    upload_id: r.get(3)?,
+                    state: UploadState::parse(&state).ok_or_else(|| bad(4, "upload state"))?,
+                    source_path: r.get(5)?,
+                    source_bytes: r.get(6)?,
+                    part_size: r.get(7)?,
+                    bytes_sent: r.get(8)?,
+                    attempts: r.get::<_, i64>(9)?.clamp(0, u32::MAX as i64) as u32,
+                    next_attempt_at: r.get(10)?,
+                    last_error: r.get(11)?,
+                },
+                reason: UploadReason::parse(&reason).ok_or_else(|| bad(12, "upload reason"))?,
+                queued_at: r.get(13)?,
+                finished: r.get(14)?,
+                settle: crate::settle::States { remux: step(15)?, trim: step(16)?, summary: step(17)? },
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    /// Where a recording's file is and whether it is finished, or `None` when
+    /// there is no such recording.
+    pub fn upload_source(&self, recording_id: i64) -> Result<Option<(String, bool)>, DbError> {
+        let conn = self.pool.read();
+        let found = conn.query_row(
+            "SELECT path, finished_at IS NOT NULL FROM recordings WHERE id = ?1",
+            [recording_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        );
+        match found {
+            Ok(found) => Ok(Some(found)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(DbError::from(e)),
+        }
+    }
+
+    /// Queues a recording. No row: a new one. A `cancelled` row starts fresh
+    /// under the same `client_vod_id`: nothing of its old upload is kept, so a
+    /// recording trimmed after the cancel is measured again. A `failed` or
+    /// `over_quota` row keeps its ids, as `upload_retry` does. A live or
+    /// finished row is left alone.
+    pub fn upload_enqueue(
+        &self,
+        recording_id: i64,
+        client_vod_id: &str,
+        source_path: &str,
+        source_bytes: i64,
+        reason: UploadReason,
+        now: i64,
+    ) -> Result<Enqueued, DbError> {
+        let mut conn = self.pool.write();
+        let tx = conn.transaction()?;
+        let state: Option<String> = tx
+            .query_row("SELECT state FROM cloud_uploads WHERE recording_id = ?1", [recording_id], |r| {
+                r.get(0)
+            })
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })?;
+        let outcome = match state.as_deref().map(UploadState::parse) {
+            None => {
+                tx.execute(
+                    "INSERT INTO cloud_uploads
+                        (recording_id, client_vod_id, state, source_path, source_bytes, reason, queued_at)
+                     VALUES (?1, ?2, 'queued', ?3, ?4, ?5, ?6)",
+                    rusqlite::params![recording_id, client_vod_id, source_path, source_bytes, reason.as_str(), now],
+                )?;
+                Enqueued::New
+            }
+            Some(Some(UploadState::Cancelled)) => {
+                tx.execute("DELETE FROM cloud_upload_parts WHERE recording_id = ?1", [recording_id])?;
+                tx.execute(
+                    "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
+                            part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
+                            last_error = NULL, done_at = NULL, source_path = ?2, source_bytes = ?3,
+                            reason = ?4, queued_at = ?5
+                     WHERE recording_id = ?1",
+                    rusqlite::params![recording_id, source_path, source_bytes, reason.as_str(), now],
+                )?;
+                Enqueued::Requeued
+            }
+            Some(Some(UploadState::Failed | UploadState::OverQuota)) => {
+                tx.execute(
+                    "UPDATE cloud_uploads SET state = 'queued', attempts = 0, next_attempt_at = NULL
+                     WHERE recording_id = ?1",
+                    [recording_id],
+                )?;
+                Enqueued::Requeued
+            }
+            Some(_) => Enqueued::AlreadyQueued,
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    /// Preparing begins. Written before anything is sent, so a create that
+    /// keeps failing is counted as a row that was tried. While the row has no
+    /// upload on the server its size is read again, because a trim that
+    /// settled after the row was queued replaced the file; once the server
+    /// has an upload the size stays what it was told.
+    pub fn upload_begin_prepare(&self, recording_id: i64, source_bytes: i64) -> Result<(), DbError> {
+        self.pool.write().execute(
+            "UPDATE cloud_uploads SET state = 'preparing',
+                    source_bytes = CASE WHEN upload_id IS NULL THEN ?2 ELSE source_bytes END
+             WHERE recording_id = ?1",
+            rusqlite::params![recording_id, source_bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn upload_mark_done(&self, recording_id: i64, now: i64) -> Result<(), DbError> {
+        self.pool.write().execute(
+            "UPDATE cloud_uploads SET state = 'done', done_at = ?2 WHERE recording_id = ?1",
+            rusqlite::params![recording_id, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn upload_mark_paused(&self, recording_id: i64) -> Result<(), DbError> {
+        self.upload_set_state(recording_id, UploadState::Paused)
+    }
+
+    pub fn upload_mark_cancelled(&self, recording_id: i64) -> Result<(), DbError> {
+        self.upload_set_state(recording_id, UploadState::Cancelled)
+    }
+
+    /// The user asks again. A `failed` or `over_quota` row goes back to
+    /// `queued` with no failures counted; a live row only loses its wait.
+    /// A row in any other state is left alone. Answers whether a row changed.
+    pub fn upload_retry(&self, recording_id: i64) -> Result<bool, DbError> {
+        let conn = self.pool.write();
+        let changed = conn.execute(
+            "UPDATE cloud_uploads
+                SET state = CASE WHEN state IN ('failed', 'over_quota') THEN 'queued' ELSE state END,
+                    attempts = CASE WHEN state IN ('failed', 'over_quota') THEN 0 ELSE attempts END,
+                    next_attempt_at = NULL
+              WHERE recording_id = ?1
+                AND state IN ('queued', 'preparing', 'uploading', 'paused', 'completing',
+                              'failed', 'over_quota')",
+            [recording_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// A queued row, as a test sets one up without going through the queue.
     #[cfg(test)]
     pub(crate) fn put_upload_row(
         &self,
@@ -726,5 +916,130 @@ mod tests {
             (UploadState::Preparing, None, None, None, 0)
         );
         assert!(db.upload_parts(id).unwrap().is_empty());
+    }
+
+    fn enqueue(db: &Db, id: i64, reason: UploadReason, bytes: i64) -> Enqueued {
+        db.upload_enqueue(id, "client-new", "new.mp4", bytes, reason, 77).unwrap()
+    }
+
+    #[test]
+    fn the_source_is_the_path_and_whether_the_recording_is_finished() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        assert_eq!(db.upload_source(id).unwrap(), Some(("a.mp4".to_string(), true)));
+        exec(&db, &format!("UPDATE recordings SET finished_at = NULL WHERE id = {id}")).unwrap();
+        assert_eq!(db.upload_source(id).unwrap(), Some(("a.mp4".to_string(), false)));
+        assert_eq!(db.upload_source(id + 1).unwrap(), None);
+    }
+
+    #[test]
+    fn enqueue_makes_a_row_and_leaves_a_live_one_alone() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        assert_eq!(enqueue(&db, id, UploadReason::Manual, 10), Enqueued::New);
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.client_vod_id.as_str(), row.source_bytes), (UploadState::Queued, "client-new", 10));
+        assert_eq!(enqueue(&db, id, UploadReason::Manual, 99), Enqueued::AlreadyQueued);
+        assert_eq!(db.upload_row(id).unwrap().unwrap().source_bytes, 10);
+        for state in [UploadState::Done, UploadState::Uploading] {
+            db.upload_set_state(id, state).unwrap();
+            assert_eq!(enqueue(&db, id, UploadReason::Manual, 99), Enqueued::AlreadyQueued);
+            assert_eq!(db.upload_row(id).unwrap().unwrap().state, state);
+        }
+    }
+
+    #[test]
+    fn enqueue_over_a_cancelled_row_starts_it_fresh_under_the_same_id() {
+        let db = db();
+        let id = seed(&db, "a.mp4");
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        db.upload_record_failure(id, 4, 99, "why").unwrap();
+        db.upload_mark_cancelled(id).unwrap();
+        assert_eq!(enqueue(&db, id, UploadReason::Manual, 55), Enqueued::Requeued);
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!(row.state, UploadState::Queued);
+        assert_eq!(row.client_vod_id, format!("client-{id}"));
+        assert_eq!((row.vod_id, row.upload_id, row.part_size), (None, None, None));
+        assert_eq!((row.bytes_sent, row.attempts, row.next_attempt_at, row.last_error), (0, 0, None, None));
+        assert_eq!((row.source_path.as_str(), row.source_bytes), ("new.mp4", 55));
+        assert!(db.upload_parts(id).unwrap().is_empty());
+        let rows = db.upload_queue_rows().unwrap();
+        assert_eq!((rows[0].reason, rows[0].queued_at), (UploadReason::Manual, 77));
+    }
+
+    #[test]
+    fn enqueue_over_a_failed_row_keeps_its_ids() {
+        let db = db();
+        let id = seed(&db, "a.mp4");
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        db.upload_record_failure(id, 10, 99, "why").unwrap();
+        db.upload_refused(id, UploadState::Failed, "why").unwrap();
+        assert_eq!(enqueue(&db, id, UploadReason::Manual, 55), Enqueued::Requeued);
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.upload_id.as_deref(), row.attempts, row.next_attempt_at), (UploadState::Queued, Some("UP"), 0, None));
+        assert_eq!(row.source_bytes, 10);
+    }
+
+    #[test]
+    fn the_queue_rows_carry_the_recording_facts_in_queued_order() {
+        let db = db();
+        let (a, b) = (recording(&db, "a.mp4"), recording(&db, "b.mp4"));
+        db.upload_enqueue(b, "cb", "b.mp4", 1, UploadReason::Manual, 5).unwrap();
+        db.upload_enqueue(a, "ca", "a.mp4", 1, UploadReason::Auto, 9).unwrap();
+        exec(&db, &format!("UPDATE recordings SET trim_state = 'pending', finished_at = NULL WHERE id = {a}")).unwrap();
+        let rows = db.upload_queue_rows().unwrap();
+        assert_eq!(rows.iter().map(|r| r.upload.recording_id).collect::<Vec<_>>(), vec![b, a]);
+        assert!(rows[0].finished && rows[0].settle.is_settled());
+        assert!(!rows[1].finished && !rows[1].settle.is_settled());
+        assert_eq!(rows[1].reason, UploadReason::Auto);
+    }
+
+    #[test]
+    fn begin_prepare_measures_again_only_before_the_server_has_an_upload() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_begin_prepare(id, 20).unwrap();
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.source_bytes), (UploadState::Preparing, 20));
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        db.upload_set_state(id, UploadState::Queued).unwrap();
+        db.upload_begin_prepare(id, 30).unwrap();
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.source_bytes), (UploadState::Preparing, 20));
+    }
+
+    #[test]
+    fn done_paused_and_cancelled_are_written() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_mark_paused(id).unwrap();
+        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Paused);
+        db.upload_mark_cancelled(id).unwrap();
+        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Cancelled);
+        db.upload_mark_done(id, 1234).unwrap();
+        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Done);
+        assert_eq!(count(&db, "SELECT done_at FROM cloud_uploads"), 1234);
+    }
+
+    #[test]
+    fn retry_requeues_a_refused_row_and_only_clears_the_wait_of_a_live_one() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_set_state(id, UploadState::Uploading).unwrap();
+        db.upload_record_failure(id, 3, 99, "why").unwrap();
+        assert!(db.upload_retry(id).unwrap());
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.attempts, row.next_attempt_at), (UploadState::Uploading, 3, None));
+        db.upload_refused(id, UploadState::OverQuota, "no room").unwrap();
+        assert!(db.upload_retry(id).unwrap());
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!((row.state, row.attempts), (UploadState::Queued, 0));
+        db.upload_mark_cancelled(id).unwrap();
+        assert!(!db.upload_retry(id).unwrap());
+        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Cancelled);
+        assert!(!db.upload_retry(id + 100).unwrap());
     }
 }

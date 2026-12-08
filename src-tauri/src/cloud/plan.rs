@@ -10,10 +10,6 @@
 //! The backoff schedule lives here too, so nothing else decides when to
 //! retry.
 
-// Nothing outside the tests calls `next` until the queue does, and clippy runs
-// without `--all-targets`.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::db::{UploadReason, UploadState};
 use crate::lcu::GameflowPhase;
 use crate::settle;

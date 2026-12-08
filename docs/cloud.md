@@ -68,6 +68,33 @@ account state, free disk space and the clock, and returns a list of actions. No
 I/O and no clock read inside it. It is where the unit tests go. `cloud::queue`
 only carries out the actions it returns.
 
+`cloud::queue` is one task in the daemon. It keeps in memory the facts the plan
+takes as inputs and nothing else decides: what the server said about a row
+(finished, expired), which rows were started over once, that the server refused
+this build's version, pause all, and the game phase. Pause all and the
+started-over flag are forgotten on a restart. A `readOnly` or `addressChanged`
+answer leaves the row untouched with no attempt recorded and the plan has no
+input for either, so the queue holds it and feeds the plan an unlinked account,
+which makes every row wait until the user resumes all, retries, queues a
+recording or links or unlinks the account again.
+
+The phase comes from the supervisor's events. A phase sets it; a stopped watch
+(`phase: null`, published at every finalize, also when Live Client Data drops in
+the middle of a game) leaves the last one in place; only the state machine going
+idle, which means the League client is gone, clears it. Nothing is planned until
+a phase has been heard or ten seconds have passed since the daemon started, so
+a daemon restarted in a game does not resume a row before it knows a game is
+on. When a game starts, the run in flight has five seconds to end by itself
+and is then dropped, and only after that is the row written `paused`. A later
+plan that asks again does not move the five seconds. Transfer cannot be asked
+to stop, so the run may start parts during those seconds that are then dropped,
+and a resume re-reads and hashes every part the server holds: a game's
+five-second drop costs a re-hash of what was sent. A user's cancel during a game sends its
+one `DELETE`. A recording deleted in mid-upload takes its row with it, so that
+server upload is left to expire. A `failed` row whose file changed size stays
+failed until it is cancelled and queued again, which starts it fresh under the
+same `clientVodId`.
+
 The bytes go straight from the recorder to the object store, through signed
 URLs that `kage-api` hands out. `kage-api` never relays video. The recorder does
 not know or care which storage provider is behind the URLs.
@@ -117,7 +144,7 @@ K1-22 has a test case, as data, for every row.
 | **Never during a game** | From champion select until the end-of-game screen, nothing is sent. A part in flight when a game starts is allowed to finish or is dropped after 5 seconds, whichever comes first. The Supervisor already knows the phase |
 | **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
 | One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
-| Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten attempts, then `failed` |
+| Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten failures in a row, then `failed`: a part that is stored clears the count, so a long upload on a link that keeps dropping is not failed while it still moves |
 | Resume, never restart | After a daemon restart or a crash, `GET /v1/uploads/{id}` lists the parts the store holds, with their ETags and sizes. Only the missing or wrong ones are sent. Local `cloud_upload_parts` is a hint; the server's list is the truth |
 | Already finished | A `403` on parts or cancel, a `ready` from `GET`, or a `200` repeat of `complete` all mean the upload finished, perhaps on an earlier attempt whose answer was lost. The row becomes `done` |
 | Expired or failed attempt | `410 UPLOAD_EXPIRED`, or a first `422 UPLOAD_MISMATCH`, clears the part list and creates a new upload under the same `client_vod_id`. The server answers with a new `vodId` and `uploadId` |
@@ -275,7 +302,8 @@ Where the recorder takes each field from:
 | `game.platformId` | The recording's platform (R2-04). Absent when the recording has none |
 | `game.gameId`, `queueId`, `champion`, `role`, `win`, `patch` | `recordings.game_id`, `queue`, `champion`, `role`, `win`, `patch` |
 | `game.kills`, `deaths`, `assists` | `recordings.kda_k`, `kda_d`, `kda_a` |
-| `game.gameMode`, `game.isCustom` | Not stored on `recordings` today; unknown which task adds them, if any. A left-out `isCustom` is stored by the server as `false`, not as unknown |
+| `game.gameMode` | `recordings.game_mode`. Left out when the recording has none |
+| `game.isCustom` | Not stored on `recordings` today; unknown which task adds it, if any. A left-out `isCustom` is stored by the server as `false`, not as unknown |
 | `video`, `audio` | The recorder's own reader over the file, and `recordings.audio_tracks_json` for track names |
 
 A field of `game` the recorder does not know is left out, never sent as a
@@ -312,7 +340,9 @@ finished. `expiresAt` is when the upload expires if nothing more happens.
   a repeat of it also answers `201`.
 - **The server chooses the part size.** The recorder never does. Every part but
   the last has exactly `partSize` bytes. A file that would need more than
-  10,000 parts is `413 VOD_TOO_LARGE`.
+  10,000 parts is `413 VOD_TOO_LARGE`. A part is held in memory while it is
+  sent, so the recorder refuses a part size above 1 GiB and the upload is
+  `failed`.
 - **Parts in flight:** at most `maxConcurrentParts`, which is 4. The create
   answer carries it and the recorder uses it, from 1 to 4. `GET` does not return
   it, so a resume uses 4.

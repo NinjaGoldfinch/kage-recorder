@@ -120,7 +120,12 @@ pub struct Ctx {
     /// The device account. `Ctx::new` gives it the in-memory token store, for
     /// the same reason `autostart` starts out unset: no unit test may reach
     /// the real Credential Manager. The daemon swaps the real store in.
-    pub cloud: crate::cloud::account::Account,
+    ///
+    /// Shared with the upload queue's task, which is why it is an `Arc`.
+    pub cloud: Arc<crate::cloud::account::Account>,
+    /// The upload queue's handle, set once by the daemon. Unset in the window
+    /// and in every unit test, where nothing uploads.
+    pub uploads: std::sync::OnceLock<crate::cloud::queue::Handle>,
 }
 
 impl Ctx {
@@ -144,7 +149,8 @@ impl Ctx {
             update: Mutex::new(CheckResult::Pending),
             on_update_request: None,
             on_quit_request: None,
-            cloud: crate::cloud::account::Account::new(),
+            cloud: Arc::new(crate::cloud::account::Account::new()),
+            uploads: std::sync::OnceLock::new(),
         }
     }
 

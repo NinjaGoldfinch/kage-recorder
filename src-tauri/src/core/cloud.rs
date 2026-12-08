@@ -10,9 +10,21 @@ pub async fn cloud_status(ctx: &Ctx) -> Result<CloudStatus, String> {
 }
 
 pub async fn cloud_link_with_token(ctx: &Ctx, token: String) -> Result<CloudStatus, String> {
-    ctx.cloud.link_with_token(&ctx.db, &token).await
+    let status = ctx.cloud.link_with_token(&ctx.db, &token).await;
+    tell_the_queue(ctx);
+    status
 }
 
 pub async fn cloud_unlink(ctx: &Ctx) -> Result<CloudStatus, String> {
-    ctx.cloud.unlink(&ctx.db).await
+    let status = ctx.cloud.unlink(&ctx.db).await;
+    tell_the_queue(ctx);
+    status
+}
+
+/// The queue plans again: a new link lets a waiting row go, and an unlink
+/// stops the one in flight.
+fn tell_the_queue(ctx: &Ctx) {
+    if let Some(uploads) = ctx.uploads.get() {
+        uploads.account_changed();
+    }
 }
