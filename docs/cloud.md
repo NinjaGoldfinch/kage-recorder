@@ -612,7 +612,8 @@ camelCase JSON, except `scoreboard`, which is the recorder's own.
   champion select to the end-of-game screen (one in flight when a game starts
   has five seconds, then is dropped and sent after the game), not while paused,
   unlinked or too old. A `401`, `426` or a changed address keeps it due. A
-  `429` with `retryAfter` waits that long and is sent after; any other failure
+  `429` with a `retryAfter` of at least one second waits that long and is sent
+  after; a `retryAfter` of zero, or none, is a failure like any other, and any other failure
   is logged and dropped.
 - A failed call does not keep the row from `done`, and is not retried. K1-26's
   sync sends the document for a `ready` VOD whose `review` is `null`.

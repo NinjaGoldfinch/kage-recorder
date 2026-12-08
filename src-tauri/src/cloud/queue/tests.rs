@@ -1104,7 +1104,8 @@ async fn a_send_still_out_when_a_game_starts_is_dropped_after_the_grace_and_sent
         env.phase(GameflowPhase::InProgress);
         // The grace is over once this has passed; the held reply is 20 s, so
         // only a dropped send can be sent again below.
-        tokio::time::sleep(env.timing.stop_grace * 2).await;
+        let game_started = std::time::Instant::now();
+        until(|| game_started.elapsed() > env.timing.stop_grace * 2).await;
         env.barrier().await;
         env.phase(GameflowPhase::EndOfGame);
         until(|| env.reviews().len() == 2).await;
@@ -1162,6 +1163,22 @@ async fn a_429_with_a_wait_sends_after_the_wait_and_not_before() {
         env.clock.fetch_add(6_000, Ordering::SeqCst);
         env.settled();
         until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_429_with_a_wait_of_zero_is_not_sent_again() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        let limited =
+            json!({ "error": { "code": "RATE_LIMITED", "message": "slow", "requestId": "r", "retryAfter": 0 } });
+        env.tweak(|k| k.review = vec![(429, limited.to_string()); 5]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1);
     })
     .await;
 }

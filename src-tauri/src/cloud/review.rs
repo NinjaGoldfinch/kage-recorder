@@ -218,7 +218,9 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
         Err(ApiError::Unauthorized { .. }) => Sent::Unlinked,
         Err(ApiError::AddressChanged) => Sent::AddressChanged,
         Err(ApiError::Status { status: 426, .. }) => Sent::ClientTooOld,
-        Err(ApiError::Status { status: 429, retry_after_s: Some(s), .. }) => Sent::RateLimited(s),
+        // A wait of zero is no wait: it would be sent again at once, for as
+        // long as the server answers so. It is a failure like any other.
+        Err(ApiError::Status { status: 429, retry_after_s: Some(s), .. }) if s > 0 => Sent::RateLimited(s),
         Err(e) => Sent::Failed(e.to_string()),
     }
 }

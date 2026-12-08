@@ -860,7 +860,6 @@ mod tests {
         }
     }
 
-    /// Across a grid of states and blockers, the rules of the table hold.
     fn reviews(due: &[i64], in_flight: Option<i64>, w: World) -> World {
         World { reviews_due: due.to_vec(), review_in_flight: in_flight, ..w }
     }
@@ -953,6 +952,7 @@ mod tests {
         assert_eq!(w.plan().last(), Some(&Action::WakeAt(NOW + 9_000)));
     }
 
+    /// Across a grid of states and blockers, the rules of the table hold.
     #[test]
     fn the_rules_hold_across_a_grid() {
         use GameflowPhase as P;

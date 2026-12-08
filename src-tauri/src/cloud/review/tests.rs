@@ -93,6 +93,16 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
             ..Default::default()
         })
         .unwrap();
+    // `games` is given an offset that is not the one the rows say, to show
+    // that the document works its own out and never reads it.
+    db.insert_markers(
+        id,
+        &[NewMarker { game_time_s: 60.0, video_time_s: 68.0, kind: "kill".into(), payload_json: "{}".into() }],
+    )
+    .unwrap();
+    let game = db.open_game_for_review(id, 5).unwrap();
+    assert_eq!(db.get_game_review(game).unwrap().unwrap().game.recording_offset_ms, Some(-8_000));
+    db.delete_markers(id).unwrap();
     db.insert_markers(
         id,
         &[NewMarker { game_time_s: 12.0, video_time_s: 20.25, kind: "kill".into(), payload_json: r#"{"victim":"Ahri"}"#.into() }],
@@ -104,7 +114,6 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
     )
     .unwrap();
     db.put_document(id, DocumentKind::Match, r#"{"note":"SENTINEL-ARCHIVE"}"#, 1).unwrap();
-    let game = db.open_game_for_review(id, 5).unwrap();
     db.upsert_review(game, &ReviewInput { free_notes: "SENTINEL-NOTES".into(), ..Default::default() }).unwrap();
 
     let recording = db.get_recording(id).unwrap().unwrap();
