@@ -313,9 +313,13 @@ finished. `expiresAt` is when the upload expires if nothing more happens.
 - **The server chooses the part size.** The recorder never does. Every part but
   the last has exactly `partSize` bytes. A file that would need more than
   10,000 parts is `413 VOD_TOO_LARGE`.
-- **Parts in flight:** at most `maxConcurrentParts`, which is 4.
+- **Parts in flight:** at most `maxConcurrentParts`, which is 4. The create
+  answer carries it and the recorder uses it, from 1 to 4. `GET` does not return
+  it, so a resume uses 4.
 - **A signed part URL lasts one hour.** The parts answer's `expiresAt` says
-  when. A part that needs a new URL asks for one.
+  when. A part that needs a new URL asks for one: the recorder treats a URL as
+  stale five minutes before `expiresAt` (a chosen value, not a measurement),
+  and asks for up to 100 part numbers at a time, lazily.
 - **Integrity:** each part is sent with `Content-MD5`. The ETag that comes back
   is that part's MD5 as quoted lower-case hexadecimal, double quotes included.
   It is checked against the MD5, stored as received, and sent back as received
@@ -519,14 +523,14 @@ proposed here, from the server's advice to clients.
 | Code | Status | Where | What the recorder does |
 |---|---|---|---|
 | `UNAUTHORIZED` | 401 | Any call | Mark the account unlinked, once; pause the queue; one notification |
-| `FORBIDDEN` | 403 | Any call | A token that is not a device token: unlink, as for `401` |
+| `FORBIDDEN` | 403 | Linking | A token that is not a device token: refused, nothing stored. Any other call treats a `403` as a failure to retry, except as the rows below say |
 | `FORBIDDEN` | 403 | Parts, cancel | The upload has already finished. `GET` it; on `ready` the row becomes `done` |
 | `FORBIDDEN` | 403 | Deleting a VOD | It is still uploading: cancel the upload instead |
 | `ACCOUNT_READ_ONLY` | 403 | Create | Park the upload and tell the user: watching works, uploading does not |
 | `NOT_FOUND` | 404 | Any call | `failed`, no retry. During resume, the upload is gone: treat as `410` |
 | `VALIDATION` | 400 | Complete, message starting "parts:" | The store refused the part list. `GET` the upload, send what is missing, complete again |
 | `VALIDATION` | 400 | Anything else | `failed`, no retry. A recorder bug: log the message |
-| `QUOTA_EXCEEDED` | 409 | Create | `over_quota`, with the figures from the error for the window |
+| `QUOTA_EXCEEDED` | 409 | Create | `over_quota`. The figures in the error are not kept, because no column holds them; `GET /v1/me` has them |
 | `VOD_TOO_LARGE` | 413 | Create | `over_quota`. The body carries no figures: the reason is the plan's `maxVodBytes` from `/v1/me`, or more than 10,000 parts |
 | `UPLOAD_EXPIRED` | 410 | Get, parts, complete | Clear the part list; a new `POST /v1/uploads` under the same `clientVodId`. If that also fails, `failed` |
 | `UPLOAD_MISMATCH` | 422 | Complete | Start again once, as for `410`; `failed` if it repeats |
@@ -534,7 +538,7 @@ proposed here, from the server's advice to clients.
 | `CLIENT_TOO_OLD` | 426 | Any call | Stop the queue; tell the user to update |
 | `RATE_LIMITED` | 429 | Any call | Wait `retryAfter` |
 | `STORE_UNAVAILABLE` | 503 | Create, complete, cancel | Wait `retryAfter`, then go on with the backoff |
-| `INTERNAL` | 500 | Any call | Retry once, then back off; log the `requestId` |
+| `INTERNAL` | 500 | Any call | An attempt is recorded and the plan function's first backoff (30 seconds) is the retry; after that the schedule goes on. Log the `requestId` |
 | No answer, or a network error | | | Back off. The queue waits; recording is never affected |
 
 A failed part `PUT` to the object store is not an error from `kage-api`: it is

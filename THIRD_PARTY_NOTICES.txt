@@ -18,7 +18,7 @@ The kage binary links the Rust crates below. They are grouped by
 licence text: each text is printed once, after the crates it covers.
 
 Licences in use:
-  MIT License (287)
+  MIT License (288)
   Unicode License v3 (19)
   ISC License (18)
   Apache License 2.0 (7)
@@ -2664,6 +2664,7 @@ THE SOFTWARE.
 MIT License
 
 Used by:
+  md-5 0.11.0 <https://github.com/RustCrypto/hashes>
   sha1 0.11.0 <https://github.com/RustCrypto/hashes>
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers

@@ -624,13 +624,13 @@ Read: `docs/cloud.md` ("The rules `plan::next` encodes"). After: K1-20. Checked 
 Read: `docs/cloud.md` ("Routes", "Creating an upload", "Errors the recorder
 handles"). After: K1-21, K1-22. Checked by: the gate.
 
-- [ ] Parts are sent in parallel to the signed addresses the server gives, each
+- [x] Parts are sent in parallel to the signed addresses the server gives, each
       with `Content-MD5`, and each returned ETag is checked and stored.
-- [ ] After a restart, the server's part list is the truth and only missing
+- [x] After a restart, the server's part list is the truth and only missing
       parts are sent.
-- [ ] A part that fails is retried with the plan function's backoff. Nothing in
+- [x] A part that fails is retried with the plan function's backoff. Nothing in
       this module decides when to retry.
-- [ ] Tests run against a local fake of the server and the store, with no
+- [x] Tests run against a local fake of the server and the store, with no
       network: a stalled part, a wrong ETag, an expired upload.
 
 ## K1-24 The queue

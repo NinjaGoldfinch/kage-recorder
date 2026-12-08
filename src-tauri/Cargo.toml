@@ -134,6 +134,9 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 native-tls = "0.2"
 futures-util = "0.3"
 base64 = "0.23"
+# Each upload part's `Content-MD5`, and the ETag the object store must give
+# back for it. Not used for anything that needs a strong hash.
+md-5 = "0.11"
 rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 rusqlite_migration = "2"
 # Compresses the raw League documents archived per recording (#349). Already in
