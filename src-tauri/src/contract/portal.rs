@@ -688,6 +688,23 @@ macro_rules! production_form_table {
         danger: false,
         args: [],
     }
+    cloud_link_with_token {
+        group: "Cloud",
+        danger: true,
+        args: [
+            { name: "token", kind: "string", default: "", help: "a device token from the site, starting kgd_; the portal's log shows it redacted", optional: false },
+        ],
+    }
+    cloud_status {
+        group: "Cloud",
+        danger: false,
+        args: [],
+    }
+    cloud_unlink {
+        group: "Cloud",
+        danger: true,
+        args: [],
+    }
     create_objective {
         group: "Review",
         danger: false,

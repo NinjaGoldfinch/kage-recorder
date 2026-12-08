@@ -64,6 +64,9 @@ macro_rules! all_boundary_types {
     ($m:ident) => {
         $m!(
             crate::backfill::BackfillReport,
+            crate::cloud::account::CloudPlan,
+            crate::cloud::account::CloudStatus,
+            crate::cloud::account::CloudUsage,
             crate::contract::events::Event,
             crate::contract::events::LibraryChangeReason,
             crate::contract::events::ShutdownReason,
@@ -190,7 +193,7 @@ mod tests {
             }};
         }
         let n = all_boundary_types!(check);
-        assert_eq!(n, 59, "the boundary type list changed; update the count deliberately");
+        assert_eq!(n, 62, "the boundary type list changed; update the count deliberately");
     }
 
     /// The decision above, made executable. Rendering with ts-rs's default

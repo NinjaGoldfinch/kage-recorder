@@ -216,6 +216,9 @@ windows = { version = "0.62", features = [
     # than under Security.
     "Win32_Security",
     "Win32_Security_Authorization",
+    # Credential Manager, where the device token is kept
+    # (`cloud/account/credential_manager.rs`).
+    "Win32_Security_Credentials",
     "Win32_System_Threading",
     # The capture worker's standard handles (`recorder/own/worker/mod.rs`).
     "Win32_System_Console",

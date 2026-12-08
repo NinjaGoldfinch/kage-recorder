@@ -28,6 +28,9 @@ pub mod dispatch;
 #[cfg_attr(not(feature = "devtools"), allow(unused_imports))]
 pub use dispatch::{command_names, dispatch, dispatch_blocking, is_async_command};
 
+mod cloud;
+pub use cloud::{cloud_link_with_token, cloud_status, cloud_unlink};
+
 mod review;
 pub use review::{
     add_note, add_takeaway, create_objective, delete_note, delete_takeaway, get_game_review,
@@ -114,6 +117,10 @@ pub struct Ctx {
     /// a sharper one: a `quit_recorder` that worked under `cargo test` would
     /// shut down the test binary partway through the suite.
     on_quit_request: Option<Box<dyn Fn() + Send + Sync>>,
+    /// The device account. `Ctx::new` gives it the in-memory token store, for
+    /// the same reason `autostart` starts out unset: no unit test may reach
+    /// the real Credential Manager. The daemon swaps the real store in.
+    pub cloud: crate::cloud::account::Account,
 }
 
 impl Ctx {
@@ -137,6 +144,7 @@ impl Ctx {
             update: Mutex::new(CheckResult::Pending),
             on_update_request: None,
             on_quit_request: None,
+            cloud: crate::cloud::account::Account::new(),
         }
     }
 
@@ -307,6 +315,9 @@ pub enum NotifyKind {
     RecordingFailed,
     /// The one-time "we are still running in the tray" notice.
     CloseToTray,
+    /// The server stopped accepting this PC's device token, so it was
+    /// unlinked. Raised once, by the daemon.
+    CloudUnlinked,
 }
 
 /// Which notifications the user wants.
@@ -361,6 +372,9 @@ impl NotificationPrefs {
             // Not separately configurable: it fires at most once, and a
             // "reset one-time notices" action is what re-arms it.
             NotifyKind::CloseToTray => true,
+            // Not separately configurable: it says uploads have stopped, and
+            // the person has no other way to find out.
+            NotifyKind::CloudUnlinked => true,
         }
     }
 }

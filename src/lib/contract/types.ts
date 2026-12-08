@@ -48,6 +48,25 @@ gold_filled: number,
  */
 scoreboards: number, };
 
+export type CloudPlan = { id: string, status: string, quota_bytes: number, max_vod_bytes: number, retention_days: number | null, max_devices: number, };
+
+export type CloudStatus = { 
+/**
+ * Whether a token is stored. Nothing else decides this.
+ */
+linked: boolean, 
+/**
+ * The server address in force.
+ */
+api_base: string, display_name: string | null, plan: CloudPlan | null, usage: CloudUsage | null, 
+/**
+ * Why the server could not be asked, when it could not. The account is
+ * still linked then.
+ */
+error: string | null, };
+
+export type CloudUsage = { used_bytes: number, reserved_bytes: number, vod_count: number, };
+
 export type Event = { "type": "stateChanged", state: GameState, 
 /**
  * Epoch milliseconds at which this state was entered, so a client can
