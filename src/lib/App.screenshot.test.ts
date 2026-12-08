@@ -12,7 +12,7 @@ import { initDaemonStatus, whenDaemonReachable } from "./stores/daemon.svelte";
 import { addNote } from "./stores/gameReview.svelte";
 import { applyDefaultSort, refreshDiskUsage, refreshLibrary } from "./stores/library.svelte";
 import { review, setDuration } from "./stores/review.svelte";
-import { syncFromPrefs } from "./stores/settings.svelte";
+import { loadAudioSettings, syncFromPrefs } from "./stores/settings.svelte";
 import { initStatus, stopStatusPolling } from "./stores/status.svelte";
 import { clearToast, toast } from "./stores/toast.svelte";
 import { refreshUpdateStatus } from "./stores/update.svelte";
@@ -333,6 +333,27 @@ const STATES: State[] = [
   settings("Background & tray"),
   settings("Notifications"),
   settings("Audio"),
+  {
+    // The saved microphone is not among the active inputs: the picker still
+    // shows it, by the name the daemon stored.
+    ...settings("Audio"),
+    name: "settings-audio-mic-not-connected",
+    enter: async () => {
+      overrides.set("get_audio_preset", () => ({
+        preset: "game_mic",
+        mic_device_id: "{0.0.1.00000000}.{9d1f0c52-unplugged}",
+        mic_name: "Rode NT-USB",
+      }));
+      await loadAudioSettings();
+      showView("settings");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("get_audio_preset");
+      await loadAudioSettings();
+      await backToLibrary();
+    },
+  },
   settings("Storage"),
   settings("Advanced"),
   { ...settings("About"), name: "settings-about-update-offered" },

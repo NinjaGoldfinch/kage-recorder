@@ -5,7 +5,7 @@
 //! `own::mix`, `own::feed` and `own::plan`, which are tested on any host.
 //!
 //! **Each source is captured once and fed to every track that sums it**
-//! (#239). Game + mic + Discord opens three sources and mixes four tracks:
+//! Game + mic + Discord opens three sources and mixes four tracks:
 //! track 0 sums all three, and each stem is one of them alone
 //! (`own::mix::TrackMix`).
 //!
@@ -23,21 +23,27 @@
 //! are `CaptureProblem`s, carried back with the start and the stop; one that
 //! was simply not there (Discord not running) is only logged.
 //!
-//! **The game's source follows the game** (#302). A game that crashes and is
+//! **The game's source follows the game.** A game that crashes and is
 //! reconnected is a new `League of Legends.exe`, and process loopback is
 //! bound to a PID, so when the session captures the new game window it asks
 //! [`AudioTracks::restart_game`] to capture the new process into the same
 //! input. The track does not notice beyond a gap: the mixer's watermark
 //! carried it as silence while the game was gone, and the new source's
 //! packets are placed on the same timeline after it, re-anchored at its first
-//! real stamp (#313) rather than walked there one slipped frame at a time.
+//! real stamp rather than walked there one slipped frame at a time.
 //!
-//! **A microphone or desktop whose device goes away waits for it** (#298).
-//! Its thread keeps its channel open and reopens the device when it is back
-//! (`audio::capture`), so here it is only a quiet stretch; the gaps come back
-//! in the thread's summary at stop, and `problem::outages` turns them into a
-//! problem naming each silent span, `from 0:08 to 0:21`, or `from 0:08 on`
-//! for a device that never came back.
+//! **A microphone or desktop whose device is away waits for it**, mid-game or
+//! at the start. Its thread keeps its channel open and reopens the device when
+//! it is back (`audio::capture`), so here it is only a quiet stretch; the gaps
+//! come back in the thread's summary at stop, and `problem::outages` turns
+//! them into a problem naming each silent span, `from 0:08 to 0:21`, or `from
+//! 0:08 on` for a device that never came back.
+//!
+//! **A chosen microphone always has its track.** One with nothing to use yet
+//! counts as opened, so its stem and its place in the mix are in the file
+//! from tick 0, silent until it joins, and the start line says it is waiting.
+//! When another device stood in for it, one `SourceSubstituted` problem says
+//! so: at the start, or from `finish` for a stand-in that began mid-game.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -45,9 +51,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 
 use super::super::{device, process};
-use super::{SAMPLE_RATE, Source, Summary, Target};
+use super::{Configured, Opening, SAMPLE_RATE, Source, Summary, Target};
 use crate::recorder::CaptureProblem;
-use crate::recorder::audio::{AudioLayout, AudioSourceKind};
+use crate::recorder::audio::{AudioLayout, AudioSourceKind, MicIdentity};
 use crate::recorder::own::clock::{self, AudioClock};
 use crate::recorder::own::feed::{Feed, Packet};
 use crate::recorder::own::mix::TrackMix;
@@ -107,6 +113,23 @@ pub struct AudioTracks {
     /// Tick 0 on the performance counter, once it has arrived: where the
     /// spans a lost device was silent for are counted from.
     origin: Option<i64>,
+    /// Whether a `SourceSubstituted` has been reported for the recording,
+    /// which has at most one.
+    told_substitution: bool,
+}
+
+/// What [`AudioTracks::start`] came back with.
+pub struct AudioStart {
+    /// The tracks, or `None` if no source opened.
+    pub tracks: Option<AudioTracks>,
+    /// The layout the file will hold.
+    pub layout: AudioLayout,
+    /// What became of each planned source, for the start line.
+    pub opened: Vec<Opened>,
+    /// The failures and substitutions the user should hear about.
+    pub problems: Vec<CaptureProblem>,
+    /// The chosen microphone, when it was found again under another id.
+    pub found_microphone: Option<MicIdentity>,
 }
 
 /// Resolves `kind` to what its thread captures, and says what that is for
@@ -139,8 +162,12 @@ fn target(
             info!("recorder", "own backend: {exe} audio from PID {}, {}", root.pid, root.how);
             Ok((Target::Process(root.pid), format!("PID {} ({})", root.pid, root.how)))
         }
-        AudioSourceKind::Microphone { device_id } => Ok((
-            Target::Microphone(device_id.clone()),
+        AudioSourceKind::Microphone { device_id, name, container_id } => Ok((
+            Target::Microphone(device_id.as_ref().map(|id| Configured {
+                id: id.clone(),
+                name: name.clone(),
+                container_id: container_id.clone(),
+            })),
             device_id.clone().unwrap_or_else(|| "default".to_string()),
         )),
         AudioSourceKind::Desktop => Ok((Target::Desktop, "default output".to_string())),
@@ -153,15 +180,14 @@ impl AudioTracks {
     /// hold, `plan`'s less whatever did not open; what became of each
     /// source, for the start line (`own::stats`); and the ones whose failure
     /// the user should hear about (`problem::not_opened`).
-    pub fn start(
-        hwnd: HWND,
-        plan: &CapturePlan,
-    ) -> (Option<AudioTracks>, AudioLayout, Vec<Opened>, Vec<CaptureProblem>) {
+    pub fn start(hwnd: HWND, plan: &CapturePlan) -> AudioStart {
         let mut procs = None;
         let mut inputs = Vec::new();
         let mut opened = Vec::with_capacity(plan.sources.len());
         let mut report = Vec::with_capacity(plan.sources.len());
         let mut problems = Vec::new();
+        let mut found_microphone = None;
+        let mut told_substitution = false;
         for kind in &plan.sources {
             let name = source_name(kind);
             let (tx, packets) = channel();
@@ -170,15 +196,19 @@ impl AudioTracks {
                     Target::Process(pid) => Some(pid),
                     _ => None,
                 };
-                super::start(&name, target, tx).map(|source| (source, what, pid))
+                super::start(&name, target, tx)
+                    .map(|(source, opening)| (source, what, pid, opening))
             });
-            // Not there is not a failure (#296): an absence is left out,
-            // said at INFO, and never called failed.
+            // Not there is not a failure: an absence is left out, said at
+            // INFO, and never called failed.
             let failed = source.as_ref().err().is_some_and(|e| problem::is_failure(kind, e.stage));
             report.push(Opened {
                 name: name.clone(),
                 outcome: match &source {
-                    Ok((_, what, _)) => Outcome::Opened(what.clone()),
+                    Ok((_, _, _, Opening { waiting: Some(who), .. })) => Outcome::Waiting(who.clone()),
+                    Ok((_, what, _, opening)) => {
+                        Outcome::Opened(opening.description.clone().unwrap_or_else(|| what.clone()))
+                    }
                     Err(e) if failed => Outcome::Failed(e.reason.clone()),
                     Err(e) => Outcome::Absent(e.reason.clone()),
                 },
@@ -189,8 +219,26 @@ impl AudioTracks {
                 warn!("recorder", "own backend: {}: {e}", problem.headline());
                 problems.push(problem);
             }
+            if let Ok((_, _, _, opening)) = &source {
+                if let (Some(stand_in), AudioSourceKind::Microphone { .. }) = (&opening.stand_in, kind) {
+                    let problem = problem::substituted(
+                        stand_in.saved_name.as_deref(),
+                        &stand_in.saved_id,
+                        &stand_in.used_name,
+                        &stand_in.used_id,
+                        &stand_in.why,
+                        None,
+                    );
+                    warn!("recorder", "own backend: {}: {}", problem.headline(), problem.reason());
+                    problems.push(problem);
+                    told_substitution = true;
+                }
+                if opening.found.is_some() {
+                    found_microphone = opening.found.clone();
+                }
+            }
             match source {
-                Ok((source, _, pid)) => {
+                Ok((source, _, pid, _)) => {
                     inputs.push(Input {
                         name,
                         source: Some(source),
@@ -230,8 +278,9 @@ impl AudioTracks {
             mix: None,
             ended: Vec::new(),
             origin: None,
+            told_substitution,
         });
-        (tracks, layout, report, problems)
+        AudioStart { tracks, layout, opened: report, problems, found_microphone }
     }
 
     /// The origin has arrived: packets can be placed from here on.
@@ -283,7 +332,7 @@ impl AudioTracks {
 
     /// Captures the game's audio from the process that owns `hwnd`, a game
     /// window the session has just attached to after losing the last one
-    /// (#302). Returns what happened, for the log, or `None` when there is
+    /// before it. Returns what happened, for the log, or `None` when there is
     /// nothing to do: no game source opened at start (so the file has no
     /// place for one), or it already captures that process.
     ///
@@ -319,7 +368,7 @@ impl AudioTracks {
         input.packets = packets;
         input.pid = Some(pid);
         match super::start(&input.name, target, tx) {
-            Ok(source) => {
+            Ok((source, _)) => {
                 input.source = Some(source);
                 input.ended = false;
                 input.summary = None;
@@ -401,6 +450,23 @@ impl AudioTracks {
                 && let Some(problem) = problem::outages(&input.name, &summary.outages, origin)
             {
                 self.ended.push(problem);
+            }
+            // Another device stood in for the chosen microphone after the
+            // start: said once, from when.
+            if let (Some(Ok(summary)), Some(origin)) = (&input.summary, self.origin)
+                && let Some(standing) = &summary.stand_in
+                && !self.told_substitution
+            {
+                self.told_substitution = true;
+                let since = problem::clock((standing.at - origin) as f64 / 10_000_000.0);
+                self.ended.push(problem::substituted(
+                    standing.who.saved_name.as_deref(),
+                    &standing.who.saved_id,
+                    &standing.who.used_name,
+                    &standing.who.used_id,
+                    &standing.who.why,
+                    Some(&since),
+                ));
             }
             // Stopped on purpose: the channel closing now is not the source
             // dying.

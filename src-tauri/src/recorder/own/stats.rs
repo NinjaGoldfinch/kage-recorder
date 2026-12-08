@@ -46,6 +46,9 @@ pub enum Outcome {
     Absent(String),
     /// It was there and would not open, and why.
     Failed(String),
+    /// A chosen microphone with nothing to use yet: it is in the file, silent,
+    /// until it joins. Carries the device it waits for, as `name (id)`.
+    Waiting(String),
 }
 
 /// The start line: `own: recording <file>: <W>x<H> from <adapter>, encoder
@@ -74,6 +77,7 @@ pub fn render_start(
                 Outcome::Opened(what) => format!("{}={what}", s.name),
                 Outcome::Absent(why) => format!("{}=left out ({why})", s.name),
                 Outcome::Failed(why) => format!("{}=failed ({why})", s.name),
+                Outcome::Waiting(who) => format!("{}=waiting for {who}", s.name),
             })
             .collect();
         each.join(", ")
@@ -369,6 +373,23 @@ mod tests {
             "sources: microphone=failed (Access is denied. (0x80070005)), Discord.exe=left out \
              (no Discord.exe process is running); tracks: none (video only)"
         ));
+    }
+
+    #[test]
+    fn a_waiting_microphone_is_said_to_wait() {
+        let line = render_start(
+            path(),
+            (2, 2),
+            "a",
+            &Status::Ready { encoder: "e".into() },
+            &[Opened {
+                name: "microphone".into(),
+                outcome: Outcome::Waiting("Blue Yeti ({0.0.1}.{abc})".into()),
+            }],
+            &layout(&["Everything", "Game", "Mic"]),
+        );
+        assert!(line.contains("microphone=waiting for Blue Yeti ({0.0.1}.{abc});"), "{line}");
+        assert!(!line.contains("failed") && !line.contains("left out"), "{line}");
     }
 
     /// #296: Discord not running is the preset meeting a machine without

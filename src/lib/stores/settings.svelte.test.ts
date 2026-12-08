@@ -139,6 +139,21 @@ describe("audio", () => {
     expect(store.settings.micDevices).toEqual([]);
   });
 
+  it("keeps the saved microphone's name, and drops it when another is chosen", async () => {
+    call.mockImplementation(async (command: string) =>
+      command === "list_audio_inputs"
+        ? []
+        : { preset: "game_mic", mic_device_id: "gone", mic_name: "Blue Yeti" },
+    );
+    await store.loadAudioSettings();
+    expect(store.settings.micDeviceId).toBe("gone");
+    expect(store.settings.micName).toBe("Blue Yeti");
+
+    call.mockResolvedValue(null);
+    await store.saveAudioPreset("game_mic", "other");
+    expect(store.settings.micName).toBeNull();
+  });
+
   it("falls back to game audio when the preset cannot be read", async () => {
     call.mockImplementation(async (command: string) => {
       if (command === "list_audio_inputs") return [];

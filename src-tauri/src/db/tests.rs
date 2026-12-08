@@ -681,6 +681,8 @@ fn audio_preset_round_trips_through_settings_kv() {
     let db = Db::open_temporary().unwrap();
     let preset = AudioPreset::GameMicDiscord {
         mic_device_id: Some("{0.0.1.00000000}.{abc}".into()),
+        mic_name: Some("Blue Yeti".into()),
+        mic_container_id: Some("{c1}".into()),
     };
     db.set_audio_preset(&preset).unwrap();
     assert_eq!(db.get_audio_preset().unwrap(), preset);
@@ -713,7 +715,7 @@ fn a_capture_backend_row_from_an_earlier_release_is_inert() {
 #[test]
 fn audio_tracks_json_round_trips_through_insert_and_list() {
     let db = Db::open_temporary().unwrap();
-    let layout = AudioPreset::GameMic { mic_device_id: None }.layout();
+    let layout = AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
     let json = serde_json::to_string(&layout).unwrap();
 
     db.insert_recording(&NewRecording {
@@ -740,7 +742,7 @@ fn audio_tracks_json_round_trips_through_insert_and_list() {
 #[test]
 fn a_rescan_upsert_cannot_erase_a_known_audio_layout() {
     let db = Db::open_temporary().unwrap();
-    let json = serde_json::to_string(&AudioPreset::GameMic { mic_device_id: None }.layout())
+    let json = serde_json::to_string(&AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout())
         .unwrap();
 
     let id = db

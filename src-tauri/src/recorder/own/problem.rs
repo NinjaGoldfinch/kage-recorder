@@ -1,6 +1,6 @@
 //! Which of the own backend's capture outcomes are failures worth telling
 //! someone about, and which are the preset meeting a machine that does not
-//! have what it names (#10). Pure, so every case is a unit test; `own/win/`
+//! have what it names. Pure, so every case is a unit test; `own/win/`
 //! reports what happened and asks.
 //!
 //! An audio source can end up out of a recording at two stages:
@@ -26,11 +26,15 @@
 //! Windows' privacy settings refuse to desktop apps, is the user's machine
 //! doing what it was told, and [`explain`] recognises those by their HRESULT
 //! and says them in plain words, with a fix where there is one and no request
-//! for a bug report (#296). The technical reason is kept either way.
+//! for a bug report. The technical reason is kept either way.
 //!
 //! A microphone or desktop whose device went away is reopened when it comes
 //! back (`reattach`), and the problem then names the spans it was silent for
 //! ([`outages`]).
+//!
+//! A *chosen* microphone is not a plain absence: when it is not connected it
+//! is found again, stood in for by Windows default ([`substituted`]) or
+//! waited for ([`NOT_CONNECTED`]), and the last two are told.
 
 use super::plan::source_name;
 use super::reattach::Outage;
@@ -50,15 +54,37 @@ pub struct SourceError {
     pub stage: Stage,
     /// What the failing call said, with its HRESULT where there is one.
     pub reason: String,
+    /// The failing call's HRESULT, which decides whether a first open is
+    /// waited out (`reattach::waits_at_start`).
+    pub hresult: Option<u32>,
+    /// Whether a chosen microphone had nothing to use and waits for one.
+    pub wait: bool,
 }
 
 impl SourceError {
     pub fn find(reason: impl Into<String>) -> SourceError {
-        SourceError { stage: Stage::Find, reason: reason.into() }
+        SourceError { stage: Stage::Find, reason: reason.into(), hresult: None, wait: false }
     }
 
     pub fn open(reason: impl Into<String>) -> SourceError {
-        SourceError { stage: Stage::Open, reason: reason.into() }
+        SourceError { stage: Stage::Open, reason: reason.into(), hresult: None, wait: false }
+    }
+
+    /// The same error, with the HRESULT of the call that failed.
+    pub fn with_hresult(mut self, hresult: u32) -> SourceError {
+        self.hresult = Some(hresult);
+        self
+    }
+
+    /// A chosen microphone with nothing to use: the source waits for one.
+    /// The reason carries [`NOT_CONNECTED`], which [`explain`] words.
+    pub fn waiting(reason: impl std::fmt::Display) -> SourceError {
+        SourceError {
+            stage: Stage::Find,
+            reason: format!("{NOT_CONNECTED}: {reason}"),
+            hresult: None,
+            wait: true,
+        }
     }
 }
 
@@ -119,14 +145,65 @@ const ACCESS_DENIED: u32 = 0x8007_0005;
 pub const MICROPHONE_ACCESS_FIX: &str = "Turn on \"Let desktop apps access your microphone\" in \
                                          Settings → Privacy & security → Microphone.";
 
+/// What a chosen microphone's reason says when it had nothing to use. One
+/// phrase, written by the endpoint code and recognised by [`explain`].
+pub const NOT_CONNECTED: &str = "the chosen microphone was not connected";
+
+/// What to do when a chosen microphone was not connected.
+pub const NOT_CONNECTED_FIX: &str = "Pick your microphone again in Settings → Audio.";
+
+fn not_connected() -> Explained {
+    Explained {
+        text: "your microphone was not connected".to_string(),
+        fix: Some(NOT_CONNECTED_FIX.to_string()),
+        report: false,
+    }
+}
+
+/// The problem for a chosen microphone that was not connected and had Windows
+/// default recorded in its place. `since` is when, as the recording's clock
+/// shows it, for a stand-in that began mid-game. Nothing is lost, and no
+/// report is asked for.
+pub fn substituted(
+    saved_name: Option<&str>,
+    saved_id: &str,
+    used_name: &str,
+    used_id: &str,
+    why: &str,
+    since: Option<&str>,
+) -> CaptureProblem {
+    let from = since.map_or(String::new(), |at| format!(" from {at}"));
+    let saved = super::mic::label(saved_name, saved_id);
+    let reason = format!(
+        "the configured microphone {saved} was not active ({why}); Windows default, {used_name} \
+         ({used_id}), was recorded{from}"
+    );
+    let who = saved_name.filter(|n| !n.is_empty()).map_or(String::new(), |n| format!(" {n}"));
+    CaptureProblem::SourceSubstituted {
+        source: "microphone".to_string(),
+        reason,
+        explained: Some(Explained {
+            text: format!(
+                "your saved microphone{who} was not connected, so Windows default ({used_name}) \
+                 was recorded{from}"
+            ),
+            fix: Some(NOT_CONNECTED_FIX.to_string()),
+            report: false,
+        }),
+    }
+}
+
 /// What a source's failure means in words, when it is one of the few that
-/// are the user's or the machine's doing rather than a bug (#296): no report
+/// are the user's or the machine's doing rather than a bug: no report
 /// is asked for, and the call and HRESULT stay in the reason, for the log and
 /// the stored diagnostics. `None` for everything else, which is told as the
 /// reason and asks for a report.
 ///
 /// `source` is named as `plan::source_name` names it.
 pub fn explain(source: &str, reason: &str) -> Option<Explained> {
+    if source == "microphone" && reason.contains(NOT_CONNECTED) {
+        return Some(not_connected());
+    }
     let codes = hresults(reason);
     if codes.contains(&DEVICE_INVALIDATED) {
         let text = match source {
@@ -164,7 +241,7 @@ fn hresults(reason: &str) -> Vec<u32> {
 }
 
 /// What an endpoint source's device going away cost a recording whose tick 0
-/// is `origin` on the performance counter (#298), or `None` if it never went.
+/// is `origin` on the performance counter, or `None` if it never went.
 ///
 /// Still a `SourceEnded`, because for each span it names the source *is*
 /// missing from the file, but the reason says which spans: `silent from 0:08
@@ -184,12 +261,36 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
         let earlier: Vec<String> = earlier.iter().map(span).collect();
         format!("{} and {}", earlier.join(", "), span(last))
     };
-    let how = if last.back.is_some() {
-        "its device went away and was captured again when it came back"
-    } else {
-        "its device went away and did not come back"
+    let back = last.back.map(at);
+    let how = match (last.at_start, &back, last.stand_in) {
+        (true, Some(back), false) => {
+            format!("its device was not connected when the recording started, and was captured from {back}")
+        }
+        (true, Some(back), true) => format!(
+            "its device was not connected when the recording started, and Windows default was \
+             captured in its place from {back}"
+        ),
+        (true, None, _) => {
+            "its device was not connected when the recording started, and never was".to_string()
+        }
+        (false, Some(back), true) => {
+            format!("its device went away and Windows default was captured in its place from {back}")
+        }
+        (false, Some(_), false) => {
+            "its device went away and was captured again when it came back".to_string()
+        }
+        (false, None, _) => "its device went away and did not come back".to_string(),
     };
-    Some(ended(name, &format!("silent {spans}: {how} ({})", last.reason)))
+    let reason = format!("silent {spans}: {how} ({})", last.reason);
+    Some(if last.at_start && name == "microphone" {
+        CaptureProblem::SourceEnded {
+            source: name.to_string(),
+            reason,
+            explained: Some(not_connected()),
+        }
+    } else {
+        ended(name, &reason)
+    })
 }
 
 /// What the daemon heard back from a stop, reduced to what decides whether the
@@ -205,7 +306,7 @@ pub enum StopAnswer<'a> {
     FinalizeFailed(&'a str),
     /// No answer: the worker died, with why if the daemon saw it go, and
     /// how far into the recording the file it left reaches, if that could be
-    /// read (#299).
+    /// read.
     WorkerGone { why: Option<&'a str>, at_s: Option<f64> },
 }
 
@@ -215,7 +316,7 @@ pub enum StopAnswer<'a> {
 ///
 /// A dead worker is told in plain words, "the capture worker stopped
 /// unexpectedly", with the pid and exit code kept in the reason for the log
-/// and the stored diagnostics (#296). It still asks for a report: a worker
+/// and the stored diagnostics. It still asks for a report: a worker
 /// dying is not something the user did.
 pub fn stop_problem(answer: StopAnswer) -> Option<CaptureProblem> {
     let (reason, explained) = match answer {
@@ -245,7 +346,7 @@ pub fn stop_problem(answer: StopAnswer) -> Option<CaptureProblem> {
 /// `2:58`, or `1:02:03` past the hour: a point in the recording, as the
 /// player's own clock shows it. Seconds are truncated, so the time named is
 /// one the file reaches.
-fn clock(seconds: f64) -> String {
+pub fn clock(seconds: f64) -> String {
     let whole = seconds.max(0.0) as u64;
     let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
@@ -258,8 +359,8 @@ mod tests {
     fn every_kind() -> Vec<AudioSourceKind> {
         vec![
             AudioSourceKind::Game,
-            AudioSourceKind::Microphone { device_id: None },
-            AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()) },
+            AudioSourceKind::Microphone { device_id: None, name: None, container_id: None },
+            AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()), name: None, container_id: None },
             AudioSourceKind::Desktop,
             AudioSourceKind::Application { exe: "Discord.exe".into() },
         ]
@@ -287,7 +388,7 @@ mod tests {
     fn discord_not_running_is_said_nowhere_but_the_log() {
         let discord = AudioSourceKind::Application { exe: "Discord.exe".into() };
         assert_eq!(not_opened(&discord, &SourceError::find("no Discord.exe process is running")), None);
-        let mic = AudioSourceKind::Microphone { device_id: None };
+        let mic = AudioSourceKind::Microphone { device_id: None, name: None, container_id: None };
         assert_eq!(
             not_opened(&mic, &SourceError::find("there is no default microphone: Element not found. (0x80070490)")),
             None
@@ -345,11 +446,11 @@ mod tests {
 
     /// A loss `lost_s` into the recording, back `back_s` in if it came back.
     fn outage(lost_s: i64, back_s: Option<i64>, reason: &str) -> Outage {
-        Outage {
-            lost: ORIGIN + lost_s * 10_000_000,
-            back: back_s.map(|s| ORIGIN + s * 10_000_000),
-            reason: reason.into(),
-        }
+        Outage::new(
+            ORIGIN + lost_s * 10_000_000,
+            back_s.map(|s| ORIGIN + s * 10_000_000),
+            reason,
+        )
     }
 
     #[test]
@@ -357,7 +458,7 @@ mod tests {
         assert_eq!(outages("microphone", &[], ORIGIN), None);
     }
 
-    /// The case #298 was opened for: switched off at 0:08, back at 0:21.
+    /// switched off at 0:08, back at 0:21.
     #[test]
     fn a_device_that_came_back_says_which_span_was_silent() {
         assert_eq!(
@@ -376,7 +477,7 @@ mod tests {
         );
     }
 
-    /// #296, block H: the headset unplugged mid-game. Plain words, no report,
+    /// the headset unplugged mid-game. Plain words, no report,
     /// and the call and HRESULT kept in the reason.
     #[test]
     fn a_disconnected_device_is_said_plainly_and_asks_for_no_report() {
@@ -393,7 +494,7 @@ mod tests {
         assert!(!desktop.wants_report());
         // Lower case too, and at open as well as mid-recording.
         let at_open = not_opened(
-            &AudioSourceKind::Microphone { device_id: None },
+            &AudioSourceKind::Microphone { device_id: None, name: None, container_id: None },
             &SourceError::open("IAudioClient::Initialize failed (0x88890004)"),
         )
         .unwrap();
@@ -401,11 +502,11 @@ mod tests {
         assert_eq!(explain("game", "x (0x88890004)").map(|e| e.report), Some(false));
     }
 
-    /// #296, block M2: the microphone blocked in Windows' privacy settings.
+    /// the microphone blocked in Windows' privacy settings.
     #[test]
     fn a_blocked_microphone_says_where_the_setting_is() {
         let initialize = "IAudioClient::Initialize (the microphone) failed: Access is denied. (0x80070005)";
-        let mic = AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()) };
+        let mic = AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()), name: None, container_id: None };
         let Some(problem) = not_opened(&mic, &SourceError::open(initialize)) else {
             panic!("a microphone that is there and refused is a failure");
         };
@@ -422,6 +523,83 @@ mod tests {
                 report: false,
             })
         );
+    }
+
+    fn at_start(lost_s: i64, back_s: Option<i64>) -> Outage {
+        Outage { at_start: true, ..outage(lost_s, back_s, "the chosen microphone was not connected: x") }
+    }
+
+    /// A microphone that was not there at the start did not "go away".
+    #[test]
+    fn a_microphone_that_joined_late_was_not_connected_at_the_start() {
+        let Some(problem) = outages("microphone", &[at_start(-1, Some(72))], ORIGIN) else { panic!() };
+        assert_eq!(
+            problem.reason(),
+            "silent from 0:00 to 1:12: its device was not connected when the recording started, \
+             and was captured from 1:12 (the chosen microphone was not connected: x)"
+        );
+        assert_eq!(problem.told(), "your microphone was not connected");
+        assert!(!problem.wants_report());
+        assert!(!problem.reason().contains("went away"));
+    }
+
+    #[test]
+    fn a_microphone_that_never_joined_says_it_never_was_there() {
+        let Some(problem) = outages("microphone", &[at_start(-1, None)], ORIGIN) else { panic!() };
+        assert!(problem.reason().starts_with("silent from 0:00 on: its device was not connected"));
+        assert!(problem.reason().contains("and never was"), "{}", problem.reason());
+        assert!(!problem.told().contains("disconnected"));
+    }
+
+    /// A loss with another device standing in did not leave the source gone.
+    #[test]
+    fn a_loss_covered_by_a_stand_in_says_so() {
+        let lost = Outage { stand_in: true, ..outage(8, Some(9), INVALIDATED) };
+        let Some(problem) = outages("microphone", &[lost], ORIGIN) else { panic!() };
+        assert!(
+            problem.reason().contains("went away and Windows default was captured in its place from 0:09"),
+            "{}",
+            problem.reason()
+        );
+        assert!(!problem.reason().contains("came back"));
+    }
+
+    #[test]
+    fn a_microphone_that_was_not_connected_is_told_with_its_fix() {
+        let waiting = SourceError::waiting("no input device");
+        assert!(waiting.wait && waiting.reason.contains(NOT_CONNECTED));
+        let told = explain("microphone", &waiting.reason).unwrap();
+        assert_eq!(told.text, "your microphone was not connected");
+        assert_eq!(told.fix.as_deref(), Some("Pick your microphone again in Settings → Audio."));
+        assert!(!told.report);
+        // Only the microphone has this reason.
+        assert_eq!(explain("desktop", &waiting.reason), None);
+        // The code that writes the phrase and the code that words it agree.
+        assert!(waiting.reason.starts_with(NOT_CONNECTED));
+    }
+
+    #[test]
+    fn a_stand_in_is_told_without_a_report_and_never_as_disconnected() {
+        let problem = substituted(
+            Some("Blue Yeti"),
+            "{0.0.1}.{abc}",
+            "Realtek Mic",
+            "{0.0.1}.{def}",
+            "state 4: not present",
+            None,
+        );
+        let CaptureProblem::SourceSubstituted { reason, .. } = &problem else { panic!() };
+        assert!(reason.contains("Blue Yeti ({0.0.1}.{abc})") && reason.contains("not present"), "{reason}");
+        assert_eq!(
+            problem.told(),
+            "your saved microphone Blue Yeti was not connected, so Windows default (Realtek Mic) was recorded"
+        );
+        assert!(!problem.wants_report());
+        assert!(!problem.told().contains("disconnected"));
+        assert_eq!(problem.explained().unwrap().fix.as_deref(), Some(NOT_CONNECTED_FIX));
+        let late = substituted(None, "id", "Realtek", "id2", "x", Some("0:21"));
+        assert!(late.told().ends_with("was recorded from 0:21"), "{}", late.told());
+        assert!(late.told().starts_with("your saved microphone was not connected"));
     }
 
     #[test]
@@ -493,10 +671,10 @@ mod tests {
         assert!(stop_problem(StopAnswer::WorkerGone { why: None, at_s: None }).is_some());
     }
 
-    /// A worker that died says where the file it left ends (#299), which is
+    /// A worker that died says where the file it left ends, which is
     /// where the recording stopped. The person is told it stopped
     /// unexpectedly; the pid and exit code are for the log and the stored
-    /// diagnostics (#296), and it is still worth a report.
+    /// diagnostics, and it is still worth a report.
     #[test]
     fn a_dead_worker_says_where_the_recording_stopped() {
         let Some(problem) = stop_problem(StopAnswer::WorkerGone {

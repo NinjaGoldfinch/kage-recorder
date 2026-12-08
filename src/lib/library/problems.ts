@@ -35,7 +35,14 @@ export interface RecordedWithout {
   full: string;
 }
 
-const KINDS = new Set(["sourceFailed", "sourceEnded", "endedEarly", "notStarted", "notSaved"]);
+const KINDS = new Set([
+  "sourceFailed",
+  "sourceEnded",
+  "sourceSubstituted",
+  "endedEarly",
+  "notStarted",
+  "notSaved",
+]);
 
 /**
  * How a source is named to a person, as `recorder::problem::source_label`
@@ -57,6 +64,9 @@ export function lossLabel(problem: CaptureProblem): string {
       return sourceLabel(problem.source);
     case "sourceEnded":
       return `part of the ${sourceLabel(problem.source)}`;
+    case "sourceSubstituted":
+      // Nothing is missing: callers keep substitutions out of the losses.
+      return sourceLabel(problem.source);
     case "endedEarly":
       return "the end of the game";
     case "notStarted":
@@ -104,6 +114,22 @@ function fixes(problems: CaptureProblem[]): string {
   return [...new Set(each)].map((f) => ` ${f}`).join("");
 }
 
+/** What was lost: everything but a source another device stood in for. */
+function losses(problems: CaptureProblem[]): CaptureProblem[] {
+  return problems.filter((p) => p.kind !== "sourceSubstituted");
+}
+
+/** Each substitution as its own sentence, from the words the daemon told. */
+function substitutions(problems: CaptureProblem[]): string {
+  return problems
+    .filter((p) => p.kind === "sourceSubstituted")
+    .map((p) => {
+      const told = trimStop(toldReason(p));
+      return `${told.charAt(0).toUpperCase()}${told.slice(1)}.`;
+    })
+    .join(" ");
+}
+
 function withReasons(problems: CaptureProblem[]): string {
   return problems.map((p) => `${lossLabel(p)} (${trimStop(toldReason(p))})`).join("; ");
 }
@@ -138,10 +164,11 @@ export function noticeFor(event: CaptureProblemsEvent): CaptureNotice | null {
         : "The last recording could not be saved";
     return { kind: "error", text: `${lead}: ${trimStop(whole.reason)}.${report}` };
   }
-  return {
-    kind: "warn",
-    text: `The last recording was saved without ${withReasons(problems)}.${fixes(problems)}${report}`,
-  };
+  const lost = losses(problems);
+  const saved = lost.length > 0 ? `The last recording was saved without ${withReasons(lost)}.` : "";
+  const swapped = substitutions(problems);
+  const text = [saved, swapped].filter((part) => part !== "").join(" ");
+  return { kind: "warn", text: `${text}${fixes(problems)}${report}` };
 }
 
 /** A value that is a well-formed `Explained`, from JSON nobody vouched for. */
@@ -167,7 +194,9 @@ function isProblem(value: unknown): value is CaptureProblem {
     return false;
   }
   if (v.explained !== undefined && !isExplained(v.explained)) return false;
-  return (v.kind !== "sourceFailed" && v.kind !== "sourceEnded") || typeof v.source === "string";
+  const hasSource =
+    v.kind === "sourceFailed" || v.kind === "sourceEnded" || v.kind === "sourceSubstituted";
+  return !hasSource || typeof v.source === "string";
 }
 
 /**
@@ -192,7 +221,7 @@ export function storedProblems(diagnosticsJson: string | null): CaptureProblem[]
 
 /** The "Recorded without …" line for a stored recording, or `null`. */
 export function recordedWithout(diagnosticsJson: string | null): RecordedWithout | null {
-  const problems = storedProblems(diagnosticsJson);
+  const problems = losses(storedProblems(diagnosticsJson));
   if (problems.length === 0) return null;
   return {
     short: `Recorded without ${joinAnd(problems.map(lossLabel))}`,

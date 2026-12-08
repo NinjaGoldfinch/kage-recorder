@@ -88,6 +88,8 @@ let autostartBusy = $state(false);
 
 let audioPreset = $state<AudioPresetKey>("game");
 let micDeviceId = $state("");
+/** The saved microphone's friendly name, as the daemon stored it. */
+let micName = $state<string | null>(null);
 let micDevices = $state<AudioInputDevice[]>([]);
 
 let captureStatus = $state<CaptureStatus | null>(null);
@@ -125,6 +127,9 @@ export const settings = {
   },
   get micDeviceId() {
     return micDeviceId;
+  },
+  get micName() {
+    return micName;
   },
   get micDevices() {
     return micDevices;
@@ -219,6 +224,7 @@ export async function loadAudioSettings(): Promise<void> {
     audioPreset = knownPreset(preset);
     if ("mic_device_id" in preset && preset.mic_device_id) {
       micDeviceId = preset.mic_device_id;
+      micName = ("mic_name" in preset && preset.mic_name) || null;
     }
   } catch (err) {
     console.error("Failed to load the audio preset", err);
@@ -235,14 +241,19 @@ export async function loadAudioSettings(): Promise<void> {
 export async function saveAudioPreset(key: AudioPresetKey, mic = micDeviceId): Promise<void> {
   const previousPreset = audioPreset;
   const previousMic = micDeviceId;
+  const previousName = micName;
   audioPreset = key;
   micDeviceId = mic;
+  // The daemon reads the name of the microphone it saves; until the next load
+  // a changed choice has none.
+  if (mic !== previousMic) micName = null;
 
   try {
     await call("set_audio_preset", { preset: presetFor(key, mic) });
   } catch (err) {
     audioPreset = previousPreset;
     micDeviceId = previousMic;
+    micName = previousName;
     toast(`Couldn't save the audio setting: ${err}`, "error");
   }
 }

@@ -67,6 +67,29 @@ describe("micOptions", () => {
     expect(options[1].label).toBe("Mic X (current default)");
   });
 
+  it("shows a saved microphone that is not connected, by name", () => {
+    const options = micOptions([device({ id: "x", name: "Mic X" })], {
+      id: "gone",
+      name: "Blue Yeti",
+    });
+    expect(options[options.length - 1]).toEqual({ id: "gone", label: "Blue Yeti (not connected)" });
+  });
+
+  it("shows the id when no name was stored", () => {
+    const options = micOptions([], { id: "mic-id-1" });
+    expect(options[options.length - 1]).toEqual({
+      id: "mic-id-1",
+      label: "mic-id-1 (not connected)",
+    });
+  });
+
+  it("adds nothing for a saved microphone that is connected, or none saved", () => {
+    const devices = [device({ id: "x", name: "Mic X" })];
+    expect(micOptions(devices, { id: "x", name: "Mic X" })).toHaveLength(2);
+    expect(micOptions(devices, { id: "" })).toHaveLength(2);
+    expect(micOptions(devices)).toHaveLength(2);
+  });
+
   it("carries a driver's name through as text", () => {
     // A device name comes from the driver, so it is untrusted in the same way
     // a filename is. It reaches a template, not a string of markup.

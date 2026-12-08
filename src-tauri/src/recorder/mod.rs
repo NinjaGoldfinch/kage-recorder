@@ -185,6 +185,14 @@ pub trait Recorder: Send {
         None
     }
 
+    /// The chosen microphone, when the recording that has just started found
+    /// it again under another endpoint id. The supervisor saves it as the
+    /// microphone, read under the same lock as `current_audio`. Default
+    /// `None`: no backend but the own one resolves a microphone.
+    fn found_microphone(&self) -> Option<audio::MicIdentity> {
+        None
+    }
+
     /// Whether this backend's out-of-process capture worker is up: `None`
     /// for a backend that has no worker (the stub, a `FailedRecorder`).
     ///

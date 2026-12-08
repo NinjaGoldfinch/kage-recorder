@@ -1135,7 +1135,7 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("recover-layout");
         let file = killed_file(&dir, "recording-4.mp4", 4);
-        let preset = crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None };
+        let preset = crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None };
         let json = serde_json::to_string(&preset.layout()).unwrap();
         db.begin_recording(&file.to_string_lossy(), 1_000, Some(&json)).unwrap();
 
@@ -1153,7 +1153,7 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("recover-no-layout");
         db.set_audio_preset(&crate::recorder::audio::AudioPreset::GameMicDiscord {
-            mic_device_id: None,
+            mic_device_id: None, mic_name: None, mic_container_id: None
         })
         .unwrap();
         let matching = killed_file(&dir, "recording-5.mp4", 4);

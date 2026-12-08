@@ -62,12 +62,22 @@ export function presetFor(key: AudioPresetKey, micDeviceId: string): AudioPreset
  * a filename is. `settings.ts` built these as HTML with `escapeAttr` on the id
  * and `escapeHtml` on the label; a Svelte `{#each}` over this needs neither.
  */
-export function micOptions(devices: readonly AudioInputDevice[]): { id: string; label: string }[] {
-  return [
+export function micOptions(
+  devices: readonly AudioInputDevice[],
+  saved?: { id: string; name?: string | null },
+): { id: string; label: string }[] {
+  const options = [
     { id: "", label: "Windows default" },
     ...devices.map((device) => ({
       id: device.id,
       label: device.name + (device.is_default ? " (current default)" : ""),
     })),
   ];
+  // A saved microphone that is not among the active ones stays visible, so the
+  // select shows what is saved and it can be changed. Its name was stored by
+  // the daemon from the driver: interpolated here, never rendered as HTML.
+  if (saved?.id && !devices.some((device) => device.id === saved.id)) {
+    options.push({ id: saved.id, label: `${saved.name || saved.id} (not connected)` });
+  }
+  return options;
 }

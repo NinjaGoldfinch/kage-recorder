@@ -210,7 +210,7 @@ mod tests {
             }
             self.recording = true;
             let status = Status::Ready { encoder: "fake".into() };
-            Ok(Started { status, audio: plan, summary: None, problems: Vec::new() })
+            Ok(Started { status, audio: plan, summary: None, problems: Vec::new(), found_microphone: None })
         }
 
         fn origin(&mut self, qpc_hns: i64) {

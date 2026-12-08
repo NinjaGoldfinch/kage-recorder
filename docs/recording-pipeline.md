@@ -653,6 +653,15 @@ and nothing at all when it is empty:
 - publishes `captureProblems` with the row's id, after `recordingStopped`, for
   the strip in an open window.
 
+A `sourceSubstituted` problem is not a loss: another device was recorded in
+place of the chosen microphone ([decision 0029](decisions/0029-chosen-microphone-found-stood-in-or-waited-for.md)).
+The notification leaves it out of "saved without …" and, when it is all there
+is, is titled "Recording saved with another microphone"; the strip says it as its
+own sentence; the library's "Recorded without" line leaves it out. It asks for
+no report. A build from before it reads the stored problems only as plain JSON,
+and the window ignores a kind it does not know, so a downgrade drops the line
+and nothing else.
+
 A start the backend refuses has no row. It is the "Recording problem" toast it
 always was, now naming the Windows build, beside the crashed `recordingStopped`
 and a `captureProblems` with no id carrying `notStarted`. A stop that keeps

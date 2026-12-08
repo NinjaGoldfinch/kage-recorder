@@ -402,8 +402,8 @@ fn audio_layout_for(index: usize) -> crate::recorder::audio::AudioLayout {
     use crate::recorder::audio::AudioPreset;
     match index % 3 {
         0 => AudioPreset::Game,
-        1 => AudioPreset::GameMic { mic_device_id: None },
-        _ => AudioPreset::GameMicDiscord { mic_device_id: None },
+        1 => AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
+        _ => AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None },
     }
     .layout()
 }

@@ -16,7 +16,7 @@ use windows::Win32::Media::MediaFoundation::{MFSTARTUP_FULL, MFShutdown, MFStart
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
-use super::audio::AudioTracks;
+use super::audio::{AudioStart, AudioTracks};
 use super::capture::{self, Capture, Slot};
 use super::device::{self, Device};
 use super::encode;
@@ -24,7 +24,7 @@ use super::output::Output;
 use super::process;
 use super::scale::{self, Fitter};
 use crate::recorder::CaptureProblem;
-use crate::recorder::audio::AudioLayout;
+use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::own::clock;
 use crate::recorder::own::fit::{self, Insets, Size};
 use crate::recorder::own::plan::{self, CapturePlan};
@@ -70,8 +70,12 @@ pub struct Started {
     /// The start line, as logged (`own::stats`).
     pub summary: String,
     /// The sources that should have opened and did not
-    /// (`own::problem::not_opened`), for the daemon to report.
+    /// (`own::problem::not_opened`), and a microphone that another device
+    /// stands in for, for the daemon to report.
     pub problems: Vec<CaptureProblem>,
+    /// The chosen microphone, when it was found again under another endpoint
+    /// id: the daemon saves it as the microphone.
+    pub found_microphone: Option<MicIdentity>,
 }
 
 /// What a stop answers with.
@@ -328,6 +332,7 @@ impl Session {
             audio: recording.layout.clone(),
             summary: recording.started.clone(),
             problems: std::mem::take(&mut recording.problems),
+            found_microphone: recording.found_microphone.take(),
         };
         if reply.send(Ok(started)).is_err() {
             // `start`'s caller has gone. Nothing will ever stop this, so do
@@ -503,6 +508,8 @@ struct Recording {
     started: String,
     /// The sources that should have opened and did not, for `Started`.
     problems: Vec<CaptureProblem>,
+    /// The microphone found again, for `Started`.
+    found_microphone: Option<MicIdentity>,
 }
 
 impl Recording {
@@ -581,7 +588,8 @@ impl Recording {
         // is an AAC encoder and a track for each track that kept a source; a
         // source that fails costs itself (and any stem it alone fed), not the
         // recording, and the reported layout says which it was.
-        let (audio, layout, opened, problems) = AudioTracks::start(hwnd, plan);
+        let AudioStart { tracks: audio, layout, opened, problems, found_microphone } =
+            AudioTracks::start(hwnd, plan);
         if audio.is_none() && !plan.sources.is_empty() {
             warn!("recorder", "own backend: no audio source opened, recording video only");
         }
@@ -634,6 +642,7 @@ impl Recording {
             summary: stats::Stop::default(),
             started,
             problems,
+            found_microphone,
         })
     }
 

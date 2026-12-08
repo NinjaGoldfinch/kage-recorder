@@ -1,5 +1,5 @@
 //! What a recording is missing because something that should have worked did
-//! not, and the words a person is told about it (#10).
+//! not, and the words a person is told about it.
 //!
 //! **A problem is a failure, never an absence.** A preset that names Discord
 //! on a machine where Discord is not running, or a microphone on one with none
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// `reason` is always the technical text, for the log and the stored
 /// diagnostics. `explained`, when the failure is one this app recognises
-/// (`own::problem` decides), is what a person is told instead (#296). It is
+/// (`own::problem` decides), is what a person is told instead. It is
 /// left off the wire when there is none, so a problem stored before it
 /// existed reads back unchanged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -49,6 +49,17 @@ pub enum CaptureProblem {
     /// A source that opened stopped before the recording did, and is silence
     /// from then on in every track it feeds.
     SourceEnded {
+        source: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        explained: Option<Explained>,
+    },
+    /// A source the preset names was not there, and another device was
+    /// recorded in its place: Windows default for a microphone that was not
+    /// connected. Nothing is missing from the file, so it is not a loss, and it
+    /// asks for no report. The recording keeps one at most.
+    SourceSubstituted {
         source: String,
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +101,7 @@ impl CaptureProblem {
         match self {
             CaptureProblem::SourceFailed { reason, .. }
             | CaptureProblem::SourceEnded { reason, .. }
+            | CaptureProblem::SourceSubstituted { reason, .. }
             | CaptureProblem::EndedEarly { reason, .. }
             | CaptureProblem::NotStarted { reason }
             | CaptureProblem::NotSaved { reason } => reason,
@@ -101,6 +113,7 @@ impl CaptureProblem {
         match self {
             CaptureProblem::SourceFailed { explained, .. }
             | CaptureProblem::SourceEnded { explained, .. }
+            | CaptureProblem::SourceSubstituted { explained, .. }
             | CaptureProblem::EndedEarly { explained, .. } => explained.as_ref(),
             CaptureProblem::NotStarted { .. } | CaptureProblem::NotSaved { .. } => None,
         }
@@ -130,6 +143,9 @@ impl CaptureProblem {
             CaptureProblem::SourceFailed { source, .. } => format!("No {}", source_label(source)),
             CaptureProblem::SourceEnded { source, .. } => {
                 format!("{} stopped part-way", capitalise(&source_label(source)))
+            }
+            CaptureProblem::SourceSubstituted { source, .. } => {
+                format!("{} was recorded from another device", capitalise(&source_label(source)))
             }
             CaptureProblem::EndedEarly { .. } => "The recording ended early".to_string(),
             CaptureProblem::NotStarted { .. } => "The game was not recorded".to_string(),
@@ -207,13 +223,16 @@ pub fn notification(
         })
         .collect();
     let ended = problems.iter().any(|p| matches!(p, CaptureProblem::EndedEarly { .. }));
+    let only_substituted =
+        problems.iter().all(|p| matches!(p, CaptureProblem::SourceSubstituted { .. }));
     let title = match (missing.is_empty(), ended) {
+        (true, false) if only_substituted => "Recording saved with another microphone".to_string(),
         (true, _) => "Recording ended early".to_string(),
         (false, false) => format!("Recording saved without {}", join_and(&missing)),
         (false, true) => format!("Recording ended early, without {}", join_and(&missing)),
     };
     // Each problem as it is told, each fix once, and the report request only
-    // when something is not the user's or the machine's own doing (#296).
+    // when something is not the user's or the machine's own doing.
     let mut sentences: Vec<String> = Vec::new();
     for p in problems {
         sentences.push(format!("{}: {}.", p.headline(), trim_stop(p.told())));
@@ -294,6 +313,24 @@ mod tests {
         assert_eq!(source_label(".exe"), " audio");
         // Not a byte-slicing panic on a name that ends in a multi-byte char.
         assert_eq!(source_label("naïve"), "naïve audio");
+    }
+
+    #[test]
+    fn a_substitution_is_not_a_loss_and_is_titled_for_what_happened() {
+        let swapped = CaptureProblem::SourceSubstituted {
+            source: "microphone".into(),
+            reason: "x".into(),
+            explained: explained("your saved microphone was not connected", None, false),
+        };
+        assert_eq!(swapped.headline(), "Microphone audio was recorded from another device");
+        let (title, body) = notification("rec", &[swapped.clone()], None).unwrap();
+        assert_eq!(title, "Recording saved with another microphone");
+        assert!(!body.contains("report"), "{body}");
+        // Beside a loss it is left out of the list of what is missing.
+        let (title, _) = notification("rec", &[swapped.clone(), failed("game", "x")], None).unwrap();
+        assert_eq!(title, "Recording saved without game audio");
+        let (title, _) = notification("rec", &[swapped, early("x")], None).unwrap();
+        assert_eq!(title, "Recording ended early");
     }
 
     #[test]

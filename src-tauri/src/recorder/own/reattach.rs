@@ -1,22 +1,23 @@
-//! What an endpoint audio source does when its device goes away mid-recording
-//! (#298): which failures it waits out, how often it tries the device again,
-//! when a "Windows default" source moves to a new default, and what the gaps
-//! it left amount to. Pure, so every case is a unit test; `own/win/audio`
-//! makes the calls and asks.
+//! What an endpoint audio source does when its device is away, at the start of
+//! a recording or mid-game: which failures it waits out, how often it tries
+//! again, when a stand-in moves, and what the gaps it left amount to. Pure, so
+//! every case is a unit test; `own/win/audio` makes the calls and asks.
 //!
 //! **Only an endpoint source reattaches**: the microphone, and the desktop
 //! in loopback. A process-loopback source follows its process, and the game's
 //! is restarted by the session when the game window comes back
 //! (`AudioTracks::restart_game`).
 //!
-//! **What is reopened is what was asked for.** A configured microphone is
-//! opened again by the endpoint id the picker stored; "Windows default" is
-//! whatever the default for its role is *now* (the communications capture
-//! device, or the console render device for the desktop), which after an
-//! unplug is often another device. That is also why a default source
-//! [`follows_default`]: a headset plugged back in becomes the default again,
-//! and a source left on the fallback device would record nothing the user
-//! hears.
+//! **What is reopened is resolved again, not remembered.** A configured
+//! microphone goes through `mic::choose` at every open: the first, each retry
+//! after a loss, and the check a stand-in makes. So a microphone whose
+//! endpoint id changed is found again, and one with nothing to use is waited
+//! for. "Windows default" (the communications capture device, or the console
+//! render device for the desktop) is whatever the default is *now*, which
+//! after an unplug is often another device. That is why a default source, and
+//! a microphone that Windows default stands in for, [`follows_default`] or
+//! moves back: a headset plugged in again becomes the default, and a source
+//! left on the fallback would record nothing the user hears.
 //!
 //! While the device is away its track is silence, which the mixer's
 //! watermark writes as it does for any source that sends nothing. The thread
@@ -113,6 +114,14 @@ pub fn follows_default(opened: &str, current: Option<&str>) -> bool {
     current.is_some_and(|current| current != opened)
 }
 
+/// Whether a source whose first open failed waits for its device rather than
+/// ending: an endpoint source that failed with a recoverable HRESULT (a device
+/// that is resetting as the game starts), or a chosen microphone that had
+/// nothing to use (`wait`).
+pub fn waits_at_start(reattaches: bool, hresult: Option<u32>, wait: bool) -> bool {
+    reattaches && (wait || recoverable(hresult))
+}
+
 /// One stretch a source's device was away, on the performance counter in
 /// 100 ns units.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,9 +133,19 @@ pub struct Outage {
     pub back: Option<i64>,
     /// What the failing call said.
     pub reason: String,
+    /// Whether the device was not there when the recording started, so it
+    /// never "went away".
+    pub at_start: bool,
+    /// Whether another device was captured in its place when `back`.
+    pub stand_in: bool,
 }
 
 impl Outage {
+    /// A loss that began mid-recording.
+    pub fn new(lost: i64, back: Option<i64>, reason: impl Into<String>) -> Outage {
+        Outage { lost, back, reason: reason.into(), at_start: false, stand_in: false }
+    }
+
     /// How long the device was away, or `None` while it still is.
     pub fn length(&self) -> Option<Duration> {
         let back = self.back?;
@@ -199,10 +218,20 @@ mod tests {
     }
 
     #[test]
+    fn a_first_open_is_waited_out_for_a_lost_device_or_a_wait() {
+        assert!(waits_at_start(true, Some(DEVICE_INVALIDATED), false));
+        assert!(waits_at_start(true, None, true));
+        assert!(!waits_at_start(true, Some(0x8007_0005), false));
+        assert!(!waits_at_start(true, None, false));
+        // A process-loopback source never waits.
+        assert!(!waits_at_start(false, Some(DEVICE_INVALIDATED), true));
+    }
+
+    #[test]
     fn an_outage_is_as_long_as_the_device_was_away() {
-        let back = Outage { lost: 8_000 * MS, back: Some(21_000 * MS), reason: "x".into() };
+        let back = Outage::new(8_000 * MS, Some(21_000 * MS), "x");
         assert_eq!(back.length(), Some(Duration::from_secs(13)));
-        let gone = Outage { lost: 8_000 * MS, back: None, reason: "x".into() };
+        let gone = Outage::new(8_000 * MS, None, "x");
         assert_eq!(gone.length(), None);
         // One that never came back counts to the end.
         assert_eq!(silent_for(&[back.clone(), gone], 30_000 * MS), Duration::from_secs(13 + 22));

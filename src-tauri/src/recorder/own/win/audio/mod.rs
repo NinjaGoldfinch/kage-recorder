@@ -1,7 +1,7 @@
-//! Audio sources, each on its own thread. #237 brought the first: the game's
-//! own audio by process loopback. #238 adds the microphone and the desktop,
-//! from their WASAPI endpoints (`endpoint`), and applications such as Discord,
-//! by process loopback on the application's tree.
+//! Audio sources, each on its own thread: the game's own audio by process
+//! loopback, the microphone and the desktop from their WASAPI endpoints
+//! (`endpoint`), and applications such as Discord, by process loopback on the
+//! application's tree.
 //!
 //! A source thread does nothing but capture. Each packet is converted to
 //! stereo f32, stamped by a [`Stamper`] (on QPC if the engine's stamps are
@@ -19,15 +19,20 @@
 //! opened with `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`, which puts the engine's
 //! own resampler in front of the capture.
 //!
-//! **A microphone or desktop whose device goes away comes back with it**
-//! (#298). Its thread releases the dead stream and opens the device again
-//! about once a second until it starts or the recording stops, and a
-//! "Windows default" source also moves to a new default when Windows picks
-//! one. The decisions are `own::reattach`'s; see [`capture`].
+//! **A microphone or desktop whose device is away is waited for**, at the
+//! start of a recording as mid-game. Its thread releases the dead stream and
+//! opens the device again about once a second until it starts or the
+//! recording stops. A chosen microphone is resolved again at every open
+//! (`own::mic`), so it may come back as another endpoint, or as Windows
+//! default standing in for it; a stand-in, like a "Windows default" source,
+//! moves when something better appears. The decisions are `own::reattach`'s
+//! and `own::mic`'s; see [`capture`].
 
 mod endpoint;
 mod loopback;
 mod track;
+
+pub use endpoint::{Configured, StandIn};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +47,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 use super::device;
+use crate::recorder::audio::MicIdentity;
 use crate::recorder::own::clock::{self, AudioClock, Stamp, Stamper};
 use crate::recorder::own::feed::Packet;
 use crate::recorder::own::pcm::{self, SampleFormat};
@@ -49,7 +55,7 @@ use crate::recorder::own::problem::SourceError;
 use crate::recorder::own::reattach::{self, Outage, Retry};
 use crate::{info, warn};
 
-pub use track::AudioTracks;
+pub use track::{AudioStart, AudioTracks};
 
 /// The rate every source is captured at, and the AAC track's: what the mix
 /// graph runs at natively, and a rate the AAC encoder takes.
@@ -206,6 +212,18 @@ trait Capture {
     fn moved(&self) -> bool {
         false
     }
+    /// The device recorded in place of the chosen microphone, if one is.
+    fn stand_in(&self) -> Option<&StandIn> {
+        None
+    }
+    /// The chosen microphone, when it was found again under another id.
+    fn found(&self) -> Option<&MicIdentity> {
+        None
+    }
+    /// Where a move to this capture went, for the log.
+    fn arrival(&self) -> &'static str {
+        "to the new default device"
+    }
 }
 
 /// What one source thread captures.
@@ -215,8 +233,9 @@ pub enum Target {
     /// or an application from `root::application_root`.
     Process(u32),
     /// An input endpoint: `None` is Windows' default communications device,
-    /// as the microphone picker resolves it (`recorder/devices.rs`).
-    Microphone(Option<String>),
+    /// as the microphone picker resolves it (`recorder/devices.rs`); otherwise
+    /// the microphone the setting saved, resolved at each open (`own::mic`).
+    Microphone(Option<Configured>),
     /// The default output endpoint, in loopback: everything the machine plays.
     Desktop,
 }
@@ -228,6 +247,40 @@ impl Target {
     fn reattaches(&self) -> bool {
         matches!(self, Target::Microphone(_) | Target::Desktop)
     }
+
+    /// The device a source that has nothing to capture yet waits for, for the
+    /// start line.
+    fn waiting_label(&self) -> String {
+        match self {
+            Target::Microphone(Some(chosen)) => {
+                crate::recorder::own::mic::label(chosen.name.as_deref(), &chosen.id)
+            }
+            Target::Microphone(None) => "the default microphone".to_string(),
+            Target::Desktop => "the default output".to_string(),
+            Target::Process(pid) => format!("PID {pid}"),
+        }
+    }
+}
+
+/// A source thread's answer once it has started: what it opened, or that it
+/// is waiting to.
+#[derive(Default)]
+pub struct Opening {
+    /// What was opened, for the start line; `None` while waiting.
+    pub description: Option<String>,
+    /// The device a source with nothing to capture yet waits for.
+    pub waiting: Option<String>,
+    /// Another device recorded in place of the chosen microphone.
+    pub stand_in: Option<StandIn>,
+    /// The chosen microphone, found again under another endpoint id.
+    pub found: Option<MicIdentity>,
+}
+
+/// A stand-in that began mid-recording: which, and when, on the performance
+/// counter.
+pub struct Standing {
+    pub who: StandIn,
+    pub at: i64,
 }
 
 /// What a source did, reported when it stops. Counts every device it
@@ -248,6 +301,9 @@ pub struct Summary {
     pub outages: Vec<Outage>,
     /// Times a "Windows default" source moved to a new default device.
     pub moves: u64,
+    /// The first time another device was recorded in place of the chosen
+    /// microphone after the recording started, for the one problem that says so.
+    pub stand_in: Option<Standing>,
 }
 
 impl Summary {
@@ -281,8 +337,12 @@ impl Source {
 /// `microphone`, `desktop`, or the application's executable), which is also
 /// how the log lines name it. Returns once the capture is running, or with
 /// the reason it could not start and the stage it got to (`own::problem`).
-pub fn start(name: &str, target: Target, packets: Sender<Packet>) -> Result<Source, SourceError> {
-    let (ready_tx, ready_rx) = sync_channel::<Result<(), SourceError>>(1);
+pub fn start(
+    name: &str,
+    target: Target,
+    packets: Sender<Packet>,
+) -> Result<(Source, Opening), SourceError> {
+    let (ready_tx, ready_rx) = sync_channel::<Result<Opening, SourceError>>(1);
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let thread_name = name.to_string();
@@ -291,7 +351,7 @@ pub fn start(name: &str, target: Target, packets: Sender<Packet>) -> Result<Sour
         .spawn(move || thread_main(&thread_name, target, packets, ready_tx, thread_stop))
         .map_err(|e| format!("could not start the {name} audio thread: {e}"))?;
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(Source { stop, thread }),
+        Ok(Ok(opening)) => Ok((Source { stop, thread }, opening)),
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(e)
@@ -309,7 +369,7 @@ fn thread_main(
     name: &str,
     target: Target,
     packets: Sender<Packet>,
-    ready: SyncSender<Result<(), SourceError>>,
+    ready: SyncSender<Result<Opening, SourceError>>,
     stop: Arc<AtomicBool>,
 ) -> Result<Summary, String> {
     // MTA: process-loopback activation is asynchronous and completes on an
@@ -337,8 +397,8 @@ fn open(target: &Target) -> Result<Box<dyn Capture>, SourceError> {
             source.start()?;
             Box::new(source)
         }
-        Target::Microphone(device_id) => {
-            let source = endpoint::Endpoint::open(endpoint::Kind::Microphone(device_id.clone()))?;
+        Target::Microphone(chosen) => {
+            let source = endpoint::Endpoint::open(endpoint::Kind::Microphone(chosen.clone()))?;
             source.start()?;
             Box::new(source)
         }
@@ -385,19 +445,21 @@ enum Pumped {
 /// retry is due. Only bounds how late either is noticed.
 const REOPEN_POLL: Duration = Duration::from_millis(50);
 
-/// Captures `target` until stopped. **An endpoint whose device goes away is
-/// waited for** (#298): the failed stream is released, the device is opened
-/// again on `reattach::Retry`'s schedule (the configured one by its id,
-/// "Windows default" as whatever the default is now), and the reopened
-/// device feeds the same channel, so the track sees a gap its mixer has
-/// already filled with silence and then the source again. A default source
-/// also moves when its default does. Any other failure ends the thread, as
-/// it always has.
+/// Captures `target` until stopped. **An endpoint whose device is away is
+/// waited for**, whether it was lost mid-game or was not there when the
+/// recording started: the failed stream is released, the device is opened
+/// again on `reattach::Retry`'s schedule, and the reopened device feeds the
+/// same channel, so the track sees a gap its mixer has already filled with
+/// silence and then the source again. Every open resolves a chosen microphone
+/// the same way (`own::mic`): the saved endpoint, the same container, the same
+/// name, Windows default as a stand-in, then waiting. A stand-in and a default
+/// source also move when something better appears. Any other failure ends the
+/// thread, as it always has.
 fn capture(
     name: &str,
     target: Target,
     packets: &Sender<Packet>,
-    ready: &SyncSender<Result<(), SourceError>>,
+    ready: &SyncSender<Result<Opening, SourceError>>,
     stop: &AtomicBool,
 ) -> Result<Summary, String> {
     // Render loopback is stamped with when the device will play a packet,
@@ -407,21 +469,71 @@ fn capture(
         Target::Desktop => clock::LOOPBACK_MAX_LEAD,
         Target::Process(_) | Target::Microphone(_) => clock::STAMP_MAX_LEAD,
     };
-    let first = match open(&target) {
-        Ok(source) => source,
+    let mut summary = Summary::default();
+    let mut stream = match open(&target) {
+        Ok(first) => {
+            if let Some(what) = first.describe() {
+                info!("recorder", "own backend: {name} audio from {what}");
+            }
+            let _ = ready.send(Ok(Opening {
+                description: first.describe().map(str::to_string),
+                waiting: None,
+                stand_in: first.stand_in().cloned(),
+                found: first.found().cloned(),
+            }));
+            Stream::new(first, false, max_lead)
+        }
+        Err(e) if reattach::waits_at_start(target.reattaches(), e.hresult, e.wait) => {
+            // The source joins the recording now, silent, and is placed where
+            // its stamps say when it opens.
+            let lost = device::qpc_hns();
+            warn!(
+                "recorder",
+                "own backend: {name} audio has nothing to capture yet ({e}); it is silence in \
+                 every track it feeds until it opens, which is tried every second"
+            );
+            let _ = ready.send(Ok(Opening {
+                waiting: Some(target.waiting_label()),
+                ..Opening::default()
+            }));
+            match reopen(name, &target, stop) {
+                Some((next, tries)) => {
+                    let back = device::qpc_hns();
+                    let outage = Outage {
+                        lost,
+                        back: Some(back),
+                        reason: e.reason,
+                        at_start: true,
+                        stand_in: next.stand_in().is_some(),
+                    };
+                    info!(
+                        "recorder",
+                        "own backend: {name} opened after {:.1} s of silence (try {tries}): {}",
+                        outage.length().unwrap_or_default().as_secs_f64(),
+                        next.describe().unwrap_or("(undescribed)")
+                    );
+                    note_stand_in(name, next.as_ref(), &mut summary);
+                    summary.outages.push(outage);
+                    Stream::new(next, true, max_lead)
+                }
+                None => {
+                    summary.outages.push(Outage {
+                        lost,
+                        back: None,
+                        reason: e.reason,
+                        at_start: true,
+                        stand_in: false,
+                    });
+                    return Ok(summary);
+                }
+            }
+        }
         Err(e) => {
             let why = e.reason.clone();
             let _ = ready.send(Err(e));
             return Err(why);
         }
     };
-    if let Some(what) = first.describe() {
-        info!("recorder", "own backend: {name} audio from {what}");
-    }
-    let _ = ready.send(Ok(()));
-
-    let mut summary = Summary::default();
-    let mut stream = Stream::new(first, false, max_lead);
     let result = loop {
         match pump(name, &mut stream, &mut summary, packets, stop) {
             Pumped::Stopped => {
@@ -430,15 +542,17 @@ fn capture(
                 break Ok(());
             }
             Pumped::Moved => {
-                // The new default opens before the old stream stops, so the
+                // The new device opens before the old stream stops, so the
                 // source is never without one. One that will not open leaves
                 // the old running, and is asked again at the next check.
                 if let Ok(next) = open(&target) {
                     info!(
                         "recorder",
-                        "own backend: {name} audio moved to the new default device: {}",
+                        "own backend: {name} audio moved {}: {}",
+                        next.arrival(),
                         next.describe().unwrap_or("(undescribed)")
                     );
+                    note_stand_in(name, next.as_ref(), &mut summary);
                     stream.capture.stop();
                     summary.absorb(&stream.stamper);
                     summary.moves += 1;
@@ -464,22 +578,35 @@ fn capture(
                 match reopen(name, &target, stop) {
                     Some((next, tries)) => {
                         let back = device::qpc_hns();
-                        let outage = Outage { lost, back: Some(back), reason: failure.reason };
+                        let outage = Outage {
+                            lost,
+                            back: Some(back),
+                            reason: failure.reason,
+                            at_start: false,
+                            stand_in: next.stand_in().is_some(),
+                        };
                         info!(
                             "recorder",
-                            "own backend: {name} came back ({}); captured again after {:.1} s of \
-                             silence (try {tries})",
+                            "own backend: {name} is captured again ({}) after {:.1} s of silence \
+                             (try {tries})",
                             next.device().unwrap_or("(unnamed)"),
                             outage.length().unwrap_or_default().as_secs_f64()
                         );
                         if let Some(what) = next.describe() {
                             info!("recorder", "own backend: {name} audio from {what}");
                         }
+                        note_stand_in(name, next.as_ref(), &mut summary);
                         summary.outages.push(outage);
                         stream = Stream::new(next, true, max_lead);
                     }
                     None => {
-                        summary.outages.push(Outage { lost, back: None, reason: failure.reason });
+                        summary.outages.push(Outage {
+                            lost,
+                            back: None,
+                            reason: failure.reason,
+                            at_start: false,
+                            stand_in: false,
+                        });
                         break Ok(());
                     }
                 }
@@ -487,6 +614,27 @@ fn capture(
         }
     };
     result.map(|()| summary)
+}
+
+/// Says that another device is recorded in place of the chosen microphone, and
+/// keeps the first time that happened after the start, for the one problem
+/// that tells it (`AudioTracks::finish`).
+fn note_stand_in(name: &str, next: &dyn Capture, summary: &mut Summary) {
+    let Some(stand_in) = next.stand_in() else {
+        return;
+    };
+    warn!(
+        "recorder",
+        "own backend: {name} audio: the chosen microphone {} was not active ({}); Windows default, \
+         {} ({}), is recorded in its place",
+        crate::recorder::own::mic::label(stand_in.saved_name.as_deref(), &stand_in.saved_id),
+        stand_in.why,
+        stand_in.used_name,
+        stand_in.used_id
+    );
+    if summary.stand_in.is_none() {
+        summary.stand_in = Some(Standing { who: stand_in.clone(), at: device::qpc_hns() });
+    }
 }
 
 /// Opens `target` again on `reattach::Retry`'s schedule until it starts or
@@ -501,7 +649,7 @@ fn reopen(name: &str, target: &Target, stop: &AtomicBool) -> Option<(Box<dyn Cap
                 Ok(capture) => return Some((capture, retry.attempts + 1)),
                 Err(e) => {
                     if retry.attempts == 0 {
-                        info!("recorder", "own backend: {name} is not back yet ({e}); still trying");
+                        info!("recorder", "own backend: {name} is not available yet ({e}); still trying");
                     }
                     retry.failed(began.elapsed());
                 }

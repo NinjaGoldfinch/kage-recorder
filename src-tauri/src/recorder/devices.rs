@@ -18,7 +18,7 @@
 //! - <https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-getdevice>
 //! - <https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-enumaudioendpoints>
 
-use super::audio::AudioInputDevice;
+use super::audio::{AudioInputDevice, MicIdentity};
 
 /// Every active audio input, default first.
 ///
@@ -29,13 +29,30 @@ pub fn list_audio_inputs() -> Result<Vec<AudioInputDevice>, String> {
     imp::list_audio_inputs()
 }
 
+/// What Windows says the endpoint `id` is: its friendly name and container
+/// id. `None` when the endpoint cannot be looked up at all; a name or container
+/// that cannot be read inside a found endpoint is `None` in the result.
+/// Blocking, on a thread of its own like [`list_audio_inputs`].
+pub fn describe_input(id: &str) -> Option<MicIdentity> {
+    imp::describe_input(id)
+}
+
+/// The friendly name and container id of an endpoint, as the property store
+/// holds them. Each is `None` when it cannot be read: the store of an endpoint
+/// that is not active may refuse to open.
+#[cfg(target_os = "windows")]
+pub(crate) use imp::identity_of;
+
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::AudioInputDevice;
+    use super::{AudioInputDevice, MicIdentity};
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Devices::FunctionDiscovery::{
+        PKEY_Device_ContainerId, PKEY_Device_FriendlyName,
+    };
     use windows::Win32::Media::Audio::{
-        eCapture, eCommunications, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eCapture, eCommunications, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::StructuredStorage::{
         PropVariantClear, PropVariantToStringAlloc, PROPVARIANT,
@@ -44,6 +61,58 @@ mod imp {
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED, STGM_READ,
     };
+
+    pub fn describe_input(id: &str) -> Option<MicIdentity> {
+        // On a scoped thread of its own, for the apartment reason above.
+        std::thread::scope(|scope| scope.spawn(|| describe(id)).join().ok().flatten())
+    }
+
+    fn describe(id: &str) -> Option<MicIdentity> {
+        // SAFETY: a thread this function owns for its whole duration, paired
+        // with the `CoUninitialize` below.
+        if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+            return None;
+        }
+        let identity = describe_inner(id);
+        // SAFETY: pairs the successful `CoInitializeEx`; `describe_inner` has
+        // dropped every COM pointer it made and returns plain strings.
+        unsafe { CoUninitialize() };
+        identity
+    }
+
+    fn describe_inner(id: &str) -> Option<MicIdentity> {
+        // SAFETY: COM is initialised on this thread, and the CLSID and the
+        // interface are a matching pair.
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+        let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `enumerator` is live, and `wide` is a null-terminated wide
+        // string that outlives the call.
+        let device = unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.ok()?;
+        let (name, container_id) = identity_of(&device);
+        Some(MicIdentity { id: id.to_string(), name, container_id })
+    }
+
+    /// The endpoint's friendly name and container id.
+    pub(crate) fn identity_of(device: &IMMDevice) -> (Option<String>, Option<String>) {
+        // SAFETY: `device` is live. A store that will not open leaves both
+        // `None`.
+        let Ok(store) = (unsafe { device.OpenPropertyStore(STGM_READ) }) else {
+            return (None, None);
+        };
+        // SAFETY, both: `store` is live, and each `PROPVARIANT` `GetValue`
+        // fills is ours, cleared by `propvariant_string`. A container id is a
+        // `VT_CLSID`, which `PropVariantToStringAlloc` writes as `{GUID}`.
+        let name = unsafe { store.GetValue(&PKEY_Device_FriendlyName) }
+            .ok()
+            .and_then(|value| unsafe { propvariant_string(value) })
+            .filter(|s| !s.is_empty());
+        let container = unsafe { store.GetValue(&PKEY_Device_ContainerId) }
+            .ok()
+            .and_then(|value| unsafe { propvariant_string(value) })
+            .filter(|s| !s.is_empty());
+        (name, container)
+    }
 
     pub fn list_audio_inputs() -> Result<Vec<AudioInputDevice>, String> {
         // Tauri's main thread is STA — WebView2 requires it — so initializing
@@ -221,7 +290,12 @@ mod imp {
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    use super::AudioInputDevice;
+    use super::{AudioInputDevice, MicIdentity};
+
+    /// Nothing to look up off Windows.
+    pub fn describe_input(_id: &str) -> Option<MicIdentity> {
+        None
+    }
 
     /// No capture backend exists off Windows (`StubRecorder` records
     /// nothing), so there is nothing to enumerate. An empty list rather than

@@ -57,7 +57,7 @@ use super::status::Status;
 use super::worker::client::{OnClose, Worker};
 use super::worker::lifetime::{Action, Call, Lifetime};
 use super::worker::protocol::{Reply, Request, Started};
-use crate::recorder::audio::AudioLayout;
+use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::{
     CaptureProblem, CaptureWatch, RecordConfig, Recorder, RecorderError, RecordingOutput,
 };
@@ -137,6 +137,9 @@ pub struct OwnRecorder {
 /// audio layout that made it into it.
 struct Active {
     path: PathBuf,
+    /// The chosen microphone, if this recording found it again under another
+    /// endpoint id (`Recorder::found_microphone`).
+    found_microphone: Option<MicIdentity>,
     /// What the file holds: track 0, the mix, over every source that opened
     /// (`plan::realised_layout`), or no tracks if none did. The track exists
     /// from `start` to the finalize either way: a source that dies
@@ -320,7 +323,7 @@ impl Recorder for OwnRecorder {
             Reply::Started { result } => result,
             other => return Err(self.out_of_step(other)),
         };
-        let Started { status, audio, summary, problems } = match started {
+        let Started { status, audio, summary, problems, found_microphone } = match started {
             Ok(started) => started,
             Err(e) => {
                 if self.status == Status::Idle {
@@ -360,7 +363,7 @@ impl Recorder for OwnRecorder {
         // A worker lost before this recording is not this recording's loss.
         self.lost = None;
         self.loss_reported = false;
-        self.active = Some(Active { path, audio, problems });
+        self.active = Some(Active { path, found_microphone, audio, problems });
         Ok(())
     }
 
@@ -516,6 +519,12 @@ impl Recorder for OwnRecorder {
     /// opened, not the ones planned. The same value `stop` reports.
     fn current_audio(&self) -> Option<AudioLayout> {
         self.active.as_ref().map(|active| active.audio.clone())
+    }
+
+    /// The chosen microphone, if this recording found it again under another
+    /// endpoint id when it started.
+    fn found_microphone(&self) -> Option<MicIdentity> {
+        self.active.as_ref().and_then(|active| active.found_microphone.clone())
     }
 
     /// Whether a worker has been spawned and not yet seen to end. One that

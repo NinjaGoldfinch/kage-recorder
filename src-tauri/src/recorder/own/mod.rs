@@ -88,6 +88,8 @@ pub mod fit;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub mod mft;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+pub mod mic;
+#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub mod mix;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub mod mux;

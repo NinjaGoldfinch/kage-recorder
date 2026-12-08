@@ -1470,6 +1470,9 @@ impl Supervisor {
                 Default::default()
             }),
         };
+        // What the recording starts with, for saving a microphone it finds
+        // again: `start` consumes the config.
+        let started_preset = config.audio.clone();
         // Read before `start` consumes the config. A prediction of where the
         // backend will write, which is enough for the row below: the finalize
         // corrects it by id from what `stop` actually reports.
@@ -1486,10 +1489,18 @@ impl Supervisor {
             recorder.watch_capture(self.capture_watch());
             recorder
                 .start(config)
-                .map(|()| (recorder.backend_name(), recorder.current_audio()))
+                .map(|()| {
+                    (recorder.backend_name(), recorder.current_audio(), recorder.found_microphone())
+                })
         };
         match started {
-            Ok((backend, audio)) => {
+            Ok((backend, audio, found_microphone)) => {
+                // After the recorder guard is dropped, as the row insert is.
+                // Only a microphone found again at the start is saved: one
+                // found mid-game waits for the next start to find it again.
+                if let Some(found) = &found_microphone {
+                    self.save_found_microphone(&started_preset, found);
+                }
                 // Said here as well as by the backend, so the log names what
                 // recorded this game without depending on the backend's own
                 // output reaching a file (#221).
@@ -1619,6 +1630,38 @@ impl Supervisor {
     /// no runtime that panics under the recorder lock, which costs that
     /// finalize and the resume after it (#299). Holds the supervisor weakly,
     /// because the recorder that holds this closure is held by the supervisor.
+    /// Saves a microphone the recording found again under another endpoint id
+    /// as the chosen one, so the next game opens it directly. Only when the
+    /// saved preset still names the id the recording started with. A failed
+    /// write is logged and costs nothing: the next start finds it again.
+    fn save_found_microphone(
+        &self,
+        started: &crate::recorder::audio::AudioPreset,
+        found: &crate::recorder::audio::MicIdentity,
+    ) {
+        let Some(old_id) = started.mic_device_id() else {
+            return;
+        };
+        let saved = match self.db.get_audio_preset() {
+            Ok(saved) => saved,
+            Err(e) => {
+                warn!("state_machine", "could not read the audio preset to save the microphone found again ({e})");
+                return;
+            }
+        };
+        let Some(rebound) = saved.rebind_mic(old_id, found) else {
+            return;
+        };
+        match self.db.set_audio_preset(&rebound) {
+            Ok(()) => info!(
+                "state_machine",
+                "the chosen microphone {old_id} was found again as {}; saved as the microphone",
+                crate::recorder::own::mic::label(found.name.as_deref(), &found.id)
+            ),
+            Err(e) => warn!("state_machine", "could not save the microphone found again ({e})"),
+        }
+    }
+
     fn capture_watch(self: &Arc<Self>) -> crate::recorder::CaptureWatch {
         let supervisor = Arc::downgrade(self);
         Arc::new(move || {
@@ -3140,11 +3183,11 @@ mod tests {
     }
 
     fn with_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
     }
 
     fn without_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMic { mic_device_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
     }
 
     impl Recorder for ShrinkingRecorder {
