@@ -1,0 +1,815 @@
+//! The upload queue: one task that reads the rows, asks [`plan::next`] what to
+//! do and does it. docs/cloud.md ("Where it sits", "What triggers an upload").
+//!
+//! The queue decides nothing about when to send, wait or retry. It keeps the
+//! facts `plan::next` takes as inputs, which only it can know, and carries out
+//! every action in order.
+//!
+//! ## What is held in memory
+//!
+//! - what the server said about a row (`Finished`, `Expired`), from the run's
+//!   [`Outcome`];
+//! - which rows were started over once (no column holds it);
+//! - the read-only and address-changed holds, fed to the plan as an unlinked
+//!   account, because transfer leaves the row untouched with no attempt
+//!   recorded and the plan has no input for either, so the row would be
+//!   prepared again at once. A hold is released by resume all, retry, enqueue,
+//!   [`Handle::account_changed`] or a restart;
+//! - that the server refused this build's version, for the life of the process;
+//! - pause all, which a restart forgets;
+//! - the game phase, as the supervisor publishes it.
+//!
+//! ## The phase
+//!
+//! `LcuPhase` with a phase sets it. `LcuPhase` with none leaves the last one in
+//! place: the supervisor publishes it at every finalize, also when Live Client
+//! Data drops in the middle of a game, and the watch starts again afterwards.
+//! Only the state machine going `Idle` (the client is gone) clears it. Until a
+//! phase has been heard, or `Timing::start_grace` has passed, no plan is made,
+//! so a daemon restarted mid-game does not resume a row before it knows a game
+//! is on.
+//!
+//! ## Nothing waits inline
+//!
+//! The loop awaits only its `select!`. A run (describe, create or resume,
+//! parts, complete) and every abort are futures it polls, so a game starting
+//! while a `DELETE` is slow still stops the row in flight on time. A row's
+//! state is written only after the run's future has ended or been dropped,
+//! because transfer writes `completing`, `uploading`, `failed` and
+//! `over_quota` without looking at the current state.
+//!
+//! A game starting (or pause all) gives the run [`Timing::stop_grace`] to end
+//! by itself, and then the future is dropped. The deadline is armed once: a
+//! later plan that asks again does not move it, and one that stops asking
+//! disarms it. Transfer has no cooperative stop, so during the grace a run may
+//! start parts that are then dropped, and a resume re-reads and hashes every
+//! part the server holds: each stop costs a re-hash of what was sent.
+//!
+//! `resume` writes `uploading` before it asks the server, also when it then
+//! stops as unlinked. The plan's next `Pause` puts such a row back to `paused`.
+
+mod describe;
+#[cfg(test)]
+mod tests;
+
+pub use describe::{Describe, Unreadable};
+
+use super::account::Account;
+use super::plan::{self, Action, Answer, WaitReason};
+use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
+use crate::contract::events::Event;
+use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
+use crate::lcu::GameflowPhase;
+use crate::state_machine::machine::GameState;
+use crate::{info, retention, warn};
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+
+pub use transfer::Timing as TransferTiming;
+
+/// Two chosen values and transfer's, none of them measured.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// How long a run may finish by itself once it has to stop. docs/cloud.md
+    /// says five seconds.
+    pub stop_grace: Duration,
+    /// How long to wait for a first phase before planning anyway. A client
+    /// that is running publishes one within a second or two of the watch
+    /// starting; ten seconds is generous and a daemon with no League client
+    /// is not held up longer.
+    pub start_grace: Duration,
+    pub transfer: TransferTiming,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            stop_grace: Duration::from_secs(5),
+            start_grace: Duration::from_secs(10),
+            transfer: TransferTiming::default(),
+        }
+    }
+}
+
+/// Why a row is waiting, for the list: the plan's reason, or one the queue
+/// holds itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    Plan(WaitReason),
+    /// The server said the account is read-only. Held until the user asks again.
+    ReadOnly,
+    /// `cloud.api_base` is not where the token was issued.
+    AddressChanged,
+}
+
+/// One row of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub recording_id: i64,
+    pub state: UploadState,
+    pub reason: UploadReason,
+    pub queued_at: i64,
+    pub source_bytes: i64,
+    pub bytes_sent: i64,
+    pub attempts: u32,
+    pub next_attempt_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub waiting: Option<Waiting>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    ReadOnly,
+    AddressChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Server {
+    Finished,
+    Expired,
+}
+
+enum Msg {
+    Enqueue(i64, oneshot::Sender<Result<Enqueued, String>>),
+    Cancel(i64, oneshot::Sender<Result<(), String>>),
+    Retry(i64, oneshot::Sender<Result<bool, String>>),
+    PauseAll,
+    ResumeAll,
+    AccountChanged,
+    List(oneshot::Sender<Result<Vec<Entry>, String>>),
+    Phase(GameflowPhase),
+    Idle,
+    Settled,
+}
+
+/// What the rest of the daemon holds. Cloneable.
+#[derive(Clone)]
+pub struct Handle {
+    tx: mpsc::UnboundedSender<Msg>,
+}
+
+const GONE: &str = "the upload queue is not running";
+
+impl Handle {
+    async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Msg) -> Result<T, String> {
+        let (reply, answer) = oneshot::channel();
+        self.tx.send(make(reply)).map_err(|_| GONE.to_string())?;
+        answer.await.map_err(|_| GONE.to_string())
+    }
+
+    /// Queues a finished recording, as the user asked. A row already live or
+    /// done is left alone.
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn enqueue(&self, recording_id: i64) -> Result<Enqueued, String> {
+        self.ask(|r| Msg::Enqueue(recording_id, r)).await?
+    }
+
+    /// Cancels an upload, aborting the server's if it has one.
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn cancel(&self, recording_id: i64) -> Result<(), String> {
+        self.ask(|r| Msg::Cancel(recording_id, r)).await?
+    }
+
+    /// Asks again for a failed or over-quota upload, or ends a live one's
+    /// wait. Answers whether a row changed.
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn retry(&self, recording_id: i64) -> Result<bool, String> {
+        self.ask(|r| Msg::Retry(recording_id, r)).await?
+    }
+
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn pause_all(&self) {
+        let _ = self.tx.send(Msg::PauseAll);
+    }
+
+    /// Also releases the read-only and address-changed holds.
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn resume_all(&self) {
+        let _ = self.tx.send(Msg::ResumeAll);
+    }
+
+    // K1-27's command calls it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn list(&self) -> Result<Vec<Entry>, String> {
+        self.ask(Msg::List).await?
+    }
+
+    /// The account was linked or unlinked: releases the holds and plans again.
+    pub fn account_changed(&self) {
+        let _ = self.tx.send(Msg::AccountChanged);
+    }
+
+    /// Shown every event the daemon publishes. Only the three the queue acts
+    /// on are passed on; nothing else is cloned or queued.
+    pub fn on_event(&self, event: &Event) {
+        let msg = match event {
+            Event::LcuPhase { phase: Some(phase), .. } => Msg::Phase(phase.clone()),
+            Event::StateChanged { state: GameState::Idle, .. } => Msg::Idle,
+            Event::RecordingSettled { .. } => Msg::Settled,
+            _ => return,
+        };
+        let _ = self.tx.send(msg);
+    }
+}
+
+type RunFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
+type AbortFuture = Pin<Box<dyn Future<Output = (i64, AbortResult)> + Send>>;
+
+struct Run {
+    id: i64,
+    future: RunFuture,
+}
+
+#[derive(Clone, Copy)]
+enum RunKind {
+    Prepare,
+    StartOver,
+    Resume,
+}
+
+/// Starts the queue's task. The task ends when every [`Handle`] is dropped;
+/// the returned join handle lets a test end it sooner.
+pub fn spawn(
+    db: Arc<Db>,
+    account: Arc<Account>,
+    describe: Arc<dyn Describe>,
+    recordings_dir: PathBuf,
+    now: Arc<Clock>,
+    timing: Timing,
+) -> (Handle, tokio::task::JoinHandle<()>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let queue = Queue {
+        db,
+        account,
+        describe,
+        recordings_dir,
+        now,
+        timing,
+        server: HashMap::new(),
+        started_over: HashSet::new(),
+        hold: None,
+        client_too_old: false,
+        paused: false,
+        phase: None,
+        ready: false,
+        start_at: Some(Instant::now() + timing.start_grace),
+        run: None,
+        aborts: FuturesUnordered::new(),
+        aborting: HashSet::new(),
+        stop_at: None,
+        wake_at: None,
+        waits: HashMap::new(),
+    };
+    (Handle { tx }, tokio::spawn(queue.run(rx)))
+}
+
+struct Queue {
+    db: Arc<Db>,
+    account: Arc<Account>,
+    describe: Arc<dyn Describe>,
+    recordings_dir: PathBuf,
+    now: Arc<Clock>,
+    timing: Timing,
+    server: HashMap<i64, Server>,
+    started_over: HashSet<i64>,
+    hold: Option<Hold>,
+    client_too_old: bool,
+    paused: bool,
+    phase: Option<GameflowPhase>,
+    /// A phase has been heard or the start grace has passed.
+    ready: bool,
+    start_at: Option<Instant>,
+    run: Option<Run>,
+    aborts: FuturesUnordered<AbortFuture>,
+    /// Rows with an abort out. They are not shown to the plan: a row being
+    /// cancelled must not take the one slot.
+    aborting: HashSet<i64>,
+    /// When the run in flight is dropped if it has not ended.
+    stop_at: Option<Instant>,
+    wake_at: Option<i64>,
+    waits: HashMap<i64, WaitReason>,
+}
+
+async fn next_run(run: &mut Option<Run>) -> (i64, Outcome) {
+    match run {
+        Some(r) => {
+            let outcome = r.future.as_mut().await;
+            let id = r.id;
+            *run = None;
+            (id, outcome)
+        }
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_abort(aborts: &mut FuturesUnordered<AbortFuture>) -> (i64, AbortResult) {
+    match aborts.next().await {
+        Some(done) => done,
+        None => std::future::pending().await,
+    }
+}
+
+async fn at(deadline: Option<Instant>) {
+    match deadline {
+        Some(d) => tokio::time::sleep_until(d).await,
+        None => std::future::pending().await,
+    }
+}
+
+impl Queue {
+    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>) {
+        loop {
+            let wake = self.wake_at.map(|t| {
+                Instant::now() + Duration::from_millis(u64::try_from(t - (self.now)()).unwrap_or(0))
+            });
+            tokio::select! {
+                msg = rx.recv() => match msg {
+                    Some(msg) => self.handle(msg),
+                    None => return,
+                },
+                (id, outcome) = next_run(&mut self.run) => {
+                    self.stop_at = None;
+                    self.run_ended(id, outcome);
+                }
+                (id, result) = next_abort(&mut self.aborts) => self.abort_ended(id, result),
+                () = at(self.stop_at) => {
+                    self.stop_at = None;
+                    if let Some(run) = self.run.take() {
+                        info!("cloud", "upload {}: stopped, the grace is over", run.id);
+                    }
+                    self.pass();
+                }
+                () = at(self.start_at) => {
+                    self.start_at = None;
+                    self.ready = true;
+                    self.pass();
+                }
+                () = at(wake) => {
+                    self.wake_at = None;
+                    self.pass();
+                }
+            }
+        }
+    }
+
+    fn handle(&mut self, msg: Msg) {
+        match msg {
+            Msg::Enqueue(id, reply) => {
+                let _ = reply.send(self.enqueue(id));
+            }
+            Msg::Cancel(id, reply) => {
+                let _ = reply.send(self.cancel(id));
+            }
+            Msg::Retry(id, reply) => {
+                let _ = reply.send(self.retry(id));
+            }
+            Msg::PauseAll => {
+                self.paused = true;
+                self.pass();
+            }
+            Msg::ResumeAll => {
+                self.paused = false;
+                self.hold = None;
+                self.pass();
+            }
+            Msg::AccountChanged => {
+                self.hold = None;
+                self.pass();
+            }
+            Msg::List(reply) => {
+                let _ = reply.send(self.list());
+            }
+            Msg::Phase(phase) => {
+                self.phase = Some(phase);
+                self.start_at = None;
+                self.ready = true;
+                self.pass();
+            }
+            Msg::Idle => {
+                self.phase = None;
+                self.pass();
+            }
+            Msg::Settled => self.pass(),
+        }
+    }
+
+    // ------------------------------------------------------------ the user
+
+    fn enqueue(&mut self, id: i64) -> Result<Enqueued, String> {
+        let source = self
+            .db
+            .upload_source(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("there is no such recording")?;
+        if !source.1 {
+            return Err("the recording is still being recorded".to_string());
+        }
+        let bytes = std::fs::metadata(&source.0)
+            .map_err(|e| format!("could not read the recording: {}", e.kind()))?
+            .len();
+        let bytes = i64::try_from(bytes).map_err(|_| "the recording is too large".to_string())?;
+        let result = self
+            .db
+            .upload_enqueue(id, &uuid::Uuid::new_v4().to_string(), &source.0, bytes, UploadReason::Manual, (self.now)())
+            .map_err(|e| e.to_string())?;
+        if result != Enqueued::AlreadyQueued {
+            self.forget(id);
+            self.hold = None;
+        }
+        self.pass();
+        Ok(result)
+    }
+
+    fn cancel(&mut self, id: i64) -> Result<(), String> {
+        let row = self
+            .db
+            .upload_row(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("there is no upload for this recording")?;
+        if matches!(row.state, UploadState::Done | UploadState::Cancelled) {
+            return Ok(());
+        }
+        self.drop_run_if(id);
+        self.begin_cancel(id, row.upload_id.is_some());
+        self.pass();
+        Ok(())
+    }
+
+    fn retry(&mut self, id: i64) -> Result<bool, String> {
+        let changed = self.db.upload_retry(id).map_err(|e| e.to_string())?;
+        if changed {
+            self.forget(id);
+            self.hold = None;
+        }
+        self.pass();
+        Ok(changed)
+    }
+
+    fn list(&self) -> Result<Vec<Entry>, String> {
+        let rows = self.db.upload_queue_rows().map_err(|e| e.to_string())?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let id = row.upload.recording_id;
+                let waiting = self.waits.get(&id).map(|why| match (why, self.hold) {
+                    (WaitReason::Unlinked, Some(Hold::ReadOnly)) => Waiting::ReadOnly,
+                    (WaitReason::Unlinked, Some(Hold::AddressChanged)) => Waiting::AddressChanged,
+                    (why, _) => Waiting::Plan(*why),
+                });
+                Entry {
+                    recording_id: id,
+                    state: row.upload.state,
+                    reason: row.reason,
+                    queued_at: row.queued_at,
+                    source_bytes: row.upload.source_bytes,
+                    bytes_sent: row.upload.bytes_sent,
+                    attempts: row.upload.attempts,
+                    next_attempt_at: row.upload.next_attempt_at,
+                    last_error: row.upload.last_error,
+                    waiting,
+                }
+            })
+            .collect())
+    }
+
+    // ---------------------------------------------------------------- plan
+
+    /// Plans once and carries it out.
+    fn pass(&mut self) {
+        if !self.ready {
+            return;
+        }
+        let rows = match self.db.upload_queue_rows() {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn!("cloud", "could not read the upload queue: {e}");
+                return;
+            }
+        };
+        let live: HashSet<i64> = rows
+            .iter()
+            .filter(|r| {
+                !matches!(
+                    r.upload.state,
+                    UploadState::Done | UploadState::Failed | UploadState::OverQuota | UploadState::Cancelled
+                )
+            })
+            .map(|r| r.upload.recording_id)
+            .collect();
+        self.server.retain(|id, _| live.contains(id));
+        self.started_over.retain(|id| live.contains(id));
+        // A row deleted (retention, or a delete that cascaded) takes its
+        // upload with it, so its run stops now. The server's upload is left
+        // to expire.
+        if let Some(run) = &self.run
+            && !live.contains(&run.id)
+        {
+            warn!("cloud", "upload {}: the row is gone, the run is dropped", run.id);
+            self.run = None;
+            self.stop_at = None;
+        }
+
+        let plan_rows: Vec<plan::Row> = rows
+            .iter()
+            .filter(|r| !self.aborting.contains(&r.upload.recording_id))
+            .map(|r| self.plan_row(r))
+            .collect();
+        let linked = self.hold.is_none() && matches!(self.account.link(), Ok(Some(_)));
+        let actions = plan::next(&plan::Inputs {
+            rows: &plan_rows,
+            phase: self.phase.as_ref(),
+            settings: plan::Settings { paused: self.paused },
+            account: if linked { plan::AccountState::Linked } else { plan::AccountState::Unlinked },
+            client_too_old: self.client_too_old,
+            free_disk_bytes: retention::free_space_bytes(&self.recordings_dir).unwrap_or(u64::MAX),
+            in_flight: self.run.as_ref().map(|r| r.id),
+            now_ms: (self.now)(),
+        });
+        self.carry_out(actions, &rows);
+    }
+
+    fn plan_row(&self, r: &QueueRow) -> plan::Row {
+        let id = r.upload.recording_id;
+        plan::Row {
+            recording_id: id,
+            state: r.upload.state,
+            reason: r.reason,
+            queued_at: r.queued_at,
+            attempts: r.upload.attempts,
+            next_attempt_at: r.upload.next_attempt_at,
+            has_server_upload: r.upload.upload_id.is_some(),
+            settle: r.settle,
+            finished: r.finished,
+            file_present: std::path::Path::new(&r.upload.source_path).is_file(),
+            copy_bytes: None,
+            answer: self.server.get(&id).map(|s| match s {
+                Server::Finished => Answer::Finished,
+                Server::Expired => Answer::Expired { after_start_over: self.started_over.contains(&id) },
+            }),
+        }
+    }
+
+    fn carry_out(&mut self, actions: Vec<Action>, rows: &[QueueRow]) {
+        let mut waits = HashMap::new();
+        let mut wants_stop = false;
+        let in_flight = self.run.as_ref().map(|r| r.id);
+        self.wake_at = None;
+        for action in actions {
+            match action {
+                Action::Prepare(id) => self.start_run(id, RunKind::Prepare),
+                Action::Resume(id) => self.start_run(id, RunKind::Resume),
+                Action::StartOver(id) => {
+                    self.started_over.insert(id);
+                    self.server.remove(&id);
+                    self.start_run(id, RunKind::StartOver);
+                }
+                Action::Pause(id) | Action::Interrupt(id) => {
+                    if in_flight == Some(id) {
+                        wants_stop = true;
+                    } else if let Err(e) = self.db.upload_mark_paused(id) {
+                        warn!("cloud", "upload {id}: could not write paused: {e}");
+                    }
+                }
+                Action::MarkDone(id) => {
+                    self.drop_run_if(id);
+                    self.mark_done(id);
+                }
+                Action::Fail(id) => {
+                    self.drop_run_if(id);
+                    let why = self.failure_reason(id, rows);
+                    if let Err(e) = self.db.upload_refused(id, UploadState::Failed, &why) {
+                        warn!("cloud", "upload {id}: could not write failed: {e}");
+                    }
+                    info!("cloud", "upload {id}: failed: {why}");
+                    self.forget(id);
+                }
+                Action::Cancel { recording_id, abort_server_upload } => {
+                    self.drop_run_if(recording_id);
+                    self.begin_cancel(recording_id, abort_server_upload);
+                }
+                Action::Wait { recording_id, why } => {
+                    waits.insert(recording_id, why);
+                }
+                Action::WakeAt(at) => self.wake_at = Some(at),
+            }
+        }
+        // Armed once; a plan that asks again does not move it, and one that
+        // stops asking disarms it.
+        if wants_stop && self.run.is_some() {
+            if self.stop_at.is_none() {
+                self.stop_at = Some(Instant::now() + self.timing.stop_grace);
+            }
+        } else {
+            self.stop_at = None;
+        }
+        for (id, why) in &waits {
+            if self.waits.get(id) != Some(why) {
+                info!("cloud", "upload {id}: waiting: {}", wait_text(why));
+            }
+        }
+        self.waits = waits;
+    }
+
+    fn failure_reason(&self, id: i64, rows: &[QueueRow]) -> String {
+        if self.server.get(&id) == Some(&Server::Expired) && self.started_over.contains(&id) {
+            return "the upload expired again after it was started over".to_string();
+        }
+        let row = rows.iter().find(|r| r.upload.recording_id == id);
+        let attempts = row.map_or(plan::MAX_ATTEMPTS, |r| r.upload.attempts);
+        match row.and_then(|r| r.upload.last_error.as_deref()) {
+            Some(last) => format!("gave up after {attempts} failed attempts: {last}"),
+            None => format!("gave up after {attempts} failed attempts"),
+        }
+    }
+
+    fn forget(&mut self, id: i64) {
+        self.server.remove(&id);
+        self.started_over.remove(&id);
+    }
+
+    fn drop_run_if(&mut self, id: i64) {
+        if self.run.as_ref().is_some_and(|r| r.id == id) {
+            self.run = None;
+            self.stop_at = None;
+        }
+    }
+
+    fn mark_done(&mut self, id: i64) {
+        if let Err(e) = self.db.upload_mark_done(id, (self.now)()) {
+            warn!("cloud", "upload {id}: could not write done: {e}");
+        }
+        // A `ready` create on a row with no ids stores no vodId. Review data
+        // needs one.
+        if matches!(self.db.upload_row(id), Ok(Some(row)) if row.vod_id.is_none()) {
+            warn!("cloud", "upload {id}: done, but the row holds no vodId");
+        }
+        self.forget(id);
+    }
+
+    // ------------------------------------------------------------ the runs
+
+    fn start_run(&mut self, id: i64, kind: RunKind) {
+        if self.run.is_some() {
+            warn!("cloud", "upload {id}: the plan asked for a second send; ignored");
+            return;
+        }
+        let (db, account, describe, now, timing) = (
+            Arc::clone(&self.db),
+            Arc::clone(&self.account),
+            Arc::clone(&self.describe),
+            Arc::clone(&self.now),
+            self.timing.transfer,
+        );
+        let future = async move {
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            match kind {
+                RunKind::Resume => transfer::resume(&ctx, id).await,
+                RunKind::Prepare => {
+                    if let Err(e) = begin_prepare(&db, id).await {
+                        return refuse(&db, id, e);
+                    }
+                    match describe_row(&db, &describe, id).await {
+                        Ok(create) => transfer::prepare(&ctx, id, &create).await,
+                        Err(why) => refuse(&db, id, why),
+                    }
+                }
+                RunKind::StartOver => match describe_row(&db, &describe, id).await {
+                    Ok(create) => transfer::start_over(&ctx, id, &create).await,
+                    Err(why) => refuse(&db, id, why),
+                },
+            }
+        };
+        self.run = Some(Run { id, future: Box::pin(future) });
+    }
+
+    fn run_ended(&mut self, id: i64, outcome: Outcome) {
+        match outcome {
+            Outcome::Finished => {
+                self.server.insert(id, Server::Finished);
+            }
+            Outcome::Expired => {
+                self.server.insert(id, Server::Expired);
+            }
+            Outcome::ReadOnly => self.hold = Some(Hold::ReadOnly),
+            Outcome::AddressChanged => self.hold = Some(Hold::AddressChanged),
+            Outcome::ClientTooOld => self.client_too_old = true,
+            // Transfer wrote what these need: the attempt and the wait, or the
+            // refusal. An unlinked account marked itself, and the next pass
+            // reads the link.
+            Outcome::Retry | Outcome::Failed(_) | Outcome::OverQuota | Outcome::Unlinked => {}
+        }
+        self.pass();
+    }
+
+    // ------------------------------------------------------------- cancels
+
+    /// Writes `cancelled`, after asking the server to drop its upload when it
+    /// has one. The abort is a future the loop polls, never awaited inline.
+    fn begin_cancel(&mut self, id: i64, abort_server_upload: bool) {
+        if self.aborting.contains(&id) {
+            return;
+        }
+        if !abort_server_upload {
+            if let Err(e) = self.db.upload_mark_cancelled(id) {
+                warn!("cloud", "upload {id}: could not write cancelled: {e}");
+            }
+            self.forget(id);
+            return;
+        }
+        let (db, account, now, timing) =
+            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        self.aborting.insert(id);
+        self.aborts.push(Box::pin(async move {
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            (id, transfer::abort(&ctx, id).await)
+        }));
+    }
+
+    fn abort_ended(&mut self, id: i64, result: AbortResult) {
+        self.aborting.remove(&id);
+        match result {
+            AbortResult::Aborted => {
+                if let Err(e) = self.db.upload_mark_cancelled(id) {
+                    warn!("cloud", "upload {id}: could not write cancelled: {e}");
+                }
+            }
+            AbortResult::AlreadyFinished => self.mark_done(id),
+            AbortResult::TryAgain | AbortResult::NotLinked => {
+                info!("cloud", "upload {id}: cancelled here; the server's upload is left to expire");
+                if let Err(e) = self.db.upload_mark_cancelled(id) {
+                    warn!("cloud", "upload {id}: could not write cancelled: {e}");
+                }
+            }
+        }
+        self.forget(id);
+        self.pass();
+    }
+}
+
+/// Writes `preparing` before anything is sent, and measures the file again
+/// while the server has no upload for it.
+async fn begin_prepare(db: &Db, id: i64) -> Result<(), String> {
+    let row = db
+        .upload_row(id)
+        .map_err(|e| format!("could not read the upload row: {e}"))?
+        .ok_or("there is no upload row for this recording")?;
+    let measured = tokio::fs::metadata(&row.source_path)
+        .await
+        .ok()
+        .and_then(|m| i64::try_from(m.len()).ok())
+        .unwrap_or(row.source_bytes);
+    db.upload_begin_prepare(id, measured).map_err(|e| format!("could not write the upload row: {e}"))
+}
+
+/// The create request for a row: what the recording says, and what the file
+/// says through the describer.
+async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<CreateUpload, String> {
+    let upload = db
+        .upload_row(id)
+        .map_err(|e| format!("could not read the upload row: {e}"))?
+        .ok_or("there is no upload row for this recording")?;
+    let recording = db
+        .get_recording(id)
+        .map_err(|e| format!("could not read the recording: {e}"))?
+        .ok_or("the recording is gone")?;
+    let reader = Arc::clone(describe);
+    let path = PathBuf::from(upload.source_path);
+    let (video, audio) = tokio::task::spawn_blocking(move || reader.media(&path))
+        .await
+        .map_err(|_| "reading the recording was interrupted".to_string())??;
+    describe::create_upload(&recording, video, audio)
+}
+
+/// A row that cannot be described is `failed`, and nothing is sent.
+fn refuse(db: &Db, id: i64, why: String) -> Outcome {
+    if let Err(e) = db.upload_refused(id, UploadState::Failed, &why) {
+        warn!("cloud", "upload {id}: could not write failed: {e}");
+    }
+    Outcome::Failed(why)
+}
+
+/// A wait reason in words, for the log.
+fn wait_text(why: &WaitReason) -> String {
+    match why {
+        WaitReason::ClientTooOld => "this build is too old for the server".to_string(),
+        WaitReason::Unlinked => "no account is linked".to_string(),
+        WaitReason::PausedByUser => "uploads are paused".to_string(),
+        WaitReason::Game => "a game is on".to_string(),
+        WaitReason::NotSettled => "the recording is not settled".to_string(),
+        WaitReason::NoDiskSpace => "not enough disk space".to_string(),
+        WaitReason::Backoff { until } => format!("backing off until {until}"),
+        WaitReason::Behind(other) => format!("behind the upload of recording {other}"),
+    }
+}

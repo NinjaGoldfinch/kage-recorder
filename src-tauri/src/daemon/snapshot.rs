@@ -18,7 +18,7 @@
 //! that means nothing, and a snapshot is the only thing that can tell a
 //! reconnecting client where the stream it is about to read begins.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::Mutex as AsyncMutex;
@@ -58,7 +58,15 @@ struct Seen {
     /// a task. The async mutex keeps that honest rather than relying on every
     /// future caller noticing.
     lcu: AsyncMutex<LcuStatus>,
+    /// Hears every event on the way to the broadcast, for a listener that must
+    /// not be a subscriber: a subscriber changes `has_subscribers`, which the
+    /// tray reads to tell a UI is attached. Set once.
+    tap: OnceLock<Tap>,
 }
+
+/// What the tap is. It runs on the thread that publishes, sometimes the
+/// supervisor's, so it must only hand the event on and never wait.
+type Tap = Box<dyn Fn(&Event) + Send + Sync>;
 
 impl Stream {
     pub fn new(events: Events) -> Self {
@@ -76,8 +84,15 @@ impl Stream {
                     profile_icon_id: None,
                     error: None,
                 }),
+                tap: OnceLock::new(),
             }),
         }
+    }
+
+    /// Sets the one listener every published event is shown to, before it is
+    /// broadcast. A second call is ignored.
+    pub fn set_tap(&self, tap: Tap) {
+        let _ = self.seen.tap.set(tap);
     }
 
     /// The one way an event reaches a subscriber.
@@ -88,6 +103,9 @@ impl Stream {
     pub fn publish(&self, event: Event) {
         self.seen.seq.fetch_add(1, Ordering::Relaxed);
         self.observe(&event);
+        if let Some(tap) = self.seen.tap.get() {
+            tap(&event);
+        }
         self.events.publish(event);
     }
 
@@ -285,5 +303,21 @@ mod tests {
         let lcu = stream.seen.lcu.lock().await.clone();
         assert!(lcu.connected);
         assert_eq!(lcu.phase, None);
+    }
+
+    /// The tap hears each event as it is published, and being one does not
+    /// make anything a subscriber.
+    #[tokio::test]
+    async fn the_tap_hears_every_publish_and_is_not_a_subscriber() {
+        let stream = stream();
+        let heard = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&heard);
+        stream.set_tap(Box::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        stream.publish(Event::Lagged { dropped: 0 });
+        stream.publish(Event::LcuPhase { phase: None, client_present: false });
+        assert_eq!(heard.load(Ordering::SeqCst), 2);
+        assert!(!stream.has_subscribers());
     }
 }

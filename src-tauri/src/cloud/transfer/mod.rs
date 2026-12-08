@@ -23,10 +23,6 @@
 //! that is never retried. Read-only, address changed, unlinked and client too
 //! old leave the row alone and record no attempt.
 
-// Nothing calls the entry points until the queue does, and clippy runs
-// without `--all-targets`.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::account::{check_store_url, Account, ApiError};
 use super::plan;
 use crate::db::{Db, DbError, UploadPart, UploadRow, UploadState};
@@ -42,7 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 

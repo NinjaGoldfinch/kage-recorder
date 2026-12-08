@@ -24,7 +24,7 @@ mod settle_states;
 #[cfg(test)]
 mod tests;
 
-pub use cloud::{UploadPart, UploadReason, UploadRow, UploadState};
+pub use cloud::{Enqueued, QueueRow, UploadPart, UploadReason, UploadRow, UploadState};
 pub use markers_samples::{MarkerRow, NewMarker, NewSample, SampleRow};
 pub use recordings::{LiveMatch, MatchMetadata, NewRecording, RecordingRow};
 pub use retention::RetentionPolicy;
