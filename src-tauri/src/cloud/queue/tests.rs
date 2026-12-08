@@ -497,11 +497,10 @@ async fn read_only_is_held_until_resume_all() {
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         until(|| env.creates() == 1).await;
-        env.until_state(env.id, UploadState::Preparing).await;
-
+        // The answer reaches the queue after the fake has sent it.
+        env.until_waiting(Waiting::ReadOnly).await;
         env.settled();
         let list = env.barrier().await;
-        assert_eq!(list[0].waiting, Some(Waiting::ReadOnly));
         assert_eq!(env.creates(), 1, "the row is not prepared again at once");
         assert_eq!(list[0].attempts, 0);
 
@@ -554,9 +553,8 @@ async fn client_too_old_stops_every_call() {
         env.phase(GameflowPhase::Lobby);
         until(|| env.creates() == 1).await;
         env.tweak(|k| k.create = None);
-        env.settled();
-        let list = env.barrier().await;
-        assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::ClientTooOld)));
+        // The answer reaches the queue after the fake has sent it.
+        env.until_waiting(Waiting::Plan(WaitReason::ClientTooOld)).await;
         env.handle.resume_all();
         env.handle.retry(env.id).await.unwrap();
         env.barrier().await;
