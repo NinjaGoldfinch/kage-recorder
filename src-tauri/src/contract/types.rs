@@ -259,10 +259,12 @@ mod tests {
             );
         }
         // `skip_serializing_if` makes the field genuinely optional on the wire.
-        assert!(
-            decl.contains("mic_device_id?:"),
-            "mic_device_id is skip_serializing_if and must be optional:\n{decl}"
-        );
+        for field in ["mic_device_id?:", "mic_name?:", "mic_container_id?:"] {
+            assert!(
+                decl.contains(field),
+                "{field} is skip_serializing_if and must be optional:\n{decl}"
+            );
+        }
     }
 
     /// `#[serde(flatten)]` lifts `Marker`'s fields into `SessionMarker`. If

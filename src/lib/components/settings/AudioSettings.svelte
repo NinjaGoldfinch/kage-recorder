@@ -18,7 +18,9 @@ const PRESETS: { value: AudioPresetKey; label: string }[] = [
   { value: "desktop", label: "Desktop" },
 ];
 
-const options = $derived(micOptions(settings.micDevices));
+const options = $derived(
+  micOptions(settings.micDevices, { id: settings.micDeviceId, name: settings.micName }),
+);
 </script>
 
 <section class="settings-group">

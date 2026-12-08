@@ -1470,6 +1470,9 @@ impl Supervisor {
                 Default::default()
             }),
         };
+        // What the recording starts with, for saving a microphone it finds
+        // again: `start` consumes the config.
+        let started_preset = config.audio.clone();
         // Read before `start` consumes the config. A prediction of where the
         // backend will write, which is enough for the row below: the finalize
         // corrects it by id from what `stop` actually reports.
@@ -1486,10 +1489,18 @@ impl Supervisor {
             recorder.watch_capture(self.capture_watch());
             recorder
                 .start(config)
-                .map(|()| (recorder.backend_name(), recorder.current_audio()))
+                .map(|()| {
+                    (recorder.backend_name(), recorder.current_audio(), recorder.found_microphone())
+                })
         };
         match started {
-            Ok((backend, audio)) => {
+            Ok((backend, audio, found_microphone)) => {
+                // After the recorder guard is dropped, as the row insert is.
+                // Only a microphone found again at the start is saved: one
+                // found mid-game waits for the next start to find it again.
+                if let Some(found) = &found_microphone {
+                    self.save_found_microphone(&started_preset, found);
+                }
                 // Said here as well as by the backend, so the log names what
                 // recorded this game without depending on the backend's own
                 // output reaching a file (#221).
@@ -1603,6 +1614,38 @@ impl Supervisor {
                     }],
                 });
             }
+        }
+    }
+
+    /// Saves a microphone the recording found again under another endpoint id
+    /// as the chosen one, so the next game opens it directly. Only when the
+    /// saved preset still names the id the recording started with. A failed
+    /// write is logged and costs nothing: the next start finds it again.
+    fn save_found_microphone(
+        &self,
+        started: &crate::recorder::audio::AudioPreset,
+        found: &crate::recorder::audio::MicIdentity,
+    ) {
+        let Some(old_id) = started.mic_device_id() else {
+            return;
+        };
+        let saved = match self.db.get_audio_preset() {
+            Ok(saved) => saved,
+            Err(e) => {
+                warn!("state_machine", "could not read the audio preset to save the microphone found again ({e})");
+                return;
+            }
+        };
+        let Some(rebound) = saved.rebind_mic(old_id, found) else {
+            return;
+        };
+        match self.db.set_audio_preset(&rebound) {
+            Ok(()) => info!(
+                "state_machine",
+                "the chosen microphone {old_id} was found again as {}; saved as the microphone",
+                crate::recorder::own::mic::label(found.name.as_deref(), &found.id)
+            ),
+            Err(e) => warn!("state_machine", "could not save the microphone found again ({e})"),
         }
     }
 
@@ -2694,6 +2737,77 @@ mod tests {
         (sup, seen, told)
     }
 
+    /// A recorder that finds the chosen microphone again under another id.
+    struct FindingRecorder {
+        started: bool,
+    }
+
+    impl Recorder for FindingRecorder {
+        fn start(&mut self, _config: crate::recorder::RecordConfig) -> Result<(), RecorderError> {
+            self.started = true;
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, RecorderError> {
+            Err(RecorderError::NotRecording)
+        }
+
+        fn is_recording(&self) -> bool {
+            self.started
+        }
+
+        fn backend_name(&self) -> String {
+            "finding".to_string()
+        }
+
+        fn found_microphone(&self) -> Option<crate::recorder::audio::MicIdentity> {
+            self.started.then(|| crate::recorder::audio::MicIdentity {
+                id: "new".into(),
+                name: Some("Blue Yeti".into()),
+                container_id: Some("{c1}".into()),
+            })
+        }
+    }
+
+    fn mic_preset(id: &str) -> crate::recorder::audio::AudioPreset {
+        crate::recorder::audio::AudioPreset::GameMic {
+            mic_device_id: Some(id.into()),
+            mic_name: None,
+            mic_container_id: None,
+        }
+    }
+
+    /// A microphone found again at the start is saved as the microphone, with
+    /// its name and container, and the next game opens it directly.
+    #[test]
+    fn a_microphone_found_again_at_the_start_is_saved_as_the_microphone() {
+        let (sup, _, _) = supervisor_recording_with(Box::new(FindingRecorder { started: false }));
+        sup.db.set_audio_preset(&mic_preset("old")).unwrap();
+        sup.start_recording();
+        let saved = sup.db.get_audio_preset().unwrap();
+        assert_eq!(saved.mic_device_id(), Some("new"));
+        let crate::recorder::audio::AudioPreset::GameMic { mic_name, mic_container_id, .. } = saved
+        else {
+            panic!("the preset kind is kept");
+        };
+        assert_eq!(mic_name.as_deref(), Some("Blue Yeti"));
+        assert_eq!(mic_container_id.as_deref(), Some("{c1}"));
+    }
+
+    /// A preset changed since the recording started is left as it is.
+    #[test]
+    fn a_microphone_found_again_does_not_overwrite_a_changed_setting() {
+        let (sup, _, _) = supervisor_recording_with(Box::new(FindingRecorder { started: false }));
+        sup.db.set_audio_preset(&mic_preset("chosen-since")).unwrap();
+        let found = crate::recorder::audio::MicIdentity {
+            id: "new".into(),
+            name: None,
+            container_id: None,
+        };
+        sup.save_found_microphone(&mic_preset("old"), &found);
+        assert_eq!(sup.db.get_audio_preset().unwrap().mic_device_id(), Some("chosen-since"));
+    }
+
     fn capture_problems(seen: &Arc<Mutex<Vec<ContractEvent>>>) -> Vec<ContractEvent> {
         seen.lock()
             .unwrap()
@@ -3140,11 +3254,11 @@ mod tests {
     }
 
     fn with_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
     }
 
     fn without_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMic { mic_device_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
     }
 
     impl Recorder for ShrinkingRecorder {

@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::recorder::CaptureProblem;
-use crate::recorder::audio::AudioLayout;
+use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::own::status::Status;
 
 /// Bumped on any change to the messages below that one side could not read
@@ -115,6 +115,11 @@ pub struct Started {
     /// The daemon keeps them with the recording and reports them at its end.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<CaptureProblem>,
+    /// The chosen microphone, when it was found again under another endpoint
+    /// id. The daemon saves it as the microphone. An older worker sends none;
+    /// an older daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_microphone: Option<MicIdentity>,
 }
 
 /// Writes one message and flushes it: the other side is waiting on the line.
@@ -188,7 +193,7 @@ mod tests {
     }
 
     fn discord() -> AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1}".into()) }
+        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1}".into()), mic_name: None, mic_container_id: None }
             .layout()
     }
 
@@ -231,6 +236,7 @@ mod tests {
                     audio: discord(),
                     summary: None,
                     problems: Vec::new(),
+                    found_microphone: None,
                 }),
             },
             Reply::Started {
@@ -239,6 +245,11 @@ mod tests {
                     audio: discord(),
                     summary: Some("own: recording x.mp4: 2x2 from a, encoder e (hardware)".into()),
                     problems: vec![refused()],
+                    found_microphone: Some(MicIdentity {
+                        id: "{0.0.1}.{new}".into(),
+                        name: Some("Blue Yeti".into()),
+                        container_id: None,
+                    }),
                 }),
             },
             Reply::Started { result: Err("no game window".into()) },
@@ -317,7 +328,13 @@ mod tests {
     fn start_problems_read_both_ways() {
         let status = Status::Ready { encoder: "e".into() };
         let without =
-            Started { status: status.clone(), audio: discord(), summary: None, problems: Vec::new() };
+            Started {
+                status: status.clone(),
+                audio: discord(),
+                summary: None,
+                problems: Vec::new(),
+                found_microphone: None,
+            };
         let old = serde_json::json!({
             "type": "started",
             "result": {"Ok": {"status": status, "audio": discord()}}
@@ -327,14 +344,20 @@ mod tests {
         // Empty is left out, so an old daemon reads exactly the old shape.
         let empty = serde_json::to_value(&without).unwrap();
         assert!(empty.get("problems").is_none(), "{empty}");
+        assert!(empty.get("found_microphone").is_none(), "{empty}");
 
         #[derive(Deserialize)]
         struct OldStarted {
             status: Status,
             audio: AudioLayout,
         }
-        let with = Started { problems: vec![refused()], ..without };
+        let found = MicIdentity { id: "{0.0.1}.{new}".into(), name: None, container_id: None };
+        let with =
+            Started { problems: vec![refused()], found_microphone: Some(found.clone()), ..without };
         let line = serde_json::to_string(&with).unwrap();
+        assert!(line.contains("found_microphone"), "{line}");
+        let back: Started = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.found_microphone, Some(found));
         assert!(line.contains("sourceFailed") && line.contains("0x80070005"), "{line}");
         let OldStarted { status: read, audio } = serde_json::from_str(&line).unwrap();
         assert_eq!((read, audio), (status, discord()));

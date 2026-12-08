@@ -311,13 +311,13 @@ fn the_software_encoder_writes_the_game_track() {
 /// audio), which Media Foundation's sink writer could not hold (#239).
 #[test]
 fn the_software_encoder_writes_a_four_track_file() {
-    encode_test("game-mic", &AudioPreset::GameMic { mic_device_id: None }.layout(), false, true);
+    encode_test("game-mic", &AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout(), false, true);
 }
 
 /// Game + mic + Discord: the mix and three stems, five tracks.
 #[test]
 fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
-    let layout = AudioPreset::GameMicDiscord { mic_device_id: None }.layout();
+    let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
     encode_test("game-mic-discord", &layout, false, false);
 }
 
@@ -328,7 +328,7 @@ fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
 #[test]
 #[ignore = "needs a hardware H.264 encoder; run by hand on a Windows box with a GPU"]
 fn hardware_encoder_writes_every_track() {
-    let layout = AudioPreset::GameMicDiscord { mic_device_id: None }.layout();
+    let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
     encode_test("hardware", &layout, true, false);
 }
 
@@ -827,7 +827,7 @@ fn process_loopback_activates() {
     let (tx, rx) = std::sync::mpsc::channel();
     // The source thread initialises its own COM; this one needs none.
     let target = audio::Target::Process(std::process::id());
-    let outcome = audio::start("game", target, tx).map(|source| {
+    let outcome = audio::start("game", target, tx).map(|(source, _)| {
         std::thread::sleep(std::time::Duration::from_secs(2));
         source.stop()
     });
@@ -856,7 +856,7 @@ fn endpoints_capture() {
         ("desktop", audio::Target::Desktop),
     ] {
         let (tx, rx) = std::sync::mpsc::channel();
-        let outcome = audio::start(name, target, tx).map(|source| {
+        let outcome = audio::start(name, target, tx).map(|(source, _)| {
             std::thread::sleep(std::time::Duration::from_secs(2));
             source.stop()
         });

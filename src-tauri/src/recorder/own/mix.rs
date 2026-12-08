@@ -681,7 +681,7 @@ mod tests {
     /// into the mix, and every track ends with the video.
     #[test]
     fn every_track_of_a_layout_is_mixed_from_its_own_sources() {
-        let layout = AudioPreset::GameMicDiscord { mic_device_id: None }.layout();
+        let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
         let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
         assert_eq!(tracks.tracks(), 4);
         let mut outs: Vec<Out> = (0..4).map(|_| Out::default()).collect();
@@ -764,5 +764,58 @@ mod tests {
         assert_eq!(outs[0].at(0), level(0.5), "System audio is the desktop alone");
         assert_eq!(outs[1].at(0), level(0.25), "the Game stem is the game alone");
         assert_eq!(tracks.first_lane(1), Some((1, 0)));
+    }
+
+    /// A chosen microphone that joins part-way: its track is in the file from
+    /// 0, silent until its first packet, which is placed by its stamp, and
+    /// every track ends with the video.
+    #[test]
+    fn a_microphone_that_joins_late_is_silent_before_it_and_in_place_after() {
+        let layout = AudioPreset::GameMic { mic_device_id: Some("m".into()), mic_name: None, mic_container_id: None }.layout();
+        let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
+        assert_eq!(tracks.tracks(), 3);
+        let mut outs: Vec<Out> = (0..3).map(|_| Out::default()).collect();
+        for block in 0..100u64 {
+            tracks.push(0, packet(block * BLOCK, BLOCK as u32, 0.25));
+            if block >= 40 {
+                let mut mic = packet(block * BLOCK, BLOCK as u32, 0.125);
+                mic.discontinuity = block == 40;
+                tracks.push(1, mic);
+            }
+        }
+        let end = hns_of(100 * BLOCK);
+        let mut write = |t: usize, pcm: &[i16], position: u64| outs[t].writer()(pcm, position);
+        tracks.write(end, end, &mut write).unwrap();
+        let finished = tracks.finish(end, &mut write);
+        assert!(finished.iter().all(Result::is_ok), "{finished:?}");
+        for (t, out) in outs.iter().enumerate() {
+            assert_eq!(out.frames(), 100 * BLOCK, "track {t} is written from 0 to the end of the video");
+        }
+        let (before, after) = (10 * BLOCK, 80 * BLOCK);
+        assert_eq!((outs[2].at(before), outs[2].at(after)), (0, level(0.125)), "the Mic stem");
+        assert_eq!((outs[0].at(before), outs[0].at(after)), (level(0.25), level(0.375)), "the mix");
+        assert_eq!((outs[1].at(before), outs[1].at(after)), (level(0.25), level(0.25)), "the game");
+    }
+
+    /// A chosen microphone that never joins: the three tracks are still full
+    /// length, and its stem is silence.
+    #[test]
+    fn a_microphone_that_never_joins_leaves_a_silent_stem_of_full_length() {
+        let layout = AudioPreset::GameMic { mic_device_id: Some("m".into()), mic_name: None, mic_container_id: None }.layout();
+        let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
+        let mut outs: Vec<Out> = (0..3).map(|_| Out::default()).collect();
+        for block in 0..100u64 {
+            tracks.push(0, packet(block * BLOCK, BLOCK as u32, 0.25));
+        }
+        let end = hns_of(100 * BLOCK);
+        let mut write = |t: usize, pcm: &[i16], position: u64| outs[t].writer()(pcm, position);
+        tracks.write(end, end, &mut write).unwrap();
+        let finished = tracks.finish(end, &mut write);
+        assert!(finished.iter().all(Result::is_ok), "{finished:?}");
+        for (t, out) in outs.iter().enumerate() {
+            assert_eq!(out.frames(), 100 * BLOCK, "track {t}");
+        }
+        assert_eq!((outs[2].at(0), outs[2].at(50 * BLOCK), outs[2].at(100 * BLOCK - 1)), (0, 0, 0));
+        assert_eq!(outs[0].at(50 * BLOCK), level(0.25), "the mix is the game alone");
     }
 }

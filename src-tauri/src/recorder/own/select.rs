@@ -656,8 +656,8 @@ mod tests {
     fn every_preset_is_recorded_since_238() {
         for preset in [
             AudioPreset::Game,
-            AudioPreset::GameMic { mic_device_id: None },
-            AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1.00000000}.{abc}".into()) },
+            AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
+            AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1.00000000}.{abc}".into()), mic_name: None, mic_container_id: None },
             AudioPreset::Desktop,
             AudioPreset::Unknown,
         ] {

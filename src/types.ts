@@ -80,8 +80,13 @@ export interface AudioLayout {
  */
 export type AudioPreset =
   | { preset: "game" }
-  | { preset: "game_mic"; mic_device_id?: string }
-  | { preset: "game_mic_discord"; mic_device_id?: string }
+  | { preset: "game_mic"; mic_device_id?: string; mic_name?: string; mic_container_id?: string }
+  | {
+      preset: "game_mic_discord";
+      mic_device_id?: string;
+      mic_name?: string;
+      mic_container_id?: string;
+    }
   | { preset: "desktop" }
   | { preset: "custom"; sources: AudioSourceKind[]; tracks: AudioTrackSpec[] };
 

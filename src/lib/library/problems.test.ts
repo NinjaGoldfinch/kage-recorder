@@ -50,6 +50,17 @@ const workerDied: CaptureProblem = {
   explained: { text: "the capture worker stopped unexpectedly at 2:58", fix: null, report: true },
 };
 
+const standIn: CaptureProblem = {
+  kind: "sourceSubstituted",
+  source: "microphone",
+  reason: "the configured microphone Blue Yeti was not active (disabled)",
+  explained: {
+    text: "your saved microphone Blue Yeti was not connected, so Windows default (Realtek Mic) was recorded",
+    fix: "Pick your microphone again in Settings → Audio.",
+    report: false,
+  },
+};
+
 function event(
   problems: CaptureProblem[],
   windowsBuild: number | null = 19045,
@@ -203,5 +214,33 @@ describe("recordedWithout", () => {
         '"Let desktop apps access your microphone" in Settings → Privacy & security → ' +
         "Microphone.",
     });
+  });
+});
+
+describe("a microphone another device stood in for", () => {
+  it("is told in its own sentence, with its fix once and no report request", () => {
+    const notice = noticeFor(event([standIn]));
+    expect(notice?.kind).toBe("warn");
+    expect(notice?.text).toBe(
+      "Your saved microphone Blue Yeti was not connected, so Windows default (Realtek Mic) was " +
+        "recorded. Pick your microphone again in Settings → Audio.",
+    );
+    expect(notice?.text).not.toContain("saved without");
+    expect(notice?.text).not.toContain("report");
+  });
+
+  it("is kept out of what the recording is without, beside a real loss", () => {
+    const notice = noticeFor(event([standIn, refused]));
+    expect(notice?.text).toContain("saved without game audio");
+    expect(notice?.text).not.toContain("without microphone");
+    expect(notice?.text).toContain("Your saved microphone Blue Yeti was not connected");
+    expect(notice?.text).toContain("please report it");
+  });
+
+  it("is not a loss on the recording", () => {
+    const stored = (...capture_problems: CaptureProblem[]) => JSON.stringify({ capture_problems });
+    expect(recordedWithout(stored(standIn))).toBeNull();
+    expect(recordedWithout(stored(standIn, refused))?.short).toBe("Recorded without game audio");
+    expect(storedProblems(stored(standIn))).toHaveLength(1);
   });
 });

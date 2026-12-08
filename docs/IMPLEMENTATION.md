@@ -568,6 +568,32 @@ Read: `src-tauri/src/db/`. After: R2-02, R2-04. Checked by: the gate.
       and samples, settings, retention. `Db`'s public interface is unchanged.
 - [x] No SQL changes. Every existing test passes unchanged.
 
+## R2-11 A saved microphone that is not connected
+
+A chosen microphone that is no longer active was reported as "disconnected" and
+never tried again for the rest of the game. It is now found again, stood in for,
+or waited for, and told in words that are true.
+
+Read: `docs/capture.md`, decision 0029. After: R2-09. Checked by: the gate,
+Windows CI, the owner's PC.
+
+- [x] The daemon remembers the microphone's friendly name and container id
+      beside the saved endpoint id, read by the daemon itself, with no
+      migration.
+- [x] Every open resolves a chosen microphone the same way (saved id, container,
+      name, Windows default as a stand-in, then waiting), at the start and
+      mid-game, in a pure function with tests.
+- [x] A chosen microphone with nothing to use waits and joins late; its track
+      is in the file from tick 0.
+- [x] A first-open failure that is recoverable is retried on the schedule a
+      loss mid-game is.
+- [x] A stand-in and a microphone that was not connected are told without a
+      report request, and none is worded "disconnected".
+- [x] A microphone found again at the start is saved as the microphone.
+- [x] Settings shows a saved microphone that is not connected, and the log
+      names the device that opened or failed.
+- [ ] The owner has tried the checks in the pull request on their PC.
+
 ---
 
 # K1: cloud upload

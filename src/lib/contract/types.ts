@@ -504,7 +504,7 @@ kill_diff: number,
  */
 cs_diff: number, };
 
-export type CaptureProblem = { "kind": "sourceFailed", source: string, reason: string, explained?: Explained, } | { "kind": "sourceEnded", source: string, reason: string, explained?: Explained, } | { "kind": "endedEarly", reason: string, explained?: Explained, } | { "kind": "notStarted", reason: string, } | { "kind": "notSaved", reason: string, };
+export type CaptureProblem = { "kind": "sourceFailed", source: string, reason: string, explained?: Explained, } | { "kind": "sourceEnded", source: string, reason: string, explained?: Explained, } | { "kind": "sourceSubstituted", source: string, reason: string, explained?: Explained, } | { "kind": "endedEarly", reason: string, explained?: Explained, } | { "kind": "notStarted", reason: string, } | { "kind": "notSaved", reason: string, };
 
 export type CaptureStatus = { 
 /**
@@ -552,9 +552,27 @@ id: string, name: string, is_default: boolean, };
 
 export type AudioLayout = { sources: Array<AudioSourceKind>, tracks: Array<AudioTrackSpec>, };
 
-export type AudioPreset = { "preset": "game" } | { "preset": "game_mic", mic_device_id?: string | null, } | { "preset": "game_mic_discord", mic_device_id?: string | null, } | { "preset": "desktop" } | { "preset": "custom", sources: Array<AudioSourceKind>, tracks: Array<AudioTrackSpec>, } | { "preset": "unknown" };
+export type AudioPreset = { "preset": "game" } | { "preset": "game_mic", mic_device_id?: string | null, 
+/**
+ * The microphone's friendly name, written by the daemon when it
+ * stores the preset; whatever the window sends is ignored.
+ */
+mic_name?: string | null, 
+/**
+ * The microphone's container id, written the same way.
+ */
+mic_container_id?: string | null, } | { "preset": "game_mic_discord", mic_device_id?: string | null, mic_name?: string | null, mic_container_id?: string | null, } | { "preset": "desktop" } | { "preset": "custom", sources: Array<AudioSourceKind>, tracks: Array<AudioTrackSpec>, } | { "preset": "unknown" };
 
-export type AudioSourceKind = { "kind": "game" } | { "kind": "desktop" } | { "kind": "microphone", device_id?: string | null, } | { "kind": "application", exe: string, };
+export type AudioSourceKind = { "kind": "game" } | { "kind": "desktop" } | { "kind": "microphone", device_id?: string | null, 
+/**
+ * The friendly name the device had when it was chosen, for finding it
+ * again when its endpoint id has changed.
+ */
+name?: string | null, 
+/**
+ * The physical device's container id when it was chosen.
+ */
+container_id?: string | null, } | { "kind": "application", exe: string, };
 
 export type AudioTrackSpec = { label: string, sources: Array<number>, };
 

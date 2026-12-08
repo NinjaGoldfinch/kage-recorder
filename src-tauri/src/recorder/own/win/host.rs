@@ -75,7 +75,13 @@ impl Host for SessionHost {
         self.origin = Some(origin);
         let summary = Some(started.summary);
         let problems = started.problems;
-        Ok(Started { status: started.status, audio: started.audio, summary, problems })
+        Ok(Started {
+            status: started.status,
+            audio: started.audio,
+            summary,
+            problems,
+            found_microphone: started.found_microphone,
+        })
     }
 
     fn origin(&mut self, qpc_hns: i64) {

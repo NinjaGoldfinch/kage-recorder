@@ -221,6 +221,24 @@ Every packet is placed by its QPC stamp, the clock the video's ticks are laid on
 
 A source that fails to open or dies part-way is told to the user, and a source that was never there is not ([0011](decisions/0011-failure-shown-absence-not.md)). The classification is `own::problem`, pure and tested; `own::problem::explain` recognises failures that are not bugs by their HRESULT (`AUDCLNT_E_DEVICE_INVALIDATED` on any source, `E_ACCESSDENIED` on the microphone only) and words them plainly. A device that comes back mid-recording is reattached by the recovery Microsoft documents, and the gap is still reported. What the user is shown, and where, is in [recording-pipeline.md](recording-pipeline.md#what-the-recording-lost-and-who-is-told).
 
+## A chosen microphone
+
+The setting keeps the microphone's endpoint id, and since the daemon stores it, the friendly name and container id Windows gave it then (`PKEY_Device_FriendlyName`, `PKEY_Device_ContainerId`). The daemon reads both itself and ignores any the window sent; a setting saved before this has the id alone, and the recorder reads the name and container from the endpoint's own property store when it can. `GetDevice` returns an endpoint in any state, so a stale id passes it and fails later at `Activate`; the recorder reads `IMMDevice::GetState` first.
+
+Every open resolves the microphone the same way (`own::mic::choose`, pure): at the start, at each retry after a loss, and at each check a stand-in makes.
+
+1. The saved endpoint, if it is active.
+2. The one active capture endpoint with the same container id. The container every on-board device shares is skipped.
+3. The one active capture endpoint with the same friendly name.
+4. Windows default (`eCapture`, `eCommunications`) as a stand-in.
+5. Waiting, when there is no default either.
+
+Two endpoints with the same container or name are no match. A microphone found again at the start is saved as the microphone, if the setting still names the id the recording started with; one found mid-game waits for the next start. A stand-in checks every second for something better (the microphone active again, a match by container or name, or a new default) and moves to it; a microphone found again does not check, and if it is lost the reopen resolves again.
+
+A recoverable failure at the first open (`AUDCLNT_E_DEVICE_INVALIDATED` as a device resets, say) is waited out on the schedule a loss mid-game is, and so is a chosen microphone with nothing to use. Such a source counts as opened: its track is in the file from tick 0, silent until it joins, and the start line says `waiting for <name> (<id>)`.
+
+What the user is told: a stand-in is a `sourceSubstituted` problem, "your saved microphone <name> was not connected, so Windows default (<device>) was recorded", with the fix "Pick your microphone again in Settings → Audio.", no report request, and at most one per recording (one that begins mid-game says from when). A microphone that was not there at the start and joined, or never did, is a `sourceEnded` that says it "was not connected when the recording started" and the span it was silent from 0:00. None of them is worded "disconnected"; that word is kept for a device that went away mid-game with nothing standing in. Settings shows a saved microphone that is not among the active ones as `<name> (not connected)`. See [decision 0029](decisions/0029-chosen-microphone-found-stood-in-or-waited-for.md).
+
 ## The clock
 
 A render endpoint in loopback carries a QPC stamp on its packets (`GetBuffer`'s `pu64QPCPosition`). **Whether a process-loopback stream's packets carry real QPC stamps is not assumed**, and it cannot be settled on a Linux box or a CI runner. **Each recording answers it for itself, from
@@ -394,7 +412,7 @@ encoder actually activated (after `status::check_loaded`, so a
 substitution shows) and whether it is hardware or the **software fallback,
 with the reason**. Then every source the plan named: what it opened
 (`PID <n> (<how the root was chosen>)` for a process-loopback source,
-`default` or the configured device id for the microphone, `default output`
+the device and its endpoint id for the microphone (`the configured microphone, <name> (<id>)`, a device found again, `Windows default, <name> (<id>), in place of the configured <name> (<id>)`, or `waiting for <name> (<id>)`), `default output`
 for the desktop), `left out (<why>)` for one that was not there to capture
 (Discord not running, no microphone plugged in), or `failed (<why>)` for one
 that was there and would not open; and the labels of the tracks the file

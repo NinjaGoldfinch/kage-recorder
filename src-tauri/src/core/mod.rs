@@ -816,6 +816,24 @@ pub fn set_audio_preset(ctx: &Ctx, preset: AudioPreset) -> Result<(), String> {
     // settings screen right now and can act on the message. Only a `Custom`
     // layout can actually fail this.
     preset.layout().validate()?;
+    // The name and container come from Windows, asked here, never from what the
+    // window sent: they are how the microphone is found again when its endpoint
+    // id changes. A lookup that fails never fails the save.
+    let looked_up = preset.mic_device_id().and_then(crate::recorder::devices::describe_input);
+    let previous = ctx.db.get_audio_preset().unwrap_or_default();
+    let preset = preset.remember_mic(looked_up, &previous);
+    if let Some(id) = preset.mic_device_id() {
+        match &preset {
+            AudioPreset::GameMic { mic_name, mic_container_id, .. }
+            | AudioPreset::GameMicDiscord { mic_name, mic_container_id, .. } => crate::info!(
+                "settings",
+                "saved microphone {id}: name {}, container {}",
+                mic_name.as_deref().unwrap_or("(not read)"),
+                mic_container_id.as_deref().unwrap_or("(could not be read)")
+            ),
+            _ => {}
+        }
+    }
     ctx.db.set_audio_preset(&preset).map_err(|e| e.to_string())
 }
 

@@ -62,3 +62,4 @@ Optional.
 | [0026](0026-alphas-are-prereleases.md) | Alphas are prereleases, and the channels are separate endpoints | accepted | §15 |
 | [0027](0027-review-belongs-to-a-game.md) | A review belongs to a game, and notes are in game time | accepted | §20 |
 | [0028](0028-keep-raw-league-documents.md) | Keep each game's raw League documents and re-derive from them | accepted | §21 |
+| [0029](0029-chosen-microphone-found-stood-in-or-waited-for.md) | A chosen microphone is found again, stood in for, or waited for | accepted | the saved-microphone bug |
