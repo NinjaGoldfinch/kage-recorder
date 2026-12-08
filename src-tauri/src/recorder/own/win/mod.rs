@@ -383,7 +383,7 @@ impl Recorder for OwnRecorder {
     /// (`problem::stop_problem`), for the supervisor to store and say.
     fn stop(&mut self) -> Result<RecordingOutput, RecorderError> {
         let action = self.decide(Call::Stop);
-        let Active { path, audio, mut problems } =
+        let Active { path, audio, mut problems, .. } =
             self.active.take().ok_or(RecorderError::NotRecording)?;
         // Carried out below if the worker is still there to end; a pending
         // release means nothing once nothing is recording.
