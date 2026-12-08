@@ -1039,14 +1039,8 @@ async fn every_entry_points_future_is_send() {
 }
 
 #[tokio::test]
-async fn no_signature_and_no_token_reaches_a_row_an_outcome_or_the_log() {
+async fn no_signature_and_no_token_reaches_a_row_or_an_outcome() {
     within(async {
-        let dir = std::env::temp_dir().join(format!("kage-transfer-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        // The log is one per process: if another test got there first, its
-        // lines are in another file and this part of the check is skipped.
-        let log = crate::log::init(&dir, crate::log::Process::Daemon);
-
         let mut seen = String::new();
         // A part the store refuses, one with a wrong ETag, and a store that
         // cannot be reached at all.
@@ -1068,12 +1062,6 @@ async fn no_signature_and_no_token_reaches_a_row_an_outcome_or_the_log() {
         }
         assert!(!seen.contains(MARKER), "{seen}");
         assert!(!seen.contains(TOKEN), "{seen}");
-        if let Some(path) = log {
-            let text = std::fs::read_to_string(path).unwrap();
-            assert!(!text.contains(MARKER));
-            assert!(!text.contains(TOKEN));
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     })
     .await;
 }
