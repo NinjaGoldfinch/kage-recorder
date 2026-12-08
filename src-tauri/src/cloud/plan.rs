@@ -119,7 +119,8 @@ pub enum Action {
     Resume(i64),
     /// Stop sending and keep the upload: the row becomes `paused`.
     Pause(i64),
-    /// Stop work that is not sending. The state stays and the work runs again.
+    /// Stop the work in flight on a row that is not `uploading`. The state
+    /// stays and the work runs again.
     Interrupt(i64),
     /// Clear the parts and create a new upload under the same
     /// `client_vod_id`.
@@ -130,25 +131,6 @@ pub enum Action {
     Wait { recording_id: i64, why: WaitReason },
     /// Plan again at this time.
     WakeAt(i64),
-}
-
-impl Action {
-    /// The recording this action is about, if it is about one.
-    pub fn recording_id(&self) -> Option<i64> {
-        match *self {
-            Action::Prepare(id)
-            | Action::Resume(id)
-            | Action::Pause(id)
-            | Action::Interrupt(id)
-            | Action::StartOver(id)
-            | Action::MarkDone(id)
-            | Action::Fail(id) => Some(id),
-            Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => {
-                Some(recording_id)
-            }
-            Action::WakeAt(_) => None,
-        }
-    }
 }
 
 /// How long to wait after the given number of failures, in milliseconds. 30
@@ -213,9 +195,16 @@ fn is_started(state: UploadState) -> bool {
     !matches!(state, UploadState::Queued)
 }
 
+/// Whether the row's upload expired and has not been started over yet.
+fn starts_over(row: &Row) -> bool {
+    row.answer == Some(Answer::Expired { after_start_over: false })
+}
+
 /// What the queue does next. Every live row gets one action, except the row
 /// in flight when it simply carries on. Rows that are done, failed, over
-/// quota or cancelled get none. `WakeAt` comes at most once, last.
+/// quota or cancelled get none. At most one row is told to send (`Prepare`,
+/// `Resume` or `StartOver`), and none while another is in flight. `WakeAt`
+/// comes at most once, last.
 pub fn next(inputs: &Inputs) -> Vec<Action> {
     let blocker = if inputs.client_too_old {
         Some(WaitReason::ClientTooOld)
@@ -246,11 +235,11 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             continue;
         }
         if let Some(why) = blocker {
+            // Whatever the row in flight is doing stops, even when its state
+            // has not caught up with the work yet.
             actions[i] = Some(match row.state {
                 UploadState::Uploading => Action::Pause(id),
-                UploadState::Preparing | UploadState::Completing if is_in_flight => {
-                    Action::Interrupt(id)
-                }
+                _ if is_in_flight => Action::Interrupt(id),
                 _ => wait(why),
             });
             continue;
@@ -266,20 +255,24 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             });
             continue;
         }
-        if let Some(Answer::Expired { after_start_over }) = row.answer {
-            actions[i] = Some(if after_start_over { Action::Fail(id) } else { Action::StartOver(id) });
+        if row.answer == Some(Answer::Expired { after_start_over: true }) {
+            actions[i] = Some(Action::Fail(id));
             continue;
         }
+        let start_over = starts_over(row);
         let tried = matches!(
             row.state,
             UploadState::Preparing | UploadState::Uploading | UploadState::Paused | UploadState::Completing
         );
-        if tried && row.attempts >= MAX_ATTEMPTS {
+        if !start_over && tried && row.attempts >= MAX_ATTEMPTS {
             actions[i] = Some(Action::Fail(id));
             continue;
         }
         if is_in_flight {
-            // Carries on.
+            // Carries on, or starts over in the slot it already holds.
+            if start_over {
+                actions[i] = Some(Action::StartOver(id));
+            }
             continue;
         }
         // A row's own reason comes before another row's slot.
@@ -318,6 +311,8 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
                     wake = Some(until);
                     Action::Wait { recording_id: id, why: WaitReason::Backoff { until } }
                 }
+                // Starting over sends, so it takes the slot as any send does.
+                _ if starts_over(chosen) => Action::StartOver(id),
                 _ => match chosen.state {
                     UploadState::Queued | UploadState::Preparing => Action::Prepare(id),
                     _ => Action::Resume(id),
@@ -421,6 +416,21 @@ mod tests {
         World { phase, rows, ..World::default() }
     }
 
+    /// The recording an action is about, if it is about one.
+    fn about(action: &Action) -> Option<i64> {
+        match *action {
+            Action::Prepare(id)
+            | Action::Resume(id)
+            | Action::Pause(id)
+            | Action::Interrupt(id)
+            | Action::StartOver(id)
+            | Action::MarkDone(id)
+            | Action::Fail(id) => Some(id),
+            Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => Some(recording_id),
+            Action::WakeAt(_) => None,
+        }
+    }
+
     fn check(cases: Vec<(&str, World, Vec<Action>)>) {
         for (name, w, expected) in cases {
             assert_eq!(w.plan(), expected, "{name}");
@@ -480,6 +490,16 @@ mod tests {
                     in_flight: Some(1),
                     ..in_phase(Some(P::InProgress), vec![with_state(1, Completing)])
                 },
+                vec![Action::Interrupt(1)],
+            ),
+            (
+                "in flight and still paused: the resume is interrupted",
+                World { in_flight: Some(1), ..in_phase(Some(P::InProgress), vec![with_state(1, Paused)]) },
+                vec![Action::Interrupt(1)],
+            ),
+            (
+                "in flight and still queued: the pre-flight is interrupted",
+                World { in_flight: Some(1), ..in_phase(Some(P::InProgress), vec![row(1)]) },
                 vec![Action::Interrupt(1)],
             ),
         ]);
@@ -687,6 +707,26 @@ mod tests {
                 in_phase(Some(GameflowPhase::InProgress), vec![expired(false)]),
                 vec![Action::Pause(1)],
             ),
+            (
+                "starting over takes the slot",
+                world(vec![expired(false), row(2)]),
+                vec![Action::StartOver(1), wait(2, WaitReason::Behind(1))],
+            ),
+            (
+                "the row in flight starts over where it is",
+                World { in_flight: Some(1), ..world(vec![expired(false), row(2)]) },
+                vec![Action::StartOver(1), wait(2, WaitReason::Behind(1))],
+            ),
+            (
+                "not while another row is in flight",
+                World { in_flight: Some(2), ..world(vec![expired(false), with_state(2, Uploading)]) },
+                vec![wait(1, WaitReason::Behind(2))],
+            ),
+            (
+                "not before its backoff is over",
+                world(vec![Row { next_attempt_at: Some(NOW + 5_000), ..expired(false) }]),
+                vec![wait(1, WaitReason::Backoff { until: NOW + 5_000 }), Action::WakeAt(NOW + 5_000)],
+            ),
         ]);
     }
 
@@ -851,7 +891,7 @@ mod tests {
         // At most one action per row, exactly one for a live row that is not
         // in flight, and none for a row that is over.
         for r in &w.rows {
-            let n = actions.iter().filter(|a| a.recording_id() == Some(r.recording_id)).count();
+            let n = actions.iter().filter(|a| about(a) == Some(r.recording_id)).count();
             if !is_live(r.state) {
                 assert_eq!(n, 0, "over: {ctx}");
             } else if w.in_flight == Some(r.recording_id) {
@@ -862,10 +902,16 @@ mod tests {
         }
         assert!(actions.iter().filter(|a| matches!(a, Action::WakeAt(_))).count() <= 1, "{ctx}");
 
-        let sends = actions.iter().filter(|a| matches!(a, Action::Prepare(_) | Action::Resume(_))).count();
-        assert!(sends <= 1, "one at a time: {ctx} {actions:?}");
-        if w.in_flight.is_some() {
-            assert_eq!(sends, 0, "something is in flight: {ctx} {actions:?}");
+        let sends: Vec<&Action> = actions
+            .iter()
+            .filter(|a| matches!(a, Action::Prepare(_) | Action::Resume(_) | Action::StartOver(_)))
+            .collect();
+        assert!(sends.len() <= 1, "one at a time: {ctx} {actions:?}");
+        if let Some(busy) = w.in_flight {
+            // Only the row in flight may send, and only to start over.
+            for a in &sends {
+                assert_eq!(**a, Action::StartOver(busy), "something is in flight: {ctx} {actions:?}");
+            }
         }
         if blocked {
             let started = actions

@@ -499,7 +499,9 @@ server's side are in [cloud.md](cloud.md#routes).
   nothing; unlinking is the exception, and revokes at the stored address, so
   the token is not left live on a server this PC can no longer reach by
   accident. The address must be `https` (`http` only to this machine) and no
-  redirect is followed.
+  redirect is followed. An unusable address falls back to the default for
+  every call but linking, which refuses: a token pasted for one server is not
+  sent to another.
 - **Link, status, unlink.** `cloud_link_with_token` stores a token only after
   `GET /v1/me` accepts it as a device token. `cloud_unlink` sends
   `DELETE /v1/device`, then deletes the token locally whatever the server
@@ -509,13 +511,42 @@ server's side are in [cloud.md](cloud.md#routes).
   `401` removes the token only if it is still the one that was rejected, so
   several calls failing together, or a late one for a replaced token, unlink at
   most once and never remove a newer link. The caller that removed it raises the
-  one "unlinked" notification. A `403` is handled only when linking.
+  one "unlinked" notification. A `403` is handled only when linking. A call
+  still out when the person unlinks comes back `401` too; that raises nothing,
+  and an answer that arrives for a link already gone is dropped.
+- **What the server says is scrubbed.** Its request id, error code, message
+  and display name have the token blanked before they reach a log line, an
+  error or `settings_kv`, in case a server echoes what it was sent.
 - **Not proved by the Linux gate.** The in-memory store covers the logic;
   `cloud::account::credential_manager::tests` is the check for the real store,
   and only the Windows CI job runs it.
 
 ---
 
+
+### Upload transfer
+
+`cloud::transfer` sends one recording's bytes and finishes the upload. The queue
+calls one entry point per plan action; each answers with an outcome and the
+queue decides what follows. It holds no HTTP client: `kage-api` is called
+through `Account::send`, so the `401` rule applies, and the object store through
+`Account::put_part`.
+
+- **The token never reaches the store.** A part goes to its signed address with
+  `Content-MD5` and no `Authorization` and no `X-Kage-Client`, and no redirect
+  is followed. The address must be `https`, or `http` to this machine.
+- **A signed address is never logged, stored or put in an error.** It carries
+  the store's credentials. A network error is described without its URL.
+- **A part is stored as it finishes.** Its ETag, as received, is checked against
+  the part's MD5 first. Dropping a run loses only the parts in flight. After the
+  first failure no new part starts, and the ones in flight finish.
+- **What it writes to the row.** Stored parts and the sent byte count; an
+  attempt, with the time from `plan::retry_at`, when a run is to be tried again;
+  `failed` and `over_quota`, because the plan function has no input for a
+  refusal that is never retried. A stored part clears the attempt count, so ten
+  attempts is ten failures in a row.
+- **What it leaves alone.** Read-only, address changed, unlinked and client too
+  old write nothing and record no attempt.
 
 ## Logging
 

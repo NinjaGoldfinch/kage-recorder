@@ -665,7 +665,7 @@ agree**, because either can be the one reading a key the other never wrote.
 | `notifyRecordingFinished` | `on` / `off` | `on` | `core::NotificationPrefs` |
 | `notifyRecordingFailed` | `on` / `off` | `on` | `core::NotificationPrefs` |
 | `notice.closeToTray.seen` | any non-empty string | empty (unseen) | `core::notice_seen` |
-| `cloud.api_base` | `https://` or loopback `http://` address with no path, at most 255 characters | `https://api.kagerec.gg` | `cloud::account::api_base_from_prefs`, on every call. An empty or unusable value means the default; a trailing slash is trimmed. A token is stored with the address it was issued by and is sent nowhere else, so changing this means linking again |
+| `cloud.api_base` | `https://` or loopback `http://` address with no path, at most 255 characters | `https://api.kagerec.gg` | `cloud::account::api_base_from_prefs`, on every call. An empty or unusable value means the default, except when linking, which refuses an unusable one so a pasted token is not sent to the default server; a trailing slash is trimmed. A token is stored with the address it was issued by and is sent nowhere else, so changing this means linking again |
 | `cloud.display_name` | the account's display name | empty (unset) | `cloud::account`, for showing when the server cannot be asked. The daemon writes it and the window could overwrite it, so it is a cache: nothing decides anything from it, and whether this PC is linked is the credential store's answer alone |
 
 The device token is **not in this table or anywhere in SQLite**. It lives in

@@ -629,6 +629,116 @@ fn a_token_in_a_debug_print_is_redacted() {
         code: "X".into(),
         message: "m".into(),
         request_id: None,
+        retry_after_s: None,
     };
     assert!(!format!("{err:?}{err}").contains(TOKEN));
+}
+
+#[tokio::test]
+async fn a_server_that_echoes_the_token_gets_it_nowhere() {
+    within(async {
+        let db = db();
+
+        // In the envelope's code and request id.
+        let in_envelope = Fake::start(|_| {
+            answer(
+                500,
+                &format!(r#"{{"error":{{"code":"{TOKEN}","message":"m","requestId":"{TOKEN}"}}}}"#),
+            )
+        })
+        .await;
+        point_at(&db, &in_envelope.base);
+        let account = Account::new();
+        let err = account.link_with_token(&db, TOKEN).await.unwrap_err();
+        assert!(!err.contains(TOKEN), "{err}");
+
+        // In the request id header, with no body, on a call for a stored link.
+        let in_header = Fake::start(|_| Answer {
+            status: 403,
+            body: String::new(),
+            headers: vec![("X-Request-Id", TOKEN.to_string())],
+        })
+        .await;
+        point_at(&db, &in_header.base);
+        store_directly(&account, &in_header.base, TOKEN);
+        let status = account.status(&db).await.unwrap();
+        let error = status.error.unwrap();
+        assert!(!error.contains(TOKEN), "{error}");
+        account.store.delete().unwrap();
+
+        // As the display name, which is cached in SQLite.
+        let as_name = Fake::start(|_| answer(200, &me_body(TOKEN))).await;
+        point_at(&db, &as_name.base);
+        let linked = account.link_with_token(&db, TOKEN).await.unwrap();
+        let again = account.status(&db).await.unwrap();
+        for s in [linked, again] {
+            assert!(!serde_json::to_string(&s).unwrap().contains(TOKEN));
+        }
+        for text in all_stored_text(&db) {
+            assert!(!text.contains(TOKEN), "the token is in SQLite: {text}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn linking_refuses_an_unusable_address_and_sends_nothing() {
+    within(async {
+        let db = db();
+        // Plain http to another machine: `current_api_base` would fall back to
+        // the default address, and the pasted token would go there.
+        point_at(&db, "http://192.168.1.5:8080");
+        let account = Account::new();
+
+        let err = account.link_with_token(&db, TOKEN).await.unwrap_err();
+
+        assert!(err.contains("not usable"), "{err}");
+        assert!(!err.contains(TOKEN));
+        assert_eq!(stored(&account), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_401_while_the_person_unlinks_raises_nothing() {
+    within(async {
+        let fake = Fake::server(401, 204).await;
+        let db = db();
+        point_at(&db, &fake.base);
+        let mut account = Account::new();
+        let hook = counting(&mut account);
+        store_directly(&account, &fake.base, TOKEN);
+
+        // What a call still out sees once `unlink` has revoked the token.
+        account.unlinking.store(true, Ordering::SeqCst);
+        let status = account.status(&db).await.unwrap();
+
+        assert!(!status.linked);
+        assert_eq!(stored(&account), None);
+        assert_eq!(hook.load(Ordering::SeqCst), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_answer_for_a_link_that_is_gone_is_not_cached() {
+    within(async {
+        let db = db();
+        let account = Arc::new(Account::new());
+        // The link is removed while `GET /v1/me` is out, as an unlink would.
+        let inside = Arc::clone(&account);
+        let fake = Fake::start(move |_| {
+            inside.store.delete().unwrap();
+            answer(200, &me_body("Ada"))
+        })
+        .await;
+        point_at(&db, &fake.base);
+        store_directly(&account, &fake.base, TOKEN);
+
+        let status = account.status(&db).await.unwrap();
+
+        assert!(!status.linked);
+        assert_eq!(cached_name(&db), None);
+    })
+    .await;
 }

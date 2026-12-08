@@ -113,7 +113,7 @@ flowchart TB
 | `db/settings.rs` | The `settings_kv` store: UI preferences and the audio preset | `get_ui_prefs`, `set_ui_pref`, `get_audio_preset` |
 | `db/retention.rs` | The retention policy and the disk-usage total, over the single-row `settings` table | `RetentionPolicy` |
 | `db/settle_states.rs` | The settle step states of a recording and the rule for a summary that has not fully landed | `SettleRow`, `settle_row`, `recordings_awaiting_summary` |
-| `db/cloud.rs` | The cloud upload queue's states and reasons, as the `cloud_uploads` CHECKs spell them; the queries arrive with the code that uses them | `UploadState`, `UploadReason` |
+| `db/cloud.rs` | The cloud upload queue's states and reasons, as the `cloud_uploads` CHECKs spell them, and the queries `cloud::transfer` makes (the row and its parts, a new upload, a stored part, a failure, a refusal); the queue's own arrive with the queue | `UploadState`, `UploadReason`, `UploadRow`, `UploadPart` |
 | `db/reconcile.rs` | Reconciling DB rows against files on disk, and finishing the recordings a dead daemon left open: an own-backend file repaired in Rust first (`mp4::write::repair`), then every file remuxed. A file still open elsewhere is left for a later start, and the scan sweeps stale remux temp files (#307) | `reconcile`, `recover_unfinished`, `recovery_action` |
 | `db/finalize.rs` | The one write that finishes a recording: row, markers, samples and game in one transaction | `finalize_recording` |
 | `db/in_use.rs` | Whether a file is still open in another process: an exclusive open (`share_mode(0)`) on Windows, retried for up to ten seconds by recovery; always free elsewhere | `is_free`, `wait_for_writer`, `wait_until_free` |
@@ -121,6 +121,7 @@ flowchart TB
 | `match_summary.rs` | Waiting out the LCU after a finalize, then patching the row with what it eventually says | `patch`, `next_delay` |
 | `retention.rs` | Deletion policy and free-space preflight | `select_for_deletion`, `enforce_now`, `has_room_to_record` |
 | `cloud/plan.rs` | What the upload queue does next, decided as data: which recording is prepared or resumed, which waits and why, and the backoff schedule. Pure; the queue carries it out | `next`, `backoff_ms`, `retry_at` |
+| `cloud/transfer/` | Sending one recording: create or resume the upload, send the missing parts to the signed addresses (at most four at once, each with `Content-MD5`, each ETag checked), complete, and write what a run learned to the row. One entry point per plan action; it never decides when to retry ([daemon.md](daemon.md#upload-transfer)) | `prepare`, `resume`, `start_over`, `abort` |
 | `log.rs` | The log file under `app_data_dir()/logs/`, which is `ui.log` or `daemon.log` depending on which process is writing (`ui-devtools.log` and `daemon-devtools.log` in a devtools build, #202), kept in release builds too, and the `error!`/`warn!`/`info!`/`debug!` macros everything else writes through | `init`, `write`, `Process` |
 | `fixtures.rs` | Capturing live API responses to `fixtures/` | `enabled`, `record` |
 | `dev/` | Dev portal backend, compiled out without `--features devtools` | `dev_*` commands |
