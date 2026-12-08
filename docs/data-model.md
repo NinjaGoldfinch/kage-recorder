@@ -184,7 +184,7 @@ erDiagram
     }
     cloud_uploads {
         INTEGER recording_id PK "and FK, ON DELETE CASCADE"
-        TEXT    client_vod_id "UNIQUE"
+        TEXT    client_vod_id UK
         TEXT    vod_id "nullable"
         TEXT    upload_id "nullable"
         TEXT    state "CHECK: queued, preparing, uploading, paused, completing, done, failed, over_quota, cancelled"
