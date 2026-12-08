@@ -51,7 +51,7 @@ use crate::recorder::audio::MicIdentity;
 use crate::recorder::own::clock::{self, AudioClock, Stamp, Stamper};
 use crate::recorder::own::feed::Packet;
 use crate::recorder::own::pcm::{self, SampleFormat};
-use crate::recorder::own::problem::SourceError;
+use crate::recorder::own::problem::{NOT_CONNECTED, SourceError};
 use crate::recorder::own::reattach::{self, Outage, Retry};
 use crate::{info, warn};
 
@@ -487,6 +487,15 @@ fn capture(
             // The source joins the recording now, silent, and is placed where
             // its stamps say when it opens.
             let lost = device::qpc_hns();
+            // A chosen microphone that is not there yet is "not connected",
+            // whatever call said so; Windows default and the desktop keep
+            // what the call said.
+            let reason = match &target {
+                Target::Microphone(Some(_)) if !e.reason.contains(NOT_CONNECTED) => {
+                    format!("{NOT_CONNECTED}: {}", e.reason)
+                }
+                _ => e.reason.clone(),
+            };
             warn!(
                 "recorder",
                 "own backend: {name} audio has nothing to capture yet ({e}); it is silence in \
@@ -502,7 +511,7 @@ fn capture(
                     let outage = Outage {
                         lost,
                         back: Some(back),
-                        reason: e.reason,
+                        reason,
                         at_start: true,
                         stand_in: next.stand_in().is_some(),
                     };
@@ -520,7 +529,7 @@ fn capture(
                     summary.outages.push(Outage {
                         lost,
                         back: None,
-                        reason: e.reason,
+                        reason,
                         at_start: true,
                         stand_in: false,
                     });

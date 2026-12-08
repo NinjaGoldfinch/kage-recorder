@@ -281,8 +281,15 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
         }
         (false, None, _) => "its device went away and did not come back".to_string(),
     };
-    let reason = format!("silent {spans}: {how} ({})", last.reason);
-    Some(if last.at_start && name == "microphone" {
+    // An earlier outage that began at the start is not the last one's story.
+    let began_absent = !last.at_start && earlier.iter().any(|o| o.at_start);
+    let also = if began_absent {
+        "; it was also not connected when the recording started"
+    } else {
+        ""
+    };
+    let reason = format!("silent {spans}: {how}{also} ({})", last.reason);
+    Some(if last.at_start && name == "microphone" && last.reason.contains(NOT_CONNECTED) {
         CaptureProblem::SourceEnded {
             source: name.to_string(),
             reason,
@@ -541,6 +548,21 @@ mod tests {
         assert_eq!(problem.told(), "your microphone was not connected");
         assert!(!problem.wants_report());
         assert!(!problem.reason().contains("went away"));
+    }
+
+    #[test]
+    fn a_start_outage_followed_by_a_loss_says_both() {
+        let outages_list = [at_start(-1, Some(5)), outage(20, Some(30), INVALIDATED)];
+        let Some(problem) = outages("microphone", &outages_list, ORIGIN) else { panic!() };
+        assert!(problem.reason().contains("went away and was captured again"), "{}", problem.reason());
+        assert!(problem.reason().contains("also not connected when the recording started"));
+    }
+
+    #[test]
+    fn a_default_microphone_that_was_resetting_is_not_told_to_pick_one() {
+        let reset = Outage { at_start: true, ..outage(-1, Some(2), INVALIDATED) };
+        let Some(problem) = outages("microphone", &[reset], ORIGIN) else { panic!() };
+        assert_eq!(problem.explained().and_then(|e| e.fix.as_deref()), None);
     }
 
     #[test]

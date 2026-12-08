@@ -831,7 +831,6 @@ pub fn set_audio_preset(ctx: &Ctx, preset: AudioPreset) -> Result<(), String> {
     ctx.db.set_audio_preset(&preset).map_err(|e| e.to_string())
 }
 
-
 // ----------------------------------------------------------- capture status
 
 /// The backend actually live, whether it is encoding in software, and why it

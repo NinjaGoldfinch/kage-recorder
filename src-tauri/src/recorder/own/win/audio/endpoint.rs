@@ -379,8 +379,15 @@ fn device(kind: &Kind) -> Result<Picked, SourceError> {
                 }
                 Choice::Default => {
                     // SAFETY: `enumerator` is live.
+                    // The default can go between `resolve` and here; the
+                    // chosen microphone then waits, as it does with none.
                     let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }
-                        .map_err(|e| SourceError::find(format!("there is no default microphone: {e}")))?;
+                        .map_err(|e| {
+                            SourceError::waiting(format!(
+                                "{label} is {} and the default input went away: {e}",
+                                mic::state_phrase(state)
+                            ))
+                        })?;
                     let (used_id, used_name) = identify(&device);
                     let stand_in = StandIn {
                         saved_name: chosen.name.clone(),
