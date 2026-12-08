@@ -269,6 +269,7 @@ pub fn spawn(
         aborts: FuturesUnordered::new(),
         aborting: HashSet::new(),
         stop_at: None,
+        replan: false,
         wake_at: None,
         waits: HashMap::new(),
     };
@@ -298,6 +299,8 @@ struct Queue {
     aborting: HashSet<i64>,
     /// When the run in flight is dropped if it has not ended.
     stop_at: Option<Instant>,
+    /// An action dropped the run in flight, so the plan is stale.
+    replan: bool,
     wake_at: Option<i64>,
     waits: HashMap<i64, WaitReason>,
 }
@@ -538,6 +541,11 @@ impl Queue {
             now_ms: (self.now)(),
         });
         self.carry_out(actions, &rows);
+        // An action that ended the run in flight frees the slot, and nothing
+        // else would plan again: the other rows were told to wait behind it.
+        if std::mem::take(&mut self.replan) && self.run.is_none() {
+            self.pass();
+        }
     }
 
     fn plan_row(&self, r: &QueueRow) -> plan::Row {
@@ -643,6 +651,7 @@ impl Queue {
         if self.run.as_ref().is_some_and(|r| r.id == id) {
             self.run = None;
             self.stop_at = None;
+            self.replan = true;
         }
     }
 

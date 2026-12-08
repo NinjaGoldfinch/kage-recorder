@@ -81,15 +81,15 @@ recording or links or unlinks the account again.
 The phase comes from the supervisor's events. A phase sets it; a stopped watch
 (`phase: null`, published at every finalize, also when Live Client Data drops in
 the middle of a game) leaves the last one in place; only the state machine going
-idle, which means the League client is gone, clears it. Nothing is planned until a phase has been
-heard or ten seconds have passed since the daemon started, so a daemon
-restarted in a game does not resume a row before it knows a game is on. When a
-game starts, the run in flight has five seconds to end by itself and is then
-dropped, and only after that is the row written `paused`. A later plan that
-asks again does not move the five seconds. Transfer cannot be asked to stop, so
-the run may start parts during those seconds that are then dropped, and a
-resume re-reads and hashes every part the server holds: a game's five-second
-drop costs a re-hash of what was sent. A user's cancel during a game sends its
+idle, which means the League client is gone, clears it. Nothing is planned until
+a phase has been heard or ten seconds have passed since the daemon started, so
+a daemon restarted in a game does not resume a row before it knows a game is
+on. When a game starts, the run in flight has five seconds to end by itself
+and is then dropped, and only after that is the row written `paused`. A later
+plan that asks again does not move the five seconds. Transfer cannot be asked
+to stop, so the run may start parts during those seconds that are then dropped,
+and a resume re-reads and hashes every part the server holds: a game's
+five-second drop costs a re-hash of what was sent. A user's cancel during a game sends its
 one `DELETE`. A recording deleted in mid-upload takes its row with it, so that
 server upload is left to expire. A `failed` row whose file changed size stays
 failed until it is cancelled and queued again, which starts it fresh under the

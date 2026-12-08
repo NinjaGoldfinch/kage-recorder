@@ -44,6 +44,7 @@ struct Knobs {
     part: usize,
     max_concurrent: i64,
     create: Option<(u16, String)>,
+    create_delay: Option<Duration>,
     /// The states the row was in when each create arrived.
     create_states: Vec<UploadState>,
     complete: Vec<(u16, String)>,
@@ -77,13 +78,18 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
             if let Some((status, body)) = k.create.clone() {
                 return reply(status, &body);
             }
-            json(
+            let late = k.create_delay;
+            let answer = json(
                 201,
                 json!({ "vodId": "VOD1", "uploadId": "UP1", "status": "uploading",
                         "partSize": k.part, "partCount": count,
                         "maxConcurrentParts": k.max_concurrent,
                         "expiresAt": clock.load(Ordering::SeqCst) + HOUR_MS }),
-            )
+            );
+            match late {
+                Some(delay) => answer.delayed(delay),
+                None => answer,
+            }
         }
         ("GET", "/v1/uploads/UP1") => {
             let parts: Vec<_> = k
@@ -198,6 +204,7 @@ impl Env {
             part,
             max_concurrent: 4,
             create: None,
+            create_delay: None,
             create_states: Vec::new(),
             complete: Vec::new(),
             abort_status: 204,
@@ -859,6 +866,28 @@ async fn a_cancelled_row_queued_again_after_its_file_changed_uploads() {
         assert_eq!(row.source_bytes, 4000);
         let creates = env.fake.calls("POST", "/v1/uploads");
         assert_eq!(creates.last().unwrap().json()["sizeBytes"], json!(4000));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_cancelled_by_the_plan_frees_the_slot_for_the_next() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.tweak(|k| k.create_delay = Some(Duration::from_secs(20)));
+        env.enqueue().await;
+        env.phase(GameflowPhase::Lobby);
+        until(|| env.creates() == 1).await;
+        let next = env.recording(3000);
+        env.handle.enqueue(next).await.unwrap();
+
+        // The file goes while the create is out: no server upload to abort,
+        // so no abort comes back to plan again.
+        std::fs::remove_file(env.path(env.id)).unwrap();
+        env.tweak(|k| k.create_delay = None);
+        env.settled();
+        env.until_state(env.id, UploadState::Cancelled).await;
+        env.until_state(next, UploadState::Done).await;
     })
     .await;
 }
