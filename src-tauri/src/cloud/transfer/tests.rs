@@ -43,6 +43,9 @@ struct Knobs {
     create_header: Option<(String, String)>,
     get: Option<(u16, String)>,
     parts: Option<(u16, String)>,
+    /// From the second call on, answered late.
+    parts_late: Option<(u16, String)>,
+    parts_calls: usize,
     complete: Vec<(u16, String)>,
     abort: u16,
     /// Where the signed URLs point, when not at the fake itself.
@@ -70,6 +73,8 @@ impl Knobs {
             create_header: None,
             get: None,
             parts: None,
+            parts_late: None,
+            parts_calls: 0,
             complete: Vec::new(),
             abort: 204,
             store_base: None,
@@ -138,6 +143,10 @@ fn sim(base: &str, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) -> Reply 
         ("POST", "/v1/uploads/UP1/parts") => {
             if let Some((status, body)) = k.parts.clone() {
                 return reply(status, &body);
+            }
+            k.parts_calls += 1;
+            if let (true, Some((status, body))) = (k.parts_calls > 1, k.parts_late.clone()) {
+                return reply(status, &body).delayed(Duration::from_millis(400));
             }
             let store = k.store_base.clone().unwrap_or_else(|| base.to_string());
             let urls: Vec<_> = req.json()["partNumbers"]
@@ -1062,6 +1071,37 @@ async fn no_signature_and_no_token_reaches_a_row_or_an_outcome() {
         }
         assert!(!seen.contains(MARKER), "{seen}");
         assert!(!seen.contains(TOKEN), "{seen}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stopping_answer_outranks_a_failed_part_in_the_same_run() {
+    within(async {
+        for (status, code, expected) in [
+            (401, "UNAUTHORIZED", Outcome::Unlinked),
+            (426, "CLIENT_TOO_OLD", Outcome::ClientTooOld),
+            (410, "UPLOAD_EXPIRED", Outcome::Expired),
+        ] {
+            let env = Env::new(4000, 1000).await;
+            env.with_upload(1000);
+            env.tweak(|k| {
+                k.max_concurrent = 2;
+                // Every URL is stale at once, so each part asks again.
+                k.url_ttl_ms = 0;
+                // Part 1 fails at once; part 2's call for a URL answers late.
+                k.store_status.insert(1, 500);
+                k.parts_late = Some((status, envelope(code, "no")));
+            });
+
+            assert_eq!(env.resume().await, expected, "{status}");
+
+            let row = env.row();
+            assert_eq!((row.attempts, row.next_attempt_at), (0, None), "{status}");
+            if status == 401 {
+                assert_eq!(env.unlinked.load(Ordering::SeqCst), 1);
+            }
+        }
     })
     .await;
 }

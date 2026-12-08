@@ -373,6 +373,8 @@ async fn run_prepare(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Result<Ou
     let answer: CreateAnswer = parse(&reply.body)?;
 
     if answer.status == "ready" {
+        // The `vodId` it carries is not stored: a row that reaches here has
+        // the one an earlier create gave it, and a row that does not has none.
         return Ok(Outcome::Finished);
     }
     if answer.status != "uploading" {
@@ -723,7 +725,15 @@ impl<'a, 'c> Work<'a, 'c> {
         let mut first = None;
         while let Some(result) = results.next().await {
             if let Err(fail) = result {
-                first.get_or_insert(fail);
+                // A stopping answer outranks a failed part: it is what the
+                // queue has to know, and it records no attempt.
+                let outranks = |new: &Fail, old: &Fail| {
+                    matches!(old, Fail::Retry { .. }) && !matches!(new, Fail::Retry { .. })
+                };
+                match &first {
+                    Some(old) if !outranks(&fail, old) => {}
+                    _ => first = Some(fail),
+                }
             }
         }
         match first {
