@@ -17,7 +17,24 @@
 //!   [`Handle::account_changed`] or a restart;
 //! - that the server refused this build's version, for the life of the process;
 //! - pause all, which a restart forgets;
-//! - the game phase, as the supervisor publishes it.
+//! - the game phase, as the supervisor publishes it;
+//! - the recordings whose review data is due, and the time before which the
+//!   server asked for none to be sent (a `429` with `retryAfter`).
+//!
+//! ## Review data
+//!
+//! After an upload is `done`, [`review::send`] makes one call, in a slot of its
+//! own that `plan::next` decides ([`Action::SendReview`], [`Action::StopReview`]),
+//! so it keeps the upload rules: never during a game, while paused, unlinked
+//! or too old. A recording is due when its upload is marked `done` and when a
+//! later rewrite of its scoreboard or gold curve is reported through
+//! [`Handle::review_changed`]. A change while that recording's own send is in
+//! flight keeps it due, because the body in flight was built before it.
+//!
+//! **Due recordings live in memory only.** A restart forgets them, and a send
+//! that fails is dropped. Sync (K1-26) does not send them again, because the
+//! VOD's `review` is no longer `null`. A hold (unlinked, address changed, too
+//! old, a game) keeps the recording due; a `429` with a wait keeps it too.
 //!
 //! ## The phase
 //!
@@ -56,6 +73,7 @@ pub use describe::{Describe, Unreadable};
 
 use super::account::Account;
 use super::plan::{self, Action, Answer, WaitReason};
+use super::review::{self, Sent};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
 use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
@@ -147,6 +165,7 @@ enum Msg {
     Phase(GameflowPhase),
     Idle,
     Settled,
+    ReviewChanged(Vec<i64>),
 }
 
 /// What the rest of the daemon holds. Cloneable.
@@ -211,6 +230,15 @@ impl Handle {
         let _ = self.tx.send(Msg::AccountChanged);
     }
 
+    /// The scoreboard or gold curve of these recordings was rewritten. Each
+    /// whose upload is `done` has its review data sent again; the others send
+    /// the current data when they complete.
+    pub fn review_changed(&self, ids: Vec<i64>) {
+        if !ids.is_empty() {
+            let _ = self.tx.send(Msg::ReviewChanged(ids));
+        }
+    }
+
     /// Shown every event the daemon publishes. Only the three the queue acts
     /// on are passed on; nothing else is cloned or queued.
     pub fn on_event(&self, event: &Event) {
@@ -225,11 +253,17 @@ impl Handle {
 }
 
 type RunFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
+type ReviewFuture = Pin<Box<dyn Future<Output = Sent> + Send>>;
 type AbortFuture = Pin<Box<dyn Future<Output = (i64, AbortResult)> + Send>>;
 
 struct Run {
     id: i64,
     future: RunFuture,
+}
+
+struct ReviewRun {
+    id: i64,
+    future: ReviewFuture,
 }
 
 #[derive(Clone, Copy)]
@@ -272,6 +306,11 @@ pub fn spawn(
         replan: false,
         wake_at: None,
         waits: HashMap::new(),
+        reviews_due: Vec::new(),
+        review: None,
+        review_stop_at: None,
+        review_not_before: None,
+        review_became_due: false,
     };
     (Handle { tx }, tokio::spawn(queue.run(rx)))
 }
@@ -303,6 +342,28 @@ struct Queue {
     replan: bool,
     wake_at: Option<i64>,
     waits: HashMap<i64, WaitReason>,
+    /// Recordings whose review data is to be sent, in the order they became
+    /// due, each once. Memory only.
+    reviews_due: Vec<i64>,
+    review: Option<ReviewRun>,
+    /// When the review in flight is dropped if it has not ended.
+    review_stop_at: Option<Instant>,
+    /// No review data is sent before this time (unix milliseconds).
+    review_not_before: Option<i64>,
+    /// An id became due during this pass, so the plan is stale.
+    review_became_due: bool,
+}
+
+async fn next_review(review: &mut Option<ReviewRun>) -> (i64, Sent) {
+    match review {
+        Some(r) => {
+            let sent = r.future.as_mut().await;
+            let id = r.id;
+            *review = None;
+            (id, sent)
+        }
+        None => std::future::pending().await,
+    }
 }
 
 async fn next_run(run: &mut Option<Run>) -> (i64, Outcome) {
@@ -345,6 +406,19 @@ impl Queue {
                 (id, outcome) = next_run(&mut self.run) => {
                     self.stop_at = None;
                     self.run_ended(id, outcome);
+                }
+                (id, sent) = next_review(&mut self.review) => {
+                    self.review_stop_at = None;
+                    self.review_ended(id, sent);
+                }
+                () = at(self.review_stop_at) => {
+                    self.review_stop_at = None;
+                    if let Some(run) = self.review.take() {
+                        info!("cloud", "review data of recording {}: stopped, the grace is over", run.id);
+                        // It was not sent.
+                        self.push_due_front(run.id);
+                    }
+                    self.pass();
                 }
                 (id, result) = next_abort(&mut self.aborts) => self.abort_ended(id, result),
                 () = at(self.stop_at) => {
@@ -405,6 +479,17 @@ impl Queue {
                 self.pass();
             }
             Msg::Settled => self.pass(),
+            Msg::ReviewChanged(ids) => {
+                for id in ids {
+                    if matches!(
+                        self.db.upload_row(id),
+                        Ok(Some(row)) if row.state == UploadState::Done && row.vod_id.is_some()
+                    ) {
+                        self.push_due(id);
+                    }
+                }
+                self.pass();
+            }
         }
     }
 
@@ -513,6 +598,19 @@ impl Queue {
             .collect();
         self.server.retain(|id, _| live.contains(id));
         self.started_over.retain(|id| live.contains(id));
+        // A due review stays while its row exists, is `done` and has a vodId.
+        let sendable: HashSet<i64> = rows
+            .iter()
+            .filter(|r| r.upload.state == UploadState::Done && r.upload.vod_id.is_some())
+            .map(|r| r.upload.recording_id)
+            .collect();
+        self.reviews_due.retain(|id| sendable.contains(id));
+        if let Some(run) = &self.review
+            && !rows.iter().any(|r| r.upload.recording_id == run.id)
+        {
+            self.review = None;
+            self.review_stop_at = None;
+        }
         // A row deleted (retention, or a delete that cascaded) takes its
         // upload with it, so its run stops now. The server's upload is left
         // to expire.
@@ -539,11 +637,18 @@ impl Queue {
             free_disk_bytes: retention::free_space_bytes(&self.recordings_dir).unwrap_or(u64::MAX),
             in_flight: self.run.as_ref().map(|r| r.id),
             now_ms: (self.now)(),
+            reviews_due: &self.reviews_due,
+            review_in_flight: self.review.as_ref().map(|r| r.id),
+            review_not_before_ms: self.review_not_before,
         });
         self.carry_out(actions, &rows);
         // An action that ended the run in flight frees the slot, and nothing
         // else would plan again: the other rows were told to wait behind it.
-        if std::mem::take(&mut self.replan) && self.run.is_none() {
+        let replan = std::mem::take(&mut self.replan) && self.run.is_none();
+        // A review that became due in this pass was not in the plan it came
+        // from, and no run's end is coming to plan again.
+        let due = std::mem::take(&mut self.review_became_due);
+        if replan || due {
             self.pass();
         }
     }
@@ -572,6 +677,7 @@ impl Queue {
     fn carry_out(&mut self, actions: Vec<Action>, rows: &[QueueRow]) {
         let mut waits = HashMap::new();
         let mut wants_stop = false;
+        let mut wants_review_stop = false;
         let in_flight = self.run.as_ref().map(|r| r.id);
         self.wake_at = None;
         for action in actions {
@@ -610,8 +716,20 @@ impl Queue {
                 Action::Wait { recording_id, why } => {
                     waits.insert(recording_id, why);
                 }
+                Action::SendReview(id) => {
+                    self.reviews_due.retain(|due| *due != id);
+                    self.start_review(id);
+                }
+                Action::StopReview(_) => wants_review_stop = true,
                 Action::WakeAt(at) => self.wake_at = Some(at),
             }
+        }
+        if wants_review_stop && self.review.is_some() {
+            if self.review_stop_at.is_none() {
+                self.review_stop_at = Some(Instant::now() + self.timing.stop_grace);
+            }
+        } else {
+            self.review_stop_at = None;
         }
         // Armed once; a plan that asks again does not move it, and one that
         // stops asking disarms it.
@@ -661,10 +779,68 @@ impl Queue {
         }
         // A `ready` create on a row with no ids stores no vodId. Review data
         // needs one.
-        if matches!(self.db.upload_row(id), Ok(Some(row)) if row.vod_id.is_none()) {
-            warn!("cloud", "upload {id}: done, but the row holds no vodId");
+        match self.db.upload_row(id) {
+            Ok(Some(row)) if row.vod_id.is_none() => {
+                warn!("cloud", "upload {id}: done, but the row holds no vodId");
+            }
+            Ok(Some(_)) => self.push_due(id),
+            _ => {}
         }
         self.forget(id);
+    }
+
+    /// The recording's review data is to be sent. Checked against the due list
+    /// only: a send in flight was built before this change.
+    fn push_due(&mut self, id: i64) {
+        if !self.reviews_due.contains(&id) {
+            self.reviews_due.push(id);
+        }
+        self.review_became_due = true;
+    }
+
+    /// Due again, ahead of the others: it was not sent.
+    fn push_due_front(&mut self, id: i64) {
+        if !self.reviews_due.contains(&id) {
+            self.reviews_due.insert(0, id);
+        }
+    }
+
+    fn start_review(&mut self, id: i64) {
+        if self.review.is_some() {
+            warn!("cloud", "review data of recording {id}: the plan asked for a second send; ignored");
+            self.push_due_front(id);
+            return;
+        }
+        let (db, account, now, timing) =
+            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        let future = async move {
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            review::send(&ctx, id).await
+        };
+        self.review = Some(ReviewRun { id, future: Box::pin(future) });
+    }
+
+    /// A hold keeps the recording due; a failure drops it, and so does
+    /// everything that was answered.
+    fn review_ended(&mut self, id: i64, sent: Sent) {
+        match sent {
+            Sent::Delivered | Sent::TooLarge | Sent::Skipped | Sent::Failed(_) => {}
+            Sent::Unlinked => self.push_due_front(id),
+            Sent::AddressChanged => {
+                self.hold = Some(Hold::AddressChanged);
+                self.push_due_front(id);
+            }
+            Sent::ClientTooOld => {
+                self.client_too_old = true;
+                self.push_due_front(id);
+            }
+            Sent::RateLimited(seconds) => {
+                let wait = i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
+                self.review_not_before = Some((self.now)().saturating_add(wait));
+                self.push_due_front(id);
+            }
+        }
+        self.pass();
     }
 
     // ------------------------------------------------------------ the runs

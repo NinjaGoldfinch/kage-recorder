@@ -677,11 +677,11 @@ K1-23, R2-02, R2-04. Checked by: the gate, then the owner's PC.
 
 Read: `docs/cloud.md` ("Sending the review data"). After: K1-24. Checked by: the gate.
 
-- [ ] After `complete`, one call sends the recording offset, the markers, the
+- [x] After `complete`, one call sends the recording offset, the markers, the
       samples, the scoreboard and a schema version.
-- [ ] Diagnostics, archived match documents, ratings, notes, objectives and
+- [x] Diagnostics, archived match documents, ratings, notes, objectives and
       takeaways are never sent. A test pins the exact set of fields.
-- [ ] The call is sent again when markers are re-derived for an uploaded
+- [x] The call is sent again when data it carries changes for an uploaded
       recording.
 
 ## K1-26 Sync

@@ -3,4 +3,5 @@
 pub mod account;
 pub mod plan;
 pub mod queue;
+pub mod review;
 pub mod transfer;

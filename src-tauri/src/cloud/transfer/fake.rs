@@ -59,7 +59,7 @@ struct Shared {
     in_flight: AtomicUsize,
     peak: AtomicUsize,
     arrived: AtomicUsize,
-    /// A `PUT` waits until this many have arrived, in waves of this many. Zero
+    /// A store `PUT` waits until this many have arrived, in waves of this many. Zero
     /// holds nothing.
     wave: AtomicUsize,
     changed: tokio::sync::Notify,
@@ -96,8 +96,10 @@ impl Fake {
         self.shared.requests.lock().unwrap().clone()
     }
 
+    /// The parts sent to the store. A `PUT` to the API (the review data) is
+    /// not one: see `calls`.
     pub fn puts(&self) -> Vec<Req> {
-        self.requests().into_iter().filter(|r| r.method == "PUT").collect()
+        self.requests().into_iter().filter(|r| r.method == "PUT" && r.is_store()).collect()
     }
 
     pub fn calls(&self, method: &str, path_suffix: &str) -> Vec<Req> {
@@ -107,12 +109,12 @@ impl Fake {
             .collect()
     }
 
-    /// The most `PUT`s that were in the server at once.
+    /// The most store `PUT`s that were in the server at once.
     pub fn peak(&self) -> usize {
         self.shared.peak.load(Ordering::SeqCst)
     }
 
-    /// Holds each `PUT` until `n` have arrived, then lets that wave go.
+    /// Holds each store `PUT` until `n` have arrived, then lets that wave go.
     pub fn hold_in_waves_of(&self, n: usize) {
         self.shared.wave.store(n, Ordering::SeqCst);
     }
@@ -154,7 +156,7 @@ where
         }
     }
     let req = Req { method, path, headers, body };
-    let is_put = req.method == "PUT";
+    let is_put = req.method == "PUT" && req.is_store();
     shared.requests.lock().unwrap().push(req.clone());
 
     if is_put {

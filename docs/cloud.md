@@ -71,12 +71,15 @@ only carries out the actions it returns.
 `cloud::queue` is one task in the daemon. It keeps in memory the facts the plan
 takes as inputs and nothing else decides: what the server said about a row
 (finished, expired), which rows were started over once, that the server refused
-this build's version, pause all, and the game phase. Pause all and the
-started-over flag are forgotten on a restart. A `readOnly` or `addressChanged`
-answer leaves the row untouched with no attempt recorded and the plan has no
-input for either, so the queue holds it and feeds the plan an unlinked account,
-which makes every row wait until the user resumes all, retries, queues a
-recording or links or unlinks the account again.
+this build's version, pause all, and the game phase, and the recordings whose
+review data is due and the time the server asked no review data before. A
+restart forgets all of them: pause all, the started-over flag and the due
+reviews. A `403 ACCOUNT_READ_ONLY` on a
+create, or a `cloud.api_base` that is no longer where the token was issued,
+leaves the row untouched with no attempt recorded, and the plan has no input for
+either. So the queue holds it and feeds the plan an unlinked account, which
+makes every row wait until the user resumes all, retries, queues a recording or
+links or unlinks the account again.
 
 The phase comes from the supervisor's events. A phase sets it; a stopped watch
 (`phase: null`, published at every finalize, also when Live Client Data drops in
@@ -89,11 +92,11 @@ and is then dropped, and only after that is the row written `paused`. A later
 plan that asks again does not move the five seconds. Transfer cannot be asked
 to stop, so the run may start parts during those seconds that are then dropped,
 and a resume re-reads and hashes every part the server holds: a game's
-five-second drop costs a re-hash of what was sent. A user's cancel during a game sends its
-one `DELETE`. A recording deleted in mid-upload takes its row with it, so that
-server upload is left to expire. A `failed` row whose file changed size stays
-failed until it is cancelled and queued again, which starts it fresh under the
-same `clientVodId`.
+five-second drop costs a re-hash of what was sent. A user's cancel during a
+game sends its one `DELETE`. A recording deleted in mid-upload takes its row
+with it, so that server upload is left to expire. A `failed` row whose file
+changed size stays failed until it is cancelled and queued again, which starts
+it fresh under the same `clientVodId`.
 
 The bytes go straight from the recorder to the object store, through signed
 URLs that `kage-api` hands out. `kage-api` never relays video. The recorder does
@@ -143,6 +146,7 @@ K1-22 has a test case, as data, for every row.
 |---|---|
 | **Never during a game** | From champion select until the end-of-game screen, nothing is sent. A part in flight when a game starts is allowed to finish or is dropped after 5 seconds, whichever comes first. The Supervisor already knows the phase |
 | **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
+| Review data | After `done`, and again when a rewritten scoreboard or gold curve is reported, one `PUT` per recording, one at a time, in a slot of its own that does not wait for an upload. The blockers above hold it: a game, pause all, unlinked, too old. One in flight when one comes up is stopped after the grace and is due again. A `429` wait holds it until the time the server named |
 | One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
 | Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten failures in a row, then `failed`: a part that is stored clears the count, so a long upload on a link that keeps dropping is not failed while it still moves |
 | Resume, never restart | After a daemon restart or a crash, `GET /v1/uploads/{id}` lists the parts the store holds, with their ETags and sizes. Only the missing or wrong ones are sent. Local `cloud_upload_parts` is a hint; the server's list is the truth |
@@ -578,33 +582,66 @@ its MD5 counts as failed.
 ## Sending the review data
 
 After `complete` answers `200`, one call: `PUT /v1/vods/{id}/review`, with what
-the recorder already has in its library for that recording.
+the recorder already has in its library for that recording. The document is
+camelCase JSON, except `scoreboard`, which is the recorder's own.
 
 | Sent | Type | From | Used for |
 |---|---|---|---|
-| `recordingOffsetMs` | Integer, may be negative. Required | `games.recording_offset_ms` | Turning any game-clock time into a video time |
-| `markers` | Array of objects. Required | `markers`: `kind`, `game_time_s`, `video_time_s`, `payload_json` | The clickable timeline under the player |
-| `samples` | Array. Required | `samples`: the gold, kill and CS differences over time | The advantage graph |
-| `scoreboard` | Object or `null` | `recordings.scoreboard_json` | The stats panel |
-| `schemaVersion` | Integer from 1. Required | A constant | So a reader knows what shape it holds |
+| `schemaVersion` | Integer, 1 | A constant | So a reader knows what shape it holds |
+| `recordingOffsetMs` | Integer, may be negative, or `null` | Worked out when the document is built, from the `(game_time_s, video_time_s)` of the markers and samples it carries: the earliest game time's point. `null` when no row has two finite clocks | Turning any game-clock time into a video time |
+| `markers` | Array of objects | `markers`: `kind`, `gameTimeS`, `videoTimeS`, and `payload`, the parsed `payload_json` object (`null` if it does not parse) | The clickable timeline under the player |
+| `samples` | Array of objects | `samples`: `gameTimeS`, `videoTimeS`, `ourTeam`, `goldDiff`, `killDiff`, `csDiff`, `ourGold` and `ourLevel`. All but the two times may be `null`. `goldDiff` is the column `gold_diff`, which an early migration renamed from `gold_diff_est` | The advantage graph |
+| `scoreboard` | Object or `null` | `recordings.scoreboard_json`, parsed, in the recorder's own snake_case keys | The stats panel |
 
+- The document is sent whatever the offset: an offset the recorder cannot work
+  out is `null`, not a reason to hold the call back. `games.recording_offset_ms`
+  is not read. It is filled only when a review is first opened, and one filled
+  before a trim is stale, because the trim rebases `video_time_s`.
 - The answer is `204`, no body.
 - `Content-Type` is `application/json`. The whole body is at most 2 MiB
-  (2,097,152 bytes) as sent; over it is `400 VALIDATION`.
-- No number in the document may be `NaN` or infinite: that is `400`. A value the
-  recorder has no number for is sent as `null`.
+  (2,097,152 bytes) as sent; over it is `400 VALIDATION`, so the recorder does
+  not send it, and logs the recording and the size.
+- No number in the document may be `NaN` or infinite: that is `400`. A `NaN` or
+  an infinite number, the times included, is sent as `null`, as is a value the
+  recorder has no number for.
 - It is accepted while the VOD is `uploading` or `ready`; in any other state it
   is `404`.
 - The server does not look inside `markers` and `samples`. Their shape is
   pinned by the recorder's own tests and by `schemaVersion`.
+- The call goes through the queue's rules, in a slot of its own: never from
+  champion select to the end-of-game screen (one in flight when a game starts
+  has five seconds, then is dropped and sent after the game), not while paused,
+  unlinked or too old. A `401`, `426` or a changed address keeps it due. A
+  `429` with `retryAfter` waits that long and is sent after; any other failure
+  is logged and dropped.
+- A failed call does not keep the row from `done`, and is not retried. K1-26's
+  sync sends the document for a `ready` VOD whose `review` is `null`.
 
-**Never sent:** `diagnostics_json`, the archived match documents, and
-everything in the review tables (ratings, notes, objectives, takeaways). A test
-pins the exact set of fields.
+**Never sent:** `diagnostics_json` and `audio_tracks_json` (both hold device
+names), the archived match documents, and everything in the review tables
+(ratings, notes, objectives, takeaways). A test pins the exact set of fields.
 
-The call is repeatable, and the server replaces the document. When the recorder
-re-derives markers for a recording that is uploaded, it sends the document
-again.
+The call is repeatable, and the server replaces the document. **Markers are
+never re-derived**: `finalize_recording` writes them and the samples, and
+`apply_trim` rebases their `video_time_s` once. Both happen before a recording
+settles, so before any upload. What can change after `done` is the scoreboard
+and the gold curve, and the document is sent again when one of these writes
+them for a recording whose upload is `done`:
+
+- `derive::rederive_outdated` rewrote its **scoreboard**, at daemon start and
+  after a catch-up. A platform-only fill changes nothing that is sent and does
+  not send it again.
+- The connect sweep (`match_summary::resume_pending`) completed it, which writes
+  the scoreboard and the gold curve.
+- The manual backfill wrote its gold curve or filled its scoreboard.
+
+A recording whose upload is not yet `done` sends the current data when it
+completes. `MatchSummaryPatched` is not a trigger: it is published only inside
+a settle pass while the summary is still pending, so the row is never `done`.
+
+**The limit, stated plainly.** Which recordings are due is held in memory. A
+re-send that is due when the daemon stops, or that fails, is lost, and sync does
+not send it, because the VOD's `review` is no longer `null`.
 
 ## Keeping the two libraries in step
 

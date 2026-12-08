@@ -11,6 +11,7 @@
 
 use crate::db::documents::{ArchiveOutcome, DocumentKind};
 use crate::db::Db;
+use crate::derive::Rederived;
 use crate::lcu;
 use crate::match_summary::{archive_lcu_documents, Archived};
 use crate::{debug, info, warn};
@@ -43,18 +44,18 @@ pub fn outcome(has_match_document: bool, archived: Archived) -> ArchiveOutcome {
 }
 
 /// Fetches documents for every recording that needs them, while `is_quiet`
-/// says no game is on, then re-derives. Returns how many recordings the
-/// re-derivation changed.
+/// says no game is on, then re-derives. Returns what the re-derivation
+/// changed.
 pub async fn run(
     db: &Arc<Db>,
     lockfile: &lcu::LockfileInfo,
     is_quiet: impl Fn() -> bool,
     app_version: &str,
     now_ms: impl Fn() -> i64,
-) -> usize {
+) -> Rederived {
     if RUNNING.swap(true, Ordering::SeqCst) {
         debug!("catch-up", "already running");
-        return 0;
+        return Rederived::default();
     }
     let changed = catch_up(db, lockfile, is_quiet, app_version, now_ms).await;
     RUNNING.store(false, Ordering::SeqCst);
@@ -67,20 +68,20 @@ async fn catch_up(
     is_quiet: impl Fn() -> bool,
     app_version: &str,
     now_ms: impl Fn() -> i64,
-) -> usize {
+) -> Rederived {
     let todo = match db.recordings_to_archive(app_version) {
         Ok(todo) if !todo.is_empty() => todo,
-        Ok(_) => return 0,
+        Ok(_) => return Rederived::default(),
         Err(e) => {
             warn!("catch-up", "could not list recordings to archive: {e}");
-            return 0;
+            return Rederived::default();
         }
     };
     let client = match lcu::LcuHttpClient::new(lockfile) {
         Ok(client) => client,
         Err(e) => {
             warn!("catch-up", "no client to fetch from: {e}");
-            return 0;
+            return Rederived::default();
         }
     };
     info!("catch-up", "fetching documents for {} recording(s) from before the archive", todo.len());
@@ -107,13 +108,13 @@ async fn catch_up(
     info!("catch-up", "archived documents for {archived} recording(s)");
 
     if archived == 0 {
-        return 0;
+        return Rederived::default();
     }
     // Off the runtime, like the startup pass: database and CPU work.
     let db = Arc::clone(db);
     tokio::task::spawn_blocking(move || crate::derive::rederive_outdated(&db))
         .await
-        .unwrap_or(0)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

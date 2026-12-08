@@ -14,7 +14,6 @@ use crate::cloud::account::API_BASE_KEY;
 use crate::cloud::transfer::fake::{reply, Fake, Reply, Req};
 use crate::db::NewRecording;
 use crate::settle::{Step, StepState};
-use base64::Engine as _;
 use md5::{Digest, Md5};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -56,6 +55,10 @@ struct Knobs {
     /// Parts answered after this long, and stored.
     slow: Option<Duration>,
     stored: BTreeMap<u32, (String, usize)>,
+    /// What the next review calls are answered with, in order; `204` after.
+    review: Vec<(u16, String)>,
+    /// How long the next review call is held before it is answered, once.
+    review_delay: Option<Duration>,
 }
 
 fn envelope(code: &str) -> String {
@@ -123,6 +126,18 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
         ("DELETE", p) if p.starts_with("/v1/uploads/") => {
             let answer = reply(k.abort_status, "");
             match k.abort_delay {
+                Some(delay) => answer.delayed(delay),
+                None => answer,
+            }
+        }
+        ("PUT", "/v1/vods/VOD1/review") => {
+            let answer = if k.review.is_empty() {
+                reply(204, "")
+            } else {
+                let (status, body) = k.review.remove(0);
+                reply(status, &body)
+            };
+            match k.review_delay.take() {
                 Some(delay) => answer.delayed(delay),
                 None => answer,
             }
@@ -213,6 +228,8 @@ impl Env {
             stall_all: false,
             slow: None,
             stored: BTreeMap::new(),
+            review: Vec::new(),
+            review_delay: None,
         }));
         let clock = Arc::new(AtomicI64::new(NOW));
         let (d, k, c) = (Arc::clone(&db), Arc::clone(&knobs), Arc::clone(&clock));
@@ -321,6 +338,18 @@ impl Env {
 
     fn requests(&self) -> usize {
         self.fake.requests().len()
+    }
+
+    /// The review calls the server has seen.
+    fn reviews(&self) -> Vec<Req> {
+        self.fake.calls("PUT", "/review")
+    }
+
+    /// Queues the first recording and sends it through to `done`.
+    async fn uploaded(&self) {
+        self.enqueue().await;
+        self.phase(GameflowPhase::Lobby);
+        self.until_state(self.id, UploadState::Done).await;
     }
 
     async fn until_state(&self, id: i64, state: UploadState) {
@@ -921,4 +950,276 @@ fn only_the_three_events_the_queue_acts_on_are_passed_on() {
     assert!(matches!(rx.try_recv(), Ok(Msg::Idle)));
     assert!(matches!(rx.try_recv(), Ok(Msg::Settled)));
     assert!(rx.try_recv().is_err());
+}
+
+// ------------------------------------------------------------- review data
+
+#[tokio::test]
+async fn review_data_is_sent_once_after_done() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.db
+            .insert_markers(
+                env.id,
+                &[crate::db::NewMarker {
+                    game_time_s: 12.0,
+                    video_time_s: 20.25,
+                    kind: "kill".into(),
+                    payload_json: r#"{"victim":"Ahri"}"#.into(),
+                }],
+            )
+            .unwrap();
+        env.uploaded().await;
+        until(|| !env.reviews().is_empty()).await;
+        env.settled();
+        env.barrier().await;
+
+        let calls = env.reviews();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].header("content-type"), Some("application/json"));
+        let body = calls[0].json();
+        assert_eq!(body["schemaVersion"], json!(1));
+        assert_eq!(body["recordingOffsetMs"], json!(-8_250));
+        assert_eq!(body["markers"][0]["payload"], json!({ "victim": "Ahri" }));
+        assert_eq!(env.fake.puts().len(), 3, "the parts are the store's alone");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_offset_is_null_with_no_marker_and_no_sample_and_the_document_still_goes() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.uploaded().await;
+        until(|| !env.reviews().is_empty()).await;
+        let body = env.reviews()[0].json();
+        assert_eq!(body["recordingOffsetMs"], serde_json::Value::Null);
+        assert_eq!(body["scoreboard"], serde_json::Value::Null);
+        assert_eq!(body["markers"], json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_review_call_leaves_the_row_done_and_is_not_retried() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review = vec![(500, envelope("INTERNAL"))]);
+        env.uploaded().await;
+        until(|| !env.reviews().is_empty()).await;
+        env.settled();
+        env.phase(GameflowPhase::EndOfGame);
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1);
+        assert_eq!(env.state(env.id), UploadState::Done);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn review_changed_sends_again_for_a_done_row_and_never_for_one_not_done() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        let other = env.recording(1000);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+
+        env.handle.review_changed(vec![other]);
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1, "a recording with no upload sends nothing");
+
+        env.handle.review_changed(vec![env.id]);
+        until(|| env.reviews().len() == 2).await;
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nothing_is_sent_during_a_game_and_a_change_made_then_is_one_send_after_it() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+
+        env.phase(GameflowPhase::InProgress);
+        // Twice: it is one send.
+        env.handle.review_changed(vec![env.id]);
+        env.handle.review_changed(vec![env.id]);
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1, "the phase is a game");
+
+        env.phase(GameflowPhase::EndOfGame);
+        until(|| env.reviews().len() == 2).await;
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_due_review_for_a_deleted_recording_is_dropped() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+
+        env.phase(GameflowPhase::InProgress);
+        env.handle.review_changed(vec![env.id]);
+        env.barrier().await;
+        env.db.delete_recording(env.id).unwrap();
+        env.phase(GameflowPhase::EndOfGame);
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_during_the_recordings_own_send_is_sent_after_it() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review_delay = Some(Duration::from_millis(600)));
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        // The first body was built before this.
+        env.handle.review_changed(vec![env.id]);
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_send_still_out_when_a_game_starts_is_dropped_after_the_grace_and_sent_after_the_game() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review_delay = Some(Duration::from_secs(20)));
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+
+        env.phase(GameflowPhase::InProgress);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        env.barrier().await;
+        env.phase(GameflowPhase::EndOfGame);
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_401_keeps_the_review_due_until_the_account_is_linked_again() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review = vec![(401, envelope("UNAUTHORIZED"))]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1, "unlinked: nothing is sent");
+
+        env.account.link_for_test(&env.fake.base, TOKEN);
+        env.handle.account_changed();
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_426_stops_every_review_for_this_build() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review = vec![(426, envelope("CLIENT_TOO_OLD"))]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        env.handle.review_changed(vec![env.id]);
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1);
+        assert_eq!(env.state(env.id), UploadState::Done);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_429_with_a_wait_sends_after_the_wait_and_not_before() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        let limited =
+            json!({ "error": { "code": "RATE_LIMITED", "message": "slow", "requestId": "r", "retryAfter": 5 } });
+        env.tweak(|k| k.review = vec![(429, limited.to_string())]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1, "inside the wait");
+
+        env.clock.fetch_add(6_000, Ordering::SeqCst);
+        env.settled();
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_429_with_no_wait_is_a_failure_like_any_other() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.review = vec![(429, envelope("RATE_LIMITED"))]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_review_over_two_mib_is_not_sent() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        let board = json!({ "players": "x".repeat(2_200_000) }).to_string();
+        let path = format!("{}.big", env.path(env.id).to_string_lossy());
+        std::fs::write(&path, pattern(1000)).unwrap();
+        let big = env
+            .db
+            .insert_recording(&NewRecording {
+                path,
+                started_at: 1,
+                duration_s: Some(60.0),
+                finished_at: Some(1),
+                scoreboard_json: Some(board),
+                ..Default::default()
+            })
+            .unwrap();
+        env.handle.enqueue(big).await.unwrap();
+        env.phase(GameflowPhase::Lobby);
+        env.until_state(big, UploadState::Done).await;
+        env.handle.review_changed(vec![big]);
+        env.barrier().await;
+        assert!(env.reviews().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.tweak(|k| k.slow = Some(Duration::from_millis(1500)));
+        let second = env.recording(1000);
+        env.enqueue().await;
+        env.handle.enqueue(second).await.unwrap();
+        env.phase(GameflowPhase::Lobby);
+        // No event in between: the first is sent while the second is out.
+        until(|| !env.reviews().is_empty()).await;
+        assert_ne!(env.state(second), UploadState::Done);
+        env.until_state(second, UploadState::Done).await;
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
 }

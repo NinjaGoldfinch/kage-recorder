@@ -644,21 +644,6 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         Err(e) => error!("retention", "failed to load policy: {e}"),
     }
 
-    // Recordings an older extraction wrote are re-derived from their archived
-    // documents (#349), and a missing platform is read from the archived match
-    // document: locally, no client, no network. Off the runtime and
-    // not awaited, so a large library never delays the pipe coming up; rows
-    // update in the open library through the event, like any other edit.
-    {
-        let db = db.clone();
-        let events = events.clone();
-        tokio::task::spawn_blocking(move || {
-            if crate::derive::rederive_outdated(&db) > 0 {
-                events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
-            }
-        });
-    }
-
     let settler = settler(&events, &db, paths.ffmpeg.clone());
 
     // **`new_cyclic`, because the seams need things that do not exist yet.**
@@ -813,6 +798,30 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         );
         let heard = handle.clone();
         events.set_tap(Box::new(move |event| heard.on_event(event)));
+        // A rewritten scoreboard or gold curve of an uploaded recording is
+        // sent again; `client_connected` reports them through this.
+        let review = handle.clone();
+        settler.set_on_review_data_changed(Box::new(move |ids| review.review_changed(ids)));
+
+        // Recordings an older extraction wrote are re-derived from their
+        // archived documents (#349), and a missing platform is read from the
+        // archived match document: locally, no client, no network. Off the
+        // runtime and not awaited, so a large library never delays the pipe
+        // coming up; rows update in the open library through the event, like
+        // any other edit. After the queue exists, so a rewritten scoreboard
+        // can be sent again for an upload that is done.
+        {
+            let db = db.clone();
+            let events = events.clone();
+            let queue = handle.clone();
+            tokio::task::spawn_blocking(move || {
+                let rederived = crate::derive::rederive_outdated(&db);
+                if rederived.changed > 0 {
+                    events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
+                }
+                queue.review_changed(rederived.scoreboards);
+            });
+        }
         if ctx.uploads.set(handle).is_err() {
             warn!("cloud", "the upload queue was already set");
         }
