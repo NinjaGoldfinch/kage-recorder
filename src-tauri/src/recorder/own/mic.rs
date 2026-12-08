@@ -149,6 +149,7 @@ pub fn stand_in(saved: &str, name: &str, id: &str) -> String {
 }
 
 /// How the log says a microphone with nothing to use is waited for.
+#[cfg(test)]
 pub fn waiting(saved: &str) -> String {
     format!("waiting for {saved}")
 }

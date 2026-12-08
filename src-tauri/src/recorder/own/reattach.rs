@@ -142,6 +142,7 @@ pub struct Outage {
 
 impl Outage {
     /// A loss that began mid-recording.
+    #[cfg(test)]
     pub fn new(lost: i64, back: Option<i64>, reason: impl Into<String>) -> Outage {
         Outage { lost, back, reason: reason.into(), at_start: false, stand_in: false }
     }
