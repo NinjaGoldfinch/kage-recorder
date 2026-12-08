@@ -87,6 +87,15 @@ impl States {
         trim: StepState::NotNeeded,
         summary: StepState::NotNeeded,
     };
+
+    /// Whether no step is pending, which is `next` returning `Settled`. A row
+    /// still being recorded also reads as settled here, because the columns
+    /// default to `not_needed`; the caller checks `finished_at` as well.
+    pub fn is_settled(&self) -> bool {
+        [self.remux, self.trim, self.summary]
+            .iter()
+            .all(|s| *s != StepState::Pending)
+    }
 }
 
 /// What the decision needs to know that the states do not say.
@@ -186,6 +195,22 @@ mod tests {
         ];
         for (name, s, expected) in cases {
             assert_eq!(next(&s, &without), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn is_settled_agrees_with_next_for_every_combination() {
+        let all = [Pending, Done, Failed, NotNeeded];
+        for ffmpeg in [true, false] {
+            for remux in all {
+                for trim in all {
+                    for summary in all {
+                        let s = states(remux, trim, summary);
+                        let settled = next(&s, &Facts { ffmpeg }) == Next::Settled;
+                        assert_eq!(s.is_settled(), settled, "{s:?} ffmpeg={ffmpeg}");
+                    }
+                }
+            }
         }
     }
 

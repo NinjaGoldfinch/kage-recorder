@@ -611,13 +611,13 @@ CI.
 
 Read: `docs/cloud.md` ("The rules `plan::next` encodes"). After: K1-20. Checked by: the gate.
 
-- [ ] `cloud::plan::next` is pure: it takes the queue rows, the game phase, the
+- [x] `cloud::plan::next` is pure: it takes the queue rows, the game phase, the
       settings, the account state, free disk space and the clock, and returns a
       list of actions. No I/O and no `now()` inside.
-- [ ] There is a case, as data, for every row of the design's rules table: never
+- [x] There is a case, as data, for every row of the design's rules table: never
       during a game, one upload at a time, backoff, resume, an expired upload,
       unlinked, no disk space, a file that moved or was deleted.
-- [ ] A recording that has not settled (R2-02) is never prepared.
+- [x] A recording that has not settled (R2-02) is never prepared.
 
 ## K1-23 Transfer
 
