@@ -413,7 +413,9 @@ mod tests {
         db.put_document(id, DocumentKind::Summoner, SUMMONER, 0).unwrap();
         db.put_champion_names(&names()).unwrap();
 
-        assert_eq!(rederive_outdated(&db).changed, 1);
+        let first = rederive_outdated(&db);
+        assert_eq!(first.changed, 1);
+        assert_eq!(first.scoreboards, vec![id], "a rewritten scoreboard is reported");
         let row = db.get_recording(id).unwrap().unwrap();
         let stored: Scoreboard = serde_json::from_str(row.scoreboard_json.as_deref().unwrap()).unwrap();
         assert_eq!(stored, board(derive_scoreboard(&all_sources(), None, &names())));
@@ -421,7 +423,9 @@ mod tests {
         assert_eq!(row.cs, Some(197), "our CS follows the board");
 
         // Current now, so a second start does nothing.
-        assert_eq!(rederive_outdated(&db).changed, 0);
+        let second = rederive_outdated(&db);
+        assert_eq!(second.changed, 0);
+        assert!(second.scoreboards.is_empty());
     }
 
     /// Archive only, no client: the platform comes from the match document
@@ -440,7 +444,9 @@ mod tests {
         // The scoreboard is current, so only the platform is left to do.
         db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION).unwrap();
 
-        assert_eq!(rederive_outdated(&db).changed, 1);
+        let filled = rederive_outdated(&db);
+        assert_eq!(filled.changed, 1);
+        assert!(filled.scoreboards.is_empty(), "a platform-only fill changes nothing the cloud carries");
         assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
         assert_eq!(rederive_outdated(&db).changed, 0);
     }

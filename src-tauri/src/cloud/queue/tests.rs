@@ -1102,7 +1102,9 @@ async fn a_send_still_out_when_a_game_starts_is_dropped_after_the_grace_and_sent
         until(|| env.reviews().len() == 1).await;
 
         env.phase(GameflowPhase::InProgress);
-        tokio::time::sleep(Duration::from_millis(900)).await;
+        // The grace is over once this has passed; the held reply is 20 s, so
+        // only a dropped send can be sent again below.
+        tokio::time::sleep(env.timing.stop_grace * 2).await;
         env.barrier().await;
         env.phase(GameflowPhase::EndOfGame);
         until(|| env.reviews().len() == 2).await;
@@ -1182,6 +1184,8 @@ async fn a_429_with_no_wait_is_a_failure_like_any_other() {
 async fn a_review_over_two_mib_is_not_sent() {
     within(async {
         let env = Env::new(1000, 1000).await;
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
         let board = json!({ "players": "x".repeat(2_200_000) }).to_string();
         let path = format!("{}.big", env.path(env.id).to_string_lossy());
         std::fs::write(&path, pattern(1000)).unwrap();
@@ -1199,9 +1203,14 @@ async fn a_review_over_two_mib_is_not_sent() {
         env.handle.enqueue(big).await.unwrap();
         env.phase(GameflowPhase::Lobby);
         env.until_state(big, UploadState::Done).await;
-        env.handle.review_changed(vec![big]);
+        // Sends go one at a time in this order: when the second recording's
+        // arrives, the oversized one has been tried.
+        env.handle.review_changed(vec![big, env.id]);
+        until(|| env.reviews().len() == 2).await;
         env.barrier().await;
-        assert!(env.reviews().is_empty());
+        let calls = env.reviews();
+        assert_eq!(calls.len(), 2, "the oversized document made no call");
+        assert!(calls.iter().all(|c| c.body.len() < 100_000));
     })
     .await;
 }

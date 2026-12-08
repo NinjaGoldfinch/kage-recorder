@@ -71,9 +71,9 @@ fn finite(x: f64) -> Option<f64> {
 }
 
 /// What a row's own text says, or `null` when it is not JSON.
-fn parsed(text: &str, what: &str, id: i64) -> Value {
+fn parsed(text: &str, what: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| {
-        debug!("cloud", "review data: the {what} of row {id} is not JSON; sent as null");
+        debug!("cloud", "review data: the {what} is not JSON; sent as null");
         Value::Null
     })
 }
@@ -98,7 +98,7 @@ pub fn document(
                 kind: m.kind.clone(),
                 game_time_s: finite(m.game_time_s),
                 video_time_s: finite(m.video_time_s),
-                payload: parsed(&m.payload_json, "marker payload", m.id),
+                payload: parsed(&m.payload_json, &format!("payload of marker {}", m.id)),
             })
             .collect(),
         samples: samples
@@ -115,7 +115,7 @@ pub fn document(
             })
             .collect(),
         scoreboard: scoreboard_json
-            .map(|text| parsed(text, "scoreboard", 0))
+            .map(|text| parsed(text, "scoreboard"))
             .filter(|v| !v.is_null()),
     }
 }
