@@ -124,17 +124,29 @@ fn name_by_line(board: &Scoreboard, p: &crate::lcu::ParticipantSummary) -> Optio
 /// scoreboard of every finished recording an older extraction wrote, and the
 /// platform of every finished recording with a match document and none
 /// (`fill_platform`, which never replaces one). Returns how many distinct rows
-/// changed by either, so a caller that tests `> 0` knows the library moved.
+/// changed by either, so a caller that tests `> 0` knows the library moved, and
+/// apart from that the ones whose scoreboard was rewritten: a platform changes
+/// nothing the cloud's review data carries.
 /// Run at daemon start and after a catch-up, off the async runtime: it is
 /// database and CPU work, a few milliseconds a recording.
-pub fn rederive_outdated(db: &Db) -> usize {
+pub fn rederive_outdated(db: &Db) -> Rederived {
     let mut changed: HashSet<i64> = HashSet::new();
-    rederive_scoreboards(db, &mut changed);
+    let mut scoreboards = Vec::new();
+    rederive_scoreboards(db, &mut changed, &mut scoreboards);
     fill_platforms(db, &mut changed);
-    changed.len()
+    Rederived { changed: changed.len(), scoreboards }
 }
 
-fn rederive_scoreboards(db: &Db, changed: &mut HashSet<i64>) {
+/// What [`rederive_outdated`] did.
+#[derive(Debug, Default)]
+pub struct Rederived {
+    /// Distinct recordings changed by a scoreboard or a platform.
+    pub changed: usize,
+    /// The recordings whose scoreboard was rewritten.
+    pub scoreboards: Vec<i64>,
+}
+
+fn rederive_scoreboards(db: &Db, changed: &mut HashSet<i64>, scoreboards: &mut Vec<i64>) {
     let ids = match db.recordings_to_rederive(SCOREBOARD_VERSION) {
         Ok(ids) => ids,
         Err(e) => {
@@ -152,6 +164,7 @@ fn rederive_scoreboards(db: &Db, changed: &mut HashSet<i64>) {
             Ok(true) => {
                 done += 1;
                 changed.insert(*id);
+                scoreboards.push(*id);
             }
             Ok(false) => {}
             Err(e) => warn!("derive", "could not re-derive recording {id}: {e}"),
@@ -400,7 +413,9 @@ mod tests {
         db.put_document(id, DocumentKind::Summoner, SUMMONER, 0).unwrap();
         db.put_champion_names(&names()).unwrap();
 
-        assert_eq!(rederive_outdated(&db), 1);
+        let first = rederive_outdated(&db);
+        assert_eq!(first.changed, 1);
+        assert_eq!(first.scoreboards, vec![id], "a rewritten scoreboard is reported");
         let row = db.get_recording(id).unwrap().unwrap();
         let stored: Scoreboard = serde_json::from_str(row.scoreboard_json.as_deref().unwrap()).unwrap();
         assert_eq!(stored, board(derive_scoreboard(&all_sources(), None, &names())));
@@ -408,7 +423,9 @@ mod tests {
         assert_eq!(row.cs, Some(197), "our CS follows the board");
 
         // Current now, so a second start does nothing.
-        assert_eq!(rederive_outdated(&db), 0);
+        let second = rederive_outdated(&db);
+        assert_eq!(second.changed, 0);
+        assert!(second.scoreboards.is_empty());
     }
 
     /// Archive only, no client: the platform comes from the match document
@@ -427,9 +444,11 @@ mod tests {
         // The scoreboard is current, so only the platform is left to do.
         db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION).unwrap();
 
-        assert_eq!(rederive_outdated(&db), 1);
+        let filled = rederive_outdated(&db);
+        assert_eq!(filled.changed, 1);
+        assert!(filled.scoreboards.is_empty(), "a platform-only fill changes nothing the cloud carries");
         assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
-        assert_eq!(rederive_outdated(&db), 0);
+        assert_eq!(rederive_outdated(&db).changed, 0);
     }
 
     /// A row with a game id but no match document is not touched.
@@ -439,7 +458,7 @@ mod tests {
         let id = finished(&db);
         db.update_match_metadata(id, &crate::db::MatchMetadata { game_id: Some(5), ..Default::default() })
             .unwrap();
-        assert_eq!(rederive_outdated(&db), 0);
+        assert_eq!(rederive_outdated(&db).changed, 0);
         assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
     }
 

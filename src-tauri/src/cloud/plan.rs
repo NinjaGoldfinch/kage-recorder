@@ -7,6 +7,10 @@
 //! calls it and does what it says. docs/cloud.md ("The rules `plan::next`
 //! encodes") has the rules and this file has a test case for each.
 //!
+//! The review data sent after an upload is `done` is planned here too, in a
+//! slot of its own: [`Action::SendReview`] and [`Action::StopReview`]. Which
+//! recordings are due is the queue's, held in memory; a restart forgets them.
+//!
 //! The backoff schedule lives here too, so nothing else decides when to
 //! retry.
 
@@ -91,6 +95,14 @@ pub struct Inputs<'a> {
     /// The row the queue is working on right now.
     pub in_flight: Option<i64>,
     pub now_ms: i64,
+    /// Recordings whose review data is to be sent, first to go first.
+    pub reviews_due: &'a [i64],
+    /// The recording whose review data is being sent right now. Its own slot:
+    /// it neither takes nor waits for the upload slot.
+    pub review_in_flight: Option<i64>,
+    /// The server asked for a wait: no review data is sent before this time, in
+    /// milliseconds.
+    pub review_not_before_ms: Option<i64>,
 }
 
 /// Why a row is not moving.
@@ -125,6 +137,11 @@ pub enum Action {
     Fail(i64),
     Cancel { recording_id: i64, abort_server_upload: bool },
     Wait { recording_id: i64, why: WaitReason },
+    /// Send a done recording's review data.
+    SendReview(i64),
+    /// Stop sending it: a blocker came up while it was in flight. It is due
+    /// again afterwards.
+    StopReview(i64),
     /// Plan again at this time.
     WakeAt(i64),
 }
@@ -199,8 +216,11 @@ fn starts_over(row: &Row) -> bool {
 /// What the queue does next. Every live row gets one action, except the row
 /// in flight when it simply carries on. Rows that are done, failed, over
 /// quota or cancelled get none. At most one row is told to send (`Prepare`,
-/// `Resume` or `StartOver`), and none while another is in flight. `WakeAt`
-/// comes at most once, last.
+/// `Resume` or `StartOver`), and none while another is in flight. Review data
+/// goes one recording at a time under the same blockers: `SendReview` for the
+/// first due one when none is in flight and none is blocked or asked to wait,
+/// `StopReview` for the one in flight when a blocker comes up. `WakeAt` comes
+/// at most once, last, and is the earlier of the backoff and the review wait.
 pub fn next(inputs: &Inputs) -> Vec<Action> {
     let blocker = if inputs.client_too_old {
         Some(WaitReason::ClientTooOld)
@@ -324,6 +344,18 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
     }
 
     let mut out: Vec<Action> = actions.into_iter().flatten().collect();
+    if let Some(id) = inputs.review_in_flight {
+        if blocker.is_some() {
+            out.push(Action::StopReview(id));
+        }
+    } else if blocker.is_none()
+        && let Some(&id) = inputs.reviews_due.first()
+    {
+        match inputs.review_not_before_ms {
+            Some(until) if until > inputs.now_ms => wake = Some(wake.map_or(until, |w| w.min(until))),
+            _ => out.push(Action::SendReview(id)),
+        }
+    }
     out.extend(wake.map(Action::WakeAt));
     out
 }
@@ -347,6 +379,9 @@ mod tests {
         client_too_old: bool,
         free_disk_bytes: u64,
         in_flight: Option<i64>,
+        reviews_due: Vec<i64>,
+        review_in_flight: Option<i64>,
+        review_not_before_ms: Option<i64>,
     }
 
     impl Default for World {
@@ -359,6 +394,9 @@ mod tests {
                 client_too_old: false,
                 free_disk_bytes: 1_000,
                 in_flight: None,
+                reviews_due: Vec::new(),
+                review_in_flight: None,
+                review_not_before_ms: None,
             }
         }
     }
@@ -374,6 +412,9 @@ mod tests {
                 free_disk_bytes: self.free_disk_bytes,
                 in_flight: self.in_flight,
                 now_ms: NOW,
+                reviews_due: &self.reviews_due,
+                review_in_flight: self.review_in_flight,
+                review_not_before_ms: self.review_not_before_ms,
             })
         }
     }
@@ -423,7 +464,7 @@ mod tests {
             | Action::MarkDone(id)
             | Action::Fail(id) => Some(id),
             Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => Some(recording_id),
-            Action::WakeAt(_) => None,
+            Action::SendReview(_) | Action::StopReview(_) | Action::WakeAt(_) => None,
         }
     }
 
@@ -817,6 +858,98 @@ mod tests {
         for state in [Done, Failed, OverQuota, Cancelled] {
             check(vec![("terminal", world(vec![with_state(1, state)]), vec![])]);
         }
+    }
+
+    fn reviews(due: &[i64], in_flight: Option<i64>, w: World) -> World {
+        World { reviews_due: due.to_vec(), review_in_flight: in_flight, ..w }
+    }
+
+    #[test]
+    fn review_data() {
+        use GameflowPhase as P;
+        let clear = World::default();
+        let mut cases = vec![
+            ("due and clear sends the first", reviews(&[7, 8], None, clear.clone()), vec![Action::SendReview(7)]),
+            ("nothing due", reviews(&[], None, clear.clone()), vec![]),
+            ("in flight and clear carries on", reviews(&[8], Some(7), clear.clone()), vec![]),
+            (
+                "paused holds it",
+                reviews(&[7], None, World { settings: Settings { paused: true }, ..clear.clone() }),
+                vec![],
+            ),
+            (
+                "unlinked holds it",
+                reviews(&[7], None, World { account: AccountState::Unlinked, ..clear.clone() }),
+                vec![],
+            ),
+            (
+                "a client too old holds it",
+                reviews(&[7], None, World { client_too_old: true, ..clear.clone() }),
+                vec![],
+            ),
+            (
+                "in flight and paused stops",
+                reviews(&[], Some(7), World { settings: Settings { paused: true }, ..clear.clone() }),
+                vec![Action::StopReview(7)],
+            ),
+            (
+                "in flight and unlinked stops",
+                reviews(&[], Some(7), World { account: AccountState::Unlinked, ..clear.clone() }),
+                vec![Action::StopReview(7)],
+            ),
+            (
+                "in flight and too old stops",
+                reviews(&[], Some(7), World { client_too_old: true, ..clear.clone() }),
+                vec![Action::StopReview(7)],
+            ),
+            (
+                "a wait holds it and wakes at its end",
+                reviews(&[7], None, World { review_not_before_ms: Some(NOW + 5_000), ..clear.clone() }),
+                vec![Action::WakeAt(NOW + 5_000)],
+            ),
+            (
+                "a wait that is over sends",
+                reviews(&[7], None, World { review_not_before_ms: Some(NOW - 1), ..clear.clone() }),
+                vec![Action::SendReview(7)],
+            ),
+            (
+                "a wait with nothing due wakes nothing",
+                reviews(&[], None, World { review_not_before_ms: Some(NOW + 5_000), ..clear.clone() }),
+                vec![],
+            ),
+            (
+                "it has its own slot: a row in flight does not hold it",
+                reviews(
+                    &[7],
+                    None,
+                    World { rows: vec![with_state(1, Uploading)], in_flight: Some(1), ..clear.clone() },
+                ),
+                vec![Action::SendReview(7)],
+            ),
+        ];
+        for phase in [P::ChampSelect, P::GameStart, P::InProgress, P::Reconnect, P::WaitingForStats, P::PreEndOfGame, P::Unknown("New".into())] {
+            let w = World { phase: Some(phase.clone()), ..clear.clone() };
+            cases.push(("due in a game gives nothing", reviews(&[7], None, w.clone()), vec![]));
+            cases.push(("in flight in a game stops", reviews(&[], Some(7), w), vec![Action::StopReview(7)]));
+        }
+        check(cases);
+    }
+
+    #[test]
+    fn a_review_wait_and_a_backoff_give_one_wake_at_the_earlier() {
+        let mut backing_off = row(1);
+        backing_off.next_attempt_at = Some(NOW + 9_000);
+        let w = World {
+            rows: vec![backing_off],
+            reviews_due: vec![7],
+            review_not_before_ms: Some(NOW + 3_000),
+            ..World::default()
+        };
+        let actions = w.plan();
+        assert_eq!(actions.last(), Some(&Action::WakeAt(NOW + 3_000)));
+        assert_eq!(actions.iter().filter(|a| matches!(a, Action::WakeAt(_))).count(), 1);
+        let w = World { review_not_before_ms: Some(NOW + 30_000), ..w };
+        assert_eq!(w.plan().last(), Some(&Action::WakeAt(NOW + 9_000)));
     }
 
     /// Across a grid of states and blockers, the rules of the table hold.

@@ -13,7 +13,7 @@
 //! `tokio::spawn` panics for want of a runtime, under the recorder lock).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tokio::runtime::Handle;
 
@@ -33,7 +33,13 @@ pub struct Settler {
     publish: Publisher,
     ffmpeg: Option<PathBuf>,
     runtime: Handle,
+    /// Told which recordings had a scoreboard or gold curve rewritten after
+    /// the fact, for the cloud's review data. Set once by the daemon.
+    on_review_data_changed: OnceLock<ReviewChanged>,
 }
+
+/// See [`Settler::set_on_review_data_changed`].
+pub type ReviewChanged = Box<dyn Fn(Vec<i64>) + Send + Sync>;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -49,7 +55,21 @@ impl Settler {
         ffmpeg: Option<PathBuf>,
         runtime: Handle,
     ) -> Arc<Self> {
-        Arc::new(Self { db, publish, ffmpeg, runtime })
+        Arc::new(Self { db, publish, ffmpeg, runtime, on_review_data_changed: OnceLock::new() })
+    }
+
+    /// Where `client_connected` reports the recordings whose review data it
+    /// rewrote. Set once; a second call is ignored.
+    pub fn set_on_review_data_changed(&self, hook: ReviewChanged) {
+        let _ = self.on_review_data_changed.set(hook);
+    }
+
+    fn review_data_changed(&self, ids: Vec<i64>) {
+        if let Some(hook) = self.on_review_data_changed.get()
+            && !ids.is_empty()
+        {
+            hook(ids);
+        }
     }
 
     /// A recording was just written. Returns immediately.
@@ -88,7 +108,9 @@ impl Settler {
     ) {
         let settler = Arc::clone(self);
         self.runtime.spawn(async move {
-            if match_summary::resume_pending(&settler.db, &lockfile, now_ms()).await > 0 {
+            let resumed = match_summary::resume_pending(&settler.db, &lockfile, now_ms()).await;
+            if !resumed.is_empty() {
+                settler.review_data_changed(resumed);
                 (settler.publish)(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
             }
             // Then the recordings from before the document archive (#349),
@@ -103,7 +125,8 @@ impl Settler {
                 now_ms,
             )
             .await;
-            if changed > 0 {
+            settler.review_data_changed(changed.scoreboards);
+            if changed.changed > 0 {
                 (settler.publish)(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
             }
         });

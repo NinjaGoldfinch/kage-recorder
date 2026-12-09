@@ -503,7 +503,14 @@ pub fn rescan_recordings(ctx: &Ctx) -> Result<db::reconcile::ReconcileReport, St
 /// the awaits between the writes are the long part. Making it a background
 /// job with progress would be the fix if it ever walks thousands of rows.
 pub async fn backfill_match_metadata(ctx: &Ctx) -> Result<crate::backfill::BackfillReport, String> {
-    crate::backfill::run(&ctx.db).await
+    let (report, written) = crate::backfill::run(&ctx.db).await?;
+    // A recording already uploaded carries the curve and the scoreboard.
+    if !written.is_empty()
+        && let Some(queue) = ctx.uploads.get()
+    {
+        queue.review_changed(written);
+    }
+    Ok(report)
 }
 
 /// Cached art for a page of rows — champions, items, summoner spells and

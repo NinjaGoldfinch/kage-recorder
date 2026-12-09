@@ -202,7 +202,10 @@ pub struct BackfillReport {
 /// Thin on purpose: the decision is `match_recording`, the mapping is
 /// `to_metadata`, the write is `update_match_metadata`, and all three are
 /// tested where they live.
-pub async fn run(db: &Db) -> Result<BackfillReport, String> {
+///
+/// Also returns the recordings whose gold curve or scoreboard it wrote, which
+/// a cloud upload carries as review data.
+pub async fn run(db: &Db) -> Result<(BackfillReport, Vec<i64>), String> {
     let candidates = db
         .recordings_missing_metadata()
         .map_err(|e| format!("could not read the library: {e}"))?;
@@ -231,17 +234,19 @@ pub async fn run_one(db: &Db, recording_id: i64) -> Result<BackfillReport, Strin
         .into_iter()
         .filter(|c| c.id == recording_id)
         .collect();
-    run_for(db, candidates).await
+    run_for(db, candidates).await.map(|(report, _)| report)
 }
 
 /// The pass itself. One request for the history covers every candidate given.
-async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<BackfillReport, String> {
+/// The ids are the recordings whose gold curve or scoreboard it wrote.
+async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport, Vec<i64>), String> {
     let mut report = BackfillReport {
         scanned: candidates.len(),
         ..Default::default()
     };
+    let mut written: Vec<i64> = Vec::new();
     if candidates.is_empty() {
-        return Ok(report);
+        return Ok((report, written));
     }
 
     let lockfile = lcu::lockfile::discover()
@@ -289,6 +294,7 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<BackfillReport, 
             && crate::match_summary::write_gold_series(db, &client, candidate.id, game_id).await
         {
             report.gold_filled += 1;
+            written.push(candidate.id);
         }
 
         let metadata: MatchMetadata = to_metadata(&game.summary, champion);
@@ -302,6 +308,9 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<BackfillReport, 
 
         if fill_scoreboard(db, &client, &lockfile, candidate.id, game).await {
             report.scoreboards += 1;
+            if !written.contains(&candidate.id) {
+                written.push(candidate.id);
+            }
         }
     }
 
@@ -315,7 +324,7 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<BackfillReport, 
         report.scoreboards,
         report.ambiguous
     );
-    Ok(report)
+    Ok((report, written))
 }
 
 /// Rebuilds a scoreboard for one recording out of the match-history

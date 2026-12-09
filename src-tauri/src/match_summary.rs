@@ -519,34 +519,35 @@ pub fn rank_still_describes(game_ended_at_ms: i64, now_ms: i64) -> bool {
 /// re-learn that would make a client restart cost minutes of pointless
 /// requests.
 ///
-/// Returns how many rows it completed, so the caller knows whether to tell
-/// the frontend anything.
-pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) -> usize {
+/// Returns the recordings it completed, so the caller knows whether to tell
+/// the frontend anything, and which uploads' review data (scoreboard and gold
+/// curve) may have changed.
+pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) -> Vec<i64> {
     let since = now_ms - RESUME_WINDOW.as_millis() as i64;
     let pending = match db.recordings_awaiting_summary(since) {
         Ok(pending) => pending,
         Err(e) => {
             warn!("match-summary", "could not look for unfinished patches: {e}");
-            return 0;
+            return Vec::new();
         }
     };
     if pending.is_empty() {
-        return 0;
+        return Vec::new();
     }
 
     let client = match lcu::LcuHttpClient::new(lockfile) {
         Ok(client) => client,
         Err(e) => {
             warn!("match-summary", "could not build an LCU client to resume: {e}");
-            return 0;
+            return Vec::new();
         }
     };
 
     info!("match-summary", "resuming {} unfinished patch(es)", pending.len());
-    let mut completed = 0;
+    let mut completed = Vec::new();
     for (recording_id, game_id) in pending {
         if resume_one(db, &client, lockfile, recording_id, game_id, now_ms).await {
-            completed += 1;
+            completed.push(recording_id);
         }
         // A summary the first pass left `failed` is `done` once the row is
         // complete. Any other state is left as it is.

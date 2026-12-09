@@ -679,6 +679,9 @@ fn inputs(rows: &[plan::Row], now_ms: i64) -> plan::Inputs<'_> {
         free_disk_bytes: u64::MAX,
         in_flight: None,
         now_ms,
+        reviews_due: &[],
+        review_in_flight: None,
+        review_not_before_ms: None,
     }
 }
 
