@@ -95,6 +95,8 @@ pub struct QueueRow {
     pub upload: UploadRow,
     pub reason: UploadReason,
     pub queued_at: i64,
+    /// When the row was marked `done`, unix milliseconds. `None` before.
+    pub done_at: Option<i64>,
     /// `recordings.finished_at IS NOT NULL`.
     pub finished: bool,
     pub settle: crate::settle::States,
@@ -305,7 +307,8 @@ impl Db {
             "SELECT u.recording_id, u.client_vod_id, u.vod_id, u.upload_id, u.state,
                     u.source_path, u.source_bytes, u.part_size, u.bytes_sent, u.attempts,
                     u.next_attempt_at, u.last_error, u.reason, u.queued_at,
-                    r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state
+                    r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state,
+                    u.done_at
              FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
              ORDER BY u.queued_at, u.recording_id",
         )?;
@@ -340,6 +343,7 @@ impl Db {
                 },
                 reason: UploadReason::parse(&reason).ok_or_else(|| bad(12, "upload reason"))?,
                 queued_at: r.get(13)?,
+                done_at: r.get(18)?,
                 finished: r.get(14)?,
                 settle: crate::settle::States { remux: step(15)?, trim: step(16)?, summary: step(17)? },
             })
@@ -471,6 +475,21 @@ impl Db {
             [recording_id],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Removes a `done` row that the cloud no longer lists, with its parts (the
+    /// cascade). Only a row marked done strictly before `listed_at`: one done
+    /// after the listing began may be missing from it only because the
+    /// listing is older. A row with no `done_at` is kept. Nothing else is
+    /// touched: the recording and its file stay. Answers whether a row went.
+    pub fn upload_remove_done(&self, recording_id: i64, listed_at: i64) -> Result<bool, DbError> {
+        let removed = self.pool.write().execute(
+            "DELETE FROM cloud_uploads
+              WHERE recording_id = ?1 AND state = 'done'
+                AND done_at IS NOT NULL AND done_at < ?2",
+            rusqlite::params![recording_id, listed_at],
+        )?;
+        Ok(removed > 0)
     }
 
     /// A queued row, as a test sets one up without going through the queue.
@@ -1041,5 +1060,52 @@ mod tests {
         assert!(!db.upload_retry(id).unwrap());
         assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Cancelled);
         assert!(!db.upload_retry(id + 100).unwrap());
+    }
+
+    #[test]
+    fn remove_done_takes_the_row_and_its_parts_and_nothing_else() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        db.upload_store_part(id, 1, "etag", "md5").unwrap();
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_upload_parts"), 1);
+        // Not done yet.
+        assert!(!db.upload_remove_done(id, i64::MAX).unwrap());
+        db.upload_mark_done(id, 100).unwrap();
+        // Done at the moment the listing began: kept. Before it: removed.
+        assert!(!db.upload_remove_done(id, 100).unwrap());
+        assert!(!db.upload_remove_done(id, 50).unwrap());
+        assert!(db.upload_remove_done(id, 101).unwrap());
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_uploads"), 0);
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_upload_parts"), 0);
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM recordings"), 1);
+        assert!(!db.upload_remove_done(id, 101).unwrap());
+    }
+
+    #[test]
+    fn remove_done_keeps_a_done_row_with_no_done_at_and_rows_in_other_states() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_set_state(id, UploadState::Done).unwrap();
+        assert!(!db.upload_remove_done(id, i64::MAX).unwrap());
+        for state in [UploadState::Queued, UploadState::Uploading, UploadState::Failed, UploadState::OverQuota] {
+            db.upload_set_state(id, state).unwrap();
+            db.upload_mark_done(id, 1).unwrap();
+            db.upload_set_state(id, state).unwrap();
+            assert!(!db.upload_remove_done(id, i64::MAX).unwrap(), "{state:?}");
+        }
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_uploads"), 1);
+    }
+
+    #[test]
+    fn the_queue_rows_carry_done_at() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, None);
+        db.upload_mark_done(id, 77).unwrap();
+        assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, Some(77));
     }
 }

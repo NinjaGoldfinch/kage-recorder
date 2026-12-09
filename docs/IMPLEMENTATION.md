@@ -688,11 +688,11 @@ Read: `docs/cloud.md` ("Sending the review data"). After: K1-24. Checked by: the
 
 Read: `docs/cloud.md` ("Keeping the two libraries in step"). After: K1-24. Checked by: the gate.
 
-- [ ] `cloud::sync` runs at start, after each completed upload and every thirty
+- [x] `cloud::sync` runs at start, after each completed upload and every thirty
       minutes while linked.
-- [ ] The reconciling is a pure function with a case for every row of the
+- [x] The reconciling is a pure function with a case for every row of the
       design's table.
-- [ ] The cloud never causes a local file to be deleted, and a local delete never
+- [x] The cloud never causes a local file to be deleted, and a local delete never
       causes a cloud delete. Both are tests.
 
 ## K1-27 The contract

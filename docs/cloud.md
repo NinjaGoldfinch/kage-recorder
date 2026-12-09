@@ -71,15 +71,14 @@ only carries out the actions it returns.
 `cloud::queue` is one task in the daemon. It keeps in memory the facts the plan
 takes as inputs and nothing else decides: what the server said about a row
 (finished, expired), which rows were started over once, that the server refused
-this build's version, pause all, and the game phase, and the recordings whose
-review data is due and the time the server asked no review data before. A
-restart forgets all of them: pause all, the started-over flag and the due
-reviews. A `403 ACCOUNT_READ_ONLY` on a
-create, or a `cloud.api_base` that is no longer where the token was issued,
-leaves the row untouched with no attempt recorded, and the plan has no input for
-either. So the queue holds it and feeds the plan an unlinked account, which
-makes every row wait until the user resumes all, retries, queues a recording or
-links or unlinks the account again.
+this build's version, pause all, the game phase, the recordings whose review
+data is due, and the time before which the server asked for no review data. A
+restart forgets pause all, the started-over flag, the due reviews and that
+wait. A `403 ACCOUNT_READ_ONLY` on a create, or a `cloud.api_base` that is no
+longer where the token was issued, leaves the row untouched with no attempt
+recorded, and the plan has no input for either. So the queue holds it and feeds
+the plan an unlinked account, which makes every row wait until the user resumes
+all, retries, queues a recording or links or unlinks the account again.
 
 The phase comes from the supervisor's events. A phase sets it; a stopped watch
 (`phase: null`, published at every finalize, also when Live Client Data drops in
@@ -146,7 +145,7 @@ K1-22 has a test case, as data, for every row.
 |---|---|
 | **Never during a game** | From champion select until the end-of-game screen, nothing is sent. A part in flight when a game starts is allowed to finish or is dropped after 5 seconds, whichever comes first. The Supervisor already knows the phase |
 | **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
-| Review data | After `done`, and again when a rewritten scoreboard or gold curve is reported, one `PUT` per recording, one at a time, in a slot of its own that does not wait for an upload. The blockers above hold it: a game, pause all, unlinked, too old. One in flight when one comes up is stopped after the grace and is due again. A `429` wait holds it until the time the server named |
+| Review data | After `done`, and again when a rewritten scoreboard or gold curve is reported, one `PUT` per recording, one at a time, in a slot of its own that does not wait for an upload. The blockers above hold it: a game, pause all, unlinked, too old. One in flight when one comes up is stopped after the grace and is due again. A `429` wait holds it until the time the server named, six hours at most |
 | One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
 | Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten failures in a row, then `failed`: a part that is stored clears the count, so a long upload on a link that keeps dropping is not failed while it still moves |
 | Resume, never restart | After a daemon restart or a crash, `GET /v1/uploads/{id}` lists the parts the store holds, with their ETags and sizes. Only the missing or wrong ones are sent. Local `cloud_upload_parts` is a hint; the server's list is the truth |
@@ -612,9 +611,9 @@ camelCase JSON, except `scoreboard`, which is the recorder's own.
   champion select to the end-of-game screen (one in flight when a game starts
   has five seconds, then is dropped and sent after the game), not while paused,
   unlinked or too old. A `401`, `426` or a changed address keeps it due. A
-  `429` with a `retryAfter` of at least one second waits that long and is sent
-  after; a `retryAfter` of zero, or none, is a failure like any other, and any other failure
-  is logged and dropped.
+  `429` with a `retryAfter` of at least one second waits that long, six hours
+  at most, and is sent after. A `retryAfter` of zero, or none, is a failure
+  like any other, and any other failure is logged and dropped.
 - A failed call does not keep the row from `done`, and is not retried. K1-26's
   sync sends the document for a `ready` VOD whose `review` is `null`.
 
@@ -686,6 +685,58 @@ only when `nextCursor` is `null`. Each VOD:
 
 **The cloud never causes a local file to be deleted, and a local delete never
 causes a cloud delete.** The two are joined only by the "uploaded" badge.
+
+What is decided where the table is silent (K1-26):
+
+- **Where it runs.** The queue task runs the two reads as a future it polls, the
+  way it polls a review send, and carries out every change itself after the
+  listing has ended, through the paths it already has. Nothing in `cloud::sync`
+  writes the database, and a row with a run in flight is left to that run.
+  `reconcile` is pure: it takes the listing, the rows and the time the listing
+  began, and returns changes. The start, the timer and "after a completed
+  upload" are inputs to `when`, also pure.
+- **Never during a game.** Sync makes no call from champion select to the end
+  of the game. One that comes due then runs once the game ends, and one in
+  flight when a game starts is dropped and stays due: it only reads. It also
+  waits for an account, for the queue to know the phase, and while the server
+  has refused this build. Pause all does not stop it; any review data it makes
+  due is still held by the plan while paused. Linking does not start a sync:
+  the first timed one is thirty minutes after the link.
+- **Plan and usage.** The last complete listing's `/v1/me` is kept in the
+  daemon's memory, in the queue. No column and no setting hold it, and it is
+  gone after a restart, an unlink or a `401`. Whether `cloud_status` reads it
+  is K1-27's decision.
+- **Room.** `quotaBytes - usedBytes - reservedBytes`. `over_quota` rows are
+  taken oldest queued first; each that fits is queued again and its bytes come
+  off the room. A row larger than `maxVodBytes` is never queued again: a `413`
+  on create is also written as `over_quota`. This re-queues a row the user
+  already asked for, so it is not a new trigger. The room does not count rows
+  queued here that the server has no reservation for yet, so a row queued again
+  can meet `QUOTA_EXCEEDED` and go back to `over_quota`.
+- **A listing is whole or it is nothing.** A page that fails, a `401`, a `429`,
+  a `426`, a page that is not read exactly as described (a `vods` array, a
+  `nextCursor` that is `null` or a non-empty string, and a string `id`,
+  `clientVodId` and `status` on every VOD), a repeated cursor, more than 1,000
+  pages, or the account or its address changing during the sync: no row is
+  removed and none changes state. A `426` also stops every other call, as one
+  on an upload does. A `429` waits for the later of its `retryAfter`, six hours
+  at most, and the timer.
+- **Reading a VOD.** A status this build does not know counts as present and
+  causes nothing. A `review` key that is missing is not `null`. A VOD whose id
+  is not the one the row holds is left alone, and the log names both.
+- **Done rows.** A row that became `done` after the listing began is kept: the
+  listing may predate it. For the same reason a review is not sent for it; the
+  done path has made it due. A `done` row with no `done_at` is never removed.
+  A removed row takes its parts with it; the recording and its file stay.
+- **A different account.** A row does not record which account it was uploaded
+  to. After an unlink and a link to another account, or to another server, the
+  next sync removes every `done` row left from the earlier one, because none of
+  them is in the new listing. No file and no cloud copy is touched. Linking back
+  does not bring the rows back, and a recording queued again gets a new
+  `clientVodId`, so a second cloud copy. This is the table as written, and
+  matches what an unfinished row does, which starts over on the new account.
+  Tying a row to an account needs a column, which is a migration and the
+  owner's decision.
 
 ## What the server checks, and what the recorder does about it
 
