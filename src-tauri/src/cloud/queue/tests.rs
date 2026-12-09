@@ -1228,6 +1228,10 @@ async fn a_429_wait_is_never_longer_than_the_longest_backoff() {
         env.tweak(|k| k.review = vec![(429, limited.to_string())]);
         env.uploaded().await;
         until(|| env.reviews().len() == 1).await;
+        // The wait is taken from the clock when the answer is handled, so the
+        // clock must not move until it has been.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        env.barrier().await;
         env.clock.fetch_add(6 * HOUR_MS - 1_000, Ordering::SeqCst);
         env.settled();
         env.barrier().await;
