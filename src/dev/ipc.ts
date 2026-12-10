@@ -33,7 +33,11 @@ let nextId = 1;
  * else but excluded from the Log panel by default — at 1 Hz they would
  * bury every call a human actually made within seconds.
  */
-export const POLLED_COMMANDS = new Set(["dev_health", "dev_replay_status"]);
+export const POLLED_COMMANDS = new Set([
+  "dev_health",
+  "dev_replay_status",
+  "dev_fake_server_status",
+]);
 
 export function onLog(fn: (entries: readonly LogEntry[]) => void): () => void {
   listeners.add(fn);

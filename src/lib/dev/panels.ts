@@ -22,6 +22,7 @@ export const PANELS: readonly PanelMeta[] = [
   { id: "seed", title: "Seed", icon: "✦", group: "Data" },
   { id: "retention", title: "Retention", icon: "⚖", group: "Data" },
   { id: "fixtures", title: "Fixtures", icon: "❑", group: "Data" },
+  { id: "fake-server", title: "Fake server", icon: "☁", group: "Tools" },
   { id: "commands", title: "Commands", icon: "⌘", group: "Tools" },
   { id: "library", title: "Library", icon: "▤", group: "Tools" },
   { id: "diagnostics", title: "Diagnostics", icon: "◍", group: "Tools" },
@@ -31,7 +32,7 @@ export const PANELS: readonly PanelMeta[] = [
 /**
  * What every panel component is handed.
  *
- * One shape for all eleven, because `DevApp` picks the component out of a map
+ * One shape for all twelve, because `DevApp` picks the component out of a map
  * and cannot vary the props per entry. Only Library reads it; the rest declare
  * nothing and are assignable all the same.
  */

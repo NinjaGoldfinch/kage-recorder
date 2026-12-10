@@ -682,6 +682,21 @@ fn ui_pref_round_trips_and_overwrites() {
 }
 
 #[test]
+fn a_deleted_ui_pref_is_absent_and_an_empty_one_is_not() {
+    let db = Db::open_temporary().unwrap();
+    db.set_ui_pref("a", "").unwrap();
+    db.set_ui_pref("b", "x").unwrap();
+    assert!(db.get_ui_prefs().unwrap().contains_key("a"));
+
+    db.delete_ui_pref("a").unwrap();
+    let prefs = db.get_ui_prefs().unwrap();
+    assert!(!prefs.contains_key("a"));
+    assert_eq!(prefs.get("b").map(String::as_str), Some("x"));
+    // Deleting what is not there is not an error.
+    db.delete_ui_pref("a").unwrap();
+}
+
+#[test]
 fn missing_ui_pref_is_absent_not_an_error() {
     let db = Db::open_temporary().unwrap();
     assert!(!db.get_ui_prefs().unwrap().contains_key("never-set"));

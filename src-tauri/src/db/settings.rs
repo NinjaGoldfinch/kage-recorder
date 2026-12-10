@@ -33,6 +33,14 @@ impl Db {
         Ok(())
     }
 
+    /// Removes a preference, so that a later read finds it absent. Setting an
+    /// empty value is not the same: a key that exists is a key.
+    pub fn delete_ui_pref(&self, key: &str) -> Result<(), DbError> {
+        let conn = self.pool.write();
+        conn.execute("DELETE FROM settings_kv WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     /// The audio capture preset, read through `serde` rather than as a raw
     /// `settings_kv` string.
     ///

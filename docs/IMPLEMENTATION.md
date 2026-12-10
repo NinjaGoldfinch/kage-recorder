@@ -724,11 +724,13 @@ the gate.
 Read: `docs/cloud.md` ("Testing without a server"), `docs/dev-portal.md`. After:
 K1-24, K1-30. Checked by: the gate.
 
-- [ ] The devtools build has a fake `kage-api` and a fake store, the same ones
-      the queue's tests use.
-- [ ] From the portal a person can stall a part, expire an upload, return
+- [x] The devtools build has a fake `kage-api` and a fake store. The HTTP layer
+      is shared with the fake the queue's tests use (`cloud::fake_wire`); the
+      stateful fake is new, because the tests' fake is scripted one handler per
+      test and keeps nothing between calls.
+- [x] From the portal a person can stall a part, expire an upload, return
       "quota exceeded" and start a game in the middle of an upload.
-- [ ] None of it is compiled into a build without `devtools`.
+- [x] None of it is compiled into a build without `devtools`.
 
 ## K1-30 Pre-flight
 

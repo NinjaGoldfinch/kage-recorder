@@ -13,6 +13,7 @@
 
 mod dispatch;
 mod events;
+pub mod fake_server;
 mod fixtures_api;
 mod info;
 mod log_api;
@@ -31,6 +32,7 @@ pub(crate) use dispatch::{dispatch_dev, dispatch_dev_blocking, is_async_dev_comm
 // `generate_handler!` resolves through the same path, and naming only the
 // function leaves those behind in the submodule.
 pub use events::*;
+pub use fake_server::*;
 pub use fixtures_api::*;
 pub use info::*;
 pub use log_api::*;
@@ -49,6 +51,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 pub struct DevState {
     pub(crate) replay: Mutex<Option<simulate::ReplayHandle>>,
+    pub(crate) fake_server: Mutex<Option<fake_server::Running>>,
 }
 
 /// The portal's own process state, which is not the daemon's and not the

@@ -500,6 +500,27 @@ mod tests {
         Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None)
     }
 
+    /// The fake server's commands are in the portal's table, and this build has
+    /// no portal: the dispatcher must not know them. The first assertion keeps
+    /// the loop from passing on an empty list.
+    #[cfg(not(feature = "devtools"))]
+    #[tokio::test]
+    async fn a_build_without_devtools_does_not_answer_the_fake_server_commands() {
+        let names: Vec<_> = crate::contract::portal::dev_rpc_command_names()
+            .into_iter()
+            .filter(|n| n.starts_with("dev_fake_server_"))
+            .collect();
+        assert!(!names.is_empty());
+        let ctx = ctx();
+        for name in names {
+            let err = dispatch(&ctx, name, json!({})).await.unwrap_err();
+            assert_eq!(err, format!("unknown command: {name}"));
+            let err = dispatch_blocking(&ctx, name, json!({})).unwrap_err();
+            assert_eq!(err, format!("unknown command: {name}"));
+            assert!(!is_async_command(name));
+        }
+    }
+
     /// Quitting is the one command whose whole job is to end the process, so
     /// what is worth pinning is that it refuses to in every case but the one.
     mod quitting {
