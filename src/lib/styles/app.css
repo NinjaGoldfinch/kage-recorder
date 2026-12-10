@@ -75,7 +75,6 @@ code,
 }
 
 body {
-  --app-bar-h: 44px;
   margin: 0;
   /* Exactly the window, and never scrolled itself: the app bar is the title
    * bar, so it stays put and `.app-scroll` under it is what scrolls. A page
@@ -268,7 +267,14 @@ select:focus-visible {
   filter: none;
 }
 
-button {
+/* The look every button had before the shared button utilities (`main.css`).
+ * It now reaches only a button the views own, under `<main class="container">`
+ * and without a `btn` class, until R1-05 to R1-07 restyle those buttons;
+ * R1-08 deletes it. The `:where()` pair keeps the old specificity, (0,0,1)
+ * and (0,2,1) on hover, so a view's own rule such as `.icon-btn` wins exactly
+ * as it did. */
+:where(.container)
+button:not(:where(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-armed)) {
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   padding: 0.5em 1em;
@@ -284,12 +290,18 @@ button {
     color var(--dur) var(--ease);
 }
 
-button:hover:not(:disabled) {
+:where(.container)
+  button:not(
+    :where(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-armed)
+  ):hover:not(:disabled) {
   border-color: var(--accent);
   background-color: var(--bg-surface-hover);
 }
 
-button:disabled {
+:where(.container)
+  button:not(
+    :where(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger, .btn-armed)
+  ):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -837,6 +849,14 @@ button:disabled {
   font-family: var(--font-mono);
   font-size: 0.8rem;
   color: #ccc;
+}
+
+/* The same fact on the review page, under the heading. */
+.review-without {
+  margin: 0 0 var(--sp-2);
+  color: var(--warn-fg);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 
 /* --- In-player controls ----------------------------------------------
@@ -1548,7 +1568,7 @@ button:disabled {
 }
 
 /* Scoped to the list on purpose. The timeline tooltip is a fixed dark
- * surface in both themes with a palette of its own, and the page's muted
+ * surface with a palette of its own, and the page's muted
  * grey — picked against a light background — disappears into it. Left
  * unscoped, the game clock would be the one unreadable thing in the
  * tooltip; scoped, it simply inherits the tooltip's own text colour. */
@@ -1576,559 +1596,6 @@ kbd {
   color: var(--text-muted);
   font-size: 0.85em;
   font-family: inherit;
-}
-
-/* --- App bar ----------------------------------------------------- */
-
-/* The title bar. The window has no native one, so this spans the full width
- * rather than the content column, and it is the drag region (the markup marks
- * it `data-tauri-drag-region="deep"`). Its height matches Windows' own caption
- * buttons, which is what `.window-controls` draws. */
-.app-bar {
-  flex: none;
-  z-index: 20;
-  width: 100%;
-  height: var(--app-bar-h);
-  background-color: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
-  border-bottom: 1px solid var(--border);
-}
-
-.app-bar-inner {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  height: 100%;
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-}
-
-.app-bar-fill {
-  flex: 1 1 auto;
-  align-self: stretch;
-}
-
-.app-bar-sep {
-  flex: none;
-  width: 1px;
-  height: 20px;
-  background-color: var(--border);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  min-width: 0;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  flex-shrink: 0;
-  border-radius: 7px;
-  color: var(--accent-contrast);
-  background: linear-gradient(145deg, var(--accent), var(--accent-hover));
-}
-
-.brand-name {
-  font-size: var(--fs-md);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
-.brand-version {
-  padding: 0 0.4rem;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  color: var(--text-subtle);
-  font-size: 0.66rem;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.app-tabs {
-  display: flex;
-  gap: 2px;
-}
-
-button.app-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.3rem 0.7rem;
-  border: none;
-  border-radius: var(--r-sm);
-  background: none;
-  box-shadow: none;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-button.app-tab:hover {
-  background-color: var(--bg-surface-hover);
-  color: var(--text);
-}
-
-button.app-tab[aria-current="page"] {
-  background-color: var(--bg-surface-2);
-  box-shadow: inset 0 -2px 0 var(--accent);
-  color: var(--text);
-}
-
-.app-bar .icon-btn {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-}
-
-/* The update dot is ringed in the ground it sits on, which here is the bar. */
-.app-bar .badge {
-  top: 0.3rem;
-  right: 0.3rem;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
-}
-
-.app-bar .icon-btn[aria-current="page"] {
-  background-color: var(--bg-surface-2);
-  color: var(--text);
-}
-
-/* Windows' caption buttons: the full height of the bar, 46px wide, square
- * corners, and a red close. Not tokens: they copy the platform, not the app. */
-/* Flush with the window's edge: the bar's right padding is for when there
- * are no controls (the browser dev server), not a gap beside the close. */
-.window-controls {
-  display: flex;
-  align-self: stretch;
-  margin-left: var(--sp-1);
-  margin-right: calc(-1 * var(--sp-2));
-}
-
-button.wc-btn {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 100%;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  color: var(--text-muted);
-}
-
-button.wc-btn:hover {
-  background-color: var(--bg-surface-hover);
-  color: var(--text);
-}
-
-button.wc-close:hover {
-  background-color: #c42b1c;
-  color: #fff;
-}
-
-button.wc-btn:focus-visible {
-  outline-offset: -2px;
-  border-radius: 0;
-}
-
-/* --- Client status ----------------------------------------------- */
-
-/* The League client pill and its hover card (`ClientStatus.svelte`). `--c` is
- * the tone's colour; the pill's border, tint, glyph and dot all come from it,
- * so a tone is one line below. */
-.client-status {
-  position: relative;
-  flex: none;
-}
-
-.client-pill,
-.client-card {
-  --c: var(--text-subtle);
-}
-
-.client-status [data-tone="online"] {
-  --c: var(--win-fg);
-}
-
-.client-status [data-tone="active"],
-.client-status [data-tone="saving"] {
-  --c: var(--accent);
-}
-
-.client-status [data-tone="recording"] {
-  --c: var(--rec-fg);
-}
-
-.client-status [data-tone="error"] {
-  --c: var(--warn-fg);
-}
-
-button.client-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  height: 1.75rem;
-  max-width: 22rem;
-  padding: 0 0.55rem 0 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--c) 32%, var(--border));
-  border-radius: var(--r-pill);
-  background-color: color-mix(in srgb, var(--c) 9%, var(--bg-surface));
-  box-shadow: none;
-  color: var(--text);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-}
-
-button.client-pill:hover,
-button.client-pill[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--c) 55%, var(--border));
-  background-color: color-mix(in srgb, var(--c) 14%, var(--bg-surface));
-}
-
-.client-glyph {
-  flex: none;
-  color: var(--c);
-}
-
-.client-dot {
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background-color: var(--c);
-}
-
-.client-pill[data-tone="closed"] .client-dot {
-  background-color: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--c);
-}
-
-.client-pill[data-tone="recording"] .client-dot {
-  animation: pulse 1.6s var(--ease) infinite;
-}
-
-.client-spin {
-  flex: none;
-  width: 0.7rem;
-  height: 0.7rem;
-  border: 1.6px solid color-mix(in srgb, var(--c) 30%, transparent);
-  border-top-color: var(--c);
-  border-radius: 50%;
-  animation: client-spin 0.9s linear infinite;
-}
-
-@keyframes client-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--rec-fg) 60%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 0.4rem transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .client-pill[data-tone="recording"] .client-dot,
-  .client-spin {
-    animation: none;
-  }
-}
-
-.client-label {
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.client-pill:is([data-tone="checking"], [data-tone="closed"]) .client-label {
-  color: var(--text-muted);
-}
-
-.client-detail {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.client-detail::before {
-  content: "";
-  display: inline-block;
-  width: 3px;
-  height: 3px;
-  margin: 0 0.45rem 0.15em 0;
-  border-radius: 50%;
-  background-color: var(--text-subtle);
-  vertical-align: middle;
-}
-
-.client-chev {
-  flex: none;
-  margin-left: -0.1rem;
-  color: var(--text-subtle);
-}
-
-/* Under the pill, right-aligned to it, and over whatever the view has there.
- * The pill's own box and this one overlap by the gap, so the pointer crossing
- * between them never leaves the component. */
-.client-card {
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 30;
-  width: 18.75rem;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg);
-  background-color: var(--bg-surface);
-  box-shadow: var(--shadow-3);
-  cursor: default;
-}
-
-.client-card::before {
-  content: "";
-  position: absolute;
-  inset: -0.5rem 0 auto;
-  height: 0.5rem;
-}
-
-.client-card-head {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.85rem 0.9rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 8%, transparent), transparent);
-}
-
-.client-avatar {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.5rem;
-  height: 2.5rem;
-  overflow: hidden;
-  border: 2px solid color-mix(in srgb, var(--c) 60%, transparent);
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--bg-surface-2), var(--bg-inset));
-  color: var(--text-muted);
-  font-weight: 700;
-}
-
-.client-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.client-who {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.3;
-}
-
-.client-name {
-  overflow: hidden;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.client-tag {
-  margin-left: 0.15rem;
-  color: var(--text-subtle);
-  font-weight: 500;
-}
-
-.client-conn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: var(--c);
-  font-size: var(--fs-xs);
-}
-
-.client-conn::before {
-  content: "";
-  width: 0.375rem;
-  height: 0.375rem;
-  border-radius: 50%;
-  background-color: currentColor;
-}
-
-.client-track {
-  padding: 0.65rem 0.9rem 0.2rem;
-}
-
-.client-track-bar {
-  display: flex;
-  gap: 3px;
-}
-
-.client-track-bar i {
-  flex: 1;
-  height: 4px;
-  border-radius: 2px;
-  background-color: var(--bg-surface-2);
-}
-
-.client-track-bar i[data-at="done"] {
-  background-color: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.client-track-bar i[data-at="now"] {
-  background-color: var(--accent);
-  box-shadow: 0 0 8px var(--accent-ring);
-}
-
-.client-track-labels {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 0.3rem;
-  color: var(--text-subtle);
-  font-size: 0.62rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.client-track-labels .now {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.client-rows {
-  margin: 0;
-  padding: 0.35rem 0;
-}
-
-.client-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: 0.35rem 0.9rem;
-  font-size: var(--fs-sm);
-}
-
-.client-row dt {
-  color: var(--text-subtle);
-}
-
-.client-row dd {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 500;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.client-row dd.muted {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.client-chip {
-  padding: 0.1rem 0.55rem;
-  border-radius: var(--r-pill);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-
-.client-chip[data-tone="ok"] {
-  background-color: var(--win-bg);
-  color: var(--win-fg);
-}
-
-.client-chip[data-tone="busy"] {
-  background-color: var(--accent-soft);
-  color: var(--accent);
-}
-
-.client-chip[data-tone="recording"] {
-  background-color: var(--loss-bg);
-  color: var(--rec-fg);
-  font-variant-numeric: tabular-nums;
-}
-
-.client-chip[data-tone="warn"] {
-  background-color: color-mix(in srgb, var(--warn-fg) 16%, transparent);
-  color: var(--warn-fg);
-}
-
-.client-card-foot {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.5rem 0.9rem;
-  border-top: 1px solid var(--border);
-}
-
-button.client-settings-link {
-  padding: 0;
-  border: none;
-  background: none;
-  box-shadow: none;
-  color: var(--accent);
-  font-size: var(--fs-xs);
-}
-
-button.client-settings-link:hover {
-  color: var(--accent-hover);
-  text-decoration: underline;
-}
-
-/* --- Buttons ----------------------------------------------------- */
-
-button.ghost {
-  background-color: transparent;
-  border-color: transparent;
-  color: var(--text-muted);
-}
-
-button.ghost:hover:not(:disabled) {
-  background-color: var(--bg-surface-hover);
-  border-color: var(--border);
-  color: var(--text);
-}
-
-button.primary {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-}
-
-button.primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: var(--accent-contrast);
-}
-
-button.danger:hover:not(:disabled) {
-  border-color: var(--loss-fg);
-  color: var(--loss-fg);
-}
-
-button.armed {
-  border-color: var(--loss-fg);
-  background-color: var(--loss-bg);
-  color: var(--loss-fg);
-  font-size: var(--fs-xs);
-  font-weight: 600;
 }
 
 /* --- Stats bar --------------------------------------------------- */
@@ -2744,27 +2211,19 @@ button.armed {
   }
 }
 
+/* The per-option explanations under the close-button setting. A list, because
+   three consequences run together in one paragraph is how nobody reads them. */
+.setting-choices {
+  margin: var(--sp-2) 0 0;
+  padding-left: 1.1rem;
+  list-style: disc;
+}
+
+.setting-choices li + li {
+  margin-top: var(--sp-1);
+}
+
 /* --- Updates ----------------------------------------------------- */
-
-/* The whole announcement that an update exists. A dot rather than a toast or
- * a system notification, because CI publishes a release for every commit on
- * main and the loud version would fire most days (DEVELOPMENT.md §14). */
-.icon-btn.has-badge {
-  position: relative;
-}
-
-.badge {
-  position: absolute;
-  top: 0.15rem;
-  right: 0.15rem;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background-color: var(--accent);
-  /* Ringed in the app bar's own ground, not the button's: without it the
-   * dot dissolves into the gear's strokes at this size. */
-  box-shadow: 0 0 0 2px var(--bg-app);
-}
 
 .about-update-actions {
   display: inline-flex;
@@ -2801,167 +2260,6 @@ button.armed {
 .update-notes p {
   margin: 0.15rem 0;
   overflow-wrap: anywhere;
-}
-
-button.small {
-  padding: 0.25em 0.7em;
-  font-size: var(--fs-sm);
-}
-
-/* Reachable by a screen reader, invisible to everyone else. The badge is
- * otherwise a coloured dot with no text at all. */
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* --- Toast ------------------------------------------------------- */
-
-/* The daemon's absence, said once and kept until it is no longer true. Full
-   width under the app bar rather than floating, because it is a condition
-   rather than an event and has to stay out of the way of everything else. */
-.daemon-strip {
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--border-strong);
-  background-color: color-mix(in srgb, var(--text-muted) 12%, var(--bg-surface));
-  color: var(--text-primary);
-  font-size: var(--fs-sm);
-  text-align: center;
-}
-
-.daemon-strip[data-kind="error"] {
-  background-color: color-mix(in srgb, var(--loss-fg) 14%, var(--bg-surface));
-  border-bottom-color: color-mix(in srgb, var(--loss-fg) 50%, transparent);
-}
-
-/* What the last recording lost to a capture failure (#10). The recorder
- * strip's shape, with a dismiss button, because it does not clear itself. */
-.capture-strip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid color-mix(in srgb, var(--warn-fg) 50%, transparent);
-  background-color: color-mix(in srgb, var(--warn-fg) 12%, var(--bg-surface));
-  color: var(--text-primary);
-  font-size: var(--fs-sm);
-}
-
-.capture-strip[data-kind="error"] {
-  background-color: color-mix(in srgb, var(--loss-fg) 14%, var(--bg-surface));
-  border-bottom-color: color-mix(in srgb, var(--loss-fg) 50%, transparent);
-}
-
-.capture-strip-text {
-  overflow-wrap: anywhere;
-}
-
-.capture-strip-dismiss {
-  flex: none;
-}
-
-/* The same fact on the review page, under the heading. */
-.review-without {
-  margin: 0 0 var(--sp-2);
-  color: var(--warn-fg);
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
-}
-
-/* The close button's "quit anyway?" question (#136). A <dialog> rather than
-   window.confirm, which WebView2 renders as a bare system box carrying the
-   executable's path, and which blocks the whole webview while it is up. */
-.quit-dialog {
-  max-width: 30rem;
-  padding: 1.25rem 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background-color: var(--bg-surface);
-  color: var(--fg);
-}
-
-.quit-dialog::backdrop {
-  background-color: rgb(0 0 0 / 55%);
-}
-
-.quit-dialog h2 {
-  margin: 0 0 var(--sp-2);
-  font-size: 1.05rem;
-}
-
-.quit-dialog p {
-  margin: 0 0 var(--sp-4);
-  color: var(--fg-muted);
-  line-height: 1.5;
-}
-
-.quit-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--sp-2);
-}
-
-/* The per-option explanations under the close-button setting. A list, because
-   three consequences run together in one paragraph is how nobody reads them. */
-.setting-choices {
-  margin: var(--sp-2) 0 0;
-  padding-left: 1.1rem;
-  list-style: disc;
-}
-
-.setting-choices li + li {
-  margin-top: var(--sp-1);
-}
-
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: var(--sp-5);
-  transform: translateX(-50%);
-  z-index: 50;
-  max-width: min(38rem, calc(100vw - 2rem));
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  background-color: var(--bg-surface);
-  box-shadow: var(--shadow-3);
-  font-size: var(--fs-md);
-  animation: toast-in var(--dur) var(--ease);
-}
-
-.toast[data-kind="error"] {
-  border-color: color-mix(in srgb, var(--loss-fg) 50%, transparent);
-  color: var(--loss-fg);
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 0.5rem);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .toast {
-    animation: none;
-  }
-}
-
-/* --- Narrow windows ---------------------------------------------- */
-
-@media (max-width: 760px) {
-  .brand-version,
-  .app-tab svg {
-    display: none;
-  }
 }
 
 /* --- Review form and objectives (WS9) ----------------------------- */

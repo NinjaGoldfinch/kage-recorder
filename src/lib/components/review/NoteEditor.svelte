@@ -100,8 +100,8 @@ function onKey(e: KeyboardEvent) {
   ></textarea>
   <div class="note-editor-actions">
     <span class="hint">Enter saves &middot; Shift+Enter new line &middot; Esc cancels</span>
-    <button type="button" class="ghost" onclick={props.oncancel}>Cancel</button>
-    <button type="button" class="primary" disabled={empty || saving} onclick={() => void save()}>
+    <button type="button" class="btn btn-ghost" onclick={props.oncancel}>Cancel</button>
+    <button type="button" class="btn btn-primary" disabled={empty || saving} onclick={() => void save()}>
       Save
     </button>
   </div>

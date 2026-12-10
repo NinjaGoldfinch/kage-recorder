@@ -128,7 +128,7 @@ $effect(() => {
     {#if onstamp}
       <button
         type="button"
-        class="ghost stamp-btn"
+        class="btn-ghost stamp-btn"
         title="Pause and add a timed note at the playhead (n)"
         onclick={onstamp}>+ Note</button
       >
@@ -233,7 +233,7 @@ $effect(() => {
               >
               <button
                 type="button"
-                class="icon-btn danger"
+                class="icon-btn btn-danger"
                 aria-label="Delete note"
                 title="Delete"
                 onclick={(e) => {

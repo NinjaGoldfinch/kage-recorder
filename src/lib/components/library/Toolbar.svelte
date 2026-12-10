@@ -85,12 +85,12 @@ async function rescan() {
 
   <span class="toolbar-spacer"></span>
 
-  <button type="button" class="ghost" disabled={rescanning} onclick={rescan}>
+  <button type="button" class="btn btn-ghost" disabled={rescanning} onclick={rescan}>
     Rescan folder
   </button>
   <button
     type="button"
-    class="icon-btn ghost"
+    class="icon-btn btn-ghost"
     aria-label="Refresh library"
     title="Refresh library"
     onclick={onrefresh}

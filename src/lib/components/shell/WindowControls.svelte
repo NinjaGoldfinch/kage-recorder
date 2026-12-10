@@ -2,7 +2,7 @@
   Minimise, maximise and close, for a window with no native title bar.
 
   Drawn to sit where Windows puts its own and to behave like them: full height
-  of the bar, close turning red on hover. **Close is `close()`, not `destroy()`
+  of the bar, close filling `loss` on hover. **Close is `close()`, not `destroy()`
   or `hide()`**: it raises `CloseRequested`, which is where the close-to-tray
   setting and the quit prompt already live, so this button and the native one
   it replaces cannot disagree about what closing means.
@@ -14,6 +14,11 @@
 <script lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IN_TAURI } from "../../transport/invoke";
+
+// Square, full height, `text-2` at rest. The focus ring is drawn inside the
+// button, because the buttons are flush with the edge of the window.
+const WC =
+  "grid h-full w-12 place-items-center rounded-none text-text-2 transition-colors focus-visible:-outline-offset-2";
 
 const win = IN_TAURI ? getCurrentWindow() : null;
 let maximized = $state(false);
@@ -30,10 +35,10 @@ $effect(() => {
 </script>
 
 {#if win}
-  <div class="window-controls">
+  <div class="window-controls -mr-2 ml-1 flex self-stretch">
     <button
       type="button"
-      class="wc-btn"
+      class="wc-btn {WC} hover:bg-raised hover:text-text"
       aria-label="Minimise"
       title="Minimise"
       onclick={() => void win.minimize()}
@@ -44,7 +49,7 @@ $effect(() => {
     </button>
     <button
       type="button"
-      class="wc-btn"
+      class="wc-btn {WC} hover:bg-raised hover:text-text"
       aria-label={maximized ? "Restore" : "Maximise"}
       title={maximized ? "Restore" : "Maximise"}
       onclick={() => void win.toggleMaximize()}
@@ -62,7 +67,7 @@ $effect(() => {
     </button>
     <button
       type="button"
-      class="wc-btn wc-close"
+      class="wc-btn wc-close {WC} hover:bg-loss hover:text-bg"
       aria-label="Close"
       title="Close"
       onclick={() => void win.close()}

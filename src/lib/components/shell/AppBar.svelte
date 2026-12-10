@@ -13,6 +13,10 @@
 -->
 
 <script lang="ts">
+import FlaskConical from "@lucide/svelte/icons/flask-conical";
+import ListChecks from "@lucide/svelte/icons/list-checks";
+import Settings from "@lucide/svelte/icons/settings";
+import SquarePlay from "@lucide/svelte/icons/square-play";
 import { call, hasDevCommands } from "../../../bridge";
 import { currentView, onViewChange, showView, type View } from "../../../router";
 import { settings } from "../../stores/settings.svelte";
@@ -47,81 +51,55 @@ function openDevPortal() {
 }
 </script>
 
-<header class="app-bar" data-tauri-drag-region="deep">
-  <div class="app-bar-inner">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" />
-          <circle cx="12" cy="12" r="3.6" fill="currentColor" />
-        </svg>
-      </span>
-      <span class="brand-name">Kage</span>
-      <span class="brand-version selectable">v{settings.version}</span>
+<header
+  class="app-bar relative z-20 flex h-11 flex-none border-b border-border bg-bg"
+  data-tauri-drag-region="deep"
+>
+  <div class="app-bar-inner flex h-full w-full items-center gap-3 pr-2 pl-3">
+    <div class="brand flex min-w-0 items-center gap-2">
+      <svg class="flex-none text-accent" viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" />
+        <circle cx="12" cy="12" r="3.6" fill="currentColor" />
+      </svg>
+      <span class="text-base font-medium whitespace-nowrap">Kage</span>
+      <span
+        class="selectable rounded-sm border border-border px-1 text-xs whitespace-nowrap text-muted tabular-nums max-sm:hidden"
+        >v{settings.version}</span
+      >
     </div>
 
-    <span class="app-bar-sep" aria-hidden="true"></span>
+    <span class="h-5 w-px flex-none bg-border" aria-hidden="true"></span>
 
-    <nav class="app-tabs" aria-label="Views">
+    <nav class="flex gap-0.5" aria-label="Views">
       <button
         type="button"
-        class="app-tab"
+        class="app-tab chip inline-flex h-8 items-center gap-2 px-3 text-sm aria-[current=page]:raised-ring"
         aria-current={tab === "library" ? "page" : undefined}
         onclick={() => showView("library")}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="15"
-          height="15"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="m10 9 5 3-5 3z" />
-        </svg>
+        <SquarePlay class="max-sm:hidden" size={16} strokeWidth={1.5} aria-hidden="true" />
         Library
       </button>
       <button
         type="button"
-        class="app-tab"
+        class="app-tab chip inline-flex h-8 items-center gap-2 px-3 text-sm aria-[current=page]:raised-ring"
         aria-current={tab === "objectives" ? "page" : undefined}
         onclick={() => showView("objectives")}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="15"
-          height="15"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M9 6h11" />
-          <path d="M9 12h11" />
-          <path d="M9 18h11" />
-          <path d="m3.5 6 1.5 1.5L7.5 5" />
-          <path d="m3.5 12 1.5 1.5L7.5 11" />
-          <path d="m3.5 18 1.5 1.5L7.5 17" />
-        </svg>
+        <ListChecks class="max-sm:hidden" size={16} strokeWidth={1.5} aria-hidden="true" />
         Objectives
       </button>
     </nav>
 
-    <span class="app-bar-fill"></span>
+    <span class="flex-1 self-stretch"></span>
 
     <ClientStatus />
 
-    <span class="app-bar-sep" aria-hidden="true"></span>
+    <span class="h-5 w-px flex-none bg-border" aria-hidden="true"></span>
 
     <button
       type="button"
-      class="icon-btn ghost has-badge"
+      class="relative grid size-8 place-items-center rounded-md text-text-2 transition-colors hover:bg-raised hover:text-text active:scale-[0.98] aria-[current=page]:raised-ring"
       aria-label="Settings"
       aria-current={tab === "settings" ? "page" : undefined}
       title="Settings"
@@ -130,51 +108,25 @@ function openDevPortal() {
       <!--
         **The entire announcement that an update exists.** Deliberately not a
         toast or a notification: CI releases every commit on main, so this
-        would fire most days (DEVELOPMENT.md §14).
+        would fire most days.
       -->
       {#if update.offering}
-        <span class="badge">
-          <span class="visually-hidden">An update is available</span>
+        <span class="update-dot absolute top-1 right-1 size-2 rounded-full bg-text ring-2 ring-bg">
+          <span class="sr-only">An update is available</span>
         </span>
       {/if}
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.7"
-        stroke-linecap="round"
-      >
-        <circle cx="12" cy="12" r="3.2" />
-        <path
-          d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9.1a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"
-        />
-      </svg>
+      <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
     </button>
 
     {#if devAvailable}
       <button
         type="button"
-        class="icon-btn ghost"
+        class="relative grid size-8 place-items-center rounded-md text-text-2 transition-colors hover:bg-raised hover:text-text active:scale-[0.98]"
         aria-label="Dev portal"
         title="Dev portal"
         onclick={openDevPortal}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M9 3h6" />
-          <path d="M10 3v6.2L4.9 18a2 2 0 0 0 1.7 3h10.8a2 2 0 0 0 1.7-3L14 9.2V3" />
-          <path d="M7.6 14h8.8" />
-        </svg>
+        <FlaskConical size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
     {/if}
 

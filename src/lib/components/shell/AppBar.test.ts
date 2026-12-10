@@ -264,7 +264,7 @@ describe("the window controls", () => {
 describe("the update badge", () => {
   it("is absent until an update is offered", async () => {
     const el = await render();
-    expect(el.querySelector(".badge")).toBeNull();
+    expect(el.querySelector(".update-dot")).toBeNull();
   });
 
   it("appears when one is, and says so for a screen reader", async () => {
@@ -283,7 +283,7 @@ describe("the update badge", () => {
     await update.refreshUpdateStatus();
     await Promise.resolve();
 
-    expect(el.querySelector(".badge")).not.toBeNull();
+    expect(el.querySelector(".update-dot")).not.toBeNull();
     expect(el.textContent).toContain("An update is available");
   });
 });

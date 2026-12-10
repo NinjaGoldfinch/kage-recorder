@@ -73,8 +73,8 @@ $effect(() => () => clearTimeout(armTimer));
     onclick={() => onpin(row)}>📌</button
   >
   <button
-    class="icon-btn danger"
-    class:armed
+    class="icon-btn btn-danger"
+    class:btn-armed={armed}
     type="button"
     aria-label="Delete recording"
     title="Delete recording"

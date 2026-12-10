@@ -14,9 +14,77 @@
  * Tailwind's preflight is left out until the old stylesheet goes (R1-08): it
  * resets user-agent defaults (heading sizes, margins, button and list styles)
  * that `app.css` relies on. So `tailwindcss/index.css` is imported as its
- * theme and utilities layers only. */
+ * theme and utilities layers only.
+ *
+ * What preflight would do for a button is done here, in `@layer base`: a
+ * button inherits its font and colour and has no border, fill or padding of
+ * its own. `app.css` is unlayered, so any button it still styles is unaffected.
+ *
+ * The shared utilities below are DESIGN.md's "Shared utilities" table, written
+ * once here because the package publishes no classes. `btn-danger` and
+ * `btn-armed` are this application's own. The two white highlights are
+ * `--color-text` at the same alpha, so no colour is a literal. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "ninja-design/theme.css";
 @import "ninja-design/base.css" layer(base);
+
+@layer base {
+  button {
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    border: 0 solid;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+@utility card {
+  @apply rounded-lg border border-border bg-surface;
+}
+
+@utility control {
+  @apply rounded-md border border-border-strong bg-surface text-text transition-colors placeholder:text-muted;
+}
+
+@utility raised-ring {
+  @apply bg-raised text-text shadow-[inset_0_0_0_1px_var(--color-border-strong),inset_0_1px_0_color-mix(in_oklab,var(--color-text)_6%,transparent)];
+}
+
+@utility chip {
+  @apply rounded-md text-text-2 transition-colors hover:bg-raised hover:text-text;
+}
+
+@utility btn {
+  @apply inline-flex h-9 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium whitespace-nowrap transition-[color,background-color,scale] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
+}
+
+@utility btn-primary {
+  @apply bg-accent text-accent-ink shadow-[inset_0_1px_0_color-mix(in_oklab,var(--color-text)_25%,transparent)] hover:bg-accent-hover;
+}
+
+@utility btn-secondary {
+  @apply raised-ring;
+}
+
+@utility btn-ghost {
+  @apply bg-transparent text-text-2 hover:bg-raised hover:text-text;
+}
+
+/* A secondary button that turns `loss` on hover: it ends or destroys
+ * something. */
+@utility btn-danger {
+  @apply raised-ring transition-[color,background-color,scale] hover:text-loss active:scale-[0.98];
+}
+
+/* A danger button that has been pressed once and waits for the second press. */
+@utility btn-armed {
+  @apply bg-loss/15 text-loss text-xs font-medium shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-loss)_50%,transparent)];
+}

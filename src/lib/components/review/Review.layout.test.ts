@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { useLayoutFonts } from "../../../layout-fonts";
+import "../../styles/main.css";
 import "../../styles/app.css";
 
 /**
@@ -179,7 +180,7 @@ describe("the review page at every window shape", () => {
     // that holds the views.
     appRoot = document.createElement("div");
     appRoot.id = "app-root";
-    appRoot.innerHTML = `<header class="app-bar"><div class="app-bar-inner"></div></header>`;
+    appRoot.innerHTML = `<header class="h-11 flex-none"></header>`;
     const scroller = document.createElement("div");
     scroller.className = "app-scroll";
     host = document.createElement("main");

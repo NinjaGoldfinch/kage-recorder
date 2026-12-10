@@ -4,6 +4,7 @@ import { page } from "vitest/browser";
 import live from "../../../../fixtures/live-client/allgamedata-paired.json";
 import { useLayoutFonts } from "../../../layout-fonts";
 import type { RecordingRow, Scoreboard, ScoreboardPlayer } from "../../../types";
+import "../../styles/main.css";
 import "../../styles/app.css";
 import Row from "./Row.svelte";
 

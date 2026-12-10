@@ -277,14 +277,14 @@ Read: `DESIGN.md` ("Layout", "Buttons", "Links", "States"), the "App bar",
 "Client status", "Buttons" and "Toast" sections of `app.css`,
 `src/lib/components/shell/`. After: R1-02. Checked by: the gate.
 
-- [ ] The app bar, the client status panel, toasts and every shared button are
+- [x] The app bar, the client status panel, toasts and every shared button are
       styled with utilities from the tokens, in their components.
-- [ ] The window has no system title bar, so the app bar's window buttons and
+- [x] The window has no system title bar, so the app bar's window buttons and
       drag region need a treatment `DESIGN.md` does not have. The plan proposes
       one.
-- [ ] Icons follow the one rule `DESIGN.md` has: inline SVG, `currentColor`,
+- [x] Icons follow the one rule `DESIGN.md` has: inline SVG, `currentColor`,
       16 pixels. The plan lists every icon the shell uses.
-- [ ] Their sections are deleted from `app.css`.
+- [x] Their sections are deleted from `app.css`.
 
 ## R1-05 Restyle the library
 
