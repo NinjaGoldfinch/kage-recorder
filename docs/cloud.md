@@ -199,7 +199,7 @@ automatic policy queues a recording when `recordingSettled` arrives for it.
 
 ## Tables
 
-One appended migration adds two tables. Nothing existing changes shape.
+One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`); nothing else existing changes shape.
 
 ```mermaid
 erDiagram
@@ -228,6 +228,8 @@ erDiagram
         TEXT reason "auto or manual"
         INTEGER queued_at "unix millis"
         INTEGER done_at "nullable, unix millis"
+        INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
+        INTEGER refused_mtime "nullable, its modified time, unix millis"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -330,7 +332,7 @@ Where the recorder takes each field from:
 | `game.kills`, `deaths`, `assists` | `recordings.kda_k`, `kda_d`, `kda_a` |
 | `game.gameMode` | `recordings.game_mode`. Left out when the recording has none |
 | `game.isCustom` | Not stored on `recordings` today; unknown which task adds it, if any. A left-out `isCustom` is stored by the server as `false`, not as unknown |
-| `video`, `audio` | The recorder's own reader over the file, and `recordings.audio_tracks_json` for track names |
+| `video`, `audio` | The recorder's own reader over the file (`mp4/media.rs`, read as [The shape check](#the-shape-check-run-first-by-the-recorder) says), and `recordings.audio_tracks_json` for track names |
 
 A field of `game` the recorder does not know is left out, never sent as a
 guess. Because the server reads a missing `isCustom` as `false`, a recording
@@ -783,24 +785,77 @@ already sends name the match.
 
 ### The shape check, run first by the recorder
 
-Before an upload starts, the recorder runs its own reader (`mp4/read.rs`) over
-the file and refuses locally what the server would refuse, with the same
+Before an upload starts, the recorder's own reader (`mp4/media.rs`, which goes
+into `moov` and each `trak`, and never reads `mdat`) runs over the file and
+`cloud::preflight` refuses locally what the server would refuse, with the same
 reason, so a failed faststart remux is caught before 2 GB is sent and not
-after. A file that fails is marked `failed` without a byte being sent.
+after. A file that fails is marked `failed` without a byte being sent. The
+checks run in this order and the first that fails is named.
 
-| Check | Passes when |
-|---|---|
-| Container | `ftyp` is first, with an MP4 brand |
-| Index position | `moov` comes before the first `mdat` |
-| Video | Exactly one video track, `avc1` (H.264) |
-| Audio | One to eight audio tracks, all `mp4a` (AAC) |
-| Duration | Within 2 seconds of the declared `durationS`, and at most 3 hours |
-| Frame size | At most 3840 × 2160 |
-| Average bitrate | `size × 8 / duration` between 0.5 and 40 Mbps |
+| Check | Name | Passes when |
+|---|---|---|
+| Container | `container` | `ftyp` is the first box, and a brand in it is `isom`, `iso2` to `iso6`, `mp41`, `mp42`, `avc1` or `M4V ` |
+| Index position | `indexPosition` | `moov` is whole and comes before the first `mdat`, and the file is not fragmented (no `mvex` in `moov`, no `moof`) |
+| Video | `video` | Exactly one `vide` track, and its sample entry is `avc1` (H.264) |
+| Audio | `audio` | One to eight `soun` tracks, all `mp4a` (AAC) |
+| Duration | `duration` | `mvhd`'s duration is readable, within 2 seconds of the declared `durationS`, and at most 3 hours |
+| Frame size | `frameSize` | The `avc1` entry's width is at most 3840 and its height at most 2160 (each limit on its own, so 2160 × 3840 fails) |
+| Average bitrate | `averageBitrate` | `size × 8 / duration` between 0.5 and 40 Mbps |
 
-Two readers can drift, so both are tested against one set of fixture files with
-one table of expected results: real recordings, and files broken one check at a
-time. The fixtures live in this repository; `kage-api`'s tests copy them.
+**Index position is stricter than "moov first".** The recorder's own writer
+leaves a fragmented file (`moov` with an `mvex`, then `moof` + `mdat` pairs),
+which has its `moov` first. It is the file a failed faststart remux leaves, and
+`recorder/remux.rs` says such a file cannot be scrubbed reliably, so it is
+refused here. *Proposed for `kage-api`: the same rule.*
+
+**How the figures are read.** `video` and `audio` in the create request come
+from the same reading, and a figure the file does not give is a refusal, never
+a guess:
+
+- The duration is `mvhd`'s. A fragmented file has none, and is refused first.
+- Frame size is the `avc1` entry's width and height, each 1 to 16384.
+- fps is the video track's sample count (`stsz`) over that track's own `mdhd`
+  duration, or over the movie's when `mdhd` says 0.
+- Bitrate, for the video and for each audio track, is the track's sample bytes
+  (`stsz`) × 8 / the same duration / 1000, rounded, and at least 1.
+- The codecs are `h264` and `aac`, which the checks above have established.
+- Audio names come from `recordings.audio_tracks_json` when it has as many
+  tracks as the file has `soun` tracks, and otherwise `Everything`, `Track 2`
+  and so on, as `db::reconcile::recovered_layout` gives them. The file's track
+  count decides how many entries are sent. A name is a label, not a figure.
+
+**The refusal's text.** The server's `422 NOT_A_RECORDING` carries the message
+`<check>: <detail>`, for example `duration: 10.0 s in the file, 20.0 s
+declared`. *This form is proposed for `kage-api`; its shape check does not
+exist yet.* The recorder stores the row's `last_error` as `refused before
+upload: NOT_A_RECORDING: <check>: <detail>`, so the window can tell which side
+refused while the reason stays the same. A file whose boxes contradict
+themselves is refused at `container` with `the boxes do not parse`. A file
+that cannot be opened or read is not a refusal of the shape: the row is
+`failed` with that reason and no stamp.
+
+**Not retried until the file changes.** A refusal stores the file's size and
+modified time (unix millis) on the row, in `refused_bytes` and `refused_mtime`,
+only when both were the same before and after the read. `queue::
+refused_file_unchanged` is the one function every way into the queue asks
+(`enqueue` and `retry`; a later automatic policy must too): while the file's
+size and modified time equal the stamp it answers `the file has not changed
+since it was refused: <last_error>` and writes nothing. A file replaced by one
+of the same size and modified time is not seen as changed; the server's own
+check is the backstop. `sync`'s requeue only touches `over_quota` rows and does
+not need the rule. The server's own `422 NOT_A_RECORDING` (transfer) writes
+`failed` without a stamp, so it can be retried before the file changes; that is
+in no task yet.
+
+**The fixtures.** Two readers can drift, so both are tested against one set of
+files with one table of expected results: `fixtures/preflight/cases.json`,
+with the files beside it and a README saying how each was made. The files are
+small and made by code in this repository (`cloud/preflight/tests.rs`): `good.mp4`
+has the layout `recorder::remux::remux_faststart` gives, `fragmented.mp4` is
+what the recorder's own `mp4::write::Writer` leaves, and each other bad file
+differs from `good.mp4` by one thing. No recording of a real game is
+committed: "real recordings" is read as files the recorder's own code makes.
+`kage-api`'s tests copy them.
 
 ## Contract additions
 
@@ -904,7 +959,7 @@ Every place each is published from:
 | Event | From |
 |---|---|
 | `cloudAccountChanged` | a link, an unlink and a `401` unlink (`Handle::account_changed`, which the commands call only when the link or unlink succeeded, and the unlinked hook calls); a sync whose plan or usage differs from the cache, including the first after a start |
-| `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`) and requeue; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
+| `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, a pre-flight refusal (`failed`), `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`) and requeue; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
 | `uploadProgress` | transfer: each part stored, and the part list replaced by what the server holds; the queue's timer, for a held figure |
 
 A failed attempt records its failure without changing the state, and publishes

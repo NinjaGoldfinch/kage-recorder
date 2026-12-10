@@ -2,30 +2,86 @@
 //!
 //! The recording row answers [`create_upload`]: duration, when it was recorded
 //! and the `game` object. What only the file can say, `video` and `audio`,
-//! comes through [`Describe`], which docs/cloud.md gives to the recorder's own
-//! reader. Nothing in this build reads a recording's streams yet, so the
-//! daemon passes [`Unreadable`], and a row that reaches a create is `failed`
-//! with that reason before a byte is sent.
+//! comes through [`Describe`]. [`OwnReader`] reads the file with `mp4::media`
+//! and runs the shape check (`cloud::preflight`) on the same reading, so a
+//! file the server would refuse never reaches a create.
 
+use super::super::preflight::{self, Refused};
 use super::super::transfer::{AudioInfo, CreateUpload, VideoInfo};
+use crate::db::reconcile::recovered_layout;
 use crate::db::RecordingRow;
+use crate::mp4::media;
+use crate::recorder::audio::AudioLayout;
 use serde_json::{json, Map, Value};
+use std::io::{self, BufReader};
 use std::path::Path;
+
+/// Why a file cannot be described.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The file failed the shape check, or its boxes contradict themselves.
+    /// The text is the row's `last_error`. Asking again with the same file
+    /// gives the same answer.
+    Shape(String),
+    /// The file could not be read, or the row lacks what the check needs.
+    Unreadable(String),
+}
 
 /// What only the file can say.
 pub trait Describe: Send + Sync {
-    /// The video stream and the audio tracks of the file at `path`. A figure
-    /// the reader cannot read is an error, never a guess.
-    fn media(&self, path: &Path) -> Result<(VideoInfo, Vec<AudioInfo>), String>;
+    /// The video stream and the audio tracks of the file at `path`, which is
+    /// `recording`'s. A figure the reader cannot read is a refusal, never a
+    /// guess.
+    fn media(&self, path: &Path, recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal>;
 }
 
-/// The describer this build has: it cannot read a recording.
-pub struct Unreadable;
+/// The recorder's own reader.
+pub struct OwnReader;
 
-impl Describe for Unreadable {
-    fn media(&self, _path: &Path) -> Result<(VideoInfo, Vec<AudioInfo>), String> {
-        Err("this build cannot read a recording's video and audio yet".to_string())
+impl Describe for OwnReader {
+    fn media(&self, path: &Path, recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+        let declared = match recording.duration_s {
+            Some(d) if d.is_finite() && d > 0.0 => d,
+            _ => return Err(Refusal::Unreadable("the recording has no duration".to_string())),
+        };
+        let file = std::fs::File::open(path)
+            .map_err(|e| Refusal::Unreadable(format!("could not read the recording: {}", e.kind())))?;
+        let media = media::read(&mut BufReader::new(file)).map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => {
+                Refusal::Shape(Refused::unparseable(&e.to_string()).stored())
+            }
+            kind => Refusal::Unreadable(format!("could not read the recording: {kind}")),
+        })?;
+        let figures = preflight::check(&media, declared).map_err(|r| Refusal::Shape(r.stored()))?;
+        let names = audio_names(recording, figures.audio_kbps.len());
+        let audio = figures
+            .audio_kbps
+            .iter()
+            .zip(names)
+            .enumerate()
+            .map(|(index, (kbps, name))| AudioInfo {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                name,
+                codec: "aac".to_string(),
+                bitrate_kbps: *kbps,
+            })
+            .collect();
+        Ok((figures.video, audio))
     }
+}
+
+/// A name for each of the file's audio tracks. The row's layout supplies them
+/// when it has as many tracks as the file; otherwise the library's own
+/// fallback does, as it does for a recovered file.
+fn audio_names(recording: &RecordingRow, tracks: usize) -> Vec<String> {
+    let stored: AudioLayout = recording
+        .audio_tracks_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or(AudioLayout { sources: Vec::new(), tracks: Vec::new() });
+    recovered_layout(&stored, tracks)
+        .map(|layout| layout.tracks.into_iter().map(|t| t.label).collect())
+        .unwrap_or_default()
 }
 
 /// The create request's body from the recording row and what the file said.
@@ -80,12 +136,22 @@ fn game(row: &RecordingRow) -> Option<Value> {
 pub(crate) mod fixed {
     use super::*;
 
-    /// A describer that gives one answer, for the queue's tests.
+    /// A describer that gives one answer, for the queue's tests. An error is
+    /// a file that could not be read.
     pub struct Fixed(pub Result<(VideoInfo, Vec<AudioInfo>), String>);
 
     impl Describe for Fixed {
-        fn media(&self, _path: &Path) -> Result<(VideoInfo, Vec<AudioInfo>), String> {
-            self.0.clone()
+        fn media(&self, _path: &Path, _recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+            self.0.clone().map_err(Refusal::Unreadable)
+        }
+    }
+
+    /// A describer whose file fails the shape check with this text.
+    pub struct Shaped(pub String);
+
+    impl Describe for Shaped {
+        fn media(&self, _path: &Path, _recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+            Err(Refusal::Shape(self.0.clone()))
         }
     }
 
@@ -132,6 +198,48 @@ mod tests {
             lp_delta: None,
             platform: Some("OC1".into()),
         }
+    }
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/preflight").join(name)
+    }
+
+    fn layout(labels: &[&str]) -> String {
+        let tracks: Vec<Value> = labels.iter().map(|l| json!({"label": l, "sources": []})).collect();
+        json!({"sources": [], "tracks": tracks}).to_string()
+    }
+
+    #[test]
+    fn the_own_reader_names_tracks_from_the_row_only_when_the_counts_agree() {
+        let mut r = row();
+        r.duration_s = Some(0.5);
+        r.audio_tracks_json = Some(layout(&["System audio", "Game"]));
+        let (video, audio) = OwnReader.media(&fixture("good.mp4"), &r).unwrap();
+        assert_eq!((video.width, video.height, video.bitrate_kbps), (1920, 1080, 720));
+        let names: Vec<_> = audio.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["System audio", "Game"]);
+        r.audio_tracks_json = Some(layout(&["Only"]));
+        let (_, audio) = OwnReader.media(&fixture("good.mp4"), &r).unwrap();
+        let names: Vec<_> = audio.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Everything", "Track 2"]);
+        r.audio_tracks_json = Some("not json".into());
+        assert_eq!(OwnReader.media(&fixture("good.mp4"), &r).unwrap().1.len(), 2);
+    }
+
+    #[test]
+    fn the_own_reader_separates_a_refused_file_from_one_it_could_not_read() {
+        let mut r = row();
+        r.duration_s = Some(0.5);
+        match OwnReader.media(&fixture("video-hvc1.mp4"), &r) {
+            Err(Refusal::Shape(why)) => assert_eq!(
+                why,
+                "refused before upload: NOT_A_RECORDING: video: the codec is hvc1, not avc1"
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(OwnReader.media(&fixture("absent.mp4"), &r), Err(Refusal::Unreadable(_))));
+        r.duration_s = None;
+        assert!(matches!(OwnReader.media(&fixture("good.mp4"), &r), Err(Refusal::Unreadable(_))));
     }
 
     fn body(row: &RecordingRow) -> Value {
@@ -195,11 +303,5 @@ mod tests {
             r.duration_s = duration;
             assert!(create_upload(&r, video(), audio()).is_err(), "{duration:?}");
         }
-    }
-
-    #[test]
-    fn this_build_cannot_read_a_recording_yet() {
-        let why = Unreadable.media(Path::new("a.mp4")).unwrap_err();
-        assert!(why.contains("cannot read"));
     }
 }

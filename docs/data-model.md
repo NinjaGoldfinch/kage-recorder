@@ -27,7 +27,7 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | `settings.rs` | The `settings_kv` store: UI preferences and the audio preset |
 | `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
 | `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
-| `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal. No queries yet |
+| `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal; and the queries the upload queue makes, including a pre-flight refusal and the file stamp it keeps (`upload_preflight_refused`, `upload_refused_stamp`) |
 | `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
 | `tests.rs` | The tests written before the split, kept whole |
 
@@ -198,6 +198,8 @@ erDiagram
         TEXT    reason "CHECK: auto, manual"
         INTEGER queued_at "unix millis"
         INTEGER done_at "nullable, unix millis"
+        INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
+        INTEGER refused_mtime "nullable, its modified time, unix millis"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
@@ -366,6 +368,7 @@ user's own account of their sessions.
 | 19 | `recordings.remux_state`, `trim_state`, `summary_state` | What a recording still owes after its row is written (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b): each is `pending`, `done`, `failed` or `not_needed`, checked by the column. The default is `not_needed`, so every row that exists before the migration reads as settled, and so does every row written by a path that does not run the pipeline (an import, an adoption, the hidden row a recording opens). The finalize and startup recovery write the real states. Rows from before it are still swept by the connect-time summary sweep: it skips only a row with a step still pending, and a migrated row has none |
 | 20 | `recordings.platform` (nullable) | The match document's top-level `platformId` as the client spells it (`OC1` in both recorded fixtures), with no list of known values and no mapping. With `game_id` it names a match outside this machine. NULL means no platform: a custom game (it never reaches match history), a recording made before the migration whose document is not archived, one whose summary never landed, an import, or a document that has none. Only the column is added, because SQL cannot read the gzipped documents; older rows are filled at the daemon's start from the archive (see "Derived data is re-derived from the archive") |
 | 21 | `cloud_uploads`, `cloud_upload_parts` | One row for each recording that is or was queued for the cloud, and the parts of its transfer. `state` and `reason` are CHECKs (the nine states and `auto`/`manual`; `db/cloud.rs` keeps the Rust spellings equal to them). CASCADE from `recordings`, so a local delete removes the upload rows and never the cloud copy. The parts' key points at `cloud_uploads`, not at `recordings`: no part exists without its upload, and an upload row can be removed on its own (docs/cloud.md, "Keeping the two libraries in step": the cloud copy is gone and the local row is `done`), which takes its parts with it. A new attempt keeps the upload row and clears its parts ("Expired or failed attempt"), so nothing cascades there. `part_number` is capped at the server's 10,000. No token is stored. Nothing reads or writes the tables yet; [cloud.md](cloud.md) has the state machine |
+| 22 | `cloud_uploads.refused_bytes`, `refused_mtime` (nullable) | The size and modified time (unix millis) of the file the recorder's own pre-flight check refused, so the row is not queued again until the file changes. Written by a pre-flight refusal, cleared by every other refusal and whenever the row is queued again. NULL on every other row ([cloud.md](cloud.md#the-shape-check-run-first-by-the-recorder)) |
 
 ### Derived data is re-derived from the archive
 

@@ -12,7 +12,7 @@ impl Env {
 
     /// The states published for one recording, in order. `None` is a row that
     /// is gone.
-    fn states(&self, id: i64) -> Vec<Option<UploadState>> {
+    pub(super) fn states(&self, id: i64) -> Vec<Option<UploadState>> {
         self.events()
             .into_iter()
             .filter_map(|e| match e {

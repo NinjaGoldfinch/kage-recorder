@@ -94,7 +94,7 @@ pub async fn cloud_delete_vod(ctx: &Ctx, recording_id: i64) -> Result<(), String
 mod tests {
     use super::*;
     use crate::cloud::account::API_BASE_KEY;
-    use crate::cloud::queue::{self, Timing, Unreadable};
+    use crate::cloud::queue::{self, Fixed, Timing};
     use crate::cloud::report::Report;
     use crate::cloud::transfer::fake::{me, reply, vod, Fake, Pages, Reply, Req};
     use crate::contract::events::Event;
@@ -187,7 +187,7 @@ mod tests {
         let (handle, task) = queue::spawn(
             Arc::clone(&db),
             Arc::clone(&ctx.cloud),
-            Arc::new(Unreadable),
+            Arc::new(Fixed(Err("no reader here".into()))),
             dir.clone(),
             Arc::new(|| 1_700_000_000_000),
             timing,

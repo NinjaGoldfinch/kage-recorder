@@ -1,0 +1,139 @@
+[
+  {
+    "case": "good",
+    "file": "good.mp4",
+    "durationS": 0.5,
+    "expect": "pass",
+    "video": {
+      "codec": "h264",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "bitrateKbps": 720
+    },
+    "audio": [
+      {
+        "index": 0,
+        "codec": "aac",
+        "bitrateKbps": 120
+      },
+      {
+        "index": 1,
+        "codec": "aac",
+        "bitrateKbps": 120
+      }
+    ]
+  },
+  {
+    "case": "container: not an MP4 brand",
+    "file": "container-brand.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "container"
+    }
+  },
+  {
+    "case": "container: a box before ftyp",
+    "file": "container-free-first.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "container"
+    }
+  },
+  {
+    "case": "indexPosition: moov after mdat",
+    "file": "index-after-mdat.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "indexPosition"
+    }
+  },
+  {
+    "case": "indexPosition: fragmented, as the recorder's writer leaves it",
+    "file": "fragmented.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "indexPosition"
+    }
+  },
+  {
+    "case": "video: not H.264",
+    "file": "video-hvc1.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "video"
+    }
+  },
+  {
+    "case": "video: no video track",
+    "file": "video-no-track.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "video"
+    }
+  },
+  {
+    "case": "audio: no audio track",
+    "file": "audio-none.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "audio"
+    }
+  },
+  {
+    "case": "audio: nine audio tracks",
+    "file": "audio-nine.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "audio"
+    }
+  },
+  {
+    "case": "audio: not AAC",
+    "file": "audio-opus.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "audio"
+    }
+  },
+  {
+    "case": "duration: declared 3 s off",
+    "file": "good.mp4",
+    "durationS": 3.5,
+    "expect": {
+      "refused": "duration"
+    }
+  },
+  {
+    "case": "duration: over 3 hours",
+    "file": "duration-over-3-hours.mp4",
+    "durationS": 11000,
+    "expect": {
+      "refused": "duration"
+    }
+  },
+  {
+    "case": "frameSize: 4096 x 1080",
+    "file": "frame-size-4096.mp4",
+    "durationS": 0.5,
+    "expect": {
+      "refused": "frameSize"
+    }
+  },
+  {
+    "case": "averageBitrate: under 0.5 Mbps",
+    "file": "bitrate-too-low.mp4",
+    "durationS": 5,
+    "expect": {
+      "refused": "averageBitrate"
+    }
+  },
+  {
+    "case": "averageBitrate: over 40 Mbps",
+    "file": "bitrate-too-high.mp4",
+    "durationS": 0.01,
+    "expect": {
+      "refused": "averageBitrate"
+    }
+  }
+]

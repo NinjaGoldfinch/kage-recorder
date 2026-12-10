@@ -99,7 +99,7 @@ impl Summary {
     }
 }
 
-fn read_header<R: Read + Seek>(
+pub(super) fn read_header<R: Read + Seek>(
     r: &mut R,
     offset: u64,
     end: u64,

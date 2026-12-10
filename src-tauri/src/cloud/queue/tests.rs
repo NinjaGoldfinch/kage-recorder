@@ -1354,4 +1354,5 @@ async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
 }
 
 mod events;
+mod preflight;
 mod syncing;
