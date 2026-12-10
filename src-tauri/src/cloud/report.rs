@@ -76,10 +76,12 @@ impl Report {
                 m.id = Some(id);
                 m.meter.seed(now(), sent);
             }
-            _ => {
+            // Another row's write says nothing about the upload being metered.
+            _ if m.id.is_none() || m.id == Some(id) => {
                 m.id = None;
                 m.meter.reset();
             }
+            _ => {}
         }
     }
 
@@ -93,11 +95,14 @@ impl Report {
     pub fn part_stored(&self, db: &Db, id: i64, now: &Clock) {
         let Ok(Some(row)) = db.upload_row(id) else { return };
         let mut m = self.metering();
-        if m.id != Some(id) {
+        let figure = if m.id != Some(id) {
+            // Samples that are not this upload's: start from its count, with
+            // no rate from this part, never from zero.
             m.id = Some(id);
-            m.meter.seed(now(), 0);
-        }
-        let figure = m.meter.stored(now(), row.bytes_sent, row.source_bytes);
+            m.meter.restart(now(), row.bytes_sent, row.source_bytes)
+        } else {
+            m.meter.stored(now(), row.bytes_sent, row.source_bytes)
+        };
         self.after(&m, id, figure);
     }
 

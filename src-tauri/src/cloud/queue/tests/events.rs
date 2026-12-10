@@ -356,3 +356,32 @@ async fn a_sync_that_removes_a_done_row_publishes_a_gone_row() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn another_rows_write_does_not_restart_the_meter_from_zero() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.tweak(|k| k.stall = vec![3]);
+        env.enqueue().await;
+        env.phase(Lobby);
+        until(|| env.db.upload_parts(env.id).unwrap().len() == 2).await;
+        env.barrier().await;
+
+        // The user queues another recording while this one uploads.
+        let other = env.recording(1000);
+        env.handle.enqueue(other).await.unwrap();
+        env.barrier().await;
+
+        // Two parts are stored, two seconds apart. The samples began at zero
+        // four seconds before the second, whatever happened to another row.
+        let clock = Arc::clone(&env.clock);
+        let now = move || clock.load(Ordering::SeqCst);
+        env.clock.fetch_add(2_000, Ordering::SeqCst);
+        env.report.part_stored(&env.db, env.id, &now);
+        env.clock.fetch_add(2_000, Ordering::SeqCst);
+        env.report.part_stored(&env.db, env.id, &now);
+        let last = env.progress().pop().unwrap();
+        assert_eq!(last, (2000, Some(500)), "2000 bytes over four seconds, not a rate from a false zero");
+    })
+    .await;
+}
