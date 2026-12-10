@@ -706,6 +706,8 @@ async fn a_deleted_file_cancels_the_row_and_aborts_the_server_upload() {
         std::fs::remove_file(env.path(env.id)).unwrap();
         env.settled();
         env.until_state(env.id, UploadState::Cancelled).await;
+        // `cancelled` is written before the DELETE goes out, so wait for it.
+        until(|| env.fake.calls("DELETE", "/v1/uploads/UP1").len() == 1).await;
         assert_eq!(env.fake.calls("DELETE", "/v1/uploads/UP1").len(), 1);
     })
     .await;
