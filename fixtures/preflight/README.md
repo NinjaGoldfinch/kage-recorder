@@ -30,7 +30,10 @@ Two cases share `good.mp4` with a different `durationS`.
 | `bitrate-too-low.mp4` | `good.mp4` with `mvhd`'s duration set to 5 s (declared 5 s) | `averageBitrate` |
 | `bitrate-too-high.mp4` | `good.mp4` with `mvhd`'s duration set to 0.01 s (declared 0.01 s) | `averageBitrate` |
 
-`good.mp4` is not the output of ffmpeg's faststart remux: ffmpeg is not needed
+`good.mp4` is not the output of ffmpeg's faststart remux, so no file here has
+the boxes ffmpeg adds (`edts`, `udta`, `free`, `stco`/`co64`) or an `stsz` with a
+default size (the reader's own tests cover that last one). Replacing it with a
+real remux should keep the table passing. Nothing here needs ffmpeg
 to make or check these files. The drift test
 (`the_committed_files_are_what_the_generator_makes_now`) compares every file
 byte for byte with what the generator makes, so a change to a layout fails

@@ -181,7 +181,9 @@ pub fn read<R: Read + Seek>(r: &mut R) -> io::Result<Media> {
             }
             _ => {}
         }
-        if media.moov_offset.is_some() && (media.first_mdat_offset.is_some() || media.first_moof_offset.is_some()) {
+        // A `moof` anywhere makes the file fragmented, so the walk goes on
+        // past the first `mdat` (headers only) until it finds one.
+        if media.moov_offset.is_some() && media.first_moof_offset.is_some() {
             break;
         }
         match whole {
@@ -483,6 +485,25 @@ pub(crate) mod tests {
         f.extend(b"moov");
         f.extend([0u8; 32]);
         assert_eq!(media_of(f).unwrap().moov_offset, None);
+    }
+
+    #[test]
+    fn a_moof_after_the_first_mdat_is_still_found() {
+        let moov = bx("moov", &[mhd("mvhd", 1000, 3000), video_trak()].concat());
+        let file = [
+            bx("ftyp", b"isom\0\0\0\0"),
+            moov,
+            bx("mdat", &[1; 100]),
+            bx("free", &[0; 8]),
+            bx("moof", &[0; 32]),
+            bx("mdat", &[2; 100]),
+        ]
+        .concat();
+        let m = media_of(file).unwrap();
+        assert!(!m.mvex);
+        assert!(m.first_moof_offset.is_some() && m.first_moof_offset > m.first_mdat_offset);
+        let refused = crate::cloud::preflight::check(&m, 3.0).unwrap_err();
+        assert_eq!(refused.check, "indexPosition");
     }
 
     #[test]
