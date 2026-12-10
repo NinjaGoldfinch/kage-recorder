@@ -11,7 +11,7 @@
 use super::describe::fixed::{audio, video, Fixed};
 use super::*;
 use crate::cloud::account::API_BASE_KEY;
-use crate::cloud::transfer::fake::{reply, Fake, Reply, Req};
+use crate::cloud::transfer::fake::{me, reply, vod, Fake, Pages, Reply, Req};
 use crate::db::NewRecording;
 use crate::settle::{Step, StepState};
 use md5::{Digest, Md5};
@@ -59,6 +59,17 @@ struct Knobs {
     review: Vec<(u16, String)>,
     /// How long the next review call is held before it is answered, once.
     review_delay: Option<Duration>,
+    /// `GET /v1/me` and the pages of `GET /v1/vods`. Unanswered (`404`) by
+    /// default, so a sync in a test that is not about sync is incomplete and
+    /// changes nothing.
+    me: Option<serde_json::Value>,
+    listing: Option<Pages>,
+    /// Answers every `GET /v1/vods` with this instead of a page.
+    listing_error: Option<(u16, String)>,
+    /// Answers `GET /v1/me` with this instead.
+    me_error: Option<(u16, String)>,
+    /// Holds each page back this long.
+    listing_delay: Option<Duration>,
 }
 
 fn envelope(code: &str) -> String {
@@ -130,6 +141,22 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
                 None => answer,
             }
         }
+        ("GET", "/v1/me") => match (k.me_error.clone(), k.me.clone()) {
+            (Some((status, body)), _) => reply(status, &body),
+            (None, Some(body)) => json(200, body),
+            (None, None) => reply(404, &envelope("NOT_FOUND")),
+        },
+        ("GET", "/v1/vods") => {
+            let answer = match (k.listing_error.clone(), k.listing.clone()) {
+                (Some((status, body)), _) => reply(status, &body),
+                (None, Some(pages)) => pages.answer(req),
+                (None, None) => reply(404, &envelope("NOT_FOUND")),
+            };
+            match k.listing_delay {
+                Some(delay) => answer.delayed(delay),
+                None => answer,
+            }
+        }
         ("PUT", "/v1/vods/VOD1/review") => {
             let answer = if k.review.is_empty() {
                 reply(204, "")
@@ -193,6 +220,7 @@ fn timing(start_grace: Duration) -> Timing {
     Timing {
         stop_grace: Duration::from_millis(400),
         start_grace,
+        sync_every: Duration::from_secs(30 * 60),
         transfer: TransferTiming { part_timeout: Duration::from_secs(10), url_margin_ms: 5 * 60 * 1000 },
     }
 }
@@ -230,6 +258,11 @@ impl Env {
             stored: BTreeMap::new(),
             review: Vec::new(),
             review_delay: None,
+            me: None,
+            listing: None,
+            listing_error: None,
+            me_error: None,
+            listing_delay: None,
         }));
         let clock = Arc::new(AtomicI64::new(NOW));
         let (d, k, c) = (Arc::clone(&db), Arc::clone(&knobs), Arc::clone(&clock));
@@ -338,6 +371,21 @@ impl Env {
 
     fn requests(&self) -> usize {
         self.fake.requests().len()
+    }
+
+    /// The calls other than the two reads a sync makes. Only for a test in
+    /// which a sync may run.
+    fn requests_but_sync(&self) -> usize {
+        self.fake
+            .requests()
+            .iter()
+            .filter(|r| !(r.method == "GET" && matches!(r.path.split('?').next(), Some("/v1/me" | "/v1/vods"))))
+            .count()
+    }
+
+    /// The listing calls the server has seen.
+    fn listings(&self) -> usize {
+        self.fake.calls("GET", "/v1/vods").len()
     }
 
     /// The review calls the server has seen.
@@ -584,10 +632,14 @@ async fn client_too_old_stops_every_call() {
         env.tweak(|k| k.create = None);
         // The answer reaches the queue after the fake has sent it.
         env.until_waiting(Waiting::Plan(WaitReason::ClientTooOld)).await;
+        // The start-up sync ran before the create was refused. Nothing is
+        // asked after it, sync's reads included.
+        until(|| env.fake.calls("GET", "/v1/me").len() == 1).await;
+        let before = env.requests();
         env.handle.resume_all();
         env.handle.retry(env.id).await.unwrap();
         env.barrier().await;
-        assert_eq!(env.requests(), 1);
+        assert_eq!(env.requests(), before);
     })
     .await;
 }
@@ -737,7 +789,7 @@ async fn an_unsettled_recording_waits_until_it_settles() {
         env.phase(GameflowPhase::Lobby);
         let list = env.barrier().await;
         assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::NotSettled)));
-        assert_eq!(env.requests(), 0);
+        assert_eq!(env.requests_but_sync(), 0);
 
         env.db.record_settle_step(env.id, Step::Trim, StepState::Done).unwrap();
         env.settled();
@@ -817,7 +869,7 @@ async fn a_recording_that_cannot_be_described_is_failed_and_nothing_is_sent() {
         env.phase(GameflowPhase::Lobby);
         env.until_state(env.id, UploadState::Failed).await;
         assert_eq!(env.row(env.id).last_error.as_deref(), Some("no reader here"));
-        assert_eq!(env.requests(), 0);
+        assert_eq!(env.requests_but_sync(), 0);
     })
     .await;
 }
@@ -847,7 +899,7 @@ async fn pause_all_holds_every_row_and_resume_all_lets_them_go() {
         env.phase(GameflowPhase::Lobby);
         let list = env.barrier().await;
         assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::PausedByUser)));
-        assert_eq!(env.requests(), 0);
+        assert_eq!(env.requests_but_sync(), 0);
 
         env.handle.resume_all();
         env.until_state(env.id, UploadState::Done).await;
@@ -1168,6 +1220,31 @@ async fn a_429_with_a_wait_sends_after_the_wait_and_not_before() {
 }
 
 #[tokio::test]
+async fn a_429_wait_is_never_longer_than_the_longest_backoff() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        let limited = json!({ "error": { "code": "RATE_LIMITED", "message": "slow", "requestId": "r",
+                                         "retryAfter": u64::MAX } });
+        env.tweak(|k| k.review = vec![(429, limited.to_string())]);
+        env.uploaded().await;
+        until(|| env.reviews().len() == 1).await;
+        // The wait is taken from the clock when the answer is handled, so the
+        // clock must not move until it has been.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        env.barrier().await;
+        env.clock.fetch_add(6 * HOUR_MS - 1_000, Ordering::SeqCst);
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), 1, "inside the six hours");
+
+        env.clock.fetch_add(2_000, Ordering::SeqCst);
+        env.settled();
+        until(|| env.reviews().len() == 2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_429_with_a_wait_of_zero_is_not_sent_again() {
     within(async {
         let env = Env::new(1000, 1000).await;
@@ -1249,3 +1326,5 @@ async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
     })
     .await;
 }
+
+mod syncing;

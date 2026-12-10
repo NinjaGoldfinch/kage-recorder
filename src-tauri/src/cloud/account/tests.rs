@@ -742,3 +742,18 @@ async fn an_answer_for_a_link_that_is_gone_is_not_cached() {
     })
     .await;
 }
+
+#[test]
+fn a_logged_path_has_no_query() {
+    assert_eq!(path_for_log("/v1/vods?limit=200&cursor=abc"), "/v1/vods");
+    assert_eq!(path_for_log("/v1/me"), "/v1/me");
+}
+
+#[test]
+fn plan_and_usage_only_parses() {
+    let (plan, usage) = plan_and_usage(me_body("Sam").as_bytes()).expect("parsed");
+    assert!(plan.quota_bytes > 0);
+    assert!(usage.used_bytes >= 0);
+    assert!(plan_and_usage(b"{}").is_none());
+    assert!(plan_and_usage(b"not json").is_none());
+}

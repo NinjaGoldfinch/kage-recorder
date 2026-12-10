@@ -19,7 +19,9 @@
 //! - pause all, which a restart forgets;
 //! - the game phase, as the supervisor publishes it;
 //! - the recordings whose review data is due, and the time before which the
-//!   server asked for none to be sent (a `429` with `retryAfter`).
+//!   server asked for none to be sent (a `429` with `retryAfter`);
+//! - the sync's schedule (asked for, due at, not before), and the plan and
+//!   usage the last complete listing read.
 //!
 //! ## Review data
 //!
@@ -32,9 +34,25 @@
 //! flight keeps it due, because the body in flight was built before it.
 //!
 //! **Due recordings live in memory only.** A restart forgets them, and a send
-//! that fails is dropped. Sync (K1-26) does not send them again, because the
-//! VOD's `review` is no longer `null`. A hold (unlinked, address changed, too
-//! old, a game) keeps the recording due; a `429` with a wait keeps it too.
+//! that fails is dropped. A sync makes a recording due when its VOD's
+//! `review` is `null`, which is how a send that was lost is made good. A hold
+//! (unlinked, address changed, too old, a game) keeps the recording due; a
+//! `429` with a wait keeps it too.
+//!
+//! ## Sync
+//!
+//! [`sync::fetch`] is a future the loop polls, like a review send. It only
+//! reads, so a game starting drops it and it stays due. [`sync::when`] decides
+//! from the queue's facts whether it starts. When it ends complete, the queue
+//! reads the rows again and carries out [`sync::reconcile`]'s changes itself:
+//! a row the cloud lists `ready` goes through the done path
+//! (`Server::Finished`), a null review goes through
+//! [`Handle::review_changed`]'s code, a removed `done` row is deleted by
+//! `Db::upload_remove_done`, and an `over_quota` row is `upload_retry`ed.
+//! `cloud::sync` writes nothing, and the queue writes a row only after its run
+//! has ended; a row with a run or an abort out is not shown to `reconcile` as
+//! free. A sync is asked for at start and by each upload that finishes, and
+//! otherwise runs every [`Timing::sync_every`].
 //!
 //! ## The phase
 //!
@@ -71,9 +89,10 @@ mod tests;
 
 pub use describe::{Describe, Unreadable};
 
-use super::account::Account;
+use super::account::{Account, CloudPlan, CloudUsage};
 use super::plan::{self, Action, Answer, WaitReason};
 use super::review::{self, Sent};
+use super::sync::{self, Fetched};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
 use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
@@ -103,6 +122,8 @@ pub struct Timing {
     /// starting; ten seconds is generous and a daemon with no League client
     /// is not held up longer.
     pub start_grace: Duration,
+    /// How often a sync runs while linked. docs/cloud.md says thirty minutes.
+    pub sync_every: Duration,
     pub transfer: TransferTiming,
 }
 
@@ -111,6 +132,7 @@ impl Default for Timing {
         Self {
             stop_grace: Duration::from_secs(5),
             start_grace: Duration::from_secs(10),
+            sync_every: Duration::from_secs(30 * 60),
             transfer: TransferTiming::default(),
         }
     }
@@ -166,6 +188,7 @@ enum Msg {
     Idle,
     Settled,
     ReviewChanged(Vec<i64>),
+    CachedAccount(oneshot::Sender<Option<(CloudPlan, CloudUsage)>>),
 }
 
 /// What the rest of the daemon holds. Cloneable.
@@ -239,6 +262,14 @@ impl Handle {
         }
     }
 
+    /// The plan and usage the last complete sync read, or `None` before one,
+    /// after the account changed, and whenever no account is linked.
+    // K1-27's command reads it; nothing else does yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn cached_account(&self) -> Result<Option<(CloudPlan, CloudUsage)>, String> {
+        self.ask(Msg::CachedAccount).await
+    }
+
     /// Shown every event the daemon publishes. Only the three the queue acts
     /// on are passed on; nothing else is cloned or queued.
     pub fn on_event(&self, event: &Event) {
@@ -254,6 +285,7 @@ impl Handle {
 
 type RunFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 type ReviewFuture = Pin<Box<dyn Future<Output = Sent> + Send>>;
+type SyncFuture = Pin<Box<dyn Future<Output = Fetched> + Send>>;
 type AbortFuture = Pin<Box<dyn Future<Output = (i64, AbortResult)> + Send>>;
 
 struct Run {
@@ -284,6 +316,7 @@ pub fn spawn(
     timing: Timing,
 ) -> (Handle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::unbounded_channel();
+    let now_fn = Arc::clone(&now);
     let queue = Queue {
         db,
         account,
@@ -311,6 +344,17 @@ pub fn spawn(
         review_stop_at: None,
         review_not_before: None,
         review_became_due: false,
+        sync: None,
+        // The start-up sync is asked for here, and runs once the queue is
+        // ready and an account is linked. Unlinked then, the request is
+        // dropped, and a link does not bring it back.
+        sync_requested: true,
+        // Not due at spawn: the first timer sync is a period after the start,
+        // and a link restarts the period (`Msg::AccountChanged`).
+        sync_next_at: (now_fn)().saturating_add(every_ms(timing)),
+        sync_not_before: 0,
+        sync_wake_at: None,
+        cloud_cache: None,
     };
     (Handle { tx }, tokio::spawn(queue.run(rx)))
 }
@@ -352,6 +396,34 @@ struct Queue {
     review_not_before: Option<i64>,
     /// An id became due during this pass, so the plan is stale.
     review_became_due: bool,
+    /// The listing in flight. It only reads; a game or an account change
+    /// drops it.
+    sync: Option<SyncFuture>,
+    /// Something asked for a sync: the start, or an upload that completed.
+    sync_requested: bool,
+    /// The timer: the next sync is due then (unix milliseconds).
+    sync_next_at: i64,
+    /// A `429` on the listing: no sync before this time, or zero.
+    sync_not_before: i64,
+    sync_wake_at: Option<i64>,
+    /// What the last complete sync read of `/v1/me`. Memory only: no column
+    /// and no setting hold it.
+    cloud_cache: Option<(CloudPlan, CloudUsage)>,
+}
+
+fn every_ms(timing: Timing) -> i64 {
+    i64::try_from(timing.sync_every.as_millis()).unwrap_or(i64::MAX)
+}
+
+async fn next_sync(sync: &mut Option<SyncFuture>) -> Fetched {
+    match sync {
+        Some(future) => {
+            let fetched = future.as_mut().await;
+            *sync = None;
+            fetched
+        }
+        None => std::future::pending().await,
+    }
 }
 
 async fn next_review(review: &mut Option<ReviewRun>) -> (i64, Sent) {
@@ -398,6 +470,9 @@ impl Queue {
             let wake = self.wake_at.map(|t| {
                 Instant::now() + Duration::from_millis(u64::try_from(t - (self.now)()).unwrap_or(0))
             });
+            let sync_wake = self.sync_wake_at.map(|t| {
+                Instant::now() + Duration::from_millis(u64::try_from(t - (self.now)()).unwrap_or(0))
+            });
             tokio::select! {
                 msg = rx.recv() => match msg {
                     Some(msg) => self.handle(msg),
@@ -437,6 +512,11 @@ impl Queue {
                     self.wake_at = None;
                     self.pass();
                 }
+                fetched = next_sync(&mut self.sync) => self.sync_ended(fetched),
+                () = at(sync_wake) => {
+                    self.sync_wake_at = None;
+                    self.pass();
+                }
             }
         }
     }
@@ -463,6 +543,13 @@ impl Queue {
             }
             Msg::AccountChanged => {
                 self.hold = None;
+                // What was listed, asked or cached belongs to the old link,
+                // and a new one waits a period for its first timed sync.
+                self.sync = None;
+                self.cloud_cache = None;
+                self.sync_requested = false;
+                self.sync_not_before = 0;
+                self.sync_next_at = (self.now)().saturating_add(every_ms(self.timing));
                 self.pass();
             }
             Msg::List(reply) => {
@@ -480,17 +567,34 @@ impl Queue {
             }
             Msg::Settled => self.pass(),
             Msg::ReviewChanged(ids) => {
-                for id in ids {
-                    if matches!(
-                        self.db.upload_row(id),
-                        Ok(Some(row)) if row.state == UploadState::Done && row.vod_id.is_some()
-                    ) {
-                        self.push_due(id);
-                    }
-                }
+                self.review_changed(&ids);
                 self.pass();
             }
+            Msg::CachedAccount(reply) => {
+                // A `401` unlinks without a message, so the store decides.
+                let linked = matches!(self.account.link(), Ok(Some(_)));
+                if !linked {
+                    self.cloud_cache = None;
+                }
+                let _ = reply.send(self.cloud_cache.clone());
+            }
         }
+    }
+
+    /// Each of these recordings whose upload is `done` and has a vodId is due
+    /// for its review data again.
+    fn review_changed(&mut self, ids: &[i64]) -> usize {
+        let mut due = 0;
+        for &id in ids {
+            if matches!(
+                self.db.upload_row(id),
+                Ok(Some(row)) if row.state == UploadState::Done && row.vod_id.is_some()
+            ) {
+                self.push_due(id);
+                due += 1;
+            }
+        }
+        due
     }
 
     // ------------------------------------------------------------ the user
@@ -642,6 +746,7 @@ impl Queue {
             review_not_before_ms: self.review_not_before,
         });
         self.carry_out(actions, &rows);
+        self.plan_sync();
         // An action that ended the run in flight frees the slot, and nothing
         // else would plan again: the other rows were told to wait behind it.
         let replan = std::mem::take(&mut self.replan) && self.run.is_none();
@@ -835,12 +940,174 @@ impl Queue {
                 self.push_due_front(id);
             }
             Sent::RateLimited(seconds) => {
-                let wait = i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX);
+                // Never longer than the schedule's longest wait: this one is
+                // held in memory, and nothing but a restart would end a wait
+                // of years.
+                let wait = i64::try_from(seconds.saturating_mul(1000))
+                    .unwrap_or(i64::MAX)
+                    .min(plan::backoff_ms(plan::MAX_ATTEMPTS));
                 self.review_not_before = Some((self.now)().saturating_add(wait));
                 self.push_due_front(id);
             }
         }
         self.pass();
+    }
+
+    // ---------------------------------------------------------------- sync
+
+    /// Starts, stops or arms the timer of the sync, as [`sync::when`] says.
+    /// Reads the store alone for the link: a read-only or address-changed
+    /// hold does not stop a read.
+    fn plan_sync(&mut self) {
+        let linked = matches!(self.account.link(), Ok(Some(_)));
+        if !linked {
+            self.sync = None;
+            self.sync_requested = false;
+            self.sync_wake_at = None;
+            self.cloud_cache = None;
+            return;
+        }
+        let what = sync::when(&sync::Inputs {
+            linked,
+            client_too_old: self.client_too_old,
+            phase: self.phase.as_ref(),
+            ready: self.ready,
+            in_flight: self.sync.is_some(),
+            requested: self.sync_requested,
+            next_at: self.sync_next_at,
+            not_before: self.sync_not_before,
+            now: (self.now)(),
+        });
+        self.sync_wake_at = None;
+        match what {
+            sync::When::Start => self.start_sync(),
+            sync::When::Stop => {
+                info!("cloud", "sync: stopped, a game is on or the account cannot be asked");
+                self.sync = None;
+                // Still due.
+                self.sync_requested = true;
+            }
+            sync::When::WakeAt(at) => self.sync_wake_at = Some(at),
+            sync::When::Idle => {}
+        }
+    }
+
+    fn start_sync(&mut self) {
+        // Asked for again while it runs, it runs once more.
+        self.sync_requested = false;
+        let (db, account, now, timing) =
+            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        self.sync = Some(Box::pin(async move {
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            sync::fetch(&ctx).await
+        }));
+    }
+
+    /// Whatever the result, the next timed sync is a period away. Only a
+    /// complete listing changes anything.
+    fn sync_ended(&mut self, fetched: Fetched) {
+        let now = (self.now)();
+        self.sync_next_at = now.saturating_add(every_ms(self.timing));
+        match fetched {
+            Fetched::Complete(listing) => self.apply_listing(listing),
+            Fetched::RateLimited(seconds) => {
+                // The later of the server's wait, capped like the review
+                // wait, and the timer.
+                if let Some(seconds) = seconds {
+                    let wait = i64::try_from(seconds.saturating_mul(1000))
+                        .unwrap_or(i64::MAX)
+                        .min(plan::backoff_ms(plan::MAX_ATTEMPTS));
+                    self.sync_not_before = now.saturating_add(wait);
+                }
+                info!("cloud", "sync: the server asked for a wait; nothing changed");
+            }
+            Fetched::ClientTooOld => {
+                self.client_too_old = true;
+                info!("cloud", "sync: the server refused this build's version; nothing changed");
+            }
+            Fetched::Incomplete(why) => info!("cloud", "sync: the listing is incomplete, nothing changed: {why}"),
+        }
+        self.pass();
+    }
+
+    /// Carries out what [`sync::reconcile`] returns, against the rows as they
+    /// are now. Every write is one the queue already makes, or the one new
+    /// delete of a `done` row.
+    fn apply_listing(&mut self, listing: sync::Listing) {
+        if !matches!(self.account.link(), Ok(Some(_))) {
+            return;
+        }
+        self.cloud_cache = Some((listing.plan.clone(), listing.usage.clone()));
+        let rows = match self.db.upload_queue_rows() {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn!("cloud", "sync: could not read the upload queue: {e}");
+                return;
+            }
+        };
+        let local: Vec<sync::Local> = rows
+            .iter()
+            .map(|r| sync::Local {
+                recording_id: r.upload.recording_id,
+                client_vod_id: r.upload.client_vod_id.clone(),
+                vod_id: r.upload.vod_id.clone(),
+                state: r.upload.state,
+                done_at: r.done_at,
+                source_bytes: r.upload.source_bytes,
+            })
+            .collect();
+        let mut busy: Vec<i64> = self.aborting.iter().copied().collect();
+        busy.extend(self.run.as_ref().map(|r| r.id));
+        let vod_of = |id: i64| {
+            rows.iter()
+                .find(|r| r.upload.recording_id == id)
+                .and_then(|r| r.upload.vod_id.clone())
+                .filter(|v| review::usable(v))
+        };
+        let (mut done, mut removed, mut due, mut requeued) = (Vec::new(), Vec::new(), 0, 0);
+        for change in sync::reconcile(&listing, &local, &busy) {
+            match change {
+                sync::Change::MarkDone(id) => {
+                    // The plan's own done path, on its next pass.
+                    self.server.insert(id, Server::Finished);
+                    done.push(describe_ids(id, vod_of(id)));
+                }
+                sync::Change::SendReview(id) => {
+                    if !self.review.as_ref().is_some_and(|r| r.id == id) {
+                        due += self.review_changed(&[id]);
+                    }
+                }
+                sync::Change::Remove(id) => match self.db.upload_remove_done(id, listing.started_at) {
+                    Ok(true) => {
+                        self.reviews_due.retain(|due| *due != id);
+                        self.forget(id);
+                        removed.push(describe_ids(id, vod_of(id)));
+                    }
+                    Ok(false) => {}
+                    Err(e) => warn!("cloud", "sync: recording {id}: could not remove the row: {e}"),
+                },
+                sync::Change::Requeue(id) => match self.db.upload_retry(id) {
+                    Ok(true) => {
+                        self.forget(id);
+                        requeued += 1;
+                    }
+                    Ok(false) => {}
+                    Err(e) => warn!("cloud", "sync: recording {id}: could not queue it again: {e}"),
+                },
+                sync::Change::Mismatch { recording_id, listed } => {
+                    let own = vod_of(recording_id).map_or(String::new(), |v| format!(" holds {v} and"));
+                    let listed = if review::usable(&listed) { format!(" the cloud lists {listed}") } else { String::new() };
+                    info!("cloud", "sync: recording {recording_id}{own}{listed}: not the same VOD; left alone");
+                }
+            }
+        }
+        info!(
+            "cloud",
+            "sync: {} VODs listed; marked done: [{}]; removed: [{}]; review data made due: {due}; queued again: {requeued}",
+            listing.vods.len(),
+            done.join(", "),
+            removed.join(", ")
+        );
     }
 
     // ------------------------------------------------------------ the runs
@@ -883,6 +1150,7 @@ impl Queue {
         match outcome {
             Outcome::Finished => {
                 self.server.insert(id, Server::Finished);
+                self.sync_requested = true;
             }
             Outcome::Expired => {
                 self.server.insert(id, Server::Expired);
@@ -930,7 +1198,10 @@ impl Queue {
                     warn!("cloud", "upload {id}: could not write cancelled: {e}");
                 }
             }
-            AbortResult::AlreadyFinished => self.mark_done(id),
+            AbortResult::AlreadyFinished => {
+                self.mark_done(id);
+                self.sync_requested = true;
+            }
             AbortResult::TryAgain | AbortResult::NotLinked => {
                 info!("cloud", "upload {id}: cancelled here; the server's upload is left to expire");
                 if let Err(e) = self.db.upload_mark_cancelled(id) {
@@ -940,6 +1211,14 @@ impl Queue {
         }
         self.forget(id);
         self.pass();
+    }
+}
+
+/// A row for the log: the recording id, and its VOD id when it has a usable one.
+fn describe_ids(id: i64, vod: Option<String>) -> String {
+    match vod {
+        Some(vod) => format!("recording {id} / VOD {vod}"),
+        None => format!("recording {id}"),
     }
 }
 

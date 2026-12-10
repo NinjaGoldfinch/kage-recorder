@@ -156,7 +156,7 @@ pub enum Sent {
 }
 
 /// A VOD id fit for a path: the same characters as an upload id.
-fn usable(vod_id: &str) -> bool {
+pub(crate) fn usable(vod_id: &str) -> bool {
     !vod_id.is_empty()
         && vod_id.len() <= 128
         && vod_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

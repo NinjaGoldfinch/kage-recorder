@@ -200,3 +200,60 @@ where
     let _ = socket.write_all(out.as_bytes()).await;
     let _ = socket.write_all(answer.body.as_bytes()).await;
 }
+
+// ------------------------------------------------------------------ listings
+
+/// One entry of `GET /v1/vods`. `review_set` false is the `null` that sync
+/// looks for.
+pub fn vod(id: &str, client_vod_id: &str, status: &str, review_set: bool) -> serde_json::Value {
+    let review = if review_set { serde_json::json!({ "schemaVersion": 1 }) } else { serde_json::Value::Null };
+    serde_json::json!({
+        "id": id, "clientVodId": client_vod_id, "status": status, "sizeBytes": 1000,
+        "review": review,
+    })
+}
+
+/// `GET /v1/me`, with the plan and usage figures sync reads.
+pub fn me(quota: i64, used: i64, reserved: i64) -> serde_json::Value {
+    serde_json::json!({
+        "user": { "id": "u", "displayName": "Sam", "homeRegion": "euw" },
+        "device": { "id": "d", "name": "PC" },
+        "plan": { "id": "free", "status": "active", "quotaBytes": quota, "maxVodBytes": 500_000,
+                  "retentionDays": null, "maxDevices": 2 },
+        "usage": { "usedBytes": used, "reservedBytes": reserved, "vodCount": 3 },
+        "limits": { "partSize": 16_777_216 },
+    })
+}
+
+/// A paged `GET /v1/vods`: each entry is a page's VODs and the cursor that
+/// asks for the next one. No cursor asks for the first. A cursor no page
+/// handed out is answered `404`.
+#[derive(Default, Clone)]
+pub struct Pages(pub Vec<(Vec<serde_json::Value>, Option<String>)>);
+
+impl Pages {
+    pub fn answer(&self, req: &Req) -> Reply {
+        let cursor = query_of(&req.path, "cursor");
+        let at = match cursor {
+            None => Some(0),
+            Some(c) => self.0.iter().position(|(_, next)| next.as_deref() == Some(c.as_str())).map(|i| i + 1),
+        };
+        match at.and_then(|i| self.0.get(i)) {
+            Some((vods, next)) => reply(200, &serde_json::json!({ "vods": vods, "nextCursor": next }).to_string()),
+            None => reply(404, r#"{"error":{"code":"NOT_FOUND","message":"no","requestId":"r"}}"#),
+        }
+    }
+
+    /// The `limit` and `cursor` of each listing call the fake has seen.
+    pub fn asked(fake: &Fake) -> Vec<(Option<String>, Option<String>)> {
+        fake.calls("GET", "/v1/vods")
+            .iter()
+            .map(|r| (query_of(&r.path, "limit"), query_of(&r.path, "cursor")))
+            .collect()
+    }
+}
+
+fn query_of(path: &str, key: &str) -> Option<String> {
+    let url = reqwest::Url::parse(&format!("http://fake{path}")).unwrap();
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.to_string())
+}

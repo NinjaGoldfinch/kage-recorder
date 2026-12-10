@@ -170,7 +170,7 @@ pub fn retry_at(now_ms: i64, failures: u32, retry_after_ms: Option<i64>) -> i64 
 /// Whether the phase is one in which nothing is sent: from champion select
 /// until the end-of-game screen. Every variant is named, so a new one has to
 /// be placed. A phase this build does not know counts as a game.
-fn in_game(phase: Option<&GameflowPhase>) -> bool {
+pub(crate) fn in_game(phase: Option<&GameflowPhase>) -> bool {
     match phase {
         None => false,
         Some(p) => match p {

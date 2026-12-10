@@ -243,26 +243,49 @@ struct UsageWire {
     vod_count: i64,
 }
 
-fn status_from_me(api_base: String, me: MeWire) -> CloudStatus {
-    CloudStatus {
-        linked: true,
-        api_base,
-        display_name: Some(me.user.display_name),
-        plan: Some(CloudPlan {
+/// The display name, the plan and the usage of one `/v1/me` answer.
+fn split_me(me: MeWire) -> (String, CloudPlan, CloudUsage) {
+    (
+        me.user.display_name,
+        CloudPlan {
             id: me.plan.id,
             status: me.plan.status,
             quota_bytes: me.plan.quota_bytes,
             max_vod_bytes: me.plan.max_vod_bytes,
             retention_days: me.plan.retention_days,
             max_devices: me.plan.max_devices,
-        }),
-        usage: Some(CloudUsage {
+        },
+        CloudUsage {
             used_bytes: me.usage.used_bytes,
             reserved_bytes: me.usage.reserved_bytes,
             vod_count: me.usage.vod_count,
-        }),
+        },
+    )
+}
+
+/// The plan and usage of a `/v1/me` answer, for a caller that keeps them. It
+/// only parses: nothing is cached or written, and the name is not returned.
+pub(crate) fn plan_and_usage(body: &[u8]) -> Option<(CloudPlan, CloudUsage)> {
+    let me: MeWire = serde_json::from_slice(body).ok()?;
+    let (_, plan, usage) = split_me(me);
+    Some((plan, usage))
+}
+
+fn status_from_me(api_base: String, me: MeWire) -> CloudStatus {
+    let (display_name, plan, usage) = split_me(me);
+    CloudStatus {
+        linked: true,
+        api_base,
+        display_name: Some(display_name),
+        plan: Some(plan),
+        usage: Some(usage),
         error: None,
     }
+}
+
+/// A request path as it is logged: without its query, which may hold a cursor.
+pub(crate) fn path_for_log(path: &str) -> &str {
+    path.split('?').next().unwrap_or(path)
 }
 
 /// The error envelope: `{ "error": { "code", "message", "requestId" } }`.
@@ -480,6 +503,12 @@ impl Account {
         self.store.save(&link).unwrap();
     }
 
+    /// The link removed without asking a server.
+    #[cfg(test)]
+    pub(crate) fn unlink_for_test(&self) {
+        self.store.delete().unwrap();
+    }
+
     /// The stored link, for a caller that sends through `send`.
     pub(crate) fn link(&self) -> Result<Option<StoredLink>, String> {
         self.store.load().map_err(|e| format!("could not read the stored token: {e}"))
@@ -580,13 +609,17 @@ impl Account {
                 if self.forget_if_current(db, &link.token)
                     && !self.unlinking.load(Ordering::SeqCst)
                 {
-                    info!("cloud", "{method} {path}: the server rejected the token; unlinked");
+                    info!(
+                        "cloud",
+                        "{method} {}: the server rejected the token; unlinked",
+                        path_for_log(path)
+                    );
                     if let Some(hook) = self.on_unlinked.as_ref() {
                         hook();
                     }
                 }
             }
-            Err(e) => warn!("cloud", "{method} {path}: {e}"),
+            Err(e) => warn!("cloud", "{method} {}: {e}", path_for_log(path)),
             Ok(_) => {}
         }
         result
