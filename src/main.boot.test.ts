@@ -114,6 +114,16 @@ describe("booting the frontend", () => {
     localStorage.removeItem("kage.review.railOpen");
   });
 
+  it("links main.css, then app.css, inside <head>", () => {
+    const head = indexHtml.slice(indexHtml.indexOf("<head>"), indexHtml.indexOf("</head>"));
+    const main = head.indexOf('href="/src/lib/styles/main.css"');
+    const app = head.indexOf('href="/src/lib/styles/app.css"');
+    expect(main).toBeGreaterThan(-1);
+    expect(app).toBeGreaterThan(main);
+    // Plain stylesheet links block render, so both are in place before paint.
+    expect(head).toMatch(/<link rel="stylesheet" href="\/src\/lib\/styles\/main\.css"/);
+  });
+
   it("ships markup with no theme attribute and no inline script", () => {
     expect(indexHtml).not.toContain("data-theme");
     // A module script with a `src` is fine; one with a body is a boot script.

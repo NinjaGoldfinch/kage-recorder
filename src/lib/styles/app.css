@@ -805,7 +805,7 @@ button:disabled {
 }
 
 /* Deliberately NOT tokenised. This overlay sits on top of black video in
- * both themes, so a light-theme surface colour here would put pale text on
+ * the theme, so a pale surface colour here would put pale text on
  * a pale panel over a black frame — and it only ever appears when a video
  * fails to decode, which is the worst moment to discover it. */
 .video-error {
@@ -842,8 +842,8 @@ button:disabled {
 /* --- In-player controls ----------------------------------------------
  *
  * Deliberately NOT tokenised, for the same reason as `.video-error` above:
- * this bar sits over black video in both themes, so light-theme `--text`
- * would put dark text on a dark frame. Fixed light colours instead.
+ * this bar sits over black video, so a theme's `--text` could put dark text
+ * on a dark frame. Fixed light colours instead.
  *
  * The whole overlay lives inside `.player-wrap` because that is the element
  * `requestFullscreen` is called on — see the `:fullscreen` rules above. */

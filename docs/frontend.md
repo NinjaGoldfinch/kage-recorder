@@ -1683,6 +1683,13 @@ and `--text` from `:root`, so `app.css`'s `body` rule sets those four to
 `inherit`. Without the lines every view would shrink. R1-08 removes them with
 the file.
 
+**What `ninja-design/base.css` adds beyond `body`:** an `outline-color` of
+`--color-accent` on every element, a `:focus-visible` outline, and
+`html:has(dialog:modal) { overflow: hidden }`. All are in the base layer, so
+`app.css` overrides them: it has its own unlayered `:focus-visible`, every
+outline in it is a shorthand that sets the colour, and `body` already has
+`overflow: hidden`.
+
 **Preflight is left out.** `main.css` imports `tailwindcss/theme.css` and
 `tailwindcss/utilities.css` and not `tailwindcss/preflight.css`, because
 preflight resets user-agent defaults (heading sizes, margins, button and list
