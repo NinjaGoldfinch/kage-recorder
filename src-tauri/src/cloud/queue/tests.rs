@@ -207,6 +207,9 @@ struct Env {
     task: tokio::task::JoinHandle<()>,
     timing: Timing,
     describe: Arc<dyn Describe>,
+    /// Every event the queue and transfer published, in order.
+    events: Arc<Mutex<Vec<Event>>>,
+    report: Arc<Report>,
 }
 
 impl Drop for Env {
@@ -272,7 +275,12 @@ impl Env {
         account.link_for_test(&fake.base, TOKEN);
         let account = Arc::new(account);
 
+        let events: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let sink = Arc::clone(&events);
+        let report = Arc::new(Report::new(Arc::new(move |event| sink.lock().unwrap().push(event))));
         let mut env = Env {
+            events,
+            report,
             db,
             account,
             fake,
@@ -319,6 +327,7 @@ impl Env {
             self.dir.clone(),
             Arc::new(move || clock.load(Ordering::SeqCst)),
             self.timing,
+            Arc::clone(&self.report),
         );
         self.handle = handle;
         self.task = task;
@@ -348,6 +357,18 @@ impl Env {
         self.handle.enqueue(self.id).await.unwrap()
     }
 
+    /// Queues the row again once the cancel's DELETE has been answered: until
+    /// then the queue refuses, because the abort's answer decides the row.
+    async fn enqueue_after_abort(&self) -> Enqueued {
+        loop {
+            match self.handle.enqueue(self.id).await {
+                Ok(result) => return result,
+                Err(e) if e.contains("still being sent") => tokio::time::sleep(Duration::from_millis(10)).await,
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
     fn phase(&self, phase: GameflowPhase) {
         self.handle.on_event(&Event::LcuPhase { phase: Some(phase), client_present: true });
     }
@@ -361,7 +382,7 @@ impl Env {
     }
 
     /// Everything sent before this has been handled when it returns.
-    async fn barrier(&self) -> Vec<Entry> {
+    async fn barrier(&self) -> Vec<UploadEntry> {
         self.handle.list().await.unwrap()
     }
 
@@ -575,7 +596,7 @@ async fn read_only_is_held_until_resume_all() {
         env.phase(GameflowPhase::Lobby);
         until(|| env.creates() == 1).await;
         // The answer reaches the queue after the fake has sent it.
-        env.until_waiting(Waiting::ReadOnly).await;
+        env.until_waiting(UploadWait::ReadOnly).await;
         env.settled();
         let list = env.barrier().await;
         assert_eq!(env.creates(), 1, "the row is not prepared again at once");
@@ -597,13 +618,13 @@ async fn a_changed_address_is_held_until_the_account_changes() {
         env.db.set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9").unwrap();
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
-        env.until_waiting(Waiting::AddressChanged).await;
+        env.until_waiting(UploadWait::AddressChanged).await;
         env.settled();
         env.barrier().await;
         assert_eq!(env.requests(), 0);
 
         env.db.set_ui_pref(API_BASE_KEY, &right).unwrap();
-        env.handle.account_changed();
+        env.handle.account_changed(None);
         env.until_state(env.id, UploadState::Done).await;
     })
     .await;
@@ -611,9 +632,9 @@ async fn a_changed_address_is_held_until_the_account_changes() {
 
 impl Env {
     /// Polls the list until the first row says this.
-    async fn until_waiting(&self, waiting: Waiting) {
+    async fn until_waiting(&self, waiting: UploadWait) {
         loop {
-            if self.barrier().await.first().and_then(|e| e.waiting) == Some(waiting) {
+            if self.barrier().await.first().and_then(|e| e.waiting.clone()) == Some(waiting.clone()) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -631,7 +652,7 @@ async fn client_too_old_stops_every_call() {
         until(|| env.creates() == 1).await;
         env.tweak(|k| k.create = None);
         // The answer reaches the queue after the fake has sent it.
-        env.until_waiting(Waiting::Plan(WaitReason::ClientTooOld)).await;
+        env.until_waiting(UploadWait::ClientTooOld).await;
         // The start-up sync ran before the create was refused. Nothing is
         // asked after it, sync's reads included.
         until(|| env.fake.calls("GET", "/v1/me").len() == 1).await;
@@ -697,7 +718,7 @@ async fn a_user_cancel_in_flight_drops_the_run_and_aborts() {
         env.stalled(3).await;
         env.handle.cancel(env.id).await.unwrap();
         env.until_state(env.id, UploadState::Cancelled).await;
-        assert_eq!(env.fake.calls("DELETE", "/v1/uploads/UP1").len(), 1);
+        until(|| env.fake.calls("DELETE", "/v1/uploads/UP1").len() == 1).await;
         let puts = env.fake.puts().len();
         env.barrier().await;
         assert_eq!(env.fake.puts().len(), puts);
@@ -713,6 +734,10 @@ async fn a_cancel_the_server_cannot_take_is_cancelled_here() {
         env.stalled(3).await;
         env.handle.cancel(env.id).await.unwrap();
         env.until_state(env.id, UploadState::Cancelled).await;
+        until(|| env.fake.calls("DELETE", "/v1/uploads/UP1").len() == 1).await;
+        env.barrier().await;
+        // The answer changed nothing: the row was cancelled before it came.
+        assert_eq!(env.state(env.id), UploadState::Cancelled);
         assert_eq!(env.fake.calls("DELETE", "/v1/uploads/UP1").len(), 1);
     })
     .await;
@@ -727,7 +752,7 @@ async fn a_user_cancel_during_a_game_sends_its_one_delete() {
         env.until_state(env.id, UploadState::Paused).await;
         env.handle.cancel(env.id).await.unwrap();
         env.until_state(env.id, UploadState::Cancelled).await;
-        assert_eq!(env.fake.calls("DELETE", "/v1/uploads/UP1").len(), 1);
+        until(|| env.fake.calls("DELETE", "/v1/uploads/UP1").len() == 1).await;
         // Asking again does nothing.
         env.handle.cancel(env.id).await.unwrap();
         env.barrier().await;
@@ -753,7 +778,8 @@ async fn a_game_stops_the_row_in_flight_while_a_delete_is_stalled() {
 
         env.phase(GameflowPhase::InProgress);
         env.until_state(env.id, UploadState::Paused).await;
-        assert_eq!(env.state(other), UploadState::Paused, "the delete is still out");
+        // Written before the delete went out, and still being sent.
+        assert_eq!(env.state(other), UploadState::Cancelled, "the delete is still out");
     })
     .await;
 }
@@ -788,7 +814,7 @@ async fn an_unsettled_recording_waits_until_it_settles() {
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         let list = env.barrier().await;
-        assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::NotSettled)));
+        assert_eq!(list[0].waiting, Some(UploadWait::NotSettled));
         assert_eq!(env.requests_but_sync(), 0);
 
         env.db.record_settle_step(env.id, Step::Trim, StepState::Done).unwrap();
@@ -898,7 +924,7 @@ async fn pause_all_holds_every_row_and_resume_all_lets_them_go() {
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         let list = env.barrier().await;
-        assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::PausedByUser)));
+        assert_eq!(list[0].waiting, Some(UploadWait::PausedByUser));
         assert_eq!(env.requests_but_sync(), 0);
 
         env.handle.resume_all();
@@ -938,7 +964,7 @@ async fn a_cancelled_row_queued_again_after_its_file_changed_uploads() {
             k.stall_all = false;
             k.size = 4000;
         });
-        assert_eq!(env.enqueue().await, Enqueued::Requeued);
+        assert_eq!(env.enqueue_after_abort().await, Enqueued::Requeued);
         env.until_state(env.id, UploadState::Done).await;
         let row = env.row(env.id);
         assert_eq!(row.client_vod_id, first_id);
@@ -982,7 +1008,7 @@ async fn the_list_says_where_each_row_is() {
         assert_eq!(list[0].state, UploadState::Queued);
         assert_eq!(list[0].reason, UploadReason::Manual);
         assert_eq!(list[0].source_bytes, 3000);
-        assert_eq!(list[0].waiting, Some(Waiting::Plan(WaitReason::Game)));
+        assert_eq!(list[0].waiting, Some(UploadWait::Game));
     })
     .await;
 }
@@ -1177,7 +1203,7 @@ async fn a_401_keeps_the_review_due_until_the_account_is_linked_again() {
         assert_eq!(env.reviews().len(), 1, "unlinked: nothing is sent");
 
         env.account.link_for_test(&env.fake.base, TOKEN);
-        env.handle.account_changed();
+        env.handle.account_changed(None);
         until(|| env.reviews().len() == 2).await;
     })
     .await;
@@ -1327,4 +1353,5 @@ async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
     .await;
 }
 
+mod events;
 mod syncing;

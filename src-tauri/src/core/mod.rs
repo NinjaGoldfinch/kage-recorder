@@ -29,7 +29,10 @@ pub mod dispatch;
 pub use dispatch::{command_names, dispatch, dispatch_blocking, is_async_command};
 
 mod cloud;
-pub use cloud::{cloud_link_with_token, cloud_status, cloud_unlink};
+pub use cloud::{
+    cloud_delete_vod, cloud_link_with_token, cloud_status, cloud_unlink, upload_cancel, upload_enqueue, upload_list,
+    upload_pause_all, upload_resume_all, upload_retry,
+};
 
 mod review;
 pub use review::{

@@ -34,9 +34,12 @@ use serde::Serialize;
 /// so a variant added to an existing topic reaches every subscriber that
 /// already wanted that kind of thing without a client change.
 ///
-/// Five, fixed, and deliberately not derived from the event table: the set is
+/// Six, fixed, and deliberately not derived from the event table: the set is
 /// part of the contract's shape, and a topic that existed only because some
-/// event named it would appear and vanish as events came and went.
+/// event named it would appear and vanish as events came and went. The sixth,
+/// `Cloud`, is for the upload queue and the device account: `uploadProgress`
+/// comes up to twice a second during an upload, and on `Library` it would
+/// wake every library listener that often.
 // `Deserialize` because WS3.1 made this an *inbound* type as well: a client
 // names the topics it wants in a `subscribe` frame, so the daemon has to read
 // one off the wire as well as write one.
@@ -54,6 +57,8 @@ pub enum Topic {
     Library,
     /// Update check and install progress.
     Update,
+    /// The upload queue and the device account.
+    Cloud,
     /// The daemon's own lifecycle, and the transport's health. The main UI
     /// subscribes to everything but this.
     Daemon,
@@ -341,6 +346,34 @@ contract_events! {
         status: crate::update::UpdateStatus,
     } => Update,
 
+    /// The device account changed: linked, unlinked (also by a `401`), or a
+    /// sync read a different plan or usage. Never carries the token.
+    CloudAccountChanged {
+        status: crate::cloud::account::CloudStatus,
+    } => Cloud,
+
+    /// An upload row changed: its state, or why it waits. `state` is `None`
+    /// when the row is gone. The reason it waits is not in the event; a client
+    /// reads `upload_list`.
+    UploadStateChanged {
+        recording_id: i64,
+        state: Option<crate::db::UploadState>,
+        bytes_sent: i64,
+        source_bytes: i64,
+    } => Cloud,
+
+    /// How far an upload has got: the parts that are finished, not the bytes
+    /// of a part in flight. At most twice a second. The rate is over the last
+    /// minute and the time remaining follows from it; either is `None` while
+    /// there is too little to say.
+    UploadProgress {
+        recording_id: i64,
+        bytes_sent: i64,
+        source_bytes: i64,
+        bytes_per_second: Option<i64>,
+        seconds_remaining: Option<i64>,
+    } => Cloud,
+
     /// Sent before the daemon starts tearing down, so a UI can say why it is
     /// about to lose its connection instead of reporting a dead pipe.
     DaemonShuttingDown {
@@ -390,7 +423,7 @@ mod tests {
     /// variant appearing or disappearing should be a deliberate diff, not a
     /// silent one.
     ///
-    /// **Fifteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
+    /// **Eighteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
     /// addition, and it is one WS3.3 forced rather than one anybody wanted: the
     /// tray moved into the daemon, so Open and Settings have to reach a window
     /// in another process, and the pipe is the only channel between them.
@@ -398,11 +431,12 @@ mod tests {
     /// window as well as a toast, and no existing event carries one.
     /// `RecordingSettled` is the third: a recording owing nothing more is not
     /// any other event's meaning. Appendix B calls itself a draft; this is
-    /// what it looks like to depart from it on purpose.
+    /// what it looks like to depart from it on purpose. The three cloud events
+    /// (the account, a row's state, an upload's progress) are the last.
     #[test]
-    fn the_event_surface_is_fifteen_variants() {
-        assert_eq!(event_names().len(), 15);
-        assert_eq!(event_manifest().len(), 15);
+    fn the_event_surface_is_eighteen_variants() {
+        assert_eq!(event_names().len(), 18);
+        assert_eq!(event_manifest().len(), 18);
     }
 
     /// Two lists generated from one table cannot disagree — but they can both
@@ -421,7 +455,7 @@ mod tests {
     }
 
     /// The generated `topic()` is total by construction; what this checks is
-    /// that the table actually *uses* all five topics. A topic nothing is
+    /// that the table actually *uses* all six topics. A topic nothing is
     /// delivered on is a subscription a client can make and never hear from,
     /// which is worse than not offering it.
     #[test]
@@ -432,11 +466,12 @@ mod tests {
             Topic::Lcu,
             Topic::Library,
             Topic::Update,
+            Topic::Cloud,
             Topic::Daemon,
         ] {
             assert!(used.contains(&topic), "no event is delivered on {topic:?}");
         }
-        assert_eq!(used.len(), 5);
+        assert_eq!(used.len(), 6);
     }
 
     /// `topic()` and the manifest are generated from one table, so this is
@@ -628,6 +663,139 @@ mod tests {
                     field.ty
                 );
             }
+        }
+    }
+
+    /// What crosses the boundary for the cloud, field by field. Exact, not
+    /// "contains": a field added to any of these, the token above all, fails
+    /// here until it is added on purpose.
+    #[test]
+    fn the_cloud_payloads_have_exactly_these_fields() {
+        use crate::cloud::account::{CloudPlan, CloudStatus, CloudUsage};
+        use crate::cloud::queue::{UploadEntry, UploadWait};
+        use crate::db::{Enqueued, UploadReason, UploadState};
+        use serde_json::{Value, json};
+
+        fn exact(v: &Value, want: &[&str]) {
+            let mut got: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            got.sort();
+            let mut want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
+            want.sort();
+            assert_eq!(got, want, "{v}");
+        }
+        const STATUS: [&str; 6] = ["linked", "api_base", "display_name", "plan", "usage", "error"];
+
+        let plan = CloudPlan {
+            id: "free".into(),
+            status: "active".into(),
+            quota_bytes: 1,
+            max_vod_bytes: 1,
+            retention_days: None,
+            max_devices: 1,
+        };
+        let usage = CloudUsage { used_bytes: 1, reserved_bytes: 1, vod_count: 1 };
+        let status = CloudStatus {
+            linked: true,
+            api_base: "https://api.example".into(),
+            display_name: Some("Ada".into()),
+            plan: Some(plan),
+            usage: Some(usage),
+            error: None,
+        };
+        let status_json = serde_json::to_value(&status).unwrap();
+        exact(&status_json, &STATUS);
+        exact(&status_json["plan"], &["id", "status", "quota_bytes", "max_vod_bytes", "retention_days", "max_devices"]);
+        exact(&status_json["usage"], &["used_bytes", "reserved_bytes", "vod_count"]);
+
+        let account = serde_json::to_value(Event::CloudAccountChanged { status }).unwrap();
+        exact(&account, &["type", "status"]);
+        assert_eq!(account["type"], "cloudAccountChanged");
+        exact(&account["status"], &STATUS);
+
+        let changed = serde_json::to_value(Event::UploadStateChanged {
+            recording_id: 1,
+            state: Some(UploadState::OverQuota),
+            bytes_sent: 2,
+            source_bytes: 3,
+        })
+        .unwrap();
+        exact(&changed, &["type", "recordingId", "state", "bytesSent", "sourceBytes"]);
+        assert_eq!(changed["state"], "over_quota");
+        let gone = serde_json::to_value(Event::UploadStateChanged {
+            recording_id: 1,
+            state: None,
+            bytes_sent: 0,
+            source_bytes: 0,
+        })
+        .unwrap();
+        assert_eq!(gone["state"], Value::Null);
+
+        let progress = serde_json::to_value(Event::UploadProgress {
+            recording_id: 1,
+            bytes_sent: 2,
+            source_bytes: 3,
+            bytes_per_second: Some(4),
+            seconds_remaining: None,
+        })
+        .unwrap();
+        exact(
+            &progress,
+            &["type", "recordingId", "bytesSent", "sourceBytes", "bytesPerSecond", "secondsRemaining"],
+        );
+
+        let entry = UploadEntry {
+            recording_id: 1,
+            state: UploadState::Queued,
+            reason: UploadReason::Auto,
+            queued_at: 2,
+            source_bytes: 3,
+            bytes_sent: 4,
+            attempts: 5,
+            next_attempt_at: None,
+            last_error: None,
+            waiting: Some(UploadWait::Game),
+        };
+        let entry_json = serde_json::to_value(&entry).unwrap();
+        exact(
+            &entry_json,
+            &[
+                "recordingId", "state", "reason", "queuedAt", "sourceBytes", "bytesSent", "attempts",
+                "nextAttemptAt", "lastError", "waiting",
+            ],
+        );
+
+        let waits = [
+            (UploadWait::ClientTooOld, json!({"kind": "clientTooOld"})),
+            (UploadWait::Unlinked, json!({"kind": "unlinked"})),
+            (UploadWait::PausedByUser, json!({"kind": "pausedByUser"})),
+            (UploadWait::Game, json!({"kind": "game"})),
+            (UploadWait::NotSettled, json!({"kind": "notSettled"})),
+            (UploadWait::NoDiskSpace, json!({"kind": "noDiskSpace"})),
+            (UploadWait::Backoff { until: 9 }, json!({"kind": "backoff", "until": 9})),
+            (UploadWait::Behind { recording_id: 7 }, json!({"kind": "behind", "recordingId": 7})),
+            (UploadWait::ReadOnly, json!({"kind": "readOnly"})),
+            (UploadWait::AddressChanged, json!({"kind": "addressChanged"})),
+        ];
+        for (wait, want) in waits {
+            assert_eq!(serde_json::to_value(&wait).unwrap(), want);
+            let back: UploadWait = serde_json::from_value(want).unwrap();
+            assert_eq!(back, wait);
+        }
+
+        assert_eq!(serde_json::to_value(Enqueued::New).unwrap(), "new");
+        assert_eq!(serde_json::to_value(Enqueued::Requeued).unwrap(), "requeued");
+        assert_eq!(serde_json::to_value(Enqueued::AlreadyQueued).unwrap(), "alreadyQueued");
+        assert_eq!(serde_json::to_value(UploadReason::Manual).unwrap(), "manual");
+        assert_eq!(serde_json::to_value(UploadReason::Auto).unwrap(), "auto");
+
+        // The window reads what the daemon wrote.
+        for event in [&account, &changed, &gone, &progress] {
+            let back: Event = serde_json::from_value(event.clone()).unwrap();
+            assert_eq!(&serde_json::to_value(&back).unwrap(), event);
+        }
+        // Nothing carries a token, as a key or a value.
+        for text in [account.to_string(), changed.to_string(), progress.to_string(), entry_json.to_string()] {
+            assert!(!text.to_lowercase().contains("token"), "{text}");
         }
     }
 }

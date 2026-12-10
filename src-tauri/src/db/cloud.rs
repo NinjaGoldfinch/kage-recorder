@@ -8,7 +8,8 @@
 macro_rules! spelled_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+        #[serde(rename_all = "snake_case")]
         pub enum $name {
             $($variant),+
         }
@@ -103,7 +104,8 @@ pub struct QueueRow {
 }
 
 /// What `upload_enqueue` did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
 pub enum Enqueued {
     /// A row that did not exist.
     New,
@@ -726,6 +728,18 @@ mod tests {
             assert_eq!(UploadState::parse(text), None);
         }
         assert_eq!(UploadReason::parse("Auto"), None);
+    }
+
+    #[test]
+    fn the_wire_spelling_is_the_stored_spelling() {
+        for s in UploadState::ALL {
+            assert_eq!(serde_json::to_string(s).unwrap(), format!("\"{}\"", s.as_str()));
+        }
+        for r in UploadReason::ALL {
+            assert_eq!(serde_json::to_string(r).unwrap(), format!("\"{}\"", r.as_str()));
+        }
+        assert_eq!(serde_json::to_string(&Enqueued::AlreadyQueued).unwrap(), "\"alreadyQueued\"");
+        assert_eq!(serde_json::to_string(&Enqueued::New).unwrap(), "\"new\"");
     }
 
     #[test]

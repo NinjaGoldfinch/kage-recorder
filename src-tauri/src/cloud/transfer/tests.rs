@@ -212,6 +212,7 @@ struct Env {
     dir: PathBuf,
     file: Vec<u8>,
     unlinked: Arc<AtomicUsize>,
+    report: Report,
 }
 
 impl Drop for Env {
@@ -276,11 +277,12 @@ impl Env {
             dir,
             file,
             unlinked,
+            report: Report::silent(),
         }
     }
 
     fn ctx(&self) -> Ctx<'_> {
-        Ctx { account: &self.account, db: &self.db, now: &*self.now, timing: self.timing }
+        Ctx { account: &self.account, db: &self.db, now: &*self.now, timing: self.timing, report: &self.report }
     }
 
     fn tweak(&self, f: impl FnOnce(&mut Knobs)) {
@@ -1014,7 +1016,7 @@ async fn abort_has_its_own_four_results_and_writes_nothing() {
         assert_eq!(env.row(), before);
 
         let account = Account::new();
-        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing };
+        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing, report: &env.report };
         let calls = env.fake.requests().len();
         assert_eq!(abort(&ctx, env.id).await, AbortResult::NotLinked);
         assert_eq!(env.fake.requests().len(), calls);
@@ -1029,7 +1031,7 @@ async fn nothing_is_sent_with_no_link() {
     within(async {
         let env = Env::new(2000, 1000).await;
         let account = Account::new();
-        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing };
+        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing, report: &env.report };
         assert_eq!(prepare(&ctx, env.id, &create()).await, Outcome::Unlinked);
         assert_eq!(start_over(&ctx, env.id, &create()).await, Outcome::Unlinked);
         assert!(env.fake.requests().is_empty());

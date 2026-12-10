@@ -25,6 +25,7 @@
 
 use super::account::{check_store_url, Account, ApiError};
 use super::plan;
+use super::report::Report;
 use crate::db::{Db, DbError, UploadPart, UploadRow, UploadState};
 use crate::{info, warn};
 use base64::Engine as _;
@@ -82,6 +83,8 @@ pub struct Ctx<'a> {
     /// Unix milliseconds.
     pub now: &'a Clock,
     pub timing: Timing,
+    /// Told after every row write that changes what a client shows.
+    pub report: &'a Report,
 }
 
 /// What `POST /v1/uploads` takes beyond `clientVodId` and `sizeBytes`, which
@@ -256,6 +259,7 @@ fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
             if let Err(e) = ctx.db.upload_refused(id, state, &why) {
                 warn!("cloud", "upload {id}: could not write {}: {e}", state.as_str());
             }
+            ctx.report.state(ctx.db, id, ctx.now);
             match state {
                 UploadState::OverQuota => Outcome::OverQuota,
                 _ => Outcome::Failed(why),
@@ -265,6 +269,7 @@ fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
             if let Err(e) = ctx.db.upload_set_state(id, UploadState::Uploading) {
                 warn!("cloud", "upload {id}: could not write uploading: {e}");
             }
+            ctx.report.state(ctx.db, id, ctx.now);
             record_retry(ctx, id, &why, None)
         }
         Err(Fail::Retry { why, retry_after_s }) => record_retry(ctx, id, &why, retry_after_s),
@@ -305,6 +310,7 @@ pub async fn start_over(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Outcom
     if let Err(e) = ctx.db.upload_clear_for_start_over(id) {
         return settle(ctx, id, Err(db_fail(e)));
     }
+    ctx.report.state(ctx.db, id, ctx.now);
     prepare(ctx, id, create).await
 }
 
@@ -385,6 +391,7 @@ async fn run_prepare(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Result<Ou
     ctx.db
         .upload_created(id, &answer.vod_id, &answer.upload_id, answer.part_size)
         .map_err(db_fail)?;
+    ctx.report.state(ctx.db, id, ctx.now);
     let concurrency = answer
         .max_concurrent_parts
         .unwrap_or(MAX_CONCURRENT_PARTS as i64)
@@ -409,6 +416,7 @@ async fn run_resume(ctx: &Ctx<'_>, id: i64) -> Result<Outcome, Fail> {
     let link = need_link(ctx)?;
     check_file(&row).await?;
     ctx.db.upload_set_state(id, UploadState::Uploading).map_err(db_fail)?;
+    ctx.report.state(ctx.db, id, ctx.now);
 
     let held = get_upload(ctx, &link, &upload_id, Run::Resume).await?;
     if held.status == "ready" {
@@ -669,7 +677,9 @@ async fn reconcile_parts(
             });
         }
     }
-    ctx.db.upload_replace_parts(id, &kept).map_err(db_fail)
+    ctx.db.upload_replace_parts(id, &kept).map_err(db_fail)?;
+    ctx.report.parts_replaced(ctx.db, id, ctx.now);
+    Ok(())
 }
 
 /// What one upload's sending needs, so a function does not take eight arguments.
@@ -762,7 +772,9 @@ impl<'a, 'c> Work<'a, 'c> {
                 self.ctx
                     .db
                     .upload_store_part(self.id, number, &etag, &data.md5_hex)
-                    .map_err(db_fail)
+                    .map_err(db_fail)?;
+                self.ctx.report.part_stored(self.ctx.db, self.id, self.ctx.now);
+                Ok(())
             }
             _ => Err(retry(format!("part {number}: the store's ETag is not the part's MD5"))),
         }
@@ -848,6 +860,7 @@ impl<'a, 'c> Work<'a, 'c> {
 
     async fn complete(&self, run: Run) -> Result<Outcome, Fail> {
         self.ctx.db.upload_set_state(self.id, UploadState::Completing).map_err(db_fail)?;
+        self.ctx.report.state(self.ctx.db, self.id, self.ctx.now);
         let held = self.ctx.db.upload_parts(self.id).map_err(db_fail)?;
         let in_order = held.len() == self.geometry.part_count as usize
             && held.iter().zip(1u32..).all(|(p, n)| p.part_number == n);

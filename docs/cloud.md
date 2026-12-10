@@ -137,6 +137,29 @@ In K1 the only way into `queued` is the user asking. Automatic policies, which
 queue a recording when it settles, are *later*
 (see "What triggers an upload").
 
+### The order of a cancel
+
+A cancel writes `cancelled` first and then sends `DELETE /v1/uploads/{id}`.
+The row keeps its `upload_id`, which the abort reads, and the row is `cancelled`
+whatever the abort's answer is:
+
+- A stop of the daemon while the `DELETE` is out leaves a `cancelled` row.
+  Nothing sends the `DELETE` again. The server's upload is not aborted, so it
+  expires on its own after its idle expiry (48 hours) and only then releases the
+  bytes it reserved. A test stops the queue during the `DELETE` and starts a
+  second one over the same database.
+- The abort answered, or could not be answered (`TryAgain`, `NotLinked`): the
+  row stays `cancelled` and nothing more is written. A `404` is an answer.
+- `AlreadyFinished` (`403`): the cloud holds the VOD, so the `cancelled` row
+  becomes `done`, with the `vod_id` it already had. Its review data is due, and
+  a sync is asked for.
+- While the abort is out, a second cancel answers `Ok` and sends nothing (the
+  row is already `cancelled`), and an enqueue of the same recording is refused
+  with "the cancel is still being sent to the server; try again in a moment". A
+  new create would clear the `upload_id` under the abort and race
+  `AlreadyFinished`. Retry ignores a `cancelled` row, and a sync treats a row
+  whose abort is out as busy.
+
 ### The rules `plan::next` encodes
 
 K1-22 has a test case, as data, for every row.
@@ -528,6 +551,9 @@ Answer:
 - `403 FORBIDDEN` while the VOD is still uploading: cancel the upload instead.
 - The VOD becomes `deleting`, and is listed as such until the server has
   removed its files.
+- The recorder calls it from `cloud_delete_vod` only, through
+  `Account::delete_vod`, which refuses an id that is not shaped like one before
+  it builds the path.
 
 ### Versioning
 
@@ -704,8 +730,8 @@ What is decided where the table is silent (K1-26):
   the first timed one is thirty minutes after the link.
 - **Plan and usage.** The last complete listing's `/v1/me` is kept in the
   daemon's memory, in the queue. No column and no setting hold it, and it is
-  gone after a restart, an unlink or a `401`. Whether `cloud_status` reads it
-  is K1-27's decision.
+  gone after a restart, an unlink or a `401`. `cloud_status` reads it (see
+  "Contract additions").
 - **Room.** `quotaBytes - usedBytes - reservedBytes`. `over_quota` rows are
   taken oldest queued first; each that fits is queued again and its bytes come
   off the room. A row larger than `maxVodBytes` is never queued again: a `413`
@@ -801,7 +827,95 @@ event is. The mock transport answers every K1 command from fixtures.
 | `uploadProgress` | At most twice a second: bytes sent, rate, time remaining | K1 |
 
 The token goes in through `cloud_link_with_token` and never comes back out: no
-command or event carries it.
+command or event carries it, and no command logs its arguments. A test pins
+every field of every type that crosses (`CloudStatus`, `CloudPlan`,
+`CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
+`UploadReason` and the payload of each event) and fails when one is added.
+
+All of these are RPCs to the daemon. The window never links the queue or the
+capture backend.
+
+### The commands
+
+- **`upload_enqueue(recordingId)`** answers `new`, `requeued` or `alreadyQueued`.
+  It is refused while a cancel of the same upload is still being sent.
+- **`upload_cancel(recordingId)`**, **`upload_retry(recordingId)`** (answers
+  whether a row changed), **`upload_pause_all`**, **`upload_resume_all`**.
+- **`upload_list`** answers one `UploadEntry` per row, with the state, the
+  finished bytes, the attempts and the reason the row waits, when it does:
+  `clientTooOld`, `unlinked`, `pausedByUser`, `game`, `notSettled`,
+  `noDiskSpace`, `backoff` (until), `behind` (the recording), `readOnly` or
+  `addressChanged`.
+- **`cloud_delete_vod(recordingId)`** is for a recording whose row is `done` and
+  has a `vod_id`; any other row is refused with no request. It calls
+  `DELETE /v1/vods/{id}`: a `204` is success, a `404` is "the cloud has no such
+  copy, or it belongs to another account", a `403` is "the upload has not
+  finished; cancel it instead", and a `401` unlinks as every call does. It
+  **writes no upload row and deletes no local file**: after a `204` it asks for a
+  sync, and the sync drops the `done` row once the cloud lists the VOD
+  `deleting` (which counts as absent). After a `404`, a `403` or no answer it
+  asks for none. A game does not hold it back: it is one small request the user
+  made, as a cancel is not held back. It cannot delete a cloud copy whose row is
+  `done` with no `vod_id`, or one that was uploaded under another account (the
+  rows do not record which account), and both are left open.
+- **`cloud_status`** reads the plan and usage from the queue's cache when it
+  holds them, and asks `GET /v1/me` only when it holds none. Linking keeps what
+  the link read as the cache, so a status after a link asks nothing. What the
+  cache costs: `cloud_status` no longer notices a revoked token or new usage by
+  itself. The queue's next call does (a `401` unlinks, a sync reads the new
+  usage), and the event follows. A stored link whose `api_base` is not the
+  current `cloud.api_base` answers as it always did, with no plan and the
+  address-changed error, so a cached plan never hides it.
+
+### The events
+
+They go on a sixth topic, `cloud`. `uploadProgress` comes up to twice a second
+during an upload, and on `library` it would wake every library listener that
+often.
+
+- **`cloudAccountChanged { status }`** carries the same `CloudStatus` as the
+  command, built from what is stored and cached, with no call.
+- **`uploadStateChanged { recordingId, state, bytesSent, sourceBytes }`**: the
+  row changed, its state or why it waits. `state` is `null` when the row is
+  gone. The reason it waits is not in the payload: the window reads
+  `upload_list`.
+- **`uploadProgress { recordingId, bytesSent, sourceBytes, bytesPerSecond,
+  secondsRemaining }`**.
+
+`bytesSent` counts finished parts, the row's own `bytes_sent`. Bytes inside a
+part in flight are not counted, so with 16 MiB parts the figure moves a part at
+a time. The rate is over the last 60 seconds: from the newest sample at or
+before the start of the window (or the oldest inside it) to the newest, needing
+at least two parts stored since the samples began and a span of a second. Parts
+the server already held (a resume, a repeat create) are not progress: the
+samples start again from that count. Time remaining is the bytes left over the
+rate, rounded up. Either is `null` while there is too little to say, and a slow
+link may show no rate for a while, which is the honest answer. The 60 seconds and
+the two a second (500 ms between events) are chosen values, not measurements.
+
+The limit is on the event, not on one upload. A figure it holds back is sent
+when the 500 ms are over, unless a newer event went first, so the stream ends at
+the last stored count (the next `uploadStateChanged` carries the count too). The
+limit is a pure function given the clock (`cloud::progress::Meter`); the queue's
+loop owns the timer, and it runs only while an upload is in flight.
+
+Every place each is published from:
+
+| Event | From |
+|---|---|
+| `cloudAccountChanged` | a link, an unlink and a `401` unlink (`Handle::account_changed`, which the commands call only when the link or unlink succeeded, and the unlinked hook calls); a sync whose plan or usage differs from the cache, including the first after a start |
+| `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`) and requeue; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
+| `uploadProgress` | transfer: each part stored, and the part list replaced by what the server holds; the queue's timer, for a held figure |
+
+A failed attempt records its failure without changing the state, and publishes
+nothing itself: the backoff that follows it is a wait, and that is published.
+
+The server's own text reaches the window in `plan.id`, `plan.status`,
+`display_name`, `error` (of `CloudStatus`) and an entry's `lastError`. The
+window interpolates each and never renders it as HTML. The daemon scrubs the
+token out of each and shortens `plan.id` and `plan.status` to 64 characters and
+`display_name` to 200, on every path that reads `/v1/me` (`status`, a link and a
+sync's cache).
 
 ## Settings
 

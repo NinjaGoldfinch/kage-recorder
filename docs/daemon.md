@@ -505,8 +505,14 @@ server's side are in [cloud.md](cloud.md#routes).
 - **Link, status, unlink.** `cloud_link_with_token` stores a token only after
   `GET /v1/me` accepts it as a device token. `cloud_unlink` sends
   `DELETE /v1/device`, then deletes the token locally whatever the server
-  answered, including no answer. `cloud_status` sends nothing when not linked.
-  Linked means a token is stored, and nothing else.
+  answered, including no answer. `cloud_status` sends nothing when not linked,
+  and reads the plan and usage from the upload queue's cache when it holds
+  them, asking `GET /v1/me` only when it holds none. Linked means a token is
+  stored, and nothing else.
+- **Delete a VOD.** `Account::delete_vod` is `DELETE /v1/vods/{id}` for
+  `cloud_delete_vod`: a `204` is success, a `404` and a `403` have their own
+  text, and nothing is written. The queue is asked for a sync after a success,
+  and the sync drops the `done` row.
 - **A `401` unlinks, once.** Any call made through `Account::send` that gets a
   `401` removes the token only if it is still the one that was rejected, so
   several calls failing together, or a late one for a replaced token, unlink at

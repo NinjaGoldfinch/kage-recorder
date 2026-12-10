@@ -4,6 +4,7 @@
 use super::*;
 use crate::cloud::account::{Account, API_BASE_KEY};
 use crate::cloud::transfer::fake::{me, reply, vod as listed, Fake, Pages, Req};
+use crate::cloud::report::Report;
 use crate::cloud::transfer::Timing;
 use crate::db::Db;
 use serde_json::json;
@@ -331,7 +332,7 @@ impl Env {
     async fn fetch(&self) -> Fetched {
         let clock = Arc::clone(&self.clock);
         let now = move || clock.load(Ordering::SeqCst);
-        let ctx = Ctx { account: &self.account, db: &self.db, now: &now, timing: Timing::default() };
+        let ctx = Ctx { account: &self.account, db: &self.db, now: &now, timing: Timing::default(), report: &Report::silent() };
         fetch(&ctx).await
     }
 }

@@ -751,9 +751,149 @@ fn a_logged_path_has_no_query() {
 
 #[test]
 fn plan_and_usage_only_parses() {
-    let (plan, usage) = plan_and_usage(me_body("Sam").as_bytes()).expect("parsed");
+    let token = DeviceToken::new(TOKEN.into());
+    let (plan, usage) = plan_and_usage(me_body("Sam").as_bytes(), &token).expect("parsed");
     assert!(plan.quota_bytes > 0);
     assert!(usage.used_bytes >= 0);
-    assert!(plan_and_usage(b"{}").is_none());
-    assert!(plan_and_usage(b"not json").is_none());
+    assert!(plan_and_usage(b"{}", &token).is_none());
+    assert!(plan_and_usage(b"not json", &token).is_none());
+}
+
+fn me_with_plan_text(id: &str, status: &str) -> String {
+    me_body("Ada").replace(r#""id":"free","status":"active""#, &format!(r#""id":"{id}","status":"{status}""#))
+}
+
+#[tokio::test]
+async fn the_plan_text_is_capped_and_scrubbed_on_every_path() {
+    within(async {
+        let db = db();
+        let long = "p".repeat(500);
+        let echoing = Fake::start({
+            let long = long.clone();
+            move |_| {
+                if long.is_empty() {
+                    answer(500, "")
+                } else {
+                    answer(200, &me_with_plan_text(&long, TOKEN))
+                }
+            }
+        })
+        .await;
+        point_at(&db, &echoing.base);
+        let account = Account::new();
+        let linked = account.link_with_token(&db, TOKEN).await.unwrap();
+        let again = account.status(&db).await.unwrap();
+        let body = reqwest::Client::new()
+            .get(format!("{}/v1/me", echoing.base))
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let (cached, _) = plan_and_usage(&body, &DeviceToken::new(TOKEN.into())).unwrap();
+        for plan in [linked.plan.unwrap(), again.plan.unwrap(), cached] {
+            assert_eq!(plan.id.chars().count(), 64);
+            assert_eq!(plan.status, "<redacted>");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn status_without_asking_makes_no_call_and_says_what_it_knows() {
+    within(async {
+        let fake = Fake::server(200, 204).await;
+        let db = db();
+        point_at(&db, &fake.base);
+        let account = Account::new();
+        let token = DeviceToken::new(TOKEN.into());
+        let (plan, usage) = plan_and_usage(me_body("Ada").as_bytes(), &token).unwrap();
+
+        let unlinked = account.status_without_asking(&db, Some((plan.clone(), usage.clone()))).unwrap();
+        assert!(!unlinked.linked);
+        assert!(unlinked.plan.is_none() && unlinked.usage.is_none());
+
+        store_directly(&account, &fake.base, TOKEN);
+        let cached = account.status_without_asking(&db, Some((plan.clone(), usage.clone()))).unwrap();
+        assert!(cached.linked);
+        assert_eq!(cached.plan.as_ref(), Some(&plan));
+        assert_eq!(cached.usage.as_ref(), Some(&usage));
+        let none = account.status_without_asking(&db, None).unwrap();
+        assert!(none.linked && none.plan.is_none() && none.error.is_none());
+
+        // The address moved: no plan, and the reason `status` gives.
+        point_at(&db, "http://127.0.0.1:1");
+        let moved = account.status_without_asking(&db, Some((plan, usage))).unwrap();
+        assert!(moved.linked);
+        assert!(moved.plan.is_none() && moved.usage.is_none());
+        assert_eq!(moved.error, Some(ApiError::AddressChanged.to_string()));
+        assert_eq!(account.status(&db).await.unwrap().error, moved.error);
+
+        assert_eq!(fake.count(), 0);
+    })
+    .await;
+}
+
+fn vods_fake(answer_with: u16) -> impl Fn(&Seen) -> Answer + Send + Sync + 'static {
+    move |s| match (s.method.as_str(), s.path.as_str()) {
+        ("DELETE", "/v1/vods/vod_1") if answer_with == 204 => answer(204, ""),
+        ("DELETE", "/v1/vods/vod_1") if answer_with == 403 => {
+            answer(403, &format!(r#"{{"error":{{"code":"{TOKEN}","message":"m"}}}}"#))
+        }
+        ("DELETE", "/v1/vods/vod_1") => answer(answer_with, &format!(r#"{{"error":{{"code":"X","message":"{TOKEN}"}}}}"#)),
+        _ => answer(404, ""),
+    }
+}
+
+#[tokio::test]
+async fn delete_vod_answers_each_status() {
+    within(async {
+        for (status, expect) in [
+            (204u16, Ok(())),
+            (404, Err("the cloud has no such copy, or it belongs to another account")),
+            (403, Err("the upload has not finished; cancel it instead")),
+            (401, Err("this PC is not linked")),
+        ] {
+            let fake = Fake::start(vods_fake(status)).await;
+            let db = db();
+            point_at(&db, &fake.base);
+            let account = Account::new();
+            store_directly(&account, &fake.base, TOKEN);
+
+            let got = account.delete_vod(&db, "vod_1").await;
+
+            assert_eq!(got, expect.map_err(str::to_string), "status {status}");
+            let seen = fake.seen();
+            assert_eq!(seen.len(), 1);
+            assert_eq!((seen[0].method.as_str(), seen[0].path.as_str()), ("DELETE", "/v1/vods/vod_1"));
+            if let Err(e) = got {
+                assert!(!e.contains(TOKEN));
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_vod_refuses_an_unusable_id_or_no_link_and_sends_nothing() {
+    within(async {
+        let fake = Fake::start(vods_fake(204)).await;
+        let db = db();
+        point_at(&db, &fake.base);
+        let account = Account::new();
+        assert_eq!(account.delete_vod(&db, "vod_1").await.unwrap_err(), "this PC is not linked");
+        store_directly(&account, &fake.base, TOKEN);
+        for bad in ["", "../x", "a/b", "a?b"] {
+            assert!(account.delete_vod(&db, bad).await.is_err());
+        }
+        assert_eq!(fake.count(), 0);
+        // An answer that is not 2xx, 403, 404 or 401 is the error's text.
+        let broken = Fake::start(vods_fake(500)).await;
+        point_at(&db, &broken.base);
+        store_directly(&account, &broken.base, TOKEN);
+        let e = account.delete_vod(&db, "vod_1").await.unwrap_err();
+        assert!(!e.contains(TOKEN), "{e}");
+    })
+    .await;
 }

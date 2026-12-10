@@ -688,6 +688,13 @@ macro_rules! production_form_table {
         danger: false,
         args: [],
     }
+    cloud_delete_vod {
+        group: "Cloud",
+        danger: true,
+        args: [
+            { name: "recordingId", kind: "number", default: "", help: "", optional: false },
+        ],
+    }
     cloud_link_with_token {
         group: "Cloud",
         danger: true,
@@ -704,6 +711,45 @@ macro_rules! production_form_table {
         group: "Cloud",
         danger: true,
         args: [],
+    }
+    upload_cancel {
+        group: "Cloud",
+        danger: true,
+        args: [
+            { name: "recordingId", kind: "number", default: "", help: "", optional: false },
+        ],
+    }
+    upload_enqueue {
+        group: "Cloud",
+        danger: false,
+        args: [
+            { name: "recordingId", kind: "number", default: "", help: "", optional: false },
+        ],
+    }
+    upload_list {
+        group: "Cloud",
+        danger: false,
+        args: [
+        ],
+    }
+    upload_pause_all {
+        group: "Cloud",
+        danger: false,
+        args: [
+        ],
+    }
+    upload_resume_all {
+        group: "Cloud",
+        danger: false,
+        args: [
+        ],
+    }
+    upload_retry {
+        group: "Cloud",
+        danger: false,
+        args: [
+            { name: "recordingId", kind: "number", default: "", help: "", optional: false },
+        ],
     }
     create_objective {
         group: "Review",

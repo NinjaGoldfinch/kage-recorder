@@ -102,6 +102,77 @@ describe("the review over the mock transport", () => {
   });
 });
 
+describe("the cloud over the mock transport", () => {
+  it("links, refuses a token of the wrong shape, and unlinks", async () => {
+    const start = await client.cloud_status();
+    expect(start.linked).toBe(true);
+    expect(start.plan).not.toBeNull();
+
+    const unlinked = await client.cloud_unlink();
+    expect(unlinked.linked).toBe(false);
+    expect(unlinked.plan).toBeNull();
+    expect(unlinked.usage).toBeNull();
+    expect((await client.cloud_status()).linked).toBe(false);
+
+    await expect(client.cloud_link_with_token("not-a-token")).rejects.toThrow();
+    expect((await client.cloud_status()).linked).toBe(false);
+
+    const linked = await client.cloud_link_with_token("kgd_example_token");
+    expect(linked.linked).toBe(true);
+    expect(linked.plan).not.toBeNull();
+    // Never returned, in whatever shape.
+    expect(JSON.stringify(linked)).not.toContain("kgd_example_token");
+    await expect(client.cloud_link_with_token("kgd_other")).rejects.toThrow();
+  });
+
+  it("lists the fixture rows and enqueues a new one", async () => {
+    const before = await client.upload_list();
+    const states = before.map((u) => u.state);
+    for (const state of ["uploading", "done", "failed", "queued"] as const) {
+      expect(states).toContain(state);
+    }
+    expect(before.find((u) => u.state === "queued")?.waiting).toEqual({
+      kind: "behind",
+      recordingId: 1,
+    });
+
+    expect(await client.upload_enqueue(900)).toBe("new");
+    expect(await client.upload_enqueue(900)).toBe("alreadyQueued");
+    const after = await client.upload_list();
+    expect(after.find((u) => u.recordingId === 900)?.state).toBe("queued");
+  });
+
+  it("retries a failed row, cancels a live one and leaves a done one", async () => {
+    expect(await client.upload_retry(3)).toBe(true);
+    expect((await client.upload_list()).find((u) => u.recordingId === 3)?.state).toBe("queued");
+    expect(await client.upload_retry(3)).toBe(false);
+
+    await client.upload_cancel(3);
+    expect((await client.upload_list()).find((u) => u.recordingId === 3)?.state).toBe("cancelled");
+    expect(await client.upload_enqueue(3)).toBe("requeued");
+
+    await client.upload_cancel(2);
+    expect((await client.upload_list()).find((u) => u.recordingId === 2)?.state).toBe("done");
+    await expect(client.upload_cancel(12345)).rejects.toThrow();
+  });
+
+  it("pauses and resumes every live row", async () => {
+    await client.upload_pause_all();
+    const paused = await client.upload_list();
+    expect(paused.find((u) => u.recordingId === 1)?.waiting).toEqual({ kind: "pausedByUser" });
+    expect(paused.find((u) => u.recordingId === 2)?.waiting).toBeNull();
+    await client.upload_resume_all();
+    expect((await client.upload_list()).find((u) => u.recordingId === 1)?.waiting).toBeNull();
+  });
+
+  it("deletes the cloud copy of a done row only", async () => {
+    await expect(client.cloud_delete_vod(1)).rejects.toThrow("has not finished");
+    await expect(client.cloud_delete_vod(12345)).rejects.toThrow();
+    await client.cloud_delete_vod(2);
+    expect((await client.upload_list()).some((u) => u.recordingId === 2)).toBe(false);
+  });
+});
+
 describe("the argument names the client sends", () => {
   /**
    * The one thing that breaks silently. `rename_all = "camelCase"` on the

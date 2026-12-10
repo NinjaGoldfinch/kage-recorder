@@ -219,7 +219,7 @@ async fn a_426_on_the_listing_stops_every_other_call() {
         until(|| env.listings() == 1).await;
         env.quiet().await;
         env.handle.resume_all();
-        env.until_waiting(Waiting::Plan(WaitReason::ClientTooOld)).await;
+        env.until_waiting(UploadWait::ClientTooOld).await;
         env.after(31);
         env.quiet().await;
         assert_eq!((env.creates(), env.listings()), (0, 1));
@@ -239,7 +239,7 @@ async fn linking_does_not_start_a_sync_and_the_first_one_is_a_period_later() {
         assert_eq!(env.requests(), 0, "unlinked: no sync, and the start-up one is not kept");
 
         env.account.link_for_test(&env.fake.base, TOKEN);
-        env.handle.account_changed();
+        env.handle.account_changed(None);
         env.quiet().await;
         assert_eq!(env.syncs(), 0, "a link is not a trigger");
         env.after(29);
