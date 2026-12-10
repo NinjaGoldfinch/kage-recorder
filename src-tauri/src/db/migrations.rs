@@ -533,6 +533,15 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
             PRIMARY KEY (recording_id, part_number)
         );
         ",
+    ), M::up(
+        "
+        -- What the file looked like when the recorder's own check refused it
+        -- before upload: its size, and its modified time in unix millis. A
+        -- refused row is not requeued while the file still matches. NULL on
+        -- every other row, and on a refusal the file changed under.
+        ALTER TABLE cloud_uploads ADD COLUMN refused_bytes INTEGER;
+        ALTER TABLE cloud_uploads ADD COLUMN refused_mtime INTEGER;
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

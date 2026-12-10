@@ -767,16 +767,12 @@ fn me_with_plan_text(id: &str, status: &str) -> String {
 async fn the_plan_text_is_capped_and_scrubbed_on_every_path() {
     within(async {
         let db = db();
-        let long = "p".repeat(500);
+        // The token leads `plan.id`, so a cap alone would keep part of it, and
+        // is the whole of `plan.status`.
+        let id = format!("{TOKEN}{}", "p".repeat(500));
         let echoing = Fake::start({
-            let long = long.clone();
-            move |_| {
-                if long.is_empty() {
-                    answer(500, "")
-                } else {
-                    answer(200, &me_with_plan_text(&long, TOKEN))
-                }
-            }
+            let id = id.clone();
+            move |_| answer(200, &me_with_plan_text(&id, TOKEN))
         })
         .await;
         point_at(&db, &echoing.base);
@@ -794,6 +790,7 @@ async fn the_plan_text_is_capped_and_scrubbed_on_every_path() {
         let (cached, _) = plan_and_usage(&body, &DeviceToken::new(TOKEN.into())).unwrap();
         for plan in [linked.plan.unwrap(), again.plan.unwrap(), cached] {
             assert_eq!(plan.id.chars().count(), 64);
+            assert!(plan.id.starts_with("<redacted>p"), "{}", plan.id);
             assert_eq!(plan.status, "<redacted>");
         }
     })

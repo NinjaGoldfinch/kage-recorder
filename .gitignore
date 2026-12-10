@@ -42,6 +42,8 @@ npm-debug.log*
 
 # Recordings & local data — never commit video or user data
 *.mp4
+# The upload pre-flight's test files: small, made by test code, no game.
+!fixtures/preflight/*.mp4
 *.mkv
 *.rofl
 *.sqlite

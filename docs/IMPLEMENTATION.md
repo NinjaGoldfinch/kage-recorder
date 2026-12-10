@@ -708,7 +708,8 @@ K1-24. Checked by: the gate.
 ## K1-28 The window
 
 Read: `docs/cloud.md` ("What the window shows"),
-`node_modules/ninja-design/DESIGN.md`. After: K1-27, R1-08. Checked by: the gate.
+`node_modules/ninja-design/DESIGN.md`. After: K1-27, K1-30, R1-08. Checked by:
+the gate.
 
 - [ ] A cloud badge on a library row: uploaded, uploading with a percentage,
       failed with the reason.
@@ -721,7 +722,7 @@ Read: `docs/cloud.md` ("What the window shows"),
 ## K1-29 The dev portal's fake server
 
 Read: `docs/cloud.md` ("Testing without a server"), `docs/dev-portal.md`. After:
-K1-24. Checked by: the gate.
+K1-24, K1-30. Checked by: the gate.
 
 - [ ] The devtools build has a fake `kage-api` and a fake store, the same ones
       the queue's tests use.
@@ -731,12 +732,18 @@ K1-24. Checked by: the gate.
 
 ## K1-30 Pre-flight
 
-Read: `docs/cloud.md` ("What the server checks, and what the recorder does about
-it"), `src-tauri/src/mp4/read.rs`. After: K1-24. Checked by: the gate.
+Read: `docs/cloud.md` ("Creating an upload", "What the server checks, and what
+the recorder does about it"), `src-tauri/src/mp4/read.rs`. After: K1-24. Checked
+by: the gate.
 
-- [ ] Before an upload starts, the recorder's own reader runs over the file and
+- [x] Before an upload starts, the recorder's own reader runs over the file and
       refuses what the server's shape check would refuse, with the same reason.
-- [ ] A file that fails is marked failed without a byte being sent, and is not
+- [x] A file that fails is marked failed without a byte being sent, and is not
       retried until the file changes.
-- [ ] The cases are files broken one check at a time, shared in form with
+- [x] The cases are files broken one check at a time, shared in form with
       `kage-api`'s shape check tests.
+- [x] The same reader fills `video` and `audio` in the create request: the
+      codec, frame size, frame rate and bitrate of the video track, and the
+      codec and bitrate of each audio track. K1-24 left these as a seam with
+      nothing behind it, so until this box no upload can start. A figure the
+      file does not give fails the upload; none is guessed.

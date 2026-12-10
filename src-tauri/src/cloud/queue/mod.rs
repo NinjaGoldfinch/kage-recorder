@@ -96,7 +96,9 @@ mod describe;
 #[cfg(test)]
 mod tests;
 
-pub use describe::{Describe, Unreadable};
+pub use describe::{Describe, OwnReader, Refusal};
+#[cfg(test)]
+pub(crate) use describe::fixed::Fixed;
 
 use super::account::{Account, CloudPlan, CloudUsage};
 use super::plan::{self, Action, Answer, WaitReason};
@@ -112,7 +114,7 @@ use crate::{info, retention, warn};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -669,6 +671,7 @@ impl Queue {
             .map_err(|e| format!("could not read the recording: {}", e.kind()))?
             .len();
         let bytes = i64::try_from(bytes).map_err(|_| "the recording is too large".to_string())?;
+        refused_file_unchanged(&self.db, id)?;
         let result = self
             .db
             .upload_enqueue(id, &uuid::Uuid::new_v4().to_string(), &source.0, bytes, UploadReason::Manual, (self.now)())
@@ -698,6 +701,7 @@ impl Queue {
     }
 
     fn retry(&mut self, id: i64) -> Result<bool, String> {
+        refused_file_unchanged(&self.db, id)?;
         let changed = self.db.upload_retry(id).map_err(|e| e.to_string())?;
         if changed {
             self.forget(id);
@@ -1230,12 +1234,12 @@ impl Queue {
                     report.state(&db, id, &*now);
                     match describe_row(&db, &describe, id).await {
                         Ok(create) => transfer::prepare(&ctx, id, &create).await,
-                        Err(why) => refuse(&ctx, id, why),
+                        Err(why) => refuse_described(&ctx, id, why),
                     }
                 }
                 RunKind::StartOver => match describe_row(&db, &describe, id).await {
                     Ok(create) => transfer::start_over(&ctx, id, &create).await,
-                    Err(why) => refuse(&ctx, id, why),
+                    Err(why) => refuse_described(&ctx, id, why),
                 },
             }
         };
@@ -1353,23 +1357,84 @@ async fn begin_prepare(db: &Db, id: i64) -> Result<(), String> {
     db.upload_begin_prepare(id, measured).map_err(|e| format!("could not write the upload row: {e}"))
 }
 
+/// Why a row has no create request.
+enum NotDescribed {
+    /// The file failed the shape check. `stamp` is the file as the check saw
+    /// it, when it did not change while being read.
+    Shape { why: String, stamp: Option<(i64, i64)> },
+    /// Anything else: the row, the recording or the file could not be read.
+    Other(String),
+}
+
+/// A file's size and modified time (unix millis), the pair a pre-flight
+/// refusal remembers. `None` when the file cannot be read.
+fn file_stamp(path: &Path) -> Option<(i64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((i64::try_from(meta.len()).ok()?, i64::try_from(modified.as_millis()).ok()?))
+}
+
 /// The create request for a row: what the recording says, and what the file
 /// says through the describer.
-async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<CreateUpload, String> {
+async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<CreateUpload, NotDescribed> {
+    let other = |why: &str| NotDescribed::Other(why.to_string());
     let upload = db
         .upload_row(id)
-        .map_err(|e| format!("could not read the upload row: {e}"))?
-        .ok_or("there is no upload row for this recording")?;
+        .map_err(|e| NotDescribed::Other(format!("could not read the upload row: {e}")))?
+        .ok_or_else(|| other("there is no upload row for this recording"))?;
     let recording = db
         .get_recording(id)
-        .map_err(|e| format!("could not read the recording: {e}"))?
-        .ok_or("the recording is gone")?;
+        .map_err(|e| NotDescribed::Other(format!("could not read the recording: {e}")))?
+        .ok_or_else(|| other("the recording is gone"))?;
     let reader = Arc::clone(describe);
     let path = PathBuf::from(upload.source_path);
-    let (video, audio) = tokio::task::spawn_blocking(move || reader.media(&path))
-        .await
-        .map_err(|_| "reading the recording was interrupted".to_string())??;
-    describe::create_upload(&recording, video, audio)
+    let row = recording.clone();
+    let (read, stamp) = tokio::task::spawn_blocking(move || {
+        let before = file_stamp(&path);
+        let read = reader.media(&path, &row);
+        // A file written during the read may have been read half way: its
+        // refusal is not remembered, so a retry is not held back.
+        (read, before.filter(|b| Some(*b) == file_stamp(&path)))
+    })
+    .await
+    .map_err(|_| other("reading the recording was interrupted"))?;
+    match read {
+        Ok((video, audio)) => describe::create_upload(&recording, video, audio).map_err(NotDescribed::Other),
+        Err(Refusal::Shape(why)) => Err(NotDescribed::Shape { why, stamp }),
+        Err(Refusal::Unreadable(why)) => Err(NotDescribed::Other(why)),
+    }
+}
+
+/// The one rule for a refused file: it is not queued again until it changes.
+/// Every way into the queue asks it, so a later automatic policy does too.
+/// A row with no stamp, or whose file cannot be read now, is let through:
+/// the plan's own rules deal with a missing file.
+fn refused_file_unchanged(db: &Db, id: i64) -> Result<(), String> {
+    let Some(refused) = db.upload_refused_stamp(id).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let Some(row) = db.upload_row(id).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    match file_stamp(Path::new(&row.source_path)) {
+        Some(now) if now == (refused.bytes, refused.mtime_ms) => {
+            Err(format!("the file has not changed since it was refused: {}", refused.why))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn refuse_described(ctx: &Ctx<'_>, id: i64, why: NotDescribed) -> Outcome {
+    match why {
+        NotDescribed::Shape { why, stamp } => {
+            if let Err(e) = ctx.db.upload_preflight_refused(id, &why, stamp) {
+                warn!("cloud", "upload {id}: could not write failed: {e}");
+            }
+            ctx.report.state(ctx.db, id, ctx.now);
+            Outcome::Failed(why)
+        }
+        NotDescribed::Other(why) => refuse(ctx, id, why),
+    }
 }
 
 /// A row that cannot be described is `failed`, and nothing is sent.

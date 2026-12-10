@@ -80,6 +80,16 @@ pub struct UploadRow {
     pub last_error: Option<String>,
 }
 
+/// What a pre-flight refusal remembers of the file it refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedStamp {
+    pub bytes: i64,
+    /// The modified time in unix millis.
+    pub mtime_ms: i64,
+    /// The stored reason, as the row's `last_error` says it.
+    pub why: String,
+}
+
 /// One row of `cloud_upload_parts`: a part the store has, with its ETag as the
 /// store returned it and the MD5 the recorder computed, in lower-case hex.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,10 +304,49 @@ impl Db {
         last_error: &str,
     ) -> Result<(), DbError> {
         self.pool.write().execute(
-            "UPDATE cloud_uploads SET state = ?2, last_error = ?3 WHERE recording_id = ?1",
+            "UPDATE cloud_uploads SET state = ?2, last_error = ?3,
+                    refused_bytes = NULL, refused_mtime = NULL
+              WHERE recording_id = ?1",
             rusqlite::params![recording_id, state.as_str(), last_error],
         )?;
         Ok(())
+    }
+
+    /// `failed` because the recorder's own check refused the file before
+    /// anything was sent. `stamp` is the file's (size, modified time in unix
+    /// millis) as it was read, or `None` when it changed during the read: a
+    /// row with no stamp can be retried at once.
+    pub fn upload_preflight_refused(
+        &self,
+        recording_id: i64,
+        last_error: &str,
+        stamp: Option<(i64, i64)>,
+    ) -> Result<(), DbError> {
+        self.pool.write().execute(
+            "UPDATE cloud_uploads SET state = 'failed', last_error = ?2,
+                    refused_bytes = ?3, refused_mtime = ?4
+              WHERE recording_id = ?1",
+            rusqlite::params![recording_id, last_error, stamp.map(|s| s.0), stamp.map(|s| s.1)],
+        )?;
+        Ok(())
+    }
+
+    /// The file stamp and the reason a pre-flight refusal stored, when the
+    /// row has one.
+    pub fn upload_refused_stamp(&self, recording_id: i64) -> Result<Option<RefusedStamp>, DbError> {
+        let row = self.pool.read().query_row(
+            "SELECT refused_bytes, refused_mtime, last_error FROM cloud_uploads
+              WHERE recording_id = ?1 AND state = 'failed'",
+            [recording_id],
+            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?)),
+        );
+        match row {
+            Ok((Some(bytes), Some(mtime_ms), why)) => {
+                Ok(Some(RefusedStamp { bytes, mtime_ms, why: why.unwrap_or_default() }))
+            }
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Every row, oldest queued first, with the facts about its recording that
@@ -409,7 +458,8 @@ impl Db {
                 tx.execute(
                     "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
                             part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
-                            last_error = NULL, done_at = NULL, source_path = ?2, source_bytes = ?3,
+                            last_error = NULL, done_at = NULL, refused_bytes = NULL,
+                            refused_mtime = NULL, source_path = ?2, source_bytes = ?3,
                             reason = ?4, queued_at = ?5
                      WHERE recording_id = ?1",
                     rusqlite::params![recording_id, source_path, source_bytes, reason.as_str(), now],
@@ -418,7 +468,8 @@ impl Db {
             }
             Some(Some(UploadState::Failed | UploadState::OverQuota)) => {
                 tx.execute(
-                    "UPDATE cloud_uploads SET state = 'queued', attempts = 0, next_attempt_at = NULL
+                    "UPDATE cloud_uploads SET state = 'queued', attempts = 0, next_attempt_at = NULL,
+                            refused_bytes = NULL, refused_mtime = NULL
                      WHERE recording_id = ?1",
                     [recording_id],
                 )?;
@@ -470,7 +521,9 @@ impl Db {
             "UPDATE cloud_uploads
                 SET state = CASE WHEN state IN ('failed', 'over_quota') THEN 'queued' ELSE state END,
                     attempts = CASE WHEN state IN ('failed', 'over_quota') THEN 0 ELSE attempts END,
-                    next_attempt_at = NULL
+                    next_attempt_at = NULL,
+                    refused_bytes = CASE WHEN state IN ('failed', 'over_quota') THEN NULL ELSE refused_bytes END,
+                    refused_mtime = CASE WHEN state IN ('failed', 'over_quota') THEN NULL ELSE refused_mtime END
               WHERE recording_id = ?1
                 AND state IN ('queued', 'preparing', 'uploading', 'paused', 'completing',
                               'failed', 'over_quota')",
@@ -570,6 +623,37 @@ mod tests {
             "INSERT INTO cloud_upload_parts (recording_id, part_number, etag, md5) VALUES (?1, ?2, 'e', 'm')",
             rusqlite::params![id, n],
         )
+    }
+
+    #[test]
+    fn a_preflight_refusal_keeps_the_file_stamp_until_the_row_is_queued_again() {
+        let db = db();
+        let id = seed(&db, "a.mp4");
+        assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
+        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        let stamp = db.upload_refused_stamp(id).unwrap().unwrap();
+        assert_eq!((stamp.bytes, stamp.mtime_ms, stamp.why.as_str()), (10, 99, "why"));
+        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Failed);
+
+        // A file that changed while it was read has no stamp to hold it by.
+        db.upload_preflight_refused(id, "why", None).unwrap();
+        assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
+
+        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        db.upload_refused(id, UploadState::Failed, "other").unwrap();
+        assert_eq!(db.upload_refused_stamp(id).unwrap(), None, "another refusal drops it");
+
+        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        assert!(db.upload_retry(id).unwrap());
+        assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
+        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        db.upload_enqueue(id, "x", "a.mp4", 10, UploadReason::Manual, 5).unwrap();
+        let (b, m): (Option<i64>, Option<i64>) = db
+            .pool
+            .read()
+            .query_row("SELECT refused_bytes, refused_mtime FROM cloud_uploads", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((b, m), (None, None));
     }
 
     /// A recording with an upload row and three parts.
@@ -680,6 +764,8 @@ mod tests {
                 col("reason", "TEXT", 1, None, 0),
                 col("queued_at", "INTEGER", 1, None, 0),
                 col("done_at", "INTEGER", 0, None, 0),
+                col("refused_bytes", "INTEGER", 0, None, 0),
+                col("refused_mtime", "INTEGER", 0, None, 0),
             ]
         );
         assert_eq!(

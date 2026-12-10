@@ -35,3 +35,6 @@ recording backend.
   times, a blank row, and one row with an unreadable time. That row is there
   to prove the rest of the sheet still imports.
   `src/lib/reviewform/sheet.test.ts` reads it.
+- `preflight/`: small MP4 files and `cases.json`, the table of what the upload
+  pre-flight (`cloud::preflight`) must say about each. About 0.9 MB. Made by
+  `cloud/preflight/tests.rs`, not recordings of a game; see its README.

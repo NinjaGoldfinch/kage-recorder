@@ -791,7 +791,7 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         let (handle, _task) = crate::cloud::queue::spawn(
             Arc::clone(&db),
             Arc::clone(&ctx.cloud),
-            Arc::new(crate::cloud::queue::Unreadable),
+            Arc::new(crate::cloud::queue::OwnReader),
             paths.recordings.clone(),
             Arc::new(|| {
                 std::time::SystemTime::now()

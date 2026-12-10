@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod plan;
+pub mod preflight;
 pub mod progress;
 pub mod queue;
 pub mod report;
