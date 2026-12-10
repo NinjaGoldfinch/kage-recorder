@@ -136,8 +136,14 @@ async fn accept_loop(listener: std::net::TcpListener, shared: Arc<Shared>) {
 async fn serve(mut socket: TcpStream, shared: Arc<Shared>) {
     let req = match read_request(&mut socket, body_cap).await {
         Read::Request(req) => req,
-        Read::TooLarge => {
-            write_reply(&mut socket, &api::too_large_reply()).await;
+        Read::TooLarge(path) => {
+            // The store answers plainly; the API in its envelope.
+            let out = if path.starts_with("/store/") {
+                crate::cloud::fake_wire::reply(400, "the body is too large")
+            } else {
+                api::too_large_reply()
+            };
+            write_reply(&mut socket, &out).await;
             return;
         }
         Read::Dropped => return,
@@ -146,11 +152,33 @@ async fn serve(mut socket: TcpStream, shared: Arc<Shared>) {
     let out = match answer {
         Answer::Reply(reply) => reply,
         Answer::Hold { ticket, upload_id, part } => {
-            shared.wait_released(ticket).await;
+            if !wait_released_or_gone(&mut socket, &shared, ticket).await {
+                return;
+            }
             shared.api().store_part(&req, &upload_id, part, now_ms())
         }
     };
     write_reply(&mut socket, &out).await;
+}
+
+/// Waits for a held `PUT` to be released. Returns false, with the hold
+/// forgotten, when the client closes the connection first.
+async fn wait_released_or_gone(socket: &mut TcpStream, shared: &Shared, ticket: u64) -> bool {
+    use tokio::io::AsyncReadExt;
+    let mut byte = [0u8; 1];
+    let released = shared.wait_released(ticket);
+    tokio::pin!(released);
+    loop {
+        tokio::select! {
+            () = &mut released => return true,
+            read = socket.read(&mut byte) => {
+                if matches!(read, Ok(0) | Err(_)) {
+                    shared.api().drop_held(ticket);
+                    return false;
+                }
+            }
+        }
+    }
 }
 
 /// Binds 127.0.0.1 on a free port and starts answering.
@@ -269,11 +297,16 @@ pub(crate) async fn start(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, St
         }
         true
     };
+    let (old_base, old_address) = (prefs.get(API_BASE_KEY).cloned(), prefs.get(ADDRESS_KEY).cloned());
+    // Puts back what this attempt found, so a failed start changes nothing.
     let undo = |ctx: &Ctx| {
+        let _ = restore_api_base(ctx, old_base.clone());
+        let _ = match &old_address {
+            Some(a) => ctx.db.set_ui_pref(ADDRESS_KEY, a),
+            None => ctx.db.delete_ui_pref(ADDRESS_KEY),
+        };
         if saved_now {
-            let previous = saved_previous(&ctx.db.get_ui_prefs().unwrap_or_default()).flatten();
-            let _ = restore_api_base(ctx, previous);
-            forget_saved(ctx);
+            let _ = ctx.db.delete_ui_pref(PREVIOUS_KEY);
         }
     };
     let wrote = ctx
@@ -288,7 +321,6 @@ pub(crate) async fn start(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, St
     }
     if let Err(e) = crate::core::cloud_link_with_token(ctx, FAKE_TOKEN.to_string()).await {
         undo(ctx);
-        let _ = ctx.db.delete_ui_pref(ADDRESS_KEY);
         running.shut_down();
         return Err(format!("could not link to the fake server: {e}"));
     }
@@ -306,9 +338,12 @@ pub(crate) async fn start(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, St
 
 /// Unlinks what the fake linked, puts `cloud.api_base` back and stops the fake.
 pub(crate) async fn stop(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, String> {
-    let running = slot_lock(slot).take();
+    // Every read that can fail comes before the fake leaves its slot, so an
+    // error never orphans a listener.
     let prefs = ctx.db.get_ui_prefs().map_err(|e| e.to_string())?;
-    let fake_base = running.as_ref().map(Running::base).or_else(|| prefs.get(ADDRESS_KEY).cloned());
+    let link = ctx.cloud.link()?;
+    let running_base = slot_lock(slot).as_ref().map(Running::base);
+    let fake_base = running_base.or_else(|| prefs.get(ADDRESS_KEY).cloned());
     let Some(fake_base) = fake_base else {
         return status_of(ctx, slot, Some("no fake server is running".into()));
     };
@@ -316,7 +351,7 @@ pub(crate) async fn stop(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, Str
     let mut notes = Vec::new();
     // Only a link the fake made: after a restart the person may have linked a
     // real server since, and that is not ours to revoke.
-    match ctx.cloud.link()? {
+    match link {
         Some(link) if link.api_base == fake_base => {
             if let Err(e) = crate::core::cloud_unlink(ctx).await {
                 notes.push(format!("could not unlink: {e}"));
@@ -328,7 +363,7 @@ pub(crate) async fn stop(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, Str
         )),
         None => {}
     }
-    if let Some(running) = running {
+    if let Some(running) = slot_lock(slot).take() {
         running.shut_down();
     }
 

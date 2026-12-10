@@ -91,7 +91,7 @@ where
 {
     let req = match read_request(&mut socket, |_| usize::MAX).await {
         Read::Request(req) => req,
-        Read::TooLarge | Read::Dropped => return,
+        Read::TooLarge(_) | Read::Dropped => return,
     };
     let is_put = req.method == "PUT" && req.is_store();
     shared.requests.lock().unwrap().push(req.clone());

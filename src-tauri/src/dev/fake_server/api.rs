@@ -321,6 +321,11 @@ impl FakeApi {
         self.held.clear();
     }
 
+    /// Forgets a held `PUT` whose client went away.
+    pub fn drop_held(&mut self, ticket: u64) {
+        self.held.retain(|h| h.ticket != ticket);
+    }
+
     /// Whether a held `PUT` is still held.
     pub fn is_held(&self, ticket: u64) -> bool {
         self.held.iter().any(|h| h.ticket == ticket)

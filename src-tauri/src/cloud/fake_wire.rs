@@ -62,9 +62,9 @@ impl Reply {
 /// What reading a request came to.
 pub enum Read {
     Request(Req),
-    /// The body is longer than the cap for its path. The request line is kept
-    /// so a caller can answer; the body is not.
-    TooLarge,
+    /// The body is longer than the cap for its path. The path is kept so a
+    /// caller can answer; the body is not.
+    TooLarge(String),
     /// A request that could not be read: closed early, garbled, or a head or
     /// body no answer is owed for.
     Dropped,
@@ -111,13 +111,15 @@ pub async fn read_request(socket: &mut TcpStream, max_body: impl Fn(&str) -> usi
         if length > MAX_DRAIN {
             return Read::Dropped;
         }
-        while body.len() < length {
+        // Counted, not kept.
+        let mut seen = body.len();
+        while seen < length {
             match socket.read(&mut chunk).await {
                 Ok(0) | Err(_) => return Read::Dropped,
-                Ok(n) => body.extend_from_slice(&chunk[..n]),
+                Ok(n) => seen += n,
             }
         }
-        return Read::TooLarge;
+        return Read::TooLarge(path);
     }
     while body.len() < length {
         match socket.read(&mut chunk).await {

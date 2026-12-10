@@ -843,3 +843,46 @@ async fn a_game_in_the_middle_of_an_upload_pauses_it_and_the_end_of_the_game_res
     env.until_state(id, UploadState::Done).await;
     stop(&env.ctx, &env.slot).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_over_cap_store_put_is_refused_plainly_not_in_the_envelope() {
+    let running = listen().unwrap();
+    let big = vec![0u8; 32 * 1024 * 1024 + 1];
+    let r = client().put(format!("{}/store/x/1", running.base())).body(big).send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    assert!(!r.text().await.unwrap().contains("requestId"));
+    running.shut_down();
+}
+
+#[tokio::test]
+async fn a_held_put_whose_client_went_away_is_forgotten() {
+    use tokio::io::AsyncWriteExt;
+    let running = listen().unwrap();
+    let base = running.base();
+    let up: Value = auth(client().post(format!("{base}/v1/uploads")))
+        .json(&create_body("a", 1000))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = up["uploadId"].as_str().unwrap().to_string();
+    running.shared.api().stall(Some(1));
+
+    let md5 = base64::engine::general_purpose::STANDARD.encode(Md5::digest(b"abc"));
+    let mut s = tokio::net::TcpStream::connect(running.addr).await.unwrap();
+    let head = format!("PUT /store/{id}/1 HTTP/1.1\r\nContent-Length: 3\r\nContent-MD5: {md5}\r\n\r\nabc");
+    s.write_all(head.as_bytes()).await.unwrap();
+    while running.shared.api().status().held.is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(s);
+    let wait = async {
+        while !running.shared.api().status().held.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait).await.expect("the hold was never forgotten");
+    running.shut_down();
+}
