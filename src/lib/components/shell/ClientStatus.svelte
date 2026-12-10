@@ -184,7 +184,7 @@ function openSettings() {
   </button>
 
   <div
-    class="client-card absolute top-[calc(100%+8px)] right-0 z-30 w-75 overflow-hidden card shadow-lg before:absolute before:-top-2 before:right-0 before:left-0 before:h-2 before:content-['']"
+    class="client-card absolute top-[calc(100%+8px)] right-0 z-30 w-75 card shadow-lg before:absolute before:-top-2 before:right-0 before:left-0 before:h-2 before:content-['']"
     id={CARD_ID}
     data-tone={pill.tone}
     hidden={!open}

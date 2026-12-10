@@ -18,7 +18,7 @@ import { IN_TAURI } from "../../transport/invoke";
 // Square, full height, `text-2` at rest. The focus ring is drawn inside the
 // button, because the buttons are flush with the edge of the window.
 const WC =
-  "grid h-full w-12 place-items-center rounded-none text-text-2 transition-colors focus-visible:-outline-offset-2";
+  "grid h-full w-12 place-items-center rounded-none text-text-2 transition-colors focus-visible:-outline-offset-2! focus-visible:rounded-none!";
 
 const win = IN_TAURI ? getCurrentWindow() : null;
 let maximized = $state(false);

@@ -317,7 +317,7 @@ Read: `DESIGN.md` ("Charts", "Tooltip", "Not decided"), the "Review view",
 ## R1-07 Restyle settings, updates and the review form
 
 Read: `DESIGN.md` ("Fields", "Choosing between views", "Headings"), the
-"Settings", "Updates", "Review form and objectives" and "Narrow windows" sections
+"Settings", "Updates" and "Review form and objectives" sections
 of `app.css`, `src/lib/components/settings/`, `reviewform/`, `objectives/`.
 After: R1-04. Checked by: the gate.
 
