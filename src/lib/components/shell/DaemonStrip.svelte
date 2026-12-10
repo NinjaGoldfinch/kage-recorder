@@ -16,7 +16,13 @@ import { daemon } from "../../stores/daemon.svelte";
 </script>
 
 {#if daemon.strip}
-  <div class="daemon-strip" role="status" aria-live="polite" data-kind={daemon.strip.kind}>
-    {daemon.strip.text}
+  <div
+    class="daemon-strip group flex items-center justify-center gap-2 border-b border-border bg-surface px-4 py-2 text-sm text-text-2"
+    role="status"
+    aria-live="polite"
+    data-kind={daemon.strip.kind}
+  >
+    <span class="size-2 flex-none rounded-full bg-muted group-data-[kind=error]:bg-loss" aria-hidden="true"></span>
+    <span class="break-words">{daemon.strip.text}</span>
   </div>
 {/if}

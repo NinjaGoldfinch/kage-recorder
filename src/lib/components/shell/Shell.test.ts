@@ -117,7 +117,7 @@ describe("the quit dialog", () => {
     // Through the button, which is where the choice is recorded and which
     // closes the dialog itself.
     const answer = component.ask();
-    el.querySelector<HTMLButtonElement>(".danger")?.click();
+    el.querySelector<HTMLButtonElement>(".btn-danger")?.click();
     await expect(answer).resolves.toBe(true);
   });
 

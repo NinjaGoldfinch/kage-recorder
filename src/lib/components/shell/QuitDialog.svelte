@@ -66,7 +66,9 @@ function onClose() {
 }
 </script>
 
-<dialog class="quit-dialog" bind:this={dialog} onclose={onClose}>
+<dialog
+  class="quit-dialog max-w-120 rounded border border-border bg-surface p-5 text-text shadow-2xl backdrop:bg-bg/75"
+  bind:this={dialog} onclose={onClose}>
   <!--
     **The buttons are `type="button"` and close the dialog themselves**, rather
     than relying on `method="dialog"` to do it. Submitting a form closes the
@@ -79,15 +81,15 @@ function onClose() {
     going through either button and `chose` is false by then.
   -->
   <form method="dialog">
-    <h2>Quit while recording?</h2>
-    <p>
+    <h2 class="mb-2 text-base font-medium">Quit while recording?</h2>
+    <p class="mb-4 text-text-2">
       A game is being recorded right now. Quitting finishes and saves that
       recording first, which takes a few seconds, and then nothing is recorded
       in the background until you open Kage again.
     </p>
-    <div class="quit-dialog-actions">
-      <button type="button" class="ghost" onclick={() => choose(false)}>Keep recording</button>
-      <button type="button" class="danger" onclick={() => choose(true)}>Quit anyway</button>
+    <div class="quit-dialog-actions flex justify-end gap-2">
+      <button type="button" class="btn btn-ghost" onclick={() => choose(false)}>Keep recording</button>
+      <button type="button" class="btn btn-danger" onclick={() => choose(true)}>Quit anyway</button>
     </div>
   </form>
 </dialog>

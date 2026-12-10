@@ -72,6 +72,6 @@ const toggle = (key: NotifyPrefKey | "notifications", on: boolean) =>
     label="One-time notices"
     hint={"Show the “still running in the tray” notice again next time you close the window."}
   >
-    <button type="button" onclick={resetNotices}>Reset</button>
+    <button type="button" class="btn btn-secondary" onclick={resetNotices}>Reset</button>
   </SettingRow>
 </section>

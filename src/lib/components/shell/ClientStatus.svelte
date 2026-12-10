@@ -16,15 +16,20 @@
 -->
 
 <script lang="ts">
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
+import LoaderCircle from "@lucide/svelte/icons/loader-circle";
 import { profileIcon } from "../../../icons";
 import { showView } from "../../../router";
 import { refusalNote, softwareNote } from "../../settings/capture";
 import {
+  type ClientTone,
   clientPill,
   lastSavedLine,
   PHASE_STEPS,
   phaseLabel,
   phaseStep,
+  type RecorderTone,
   recorderLine,
   splitRiotId,
 } from "../../shell/client";
@@ -35,6 +40,34 @@ import { library } from "../../stores/library.svelte";
 import { loadCaptureStatus, settings } from "../../stores/settings.svelte";
 
 const CARD_ID = "client-card";
+
+// The tone's colour as utilities. **No token means "recording"**, and `loss`
+// would make a recording look like an error, so a recording is the plain `text`
+// colour and the label says what it is. A closed client is a hollow dot.
+const PILL_TEXT: Record<ClientTone, string> = {
+  checking: "text-muted",
+  closed: "text-muted",
+  online: "text-ok",
+  active: "text-text-2",
+  recording: "text-text",
+  saving: "text-text-2",
+  error: "text-warn",
+};
+const PILL_DOT: Record<ClientTone, string> = {
+  checking: "bg-muted",
+  closed: "ring-1 ring-muted ring-inset",
+  online: "bg-ok",
+  active: "bg-text-2",
+  recording: "bg-text",
+  saving: "bg-text-2",
+  error: "bg-warn",
+};
+const CHIP_TEXT: Record<RecorderTone, string> = {
+  ok: "text-ok",
+  busy: "text-text-2",
+  recording: "text-text",
+  warn: "text-warn",
+};
 
 let hovering = $state(false);
 let focused = $state(false);
@@ -111,7 +144,7 @@ function openSettings() {
 </script>
 
 <div
-  class="client-status"
+  class="client-status relative flex-none"
   bind:this={root}
   role="presentation"
   onmouseenter={enter}
@@ -122,56 +155,58 @@ function openSettings() {
 >
   <button
     type="button"
-    class="client-pill"
+    class="client-pill chip inline-flex h-8 max-w-88 items-center gap-2 px-3 text-sm whitespace-nowrap aria-expanded:raised-ring"
     data-tone={pill.tone}
     aria-expanded={open}
     aria-controls={CARD_ID}
     onclick={() => (pinned = !pinned)}
   >
     {#if pill.glyph === "league"}
-      <svg class="client-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <svg class="client-glyph flex-none {PILL_TEXT[pill.tone]}" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
         <path d="M6 3h4v14h8l-2 4H6z" fill="currentColor" />
         <path d="M12 5.2a7 7 0 0 1 4.9 12H14.6A5.3 5.3 0 0 0 12 7z" fill="currentColor" opacity=".55" />
       </svg>
     {:else if pill.glyph === "spin"}
-      <span class="client-spin" aria-hidden="true"></span>
-    {:else}
-      <span class="client-dot" aria-hidden="true"></span>
-    {/if}
-    <span class="client-label" role="status" aria-live="polite">{pill.label}</span>
-    {#if pill.detail}
-      <span class="client-detail">{pill.detail}</span>
-    {/if}
-    <svg class="client-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <path
-        d="m7 10 5 5 5-5"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
+      <LoaderCircle
+        class="flex-none animate-spin motion-reduce:animate-none {PILL_TEXT[pill.tone]}"
+        size={16}
+        strokeWidth={1.5}
+        aria-hidden="true"
       />
-    </svg>
+    {:else}
+      <span class="size-2 flex-none rounded-full {PILL_DOT[pill.tone]}" aria-hidden="true"></span>
+    {/if}
+    <span class="client-label truncate font-medium" role="status" aria-live="polite">{pill.label}</span>
+    {#if pill.detail}
+      <span class="client-detail truncate text-muted tabular-nums"><span aria-hidden="true">· </span>{pill.detail}</span>
+    {/if}
+    <ChevronDown class="flex-none text-muted" size={16} strokeWidth={1.5} aria-hidden="true" />
   </button>
 
-  <div class="client-card" id={CARD_ID} data-tone={pill.tone} hidden={!open}>
-    <div class="client-card-head">
-      <span class="client-avatar">
+  <div
+    class="client-card absolute top-[calc(100%+8px)] right-0 z-30 w-75 card shadow-lg before:absolute before:-top-2 before:right-0 before:left-0 before:h-2 before:content-['']"
+    id={CARD_ID}
+    data-tone={pill.tone}
+    hidden={!open}
+  >
+    <div class="flex items-center gap-3 border-b border-border px-4 py-3">
+      <span class="client-avatar grid size-10 flex-none place-items-center overflow-hidden rounded-lg bg-raised font-medium text-muted">
         {#if avatar}
-          <img src={avatar} alt="" draggable="false" />
+          <img class="size-full object-cover" src={avatar} alt="" draggable="false" />
         {:else}
           <span aria-hidden="true">{riotId?.name.charAt(0).toUpperCase() ?? "?"}</span>
         {/if}
       </span>
-      <div class="client-who">
+      <div class="flex min-w-0 flex-col gap-1">
         {#if riotId}
-          <span class="client-name selectable"
-            >{riotId.name}{#if riotId.tag}<span class="client-tag">#{riotId.tag}</span>{/if}</span
+          <span class="client-name selectable truncate font-medium"
+            >{riotId.name}{#if riotId.tag}<span class="client-tag font-normal text-muted">#{riotId.tag}</span>{/if}</span
           >
         {:else}
-          <span class="client-name">League client</span>
+          <span class="client-name truncate font-medium">League client</span>
         {/if}
-        <span class="client-conn" data-tone={pill.tone}>
+        <span class="client-conn inline-flex items-center gap-2 text-xs {PILL_TEXT[pill.tone]}">
+          <span class="size-2 flex-none rounded-full {PILL_DOT[pill.tone]}" aria-hidden="true"></span>
           {#if client.lcu === null}
             Checking…
           {:else if client.lcu.error}
@@ -186,43 +221,55 @@ function openSettings() {
     </div>
 
     {#if step !== null}
-      <div class="client-track" aria-hidden="true">
-        <div class="client-track-bar">
+      <div class="client-track border-b border-border px-4 py-3" aria-hidden="true">
+        <div class="client-track-bar flex gap-1">
           {#each PHASE_STEPS as label, i (label)}
-            <i data-at={i < step ? "done" : i === step ? "now" : "todo"}></i>
+            <i
+              class="h-1 flex-1 rounded-full {i < step ? 'bg-muted' : i === step ? 'bg-text' : 'bg-raised'}"
+              data-at={i < step ? "done" : i === step ? "now" : "todo"}
+            ></i>
           {/each}
         </div>
-        <div class="client-track-labels">
+        <div class="mt-2 flex gap-1 text-xs text-muted">
           {#each PHASE_STEPS as label, i (label)}
-            <span class:now={i === step}>{label}</span>
+            <span class="flex-1 truncate {i === step ? 'font-medium text-text' : ''}">{label}</span>
           {/each}
         </div>
       </div>
     {/if}
 
-    <dl class="client-rows">
+    <dl class="py-2">
       {#if client.lcu?.connected}
-        <div class="client-row">
-          <dt>Phase</dt>
-          <dd>{phaseLabel(client.lcu.phase)}</dd>
+        <div class="flex justify-between gap-3 px-4 py-1.5 text-sm">
+          <dt class="text-muted">Phase</dt>
+          <dd class="truncate text-text-2">{phaseLabel(client.lcu.phase)}</dd>
         </div>
       {/if}
-      <div class="client-row">
-        <dt>Recorder</dt>
-        <dd>
-          <span class="client-chip" data-tone={recorder.tone} title={recorder.title ?? undefined}
-            >{recorder.text}</span
+      <div class="flex justify-between gap-3 px-4 py-1.5 text-sm">
+        <dt class="text-muted">Recorder</dt>
+        <dd class="truncate text-text-2">
+          <span
+            class="client-chip rounded-sm border border-border px-1 text-xs tabular-nums {CHIP_TEXT[recorder.tone]}"
+            data-tone={recorder.tone}
+            title={recorder.title ?? undefined}>{recorder.text}</span
           >
         </dd>
       </div>
-      <div class="client-row">
-        <dt>Last saved</dt>
-        <dd class="muted">{lastSaved ?? "Nothing yet"}</dd>
+      <div class="flex justify-between gap-3 px-4 py-1.5 text-sm">
+        <dt class="text-muted">Last saved</dt>
+        <dd class="truncate text-text-2">{lastSaved ?? "Nothing yet"}</dd>
       </div>
     </dl>
 
-    <div class="client-card-foot">
-      <button type="button" class="client-settings-link" onclick={openSettings}>Recording settings</button>
+    <div class="flex justify-end border-t border-border px-4 py-2">
+      <button
+        type="button"
+        class="client-settings-link inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-2 transition-colors hover:bg-raised hover:text-text"
+        onclick={openSettings}
+      >
+        Recording settings
+        <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
     </div>
   </div>
 </div>

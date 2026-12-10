@@ -71,7 +71,7 @@ async function submit(event: SubmitEvent) {
         <option value={c}>{c}</option>
       {/each}
     </select>
-    <button type="submit" class="primary" disabled={body.trim() === ""}>Add</button>
+    <button type="submit" class="btn btn-primary" disabled={body.trim() === ""}>Add</button>
   </form>
   <p class="setting-hint">Active objectives are what each new game is reviewed against.</p>
 </section>
@@ -99,16 +99,16 @@ async function submit(event: SubmitEvent) {
           <span class="objective-body">{objective.body}</span>
           <span class="hint">{objective.category}</span>
           {#if objective.status === "active"}
-            <button type="button" class="ghost" onclick={() => void setObjectiveStatus(objective.id, "paused")}
+            <button type="button" class="btn btn-ghost" onclick={() => void setObjectiveStatus(objective.id, "paused")}
               >Pause</button
             >
           {:else}
-            <button type="button" class="ghost" onclick={() => void setObjectiveStatus(objective.id, "active")}
+            <button type="button" class="btn btn-ghost" onclick={() => void setObjectiveStatus(objective.id, "active")}
               >Activate</button
             >
           {/if}
           {#if objective.status !== "retired"}
-            <button type="button" class="ghost" onclick={() => void setObjectiveStatus(objective.id, "retired")}
+            <button type="button" class="btn btn-ghost" onclick={() => void setObjectiveStatus(objective.id, "retired")}
               >Retire</button
             >
           {/if}
@@ -133,7 +133,7 @@ async function submit(event: SubmitEvent) {
     aria-label="Spreadsheet CSV"
     onchange={(e) => void onFile(e.currentTarget)}
   />
-  <button type="button" class="ghost" disabled={importing} onclick={() => fileInput?.click()}
+  <button type="button" class="btn btn-ghost" disabled={importing} onclick={() => fileInput?.click()}
     >{importing ? "Importing…" : "Import spreadsheet…"}</button
   >
   {#if outcome}

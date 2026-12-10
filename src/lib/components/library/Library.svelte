@@ -80,7 +80,7 @@ $effect(() => {
           {library.rows.length} recordings in the library &mdash; none of them match.
         {/if}
       </p>
-      <button type="button" class="ghost" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="btn btn-ghost" onclick={clearFilters}>Clear filters</button>
     </div>
   {:else}
     <div class="empty-state">

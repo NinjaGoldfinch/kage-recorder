@@ -67,14 +67,14 @@ function chooseChannel(value: UpdateChannelPref) {
     <span class="about-update-actions">
       <button
         type="button"
-        class="ghost small"
+        class="btn h-8 btn-ghost px-3"
         disabled={update.checking || update.installing}
         onclick={() => void checkNow()}>Check now</button
       >
       {#if update.row?.offering}
         <button
           type="button"
-          class="primary small"
+          class="btn h-8 btn-primary px-3"
           disabled={!update.row.installable || update.installing}
           onclick={() => void install()}>Install and restart</button
         >

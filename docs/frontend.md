@@ -987,7 +987,7 @@ alone. The Diagnostics panel names an unproven alignment
 ([dev-portal.md](dev-portal.md)); this is what it looks like from the front.
 
 The game clock's colour is scoped to the list. The timeline tooltip is a fixed
-dark surface in both themes with a palette of its own, and the page's muted
+dark surface with a palette of its own, and the page's muted
 grey, chosen against a light background, disappears into it; scoped, the
 tooltip's copy simply inherits the tooltip's own text colour.
 
@@ -1700,6 +1700,63 @@ measured to change every screenshot. It comes in with R1-08.
 so a word the markup uses, such as `container`, `hidden`, `flex` or `grow`,
 gets a rule in the utilities layer. `app.css` is unlayered and wins, and the
 screenshots are identical.
+
+**Buttons.** `main.css` has a base rule in `@layer base` that does for a button
+what preflight would: it inherits font and colour, and has no fill, border or
+padding of its own. The shared utilities sit beside it, written once there with
+`@utility`, because `ninja-design` publishes no classes: `card`, `control`,
+`raised-ring`, `chip`, `btn`, `btn-primary`, `btn-secondary` and `btn-ghost` as
+`DESIGN.md`'s "Shared utilities" table gives them, with its two white
+highlights written as `--color-text` at 6% and 25%, so no colour is a literal.
+The old classes map to them: `primary` is `btn btn-primary`, `ghost` is `btn
+btn-ghost` (or `btn-ghost` alone on a button a view already sizes), an unclassed
+shared button is `btn btn-secondary`, and `small` is `btn h-8 … px-3`, as
+"Secondary, small" has it. Two are this application's own: `btn-danger` is a
+secondary button that turns `loss` on hover, and `btn-armed` is the `loss` tint
+(15% fill, `loss` text, a 50% inset ring) for a danger button waiting for its
+second press. `tiny` appears only in the dev portal, which `dev.css` styles.
+
+**A transitional rule remains for view-owned buttons.** `app.css` keeps the old
+bare `button` look, as `:where(.container) button:not(:where(.btn, …))` with the
+specificity it always had, so a view's own rule such as `.icon-btn` still wins
+the way it did. It reaches only buttons under `<main class="container">`, which
+is every view today (`App.svelte`), so a view button rendered anywhere else
+would lose its look. It goes when R1-05 to R1-07 have restyled the buttons that
+rely on it, and R1-08 deletes whatever is left.
+
+**Icons** are `@lucide/svelte` components (ISC, pinned in `package.json`),
+imported one by one from `@lucide/svelte/icons/<name>` and always drawn with
+`size={16} strokeWidth={1.5} aria-hidden="true"`, so they take `currentColor`.
+The shell uses `square-play` (Library), `list-checks` (Objectives), `settings`,
+`flask-conical` (the dev portal), `chevron-down` and `loader-circle` (the client
+pill) and `arrow-right` (the card's link). Three things are drawn by hand and
+stay: the brand mark (a ring and a dot, in `text-accent`), the window's three
+caption glyphs, which copy the platform's, and the League glyph in the client
+pill.
+
+**The title bar** is not in `DESIGN.md` ("Not decided"), so this is new. It is
+44px (`h-11`), `bg-bg` with a `border` hairline, and all of it is the drag
+region. The caption buttons are 48px wide (on the 4px grid, where Windows uses
+46), full height and square; at rest they are `text-2`, and on hover they turn
+`raised` with `text`. Close fills `loss` with `text-bg` on hover, which stretches
+`loss` to mean "ends something" (accepted by the owner, 2026-12-10). Two more
+places differ from `DESIGN.md` on purpose, and both are new: the quit dialog does
+not close on a backdrop click (the Dialog pattern says it does, but R1 changes no
+behaviour), and the caption buttons draw their focus ring inside the button
+(`-outline-offset-2`), because they sit at the window's edge.
+
+Also new, from the same task: the client pill is a `chip` with a status dot
+(`ok` online, `warn` error, a hollow `muted` ring closed, and `text` while
+recording, because no token means "recording"); the client card, the toast and
+the two strips are built from the Card and Tooltip patterns; and the pill's
+spinner (`loader-circle` with `animate-spin`, off under reduced motion) is the
+one thing in the window that moves, which is motion beyond `DESIGN.md`'s Motion
+section. Every other control has a 150ms colour transition and the 0.98 press.
+
+**The layout harness loads `main.css`.** `vitest.layout.config.ts` has the
+Tailwind plugin and the two layout tests import `main.css` before `app.css`, as
+the screenshot suite does, so the shell and the shared buttons render styled
+there. The review test's stand-in title bar is a 44px (`h-11`) element.
 
 `localStorage` is a cache for preferences that are read before IPC answers.
 SQLite stays the source of truth and wins any disagreement. The light theme's

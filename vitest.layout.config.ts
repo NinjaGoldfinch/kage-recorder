@@ -1,4 +1,5 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import pkg from "./package.json";
@@ -17,7 +18,7 @@ import pkg from "./package.json";
  * after `npx playwright install chromium`.
  */
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), tailwindcss()],
 
   // The same injection the app build and the unit config make.
   define: {

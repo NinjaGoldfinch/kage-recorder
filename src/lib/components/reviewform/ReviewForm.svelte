@@ -266,12 +266,12 @@ const deathsHint = $derived.by(() => {
                     onkeydown={editTakeawayKey}
                     use:focusAtEnd
                   ></textarea>
-                  <button type="button" class="ghost" onclick={() => (editingTakeaway = null)}
+                  <button type="button" class="btn btn-ghost" onclick={() => (editingTakeaway = null)}
                     >Cancel</button
                   >
                   <button
                     type="submit"
-                    class="primary"
+                    class="btn btn-primary"
                     disabled={editingText.trim() === ""}>Save</button
                   >
                 </form>
@@ -301,7 +301,7 @@ const deathsHint = $derived.by(() => {
                 {/if}
                 <button
                   type="button"
-                  class="icon-btn danger"
+                  class="icon-btn btn-danger"
                   aria-label="Delete takeaway"
                   title="Delete takeaway"
                   onclick={() => void deleteTakeaway(takeaway.id)}>🗑</button
@@ -320,7 +320,7 @@ const deathsHint = $derived.by(() => {
           bind:value={newTakeaway}
           onkeydown={takeawayKey}
         ></textarea>
-        <button type="submit" class="primary" disabled={newTakeaway.trim() === ""}>Add</button>
+        <button type="submit" class="btn btn-primary" disabled={newTakeaway.trim() === ""}>Add</button>
       </form>
     </section>
   </div>

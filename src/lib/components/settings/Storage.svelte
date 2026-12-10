@@ -37,7 +37,7 @@ function submit(e: Event) {
     {#snippet copy()}
       <p class="setting-hint mono">{settings.recordingsDir ?? "—"}</p>
     {/snippet}
-    <button type="button" onclick={() => void openRecordingsFolder()}>Open folder</button>
+    <button type="button" class="btn btn-secondary" onclick={() => void openRecordingsFolder()}>Open folder</button>
   </SettingRow>
 
   <SettingRow label="Fill in missing match data">
@@ -56,7 +56,7 @@ function submit(e: Event) {
         matter how complete their row becomes.
       </p>
     {/snippet}
-    <button type="button" disabled={settings.backfillBusy} onclick={() => void runBackfill()}>
+    <button type="button" class="btn btn-secondary" disabled={settings.backfillBusy} onclick={() => void runBackfill()}>
       Fill in
     </button>
   </SettingRow>
@@ -106,7 +106,7 @@ function submit(e: Event) {
           oninput={schedulePreview}
         />
       </label>
-      <button type="submit" class="primary">Save</button>
+      <button type="submit" class="btn btn-primary">Save</button>
       <span class="status">{settings.retentionStatus}</span>
     </form>
 

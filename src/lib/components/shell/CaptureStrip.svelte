@@ -15,8 +15,14 @@ import { captureNotice, dismissCaptureNotice } from "../../stores/capture.svelte
 </script>
 
 {#if captureNotice.notice}
-  <div class="capture-strip" role="status" aria-live="polite" data-kind={captureNotice.notice.kind}>
-    <span class="capture-strip-text">{captureNotice.notice.text}</span>
-    <button type="button" class="capture-strip-dismiss" onclick={dismissCaptureNotice}>Dismiss</button>
+  <div
+    class="capture-strip group flex items-center justify-center gap-2 border-b border-border bg-surface px-4 py-2 text-sm text-text-2"
+    role="status"
+    aria-live="polite"
+    data-kind={captureNotice.notice.kind}
+  >
+    <span class="size-2 flex-none rounded-full bg-warn group-data-[kind=error]:bg-loss" aria-hidden="true"></span>
+    <span class="capture-strip-text break-words">{captureNotice.notice.text}</span>
+    <button type="button" class="capture-strip-dismiss btn h-8 btn-ghost flex-none px-3" onclick={dismissCaptureNotice}>Dismiss</button>
   </div>
 {/if}

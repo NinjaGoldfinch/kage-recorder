@@ -31,6 +31,9 @@
       "!src/dev/commands.generated.ts"
     ]
   },
+  // `main.css` is the Tailwind entry and defines the shared utilities with
+  // `@utility` and `@apply`, which Biome's CSS parser rejects unless told.
+  "css": { "parser": { "tailwindDirectives": true } },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
