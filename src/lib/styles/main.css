@@ -1,0 +1,22 @@
+/* The entry stylesheet: Tailwind, then the tokens and base rules shared with
+ * the site (`ninja-design`). `index.html` links it before `app.css`, so it
+ * is in place before first paint.
+ *
+ * The old sheets load after it. Every rule in `app.css` and `tokens.css` is
+ * unlayered, so it beats every rule here, all of which sit in a layer.
+ *
+ * Three custom property names are in both sets: `--font-sans`, `--font-mono`
+ * and `--ease`. The old `:root` values win, because they are unlayered and
+ * load later. The window therefore keeps its current fonts and easing, and
+ * Tailwind's `font-sans` and `font-mono` utilities resolve to the old values
+ * until R1-08.
+ *
+ * Tailwind's preflight is left out until the old stylesheet goes (R1-08): it
+ * resets user-agent defaults (heading sizes, margins, button and list styles)
+ * that `app.css` relies on. So `tailwindcss/index.css` is imported as its
+ * theme and utilities layers only. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "ninja-design/theme.css";
+@import "ninja-design/base.css" layer(base);

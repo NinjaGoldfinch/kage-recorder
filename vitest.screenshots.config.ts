@@ -1,5 +1,6 @@
 import path from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import pkg from "./package.json";
@@ -24,7 +25,7 @@ if (process.platform !== "linux") {
 const root = import.meta.dirname;
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), tailwindcss()],
 
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),

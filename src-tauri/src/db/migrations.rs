@@ -542,6 +542,13 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         ALTER TABLE cloud_uploads ADD COLUMN refused_bytes INTEGER;
         ALTER TABLE cloud_uploads ADD COLUMN refused_mtime INTEGER;
         ",
+    ),
+    M::up(
+        "
+        -- The light theme is gone, so its stored preference is too. The table
+        -- and every other row stay.
+        DELETE FROM settings_kv WHERE key = 'theme';
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

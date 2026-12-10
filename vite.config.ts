@@ -1,4 +1,5 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import pkg from "./package.json";
 
@@ -11,7 +12,7 @@ export default defineConfig(async () => ({
   // `index.html` still wires up, and the Svelte root they hand views to one
   // at a time. The plugin reads `svelte.config.js`, so the compiler options
   // here and the ones `svelte-check` enforces are the same object.
-  plugins: [svelte()],
+  plugins: [svelte(), tailwindcss()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

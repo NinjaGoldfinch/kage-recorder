@@ -46,9 +46,8 @@ export default defineConfig({
     // pinning before Svelte takes it over. jsdom rather than happy-dom
     // because `hidden` and `dataset` semantics are what is under test.
     environment: "jsdom",
-    // jsdom has no `matchMedia`, and `theme.ts` calls it at module scope, so
-    // any test that reaches the settings view fails on import. See the file
-    // for why the call is not the thing that moves.
+    // jsdom lacks `ResizeObserver`, `<video>` playback and `<dialog>`; the
+    // file shims what the app needs at import or render time.
     setupFiles: ["src/test-setup.ts"],
     include: ["src/**/*.test.ts"],
     // **`src/dev/**` is no longer excluded.** It was, because plan §9 (Q6) had

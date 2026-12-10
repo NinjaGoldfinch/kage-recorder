@@ -7,32 +7,6 @@
  */
 
 /**
- * `matchMedia` has no jsdom implementation, and `theme.ts` calls it at module
- * scope: `const media = window.matchMedia("(prefers-color-scheme: dark)")`.
- *
- * That call is load-bearing and must not move. It is the only thing making the
- * "System" theme follow the OS as it changes, and CLAUDE.md names removing its
- * `change` listener as a silent regression with no test to catch it. So the
- * environment is what gets fixed.
- *
- * `matches: false` means "the OS is in light mode", which is a definite answer
- * rather than a broken one, and `addEventListener` is a no-op because nothing
- * under test drives an OS theme change.
- */
-if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
-  window.matchMedia = ((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  })) as typeof window.matchMedia;
-}
-
-/**
  * `ResizeObserver` has no jsdom implementation either, and Svelte uses one to
  * back `bind:clientWidth`, which `Timeline.svelte` needs because marker
  * clusters are measured in pixels.

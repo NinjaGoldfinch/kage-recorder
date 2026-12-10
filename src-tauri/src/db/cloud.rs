@@ -895,7 +895,7 @@ mod tests {
              INSERT INTO markers (recording_id, game_time_s, video_time_s, kind, payload_json)
                 VALUES (1, 10.0, 11.0, 'kill', '{}'), (2, 20.0, 21.0, 'dragon', '{}');
              UPDATE settings SET max_total_bytes = 1000, max_age_days = 7;
-             INSERT INTO settings_kv (key, value) VALUES ('theme', '\"dark\"'), ('volume', '3');",
+             INSERT INTO settings_kv (key, value) VALUES ('defaultSort', '\"oldest\"'), ('volume', '3');",
         )
         .unwrap();
         let tables = ["recordings", "markers", "settings", "settings_kv"];

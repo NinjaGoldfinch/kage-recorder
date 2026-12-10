@@ -2,8 +2,7 @@
 
 Svelte 5, under `src/lib/`. The app renders **every** element it
 has: `index.html`'s body is one `<div id="app-root">`, and what remains in its
-head cannot move into a component, being the anti-flash boot script and the
-stylesheet that script depends on.
+head cannot move into a component, being the two stylesheets.
 
 The player is the exception to everything below and stays an **imperative
 island** on purpose: a `<video>`'s `currentTime` is not state anything should
@@ -22,7 +21,6 @@ variables.
 flowchart TB
     MAIN["main.ts<br/><small>composition root: owns nothing</small>"]
     ROUTER["router.ts<br/><small>owns: which view is showing</small>"]
-    THEME["theme.ts<br/><small>owns: html[data-theme]</small>"]
     PREFS["prefs.ts<br/><small>owns: the preference cache</small>"]
     DESK["desktop.ts<br/><small>owns: the browser behaviours we suppress</small>"]
     APP["lib/App.svelte<br/><small>the root: title bar, then a scroll box<br/>of strips and views; quit dialog, toast</small>"]
@@ -63,7 +61,6 @@ flowchart TB
     MAIN --> ROUTER
     MAIN --> APP
     ROUTER -.->|"mountApp / unmountApp"| APP
-    MAIN --> THEME
     MAIN --> PREFS
     MAIN --> STATUS
     MAIN --> DAEMONS
@@ -134,7 +131,6 @@ flowchart TB
     SETV --> UPD
     SETV --> ABOUT
     SETV --> LIBS
-    SETV --> THEME
     SETS --> PREFS
     SETS --> BRIDGE
     PREFS --> BRIDGE
@@ -176,9 +172,9 @@ flowchart TB
 Orange is a component or the store that feeds it, green is pure and directly
 tested, and the two roots are the only modules that compose rather than own.
 
-**Four modules sit outside the tree and are meant to.** `main.ts` composes,
-`theme.ts` owns `html[data-theme]`, `desktop.ts` suppresses browser behaviours
-at the document level, and `router.ts` decides which view is showing. None is
+**Three modules sit outside the tree and are meant to.** `main.ts` composes,
+`desktop.ts` suppresses browser behaviours at the document level, and
+`router.ts` decides which view is showing. None is
 a view and none looks up an element. Beside them sit the shared libraries the
 components import: `bridge`, `format`, `prefs`, `icons`, `router` and `types`.
 They are modules rather than markup and were never what "vanilla" meant here.
@@ -1485,17 +1481,15 @@ the way up cannot take a working frontend down with it. `src/main.boot.test.ts` 
 
 `index.html`'s body is one `<div id="app-root">`; `App.svelte` renders the app bar, the daemon and capture strips, the three views, the quit dialog and the toast. State lives in `stores/`, and the shell components are under `shell/`.
 
-Three modules stay vanilla and are meant to: `main.ts` composes, `theme.ts`
-owns `html[data-theme]`, and `desktop.ts` suppresses browser behaviours at the
-document level. None of them is a view and none of them looks up an element.
+Two modules stay vanilla and are meant to: `main.ts` composes, and
+`desktop.ts` suppresses browser behaviours at the document level. None of them is a view and none of them looks up an element.
 Beside them sit the shared libraries the components import: `bridge`, `format`,
 `icons`, `prefs`, `router` and `types`. They are modules rather than markup and
 were never what "vanilla" meant here.
 
-**The one deliberate exception in `<head>`.** The anti-flash boot script has to
-run before first paint, and so does the stylesheet whose tokens it depends on,
-so both stay a plain `<script>` and a plain `<link>`. A stylesheet that arrived
-over a JS import would be the flash the script exists to prevent.
+**The one deliberate exception in `<head>`.** The two stylesheets stay plain
+`<link>`s, so both are in place before first paint. A stylesheet that arrived
+over a JS import would paint unstyled first. See "Theming".
 
 #### The stylesheet is one global sheet
 
@@ -1558,25 +1552,14 @@ Settings is eight components under `lib/components/settings/`, and `Update.svelt
 **`appbar.svelte.ts` exists because the header is not a view.** The settings button and the update dot belong to the app bar, so a plain module toggles them. It uses `$effect.root`, which is what lets a plain module read a rune; the root is never torn down, which is right for elements that live as long as the window.
 
 **Preferences are mirrored, not moved.** `prefs.ts` still owns them, still
-writes through `savePref`, and still keeps the localStorage cache the boot
-script reads before first paint. The store holds a reactive copy so controls
+writes through `savePref`, and still keeps the localStorage cache that is
+readable before first paint. The store holds a reactive copy so controls
 can bind to it, and `syncFromPrefs` fills it in when SQLite answers, which is
 the same moment `settings.ts` used to re-apply every control by hand.
 
-**`theme.ts` is untouched on purpose.** It owns `html[data-theme]` and the
-matchMedia `change` listener that makes "System" follow the OS live.
-`Appearance.svelte` asks it to change and does not write the attribute itself:
-a second writer would be racing the listener. CLAUDE.md names removing that
-listener as a silent regression with no test to catch it, which is still true.
-
-The one thing jsdom forced: `matchMedia` has no implementation there, and
-`theme.ts` calls it at module scope, so any test reaching the settings view
-failed at import. The fix is `src/test-setup.ts`, a shim for the environment,
-rather than moving a call that is load-bearing.
-
 #### What `test-setup.ts` shims, and the one that is opt-in
 
-`matchMedia`, `ResizeObserver`, `<dialog>`'s `showModal` and `close`, and an
+`ResizeObserver`, `<dialog>`'s `showModal` and `close`, and an
 inert `HTMLMediaElement`. Two of those are worth knowing about:
 
 **`showModal` is overridden unconditionally.** jsdom *defines* it and then
@@ -1626,7 +1609,7 @@ closed, in champion select and recording, and an info and an error toast. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the library's 1400px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner
-size. Only the dark theme is recorded: the light theme is going.
+size. There is one theme, so each state is recorded once.
 
 **Two states the task names do not exist as such.** "A library row with a missing
 file": `db::reconcile` removes a row whose file is gone and no row field marks
@@ -1670,35 +1653,51 @@ offers an update by default.
 
 ## Theming
 
-Every custom property lives in `src/lib/styles/tokens.css`, which `styles.css`
-pulls in with an `@import` on its first line. They are in their own file, values, selectors and cascade order alike, so that the components have a token source independent of the stylesheet. **Nothing
-else should load that file.** A second `<link>`, or a JS `import` inside a
-component, arrives after first paint, which is the theme flash the inline boot
-script exists to prevent.
+There is one theme, dark. `index.html` links two stylesheets in `<head>`, in
+this order, so both block render and both are in place before first paint:
 
-`data-theme` on `<html>` is written by JS and only ever holds `"light"` or
-`"dark"`, and there is no `prefers-color-scheme` query in the stylesheet.
-Resolving the OS preference once, in one place, keeps a single dark block
-instead of two and makes an explicit "Light" on a dark OS win by construction
-rather than by CSS specificity.
+1. `src/lib/styles/main.css`, the entry sheet. It imports Tailwind's theme and
+   utilities layers, then `ninja-design/theme.css` and
+   `ninja-design/base.css`, the tokens and base rules shared with the site.
+2. `src/lib/styles/app.css`, which pulls in `tokens.css` with an `@import` on
+   its first line. `tokens.css` holds every custom property the window had
+   before; its dark values are the plain `:root` values.
 
-The cost: "System" no longer follows the OS for free. `theme.ts` listens on
-the matchMedia `change` event to put that back, and **removing that listener is a
-silent regression with no test to catch it.**
+**Nothing else should load either file.** A second `<link>`, or a JS `import`
+inside a component, arrives after first paint. The screenshot suite imports
+both in the same order, because it does not load `index.html`.
 
-```mermaid
-flowchart LR
-    A["settings_kv (SQLite)<br/><small>source of truth</small>"] --> B["prefs.ts cache"]
-    A -.mirror.-> C["localStorage"]
-    C --> D["inline boot script in index.html<br/><small>picks a theme synchronously,<br/>before first paint</small>"]
-    B --> E["theme.ts → html[data-theme]"]
-    F["matchMedia change"] --> E
-    D --> E
-```
+**Layers.** Everything in `main.css` sits in a layer, declared as `theme, base,
+components, utilities`. Every rule in `app.css` and `tokens.css` is unlayered,
+so it beats every Tailwind and `ninja-design` rule whatever the specificity or
+the order. That is what keeps every view as it was.
 
-`localStorage` exists for exactly one reason: the boot script has to choose a
-theme before first paint and IPC resolves too late. SQLite stays the source of
-truth and wins any disagreement.
+**Three names are in both sets:** `--font-sans`, `--font-mono` and `--ease`.
+The old `:root` values win, because they are unlayered and load later, so the
+window keeps its fonts and easing. Tailwind's `font-sans` and `font-mono`
+utilities resolve to the old values until R1-08 deletes the old sheets.
+
+**`body` inherits.** `ninja-design/base.css` sets colour, font family, a 14px
+size and a line height on `body`. The window has always inherited 16px, 1.5
+and `--text` from `:root`, so `app.css`'s `body` rule sets those four to
+`inherit`. Without the lines every view would shrink. R1-08 removes them with
+the file.
+
+**Preflight is left out.** `main.css` imports `tailwindcss/theme.css` and
+`tailwindcss/utilities.css` and not `tailwindcss/preflight.css`, because
+preflight resets user-agent defaults (heading sizes, margins, button and list
+styles) that `app.css` relies on. The full `@import "tailwindcss"` was
+measured to change every screenshot. It comes in with R1-08.
+
+**Utilities already exist.** Tailwind detects class names in the source tree,
+so a word the markup uses, such as `container`, `hidden`, `flex` or `grow`,
+gets a rule in the utilities layer. `app.css` is unlayered and wins, and the
+screenshots are identical.
+
+`localStorage` is a cache for preferences that are read before IPC answers.
+SQLite stays the source of truth and wins any disagreement. The light theme's
+cache key, `kage.theme`, is removed once at every start by `forgetThemeCache`,
+and migration 23 deleted the `theme` row from `settings_kv`.
 
 ## Review player
 

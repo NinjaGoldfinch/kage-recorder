@@ -8,23 +8,17 @@
  * the same time would make the visual diff unreadable. The next commit to
  * touch a value has a one-file diff to show for it.
  *
- * `data-theme` on <html> is written by theme.ts and is only ever "light" or
- * "dark" — never absent once the boot script in index.html has run. That is
- * why there is no `@media (prefers-color-scheme: dark)` block here: the OS
- * preference is resolved once, in JS, so "System" and an explicit "Light"
- * on a dark OS both land on a single unambiguous attribute instead of
- * fighting a media query for specificity.
+ * There is one theme, dark. Its colours are the `:root` values below; there
+ * is no `data-theme` attribute and no `@media (prefers-color-scheme)` block.
  *
- * Only colour lives per-theme. Radii, spacing, type scale and motion are
- * defined once — a token that differs between themes for any reason other
- * than contrast is a bug.
+ * Only colour is a theme concern. Radii, spacing, type scale and motion are
+ * defined once.
  *
- * **Who loads this.** `styles.css` does, with an `@import` on its first
- * line, so the tokens are in the `<link>` index.html resolves before first
- * paint. Nothing else should: a second loader over a JS import arrives
- * after that paint, which is the theme flash the inline boot script exists
- * to prevent. When WS4.6 deletes `styles.css` and the markup with it, this
- * file outlives both and the import moves to whatever loads first then.
+ * **Who loads this.** `app.css` does, with an `@import` on its first line, so
+ * the tokens are in the `<link>` index.html resolves before first paint.
+ * Nothing else should: a second loader over a JS import arrives after that
+ * paint. When the old stylesheet is deleted this file goes with it, and the
+ * entry stylesheet's tokens from `ninja-design` are what is left.
  *
  * Component-scoped styles live in each `.svelte` file and are the other
  * half of what replaces the 2,013-line global stylesheet.
@@ -80,49 +74,7 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
-:root,
-:root[data-theme="light"] {
-  color-scheme: light;
-
-  --bg-app: #f8f6fd;
-  --bg-surface: #ffffff;
-  --bg-surface-2: #f2eefb;
-  --bg-surface-hover: #efe9fb;
-  --bg-inset: #ece6f8;
-
-  --border: #e5def4;
-  --border-strong: #cdc0e9;
-
-  --text: #191233;
-  --text-muted: #5b5177;
-  --text-subtle: #857aa3;
-
-  --accent: #6d3fd4;
-  --accent-hover: #5c31bd;
-  --accent-contrast: #ffffff;
-  --accent-soft: #ebe3fd;
-  --accent-ring: rgba(109, 63, 212, 0.35);
-
-  --win-fg: #1c7c54;
-  --win-bg: #dcf5e9;
-  --loss-fg: #b3253f;
-  --loss-bg: #fde5ea;
-  --rec-fg: #d81b52;
-  --warn-fg: #a8650a;
-
-  --shadow-1: 0 1px 2px rgba(30, 16, 66, 0.06), 0 1px 3px rgba(30, 16, 66, 0.08);
-  --shadow-2: 0 4px 12px rgba(30, 16, 66, 0.1);
-  --shadow-3: 0 10px 28px rgba(30, 16, 66, 0.15);
-
-  /* Marker colours come from review.ts as event semantics, not chrome.
-   * They were picked against a light surface, so they only need lifting
-   * on dark. */
-  --marker-boost: none;
-
-  --glow: radial-gradient(900px 380px at 50% -220px, rgba(109, 63, 212, 0.13), transparent 70%);
-}
-
-:root[data-theme="dark"] {
+:root {
   color-scheme: dark;
 
   --bg-app: #100d17;
@@ -138,8 +90,8 @@
   --text-muted: #ada3c4;
   --text-subtle: #7d7396;
 
-  /* The light theme's 600-weight accent goes muddy on a dark ground; this
-   * is the same hue lifted until it reads as luminous rather than dim. */
+  /* A 600-weight accent goes muddy on a dark ground; this is the hue lifted
+   * until it reads as luminous rather than dim. */
   --accent: #a880ff;
   --accent-hover: #bb9bff;
   --accent-contrast: #170f2b;
