@@ -3,9 +3,8 @@ import { page } from "vitest/browser";
 import regular from "../../fixtures/fonts/selawk.woff2?url";
 import { call } from "../bridge";
 import { useLayoutFonts } from "../layout-fonts";
-import { loadPrefs } from "../prefs";
+import { forgetThemeCache, loadPrefs } from "../prefs";
 import { initRouting, mountApp, showView } from "../router";
-import { applyThemePref, initTheme } from "../theme";
 import App from "./App.svelte";
 import { client, setClientGame, setClientLcu } from "./stores/client.svelte";
 import { initDaemonStatus, whenDaemonReachable } from "./stores/daemon.svelte";
@@ -17,6 +16,7 @@ import { initStatus, stopStatusPolling } from "./stores/status.svelte";
 import { clearToast, toast } from "./stores/toast.svelte";
 import { refreshUpdateStatus } from "./stores/update.svelte";
 import { mockTransport } from "./transport/mock";
+import "./styles/main.css";
 import "./styles/app.css";
 
 /**
@@ -32,7 +32,7 @@ import "./styles/app.css";
  * `main.ts` boots it, minus the Tauri `listen` calls and the status poll's
  * timers. If `main.ts` changes, change `boot` below with it.
  *
- * **Dark theme only.** The light theme is not recorded: it is going.
+ * **One theme.** There is only the dark one, so each state is recorded once.
  *
  * **What is fixed.** The clock (`Date` only, so Svelte's and the toast's timers
  * keep running); the locale, time zone and colour scheme (the config); motion
@@ -160,7 +160,7 @@ async function boot() {
   document.body.append(host);
 
   // Mirrors `main.ts`.
-  initTheme();
+  forgetThemeCache();
   initDaemonStatus();
   void refreshUpdateStatus();
   initRouting();
@@ -169,7 +169,6 @@ async function boot() {
     void refreshLibrary();
     void refreshDiskUsage();
     void loadPrefs().then((prefs) => {
-      applyThemePref(prefs.theme);
       syncFromPrefs();
       applyDefaultSort(prefs.defaultSort);
     });

@@ -21,8 +21,8 @@
  * look at the result, is a change whose failure mode is invisible.
  *
  * It stays a `<link>` rather than a JS import for the reason `tokens.css`
- * gives: a stylesheet that arrives after first paint is the theme flash the
- * inline boot script in `index.html` exists to prevent.
+ * gives: a stylesheet that arrives after first paint is a flash of unstyled
+ * content. `main.css` is linked before it.
  *
  * The `@import` has to be the first rule, so keep it there. */
 @import "./tokens.css";
@@ -91,6 +91,14 @@ body {
   background-color: var(--bg-app);
   background-image: var(--glow);
   background-repeat: no-repeat;
+  /* `ninja-design/base.css` sets these on `body` (14px/20px, `--color-text`),
+   * while the window has always inherited them from `:root`'s 16px/1.5 and
+   * `--text`. These lines keep the current look until R1-08 deletes this
+   * file. */
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 /* The element `App.svelte` mounts into. It takes no box of its own, so the
@@ -797,7 +805,7 @@ button:disabled {
 }
 
 /* Deliberately NOT tokenised. This overlay sits on top of black video in
- * both themes, so a light-theme surface colour here would put pale text on
+ * the theme, so a pale surface colour here would put pale text on
  * a pale panel over a black frame — and it only ever appears when a video
  * fails to decode, which is the worst moment to discover it. */
 .video-error {
@@ -834,8 +842,8 @@ button:disabled {
 /* --- In-player controls ----------------------------------------------
  *
  * Deliberately NOT tokenised, for the same reason as `.video-error` above:
- * this bar sits over black video in both themes, so light-theme `--text`
- * would put dark text on a dark frame. Fixed light colours instead.
+ * this bar sits over black video, so a theme's `--text` could put dark text
+ * on a dark frame. Fixed light colours instead.
  *
  * The whole overlay lives inside `.player-wrap` because that is the element
  * `requestFullscreen` is called on — see the `:fullscreen` rules above. */

@@ -25,6 +25,8 @@ The names are the owner's decision:
   under "Read". [`docs/README.md`](docs/README.md) says which document covers
   what, and [`docs/decisions/`](docs/decisions/README.md) says why a choice was
   made.
+- Design: read `node_modules/ninja-design/DESIGN.md` before changing anything
+  visual. Colours, sizes and spacing come from its tokens; do not add a literal.
 
 If a task cannot be done as written, or the code disagrees with it, do not
 quietly pick one. Say so in the plan you propose, or in the pull request

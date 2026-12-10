@@ -9,15 +9,14 @@ import { quitEverything } from "./lib/stores/quit.svelte";
 import { syncFromPrefs } from "./lib/stores/settings.svelte";
 import { initStatus } from "./lib/stores/status.svelte";
 import { checkOnOpen, onStatusEvent, refreshUpdateStatus } from "./lib/stores/update.svelte";
-import { loadPrefs } from "./prefs";
+import { forgetThemeCache, loadPrefs } from "./prefs";
 import { initRouting, mountApp, onViewChange } from "./router";
-import { applyThemePref, initTheme } from "./theme";
 
 /**
  * The composition root - and since WS4.6, very nearly all that is left of the
  * vanilla frontend.
  *
- * It owns nothing. `index.html` is one `<div>` and a boot script; every
+ * It owns nothing. `index.html` is one `<div>` and two stylesheets; every
  * element the app has is rendered by `App.svelte`, which is why there is not a
  * single `el()` call below. That is deliberate and worth keeping: WS4.4 left
  * one behind after deleting the markup it looked up, `el` throws on a miss by
@@ -25,9 +24,8 @@ import { applyThemePref, initTheme } from "./theme";
  * `main.boot.test.ts` is what watches for that now.
  */
 window.addEventListener("DOMContentLoaded", () => {
-  // The theme is already on <html> from the inline boot script; this adopts
-  // that value into module state and starts following the OS.
-  initTheme();
+  // The light theme's cached choice from earlier builds; there is one theme.
+  forgetThemeCache();
 
   // Before anything else binds a listener: these are `document`-level
   // suppressions of browser behaviour, and none of them depend on anything
@@ -102,7 +100,6 @@ window.addEventListener("DOMContentLoaded", () => {
     // Preferences come from SQLite, so they land a beat after the first
     // paint. Every consumer re-applies rather than waiting on them.
     void loadPrefs().then((prefs) => {
-      applyThemePref(prefs.theme);
       syncFromPrefs();
       applyDefaultSort(prefs.defaultSort);
     });

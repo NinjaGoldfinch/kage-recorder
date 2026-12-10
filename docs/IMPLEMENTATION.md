@@ -244,16 +244,16 @@ Read: `ninja-design`'s `README.md` ("In a project that uses Tailwind 4"),
 `index.html`, `src/lib/App.svelte`, `src/lib/components/settings/Appearance.svelte`.
 After: R1-01, and a tagged `ninja-design`. Checked by: the gate.
 
-- [ ] `ninja-design` is a development dependency pinned to a tag, and Tailwind 4
+- [x] `ninja-design` is a development dependency pinned to a tag, and Tailwind 4
       is installed through its Vite plugin. The plan says what each is for.
-- [ ] One entry stylesheet imports Tailwind, `ninja-design/theme.css` and
+- [x] One entry stylesheet imports Tailwind, `ninja-design/theme.css` and
       `ninja-design/base.css`, and is loaded before first paint.
-- [ ] The light theme is gone: the theme setting and its Settings row, the boot
+- [x] The light theme is gone: the theme setting and its Settings row, the boot
       script in `index.html`, the stored preference, and their tests.
-- [ ] The old stylesheets still load after the new one, so every view still
+- [x] The old stylesheets still load after the new one, so every view still
       renders. Nothing is restyled in this task beyond what losing the light
       theme forces.
-- [ ] `CLAUDE.md` gains the line `ninja-design`'s README gives for agents.
+- [x] `CLAUDE.md` gains the line `ninja-design`'s README gives for agents.
 
 ## R1-03 Split the review page's script
 

@@ -369,6 +369,7 @@ user's own account of their sessions.
 | 20 | `recordings.platform` (nullable) | The match document's top-level `platformId` as the client spells it (`OC1` in both recorded fixtures), with no list of known values and no mapping. With `game_id` it names a match outside this machine. NULL means no platform: a custom game (it never reaches match history), a recording made before the migration whose document is not archived, one whose summary never landed, an import, or a document that has none. Only the column is added, because SQL cannot read the gzipped documents; older rows are filled at the daemon's start from the archive (see "Derived data is re-derived from the archive") |
 | 21 | `cloud_uploads`, `cloud_upload_parts` | One row for each recording that is or was queued for the cloud, and the parts of its transfer. `state` and `reason` are CHECKs (the nine states and `auto`/`manual`; `db/cloud.rs` keeps the Rust spellings equal to them). CASCADE from `recordings`, so a local delete removes the upload rows and never the cloud copy. The parts' key points at `cloud_uploads`, not at `recordings`: no part exists without its upload, and an upload row can be removed on its own (docs/cloud.md, "Keeping the two libraries in step": the cloud copy is gone and the local row is `done`), which takes its parts with it. A new attempt keeps the upload row and clears its parts ("Expired or failed attempt"), so nothing cascades there. `part_number` is capped at the server's 10,000. No token is stored. Nothing reads or writes the tables yet; [cloud.md](cloud.md) has the state machine |
 | 22 | `cloud_uploads.refused_bytes`, `refused_mtime` (nullable) | The size and modified time (unix millis) of the file the recorder's own pre-flight check refused, so the row is not queued again until the file changes. Written by a pre-flight refusal, cleared by every other refusal and whenever the row is queued again. NULL on every other row ([cloud.md](cloud.md#the-shape-check-run-first-by-the-recorder)) |
+| 23 | `settings_kv` row `theme` (deleted) | The light theme is gone, so its stored preference is too: `DELETE FROM settings_kv WHERE key = 'theme'`. The table and every other row stay. The window also removes `kage.theme` from `localStorage` once at start |
 
 ### Derived data is re-derived from the archive
 
@@ -653,12 +654,12 @@ retried for a timeline that cannot exist.
 ### What lives in `settings_kv`
 
 Every key, and which side owns the default. There is no schema and no
-migration (a missing key means "use the default") so the **two sides have to
+migration for a key (a missing key means "use the default"; the one exception
+is migration 23, which deleted `theme` when the light theme went) so the **two sides have to
 agree**, because either can be the one reading a key the other never wrote.
 
 | Key | Values | Default | Read by |
 |---|---|---|---|
-| `theme` | `system` / `light` / `dark` | `system` | `src/prefs.ts`, plus the pre-paint boot script |
 | `defaultSort` | `newest` / `oldest` / `longest` / `champion` | `newest` | `src/prefs.ts` |
 | `audio_preset` | JSON `AudioPreset` | `Game` | `db::get_audio_preset` |
 | `capture_backend` | whatever an earlier release stored | none | nothing. Earlier releases chose between two capture backends with it; one is left, and a row still there is ignored |
@@ -688,7 +689,7 @@ Two conventions worth knowing before adding one:
 ### Two settings tables, on purpose
 
 `settings` is seeded and single-row because a missing retention policy would
-mean *unbounded disk usage*. `settings_kv` is unseeded because a missing theme
+mean *unbounded disk usage*. `settings_kv` is unseeded because a missing preference
 just means "use the default". Same word, opposite failure modes.
 
 ### `samples` holds two densities, not one

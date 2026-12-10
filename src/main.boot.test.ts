@@ -102,4 +102,31 @@ describe("booting the frontend", () => {
 
     expect(thrown.filter((e) => String(e).includes("Missing required element"))).toEqual([]);
   });
+
+  it("removes the light theme's cached choice, and only that key", async () => {
+    localStorage.setItem("kage.theme", "light");
+    localStorage.setItem("kage.review.railOpen", "1");
+    await import("./main");
+    window.dispatchEvent(new Event("DOMContentLoaded"));
+
+    expect(localStorage.getItem("kage.theme")).toBeNull();
+    expect(localStorage.getItem("kage.review.railOpen")).toBe("1");
+    localStorage.removeItem("kage.review.railOpen");
+  });
+
+  it("links main.css, then app.css, inside <head>", () => {
+    const head = indexHtml.slice(indexHtml.indexOf("<head>"), indexHtml.indexOf("</head>"));
+    const main = head.indexOf('href="/src/lib/styles/main.css"');
+    const app = head.indexOf('href="/src/lib/styles/app.css"');
+    expect(main).toBeGreaterThan(-1);
+    expect(app).toBeGreaterThan(main);
+    // Plain stylesheet links block render, so both are in place before paint.
+    expect(head).toMatch(/<link rel="stylesheet" href="\/src\/lib\/styles\/main\.css"/);
+  });
+
+  it("ships markup with no theme attribute and no inline script", () => {
+    expect(indexHtml).not.toContain("data-theme");
+    // A module script with a `src` is fine; one with a body is a boot script.
+    expect(indexHtml).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+  });
 });

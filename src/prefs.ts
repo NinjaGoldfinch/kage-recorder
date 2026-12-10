@@ -1,6 +1,5 @@
 import { call } from "./bridge";
 
-export type ThemePref = "system" | "light" | "dark";
 export type SortKey = "newest" | "oldest" | "longest" | "champion";
 // What the window's close button does. Mirrors Rust's `core::CloseAction`,
 // which is the side that actually acts on it — this type only has to describe
@@ -22,7 +21,6 @@ export type NotifyPrefKey =
   | "notifyRecordingFailed";
 
 export interface Prefs {
-  theme: ThemePref;
   updateChannel: UpdateChannelPref;
   defaultSort: SortKey;
   closeAction: CloseActionPref;
@@ -36,7 +34,6 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  theme: "system",
   // Stable unless someone deliberately opts in. Rust defaults the same way
   // for anything it cannot parse, so a corrupt value cannot silently put an
   // install on prereleases.
@@ -53,10 +50,9 @@ export const DEFAULT_PREFS: Prefs = {
 };
 
 // localStorage is a cache, not the store. Its one job is to be readable
-// *synchronously* by the boot script in index.html, before first paint —
-// preferences come from SQLite over async IPC, which resolves a frame or
-// two too late to pick the theme without a visible flash. SQLite stays the
-// source of truth and wins any disagreement.
+// *synchronously*, before first paint — preferences come from SQLite over
+// async IPC, which resolves a frame or two later. SQLite stays the source of
+// truth and wins any disagreement.
 const CACHE_PREFIX = "kage.";
 
 let prefs: Prefs = { ...DEFAULT_PREFS };
@@ -71,10 +67,6 @@ function isToggle(value: unknown): value is TogglePref {
 
 function isCloseAction(value: unknown): value is CloseActionPref {
   return value === "close-window" || value === "hide" || value === "quit";
-}
-
-function isTheme(value: unknown): value is ThemePref {
-  return value === "system" || value === "light" || value === "dark";
 }
 
 function isUpdateChannel(value: unknown): value is UpdateChannelPref {
@@ -95,15 +87,20 @@ function readCache<T>(key: string, guard: (v: unknown) => v is T, fallback: T): 
   }
 }
 
-export function cachedTheme(): ThemePref {
-  return readCache("theme", isTheme, DEFAULT_PREFS.theme);
+// The light theme's cached choice, written by earlier builds. There is one
+// theme now, so nothing reads it; the window removes it once at start.
+export function forgetThemeCache() {
+  try {
+    localStorage.removeItem(`${CACHE_PREFIX}theme`);
+  } catch {
+    // Private windows and blocked site data both throw on access.
+  }
 }
 
 // Every value is validated on the way in: a stale or hand-edited row must
 // fall back to the default, never take the app down on boot.
 export async function loadPrefs(): Promise<Prefs> {
   prefs = {
-    theme: cachedTheme(),
     defaultSort: readCache("defaultSort", isSort, DEFAULT_PREFS.defaultSort),
     // Not read from the cache: nothing needs it before first paint, and Rust
     // reads the value straight out of SQLite anyway.
@@ -118,7 +115,6 @@ export async function loadPrefs(): Promise<Prefs> {
 
   try {
     const stored = await call<Record<string, string>>("get_ui_prefs");
-    if (isTheme(stored.theme)) prefs.theme = stored.theme;
     if (isSort(stored.defaultSort)) prefs.defaultSort = stored.defaultSort;
     if (isCloseAction(stored.closeAction)) prefs.closeAction = stored.closeAction;
     if (isUpdateChannel(stored.updateChannel)) {
@@ -152,7 +148,7 @@ export function savePref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   prefs[key] = value;
   writeCache(key, value);
   // Fire and forget. The caller has already applied the change visually,
-  // and awaiting a DB round trip before painting would make a theme toggle
+  // and awaiting a DB round trip before painting would make a change
   // feel laggy for no benefit.
   call("set_ui_pref", { key, value }).catch((err) =>
     console.error(`Failed to persist ${key}`, err),

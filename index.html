@@ -1,22 +1,8 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Must stay a plain inline script: `defer` or `type="module"` would
-         run it after first paint, which is the entire flash it exists to
-         prevent. Mirrors prefs.ts's cache key and resolution. -->
-    <script>
-      try {
-        const pref = localStorage.getItem("kage.theme") || "system";
-        const dark =
-          pref === "dark" ||
-          (pref === "system" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.dataset.theme = dark ? "dark" : "light";
-      } catch {
-        /* keep the markup default */
-      }
-    </script>
+    <link rel="stylesheet" href="/src/lib/styles/main.css" />
     <link rel="stylesheet" href="/src/lib/styles/app.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kage</title>
@@ -28,9 +14,9 @@
          `App.svelte` since WS4.6: the app bar, the daemon strip, the views,
          the quit dialog and the toast were all hand-written here until then.
 
-         What is left in `<head>` cannot move into a component and is not
-         markup: the anti-flash boot script has to run before first paint, and
-         so does the stylesheet it depends on. -->
+         What is in `<head>` is not markup: the two stylesheets, `main.css` and
+         then `app.css`, which block render so both are in place before first
+         paint, and the module script. -->
     <div id="app-root"></div>
   </body>
 </html>

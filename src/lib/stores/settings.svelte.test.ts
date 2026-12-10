@@ -35,16 +35,16 @@ beforeEach(async () => {
 
 describe("preferences", () => {
   it("mirrors what prefs.ts resolved, once it lands", () => {
-    getPrefs.mockReturnValue({ theme: "dark", defaultSort: "oldest" });
+    getPrefs.mockReturnValue({ closeAction: "hide", defaultSort: "oldest" });
     store.syncFromPrefs();
-    expect(store.settings.prefs.theme).toBe("dark");
+    expect(store.settings.prefs.closeAction).toBe("hide");
     expect(store.settings.prefs.defaultSort).toBe("oldest");
   });
 
   it("mirrors a write and persists it, in that order", () => {
-    store.setPref("theme", "dark");
-    expect(store.settings.prefs.theme).toBe("dark");
-    expect(savePref).toHaveBeenCalledWith("theme", "dark");
+    store.setPref("defaultSort", "oldest");
+    expect(store.settings.prefs.defaultSort).toBe("oldest");
+    expect(savePref).toHaveBeenCalledWith("defaultSort", "oldest");
   });
 
   it("blanks a one-time notice rather than deleting it", () => {

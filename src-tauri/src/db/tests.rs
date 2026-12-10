@@ -45,6 +45,38 @@ fn still_migrates_a_database_from_an_older_build() {
     Db::init(&mut conn).unwrap();
 }
 
+/// The migration that deleted the light theme's stored preference was the 23rd.
+const BEFORE_THEME_REMOVAL: usize = 22;
+
+#[test]
+fn the_stored_theme_is_deleted_and_every_other_preference_stays() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    MIGRATIONS.0.to_version(&mut conn, BEFORE_THEME_REMOVAL).unwrap();
+    conn.execute_batch(
+        "INSERT INTO settings_kv (key, value) VALUES
+            ('theme', '\"light\"'), ('defaultSort', '\"oldest\"'), ('closeAction', '\"hide\"');",
+    )
+    .unwrap();
+
+    Db::init(&mut conn).unwrap();
+
+    let mut stmt = conn.prepare("SELECT key, value FROM settings_kv ORDER BY key").unwrap();
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("closeAction".to_string(), "\"hide\"".to_string()),
+            ("defaultSort".to_string(), "\"oldest\"".to_string()),
+        ]
+    );
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(version, MIGRATIONS.1);
+}
+
 fn marker(kind: &str, game_time_s: f64) -> NewMarker {
     NewMarker {
         game_time_s,

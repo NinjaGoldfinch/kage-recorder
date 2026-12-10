@@ -1,8 +1,7 @@
 <!--
   The Svelte root - WS4 task 4.1, filling up from WS4.3.
 
-  It renders every view. `index.html` is down to the app bar, the quit dialog
-  and the anti-flash boot script, none of which is a view; WS4.6 takes those.
+  It renders every view. `index.html` is down to the two stylesheets.
 
   **Each migrated view registers itself with the router.** `main.ts` registers
   the sections it still owns by `el("#id")`; a Svelte view has no id to look
@@ -10,14 +9,11 @@
   one thing that decides which section is showing, which is the invariant it
   was written for.
 
-  Every view lives here now. WS4.6 deletes what is left of `index.html`: the
-  app bar, the quit dialog and the boot script.
+  Every view lives here now.
 
-  It imports no stylesheet. `styles/tokens.css` is pulled in by `styles.css`,
-  which `index.html` loads as a `<link>` before first paint; a token block
-  arriving later over a JS import is the theme flash the boot script in that
-  file exists to prevent. WS4.6 re-homes the import when it deletes the
-  stylesheet.
+  It imports no stylesheet. `index.html` links `styles/main.css` and then
+  `styles/app.css` (which pulls in `tokens.css`) before first paint; a
+  stylesheet arriving later over a JS import would paint unstyled first.
 
   **No `{@html}` on any recording-derived string** anywhere below this point.
   `db::reconcile` imports whatever video file the user drops into the folder,
