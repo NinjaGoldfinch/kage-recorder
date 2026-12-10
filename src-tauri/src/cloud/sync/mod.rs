@@ -272,7 +272,7 @@ pub async fn fetch(ctx: &Ctx<'_>) -> Fetched {
         Ok(body) => body,
         Err(stop) => return stop.into(),
     };
-    let Some((plan, usage)) = account::plan_and_usage(&body) else {
+    let Some((plan, usage)) = account::plan_and_usage(&body, &link.token) else {
         return Fetched::Incomplete(NOT_UNDERSTOOD.to_string());
     };
 

@@ -165,7 +165,7 @@ fn current_api_base(db: &Db) -> String {
 // --------------------------------------------------------------------- types
 
 /// What the window and the dev portal are told. Never carries the token.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 pub struct CloudStatus {
     /// Whether a token is stored. Nothing else decides this.
     pub linked: bool,
@@ -179,7 +179,7 @@ pub struct CloudStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 pub struct CloudPlan {
     pub id: String,
     pub status: String,
@@ -189,7 +189,7 @@ pub struct CloudPlan {
     pub max_devices: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 pub struct CloudUsage {
     pub used_bytes: i64,
     pub reserved_bytes: i64,
@@ -243,13 +243,21 @@ struct UsageWire {
     vod_count: i64,
 }
 
-/// The display name, the plan and the usage of one `/v1/me` answer.
-fn split_me(me: MeWire) -> (String, CloudPlan, CloudUsage) {
+/// The longest `plan.id` or `plan.status` kept. Both are the server's text and
+/// reach the window, which interpolates them and never renders them as HTML.
+const PLAN_TEXT_CHARS: usize = 64;
+/// The longest display name kept.
+const NAME_CHARS: usize = 200;
+
+/// The display name, the plan and the usage of one `/v1/me` answer. The
+/// server's text is scrubbed of `token` and shortened here, whichever path
+/// reads the answer.
+fn split_me(me: MeWire, token: &DeviceToken) -> (String, CloudPlan, CloudUsage) {
     (
-        me.user.display_name,
+        scrub(&me.user.display_name, token, NAME_CHARS),
         CloudPlan {
-            id: me.plan.id,
-            status: me.plan.status,
+            id: scrub(&me.plan.id, token, PLAN_TEXT_CHARS),
+            status: scrub(&me.plan.status, token, PLAN_TEXT_CHARS),
             quota_bytes: me.plan.quota_bytes,
             max_vod_bytes: me.plan.max_vod_bytes,
             retention_days: me.plan.retention_days,
@@ -265,14 +273,14 @@ fn split_me(me: MeWire) -> (String, CloudPlan, CloudUsage) {
 
 /// The plan and usage of a `/v1/me` answer, for a caller that keeps them. It
 /// only parses: nothing is cached or written, and the name is not returned.
-pub(crate) fn plan_and_usage(body: &[u8]) -> Option<(CloudPlan, CloudUsage)> {
+pub(crate) fn plan_and_usage(body: &[u8], token: &DeviceToken) -> Option<(CloudPlan, CloudUsage)> {
     let me: MeWire = serde_json::from_slice(body).ok()?;
-    let (_, plan, usage) = split_me(me);
+    let (_, plan, usage) = split_me(me, token);
     Some((plan, usage))
 }
 
-fn status_from_me(api_base: String, me: MeWire) -> CloudStatus {
-    let (display_name, plan, usage) = split_me(me);
+fn status_from_me(api_base: String, me: MeWire, token: &DeviceToken) -> CloudStatus {
+    let (display_name, plan, usage) = split_me(me, token);
     CloudStatus {
         linked: true,
         api_base,
@@ -662,6 +670,62 @@ impl Account {
 
     // -------------------------------------------------------------- operations
 
+    /// What `status` says, from what is already known and with no call: the
+    /// store, the cached display name and the plan and usage the caller holds.
+    /// A token that is not stored is unlinked; an address that is not the one
+    /// the token was issued by answers as `status` does, with no plan.
+    pub fn status_without_asking(
+        &self,
+        db: &Db,
+        cached: Option<(CloudPlan, CloudUsage)>,
+    ) -> Result<CloudStatus, String> {
+        let api_base = current_api_base(db);
+        let Some(link) = self.store.load().map_err(|e| e.to_string())? else {
+            return Ok(CloudStatus::unlinked(api_base));
+        };
+        let (plan, usage, error) = if link.api_base != api_base {
+            (None, None, Some(ApiError::AddressChanged.to_string()))
+        } else {
+            match cached {
+                Some((plan, usage)) => (Some(plan), Some(usage), None),
+                None => (None, None, None),
+            }
+        };
+        Ok(CloudStatus {
+            linked: true,
+            api_base,
+            display_name: cached_name(db),
+            plan,
+            usage,
+            error,
+        })
+    }
+
+    /// Asks the server to delete a VOD (`DELETE /v1/vods/{id}`). Writes
+    /// nothing here: the caller decides what follows.
+    pub async fn delete_vod(&self, db: &Db, vod_id: &str) -> Result<(), String> {
+        if !usable_vod_id(vod_id) {
+            return Err("the VOD id is not usable".to_string());
+        }
+        let link = match self.store.load() {
+            Ok(Some(link)) => link,
+            Ok(None) => return Err(NOT_LINKED.to_string()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let path = format!("/v1/vods/{vod_id}");
+        match self.send(db, Method::DELETE, &path, &link, None).await {
+            Ok(_) => Ok(()),
+            Err(ApiError::Unauthorized { .. }) => Err(NOT_LINKED.to_string()),
+            Err(ApiError::Forbidden { .. }) => {
+                Err("the upload has not finished; cancel it instead".to_string())
+            }
+            Err(ApiError::Status { status: 404, .. }) => {
+                Err("the cloud has no such copy, or it belongs to another account".to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     pub async fn status(&self, db: &Db) -> Result<CloudStatus, String> {
         let api_base = current_api_base(db);
         let link = self.store.load().map_err(|e| e.to_string())?;
@@ -678,9 +742,10 @@ impl Account {
         };
         match self.send(db, Method::GET, "/v1/me", &link, None).await {
             Ok(reply) => match serde_json::from_slice::<MeWire>(&reply.body) {
-                Ok(mut me) => {
-                    me.user.display_name = scrub(&me.user.display_name, &link.token, 200);
-                    if !self.cache_name_if_current(db, &link.token, &me.user.display_name) {
+                Ok(me) => {
+                    let status = status_from_me(api_base.clone(), me, &link.token);
+                    let name = status.display_name.clone().unwrap_or_default();
+                    if !self.cache_name_if_current(db, &link.token, &name) {
                         return Ok(match self.store.load() {
                             // Unlinked and linked again while this call was out.
                             Ok(Some(_)) => failed(
@@ -690,7 +755,7 @@ impl Account {
                             _ => CloudStatus::unlinked(api_base),
                         });
                     }
-                    Ok(status_from_me(api_base, me))
+                    Ok(status)
                 }
                 Err(_) => Ok(failed("the server's answer was not understood".to_string())),
             },
@@ -727,9 +792,9 @@ impl Account {
                 return Err(e.to_string());
             }
         };
-        let mut me: MeWire = serde_json::from_slice(&reply.body)
+        let me: MeWire = serde_json::from_slice(&reply.body)
             .map_err(|_| "the server's answer was not understood".to_string())?;
-        me.user.display_name = scrub(&me.user.display_name, &token, 200);
+        let status = status_from_me(api_base.clone(), me, &token);
 
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -737,9 +802,9 @@ impl Account {
                 .save(&StoredLink { api_base: api_base.clone(), token })
                 .map_err(|e| format!("could not store the token: {e}"))?;
         }
-        cache_name(db, &me.user.display_name);
+        cache_name(db, status.display_name.as_deref().unwrap_or_default());
         info!("cloud", "linked");
-        Ok(status_from_me(api_base, me))
+        Ok(status)
     }
 
     /// Revokes at the address stored with the token, whatever `cloud.api_base`
@@ -780,6 +845,15 @@ impl Account {
         info!("cloud", "unlinked");
         Ok(CloudStatus::unlinked(current_api_base(db)))
     }
+}
+
+const NOT_LINKED: &str = "this PC is not linked";
+
+/// A VOD id fit for a path: the same characters as an upload id.
+pub(crate) fn usable_vod_id(vod_id: &str) -> bool {
+    !vod_id.is_empty()
+        && vod_id.len() <= 128
+        && vod_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn cached_name(db: &Db) -> Option<String> {

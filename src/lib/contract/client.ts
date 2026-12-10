@@ -8,7 +8,7 @@
 //   events    src-tauri/src/contract/events.rs (contract_events!)
 //   types     src-tauri/src/contract/types.rs  (the boundary list)
 
-import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureStatus, CloudStatus, DiskUsage, EnforcementReport, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus } from "./types";
+import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureStatus, CloudStatus, DiskUsage, EnforcementReport, Enqueued, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus, UploadEntry } from "./types";
 
 /**
  * How a command reaches the backend. Supplied by the caller rather
@@ -124,5 +124,19 @@ export function createClient(invoke: Invoke) {
       invoke("cloud_link_with_token", { token }) as Promise<CloudStatus>,
     cloud_unlink: (): Promise<CloudStatus> =>
       invoke("cloud_unlink", {}) as Promise<CloudStatus>,
+    upload_enqueue: (recordingId: number): Promise<Enqueued> =>
+      invoke("upload_enqueue", { recordingId }) as Promise<Enqueued>,
+    upload_cancel: (recordingId: number): Promise<null> =>
+      invoke("upload_cancel", { recordingId }) as Promise<null>,
+    upload_retry: (recordingId: number): Promise<boolean> =>
+      invoke("upload_retry", { recordingId }) as Promise<boolean>,
+    upload_pause_all: (): Promise<null> =>
+      invoke("upload_pause_all", {}) as Promise<null>,
+    upload_resume_all: (): Promise<null> =>
+      invoke("upload_resume_all", {}) as Promise<null>,
+    upload_list: (): Promise<Array<UploadEntry>> =>
+      invoke("upload_list", {}) as Promise<Array<UploadEntry>>,
+    cloud_delete_vod: (recordingId: number): Promise<null> =>
+      invoke("cloud_delete_vod", { recordingId }) as Promise<null>,
   };
 }

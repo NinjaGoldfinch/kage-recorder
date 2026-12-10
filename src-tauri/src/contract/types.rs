@@ -67,6 +67,8 @@ macro_rules! all_boundary_types {
             crate::cloud::account::CloudPlan,
             crate::cloud::account::CloudStatus,
             crate::cloud::account::CloudUsage,
+            crate::cloud::queue::UploadEntry,
+            crate::cloud::queue::UploadWait,
             crate::contract::events::Event,
             crate::contract::events::LibraryChangeReason,
             crate::contract::events::ShutdownReason,
@@ -82,6 +84,9 @@ macro_rules! all_boundary_types {
             crate::db::RecordingRow,
             crate::db::RetentionPolicy,
             crate::db::SampleRow,
+            crate::db::Enqueued,
+            crate::db::UploadReason,
+            crate::db::UploadState,
             crate::db::reconcile::ReconcileReport,
             crate::db::review::GameObjective,
             crate::db::review::GameResult,
@@ -193,7 +198,7 @@ mod tests {
             }};
         }
         let n = all_boundary_types!(check);
-        assert_eq!(n, 62, "the boundary type list changed; update the count deliberately");
+        assert_eq!(n, 67, "the boundary type list changed; update the count deliberately");
     }
 
     /// The decision above, made executable. Rendering with ts-rs's default

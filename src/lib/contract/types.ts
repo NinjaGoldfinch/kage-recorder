@@ -67,6 +67,18 @@ error: string | null, };
 
 export type CloudUsage = { used_bytes: number, reserved_bytes: number, vod_count: number, };
 
+export type UploadEntry = { recordingId: number, state: UploadState, reason: UploadReason, queuedAt: number, sourceBytes: number, 
+/**
+ * Finished parts only.
+ */
+bytesSent: number, attempts: number, nextAttemptAt: number | null, 
+/**
+ * The server's text, shortened; shown as text and never as HTML.
+ */
+lastError: string | null, waiting: UploadWait | null, };
+
+export type UploadWait = { "kind": "clientTooOld" } | { "kind": "unlinked" } | { "kind": "pausedByUser" } | { "kind": "game" } | { "kind": "notSettled" } | { "kind": "noDiskSpace" } | { "kind": "backoff", until: number, } | { "kind": "behind", recordingId: number, } | { "kind": "readOnly" } | { "kind": "addressChanged" };
+
 export type Event = { "type": "stateChanged", state: GameState, 
 /**
  * Epoch milliseconds at which this state was entered, so a client can
@@ -95,7 +107,7 @@ fileStem: string, startedAtMs: number, } | { "type": "recordingStopped", recordi
  * The Windows build it happened on, for the report the strip asks
  * for. `None` off Windows, or if it could not be read.
  */
-windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "recordingSettled", recordingId: number, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
+windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "recordingSettled", recordingId: number, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "cloudAccountChanged", status: CloudStatus, } | { "type": "uploadStateChanged", recordingId: number, state: UploadState | null, bytesSent: number, sourceBytes: number, } | { "type": "uploadProgress", recordingId: number, bytesSent: number, sourceBytes: number, bytesPerSecond: number | null, secondsRemaining: number | null, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
 /**
  * The view to land on, in `router.ts`'s vocabulary, or `None` for
  * wherever the window was. `Some("settings")` is the Settings item.
@@ -108,7 +120,7 @@ export type ShutdownReason = "quit" | "update" | "error";
 
 export type StopOutcome = { "kind": "clean" } | { "kind": "crashed" } | { "kind": "refused", reason: string, };
 
-export type Topic = "recording" | "lcu" | "library" | "update" | "daemon";
+export type Topic = "recording" | "lcu" | "library" | "update" | "cloud" | "daemon";
 
 export type CurrentRecording = { 
 /**
@@ -272,6 +284,12 @@ platform: string | null, };
 export type RetentionPolicy = { max_total_bytes: number | null, max_age_days: number | null, };
 
 export type SampleRow = { id: number, recording_id: number, game_time_s: number, video_time_s: number, our_team: string | null, gold_diff: number | null, kill_diff: number | null, cs_diff: number | null, our_gold: number | null, our_level: number | null, };
+
+export type Enqueued = "new" | "requeued" | "alreadyQueued";
+
+export type UploadReason = "auto" | "manual";
+
+export type UploadState = "queued" | "preparing" | "uploading" | "paused" | "completing" | "done" | "failed" | "over_quota" | "cancelled";
 
 export type ReconcileReport = { orphans_removed: number, imported: number, };
 

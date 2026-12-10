@@ -740,6 +740,10 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
             let weak = weak.clone();
             account.set_on_unlinked(Box::new(move || {
                 if let Some(ctx) = weak.upgrade() {
+                    // The queue plans again, and the window hears it.
+                    if let Some(uploads) = ctx.uploads.get() {
+                        uploads.account_changed(None);
+                    }
                     notify::notify(
                         &ctx,
                         core::NotifyKind::CloudUnlinked,
@@ -795,6 +799,10 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                     .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
             }),
             crate::cloud::queue::Timing::default(),
+            Arc::new(crate::cloud::report::Report::new({
+                let events = events.clone();
+                Arc::new(move |event| events.publish(event))
+            })),
         );
         let heard = handle.clone();
         events.set_tap(Box::new(move |event| heard.on_event(event)));

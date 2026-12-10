@@ -23,5 +23,6 @@ export const EVENTS_BY_TOPIC = {
   lcu: ["lcuPhase"],
   library: ["matchSummaryPatched", "libraryChanged", "retentionRan"],
   update: ["updateStatus"],
+  cloud: ["cloudAccountChanged", "uploadStateChanged", "uploadProgress"],
   daemon: ["daemonShuttingDown", "lagged", "showUi"],
 } as const;

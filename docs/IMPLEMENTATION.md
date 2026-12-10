@@ -700,10 +700,10 @@ Read: `docs/cloud.md` ("Keeping the two libraries in step"). After: K1-24. Check
 Read: `docs/cloud.md` ("Contract additions"), `src-tauri/src/contract/`. After:
 K1-24. Checked by: the gate.
 
-- [ ] The commands and events the design lists are declared in Rust and generated
+- [x] The commands and events the design lists are declared in Rust and generated
       into TypeScript. Commands for a later phase are not added early.
-- [ ] `uploadProgress` is published at most twice a second.
-- [ ] The mock transport answers every new command from fixtures.
+- [x] `uploadProgress` is published at most twice a second.
+- [x] The mock transport answers every new command from fixtures.
 
 ## K1-28 The window
 

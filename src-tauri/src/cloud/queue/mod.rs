@@ -5,6 +5,15 @@
 //! facts `plan::next` takes as inputs, which only it can know, and carries out
 //! every action in order.
 //!
+//! ## Events
+//!
+//! The queue and transfer tell the window through one [`Report`]:
+//! `uploadStateChanged` after every row write and when the reason a row waits
+//! changes, `uploadProgress` as parts are stored (at most twice a second), and
+//! `cloudAccountChanged` when the account is linked, unlinked or its cached
+//! plan or usage changes. The queue owns the timer that sends a figure the
+//! rate limit held back.
+//!
 //! ## What is held in memory
 //!
 //! - what the server said about a row (`Finished`, `Expired`), from the run's
@@ -91,6 +100,7 @@ pub use describe::{Describe, Unreadable};
 
 use super::account::{Account, CloudPlan, CloudUsage};
 use super::plan::{self, Action, Answer, WaitReason};
+use super::report::Report;
 use super::review::{self, Sent};
 use super::sync::{self, Fetched};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
@@ -140,28 +150,60 @@ impl Default for Timing {
 
 /// Why a row is waiting, for the list: the plan's reason, or one the queue
 /// holds itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Waiting {
-    Plan(WaitReason),
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum UploadWait {
+    /// The server refused this build's version.
+    ClientTooOld,
+    /// No account is linked.
+    Unlinked,
+    PausedByUser,
+    /// A game is on.
+    Game,
+    NotSettled,
+    NoDiskSpace,
+    /// Backing off after a failed attempt, until this time (unix milliseconds).
+    Backoff { until: i64 },
+    /// Queued behind the upload of another recording.
+    #[serde(rename_all = "camelCase")]
+    Behind { recording_id: i64 },
     /// The server said the account is read-only. Held until the user asks again.
     ReadOnly,
     /// `cloud.api_base` is not where the token was issued.
     AddressChanged,
 }
 
+impl UploadWait {
+    fn from_plan(why: &WaitReason) -> Self {
+        match why {
+            WaitReason::ClientTooOld => Self::ClientTooOld,
+            WaitReason::Unlinked => Self::Unlinked,
+            WaitReason::PausedByUser => Self::PausedByUser,
+            WaitReason::Game => Self::Game,
+            WaitReason::NotSettled => Self::NotSettled,
+            WaitReason::NoDiskSpace => Self::NoDiskSpace,
+            WaitReason::Backoff { until } => Self::Backoff { until: *until },
+            WaitReason::Behind(other) => Self::Behind { recording_id: *other },
+        }
+    }
+}
+
 /// One row of the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadEntry {
     pub recording_id: i64,
     pub state: UploadState,
     pub reason: UploadReason,
     pub queued_at: i64,
     pub source_bytes: i64,
+    /// Finished parts only.
     pub bytes_sent: i64,
     pub attempts: u32,
     pub next_attempt_at: Option<i64>,
+    /// The server's text, shortened; shown as text and never as HTML.
     pub last_error: Option<String>,
-    pub waiting: Option<Waiting>,
+    pub waiting: Option<UploadWait>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,8 +224,10 @@ enum Msg {
     Retry(i64, oneshot::Sender<Result<bool, String>>),
     PauseAll,
     ResumeAll,
-    AccountChanged,
-    List(oneshot::Sender<Result<Vec<Entry>, String>>),
+    /// Linked or unlinked. What the link just read, when it read anything.
+    AccountChanged(Option<(CloudPlan, CloudUsage)>),
+    SyncRequested,
+    List(oneshot::Sender<Result<Vec<UploadEntry>, String>>),
     Phase(GameflowPhase),
     Idle,
     Settled,
@@ -208,49 +252,44 @@ impl Handle {
 
     /// Queues a finished recording, as the user asked. A row already live or
     /// done is left alone.
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn enqueue(&self, recording_id: i64) -> Result<Enqueued, String> {
         self.ask(|r| Msg::Enqueue(recording_id, r)).await?
     }
 
     /// Cancels an upload, aborting the server's if it has one.
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn cancel(&self, recording_id: i64) -> Result<(), String> {
         self.ask(|r| Msg::Cancel(recording_id, r)).await?
     }
 
     /// Asks again for a failed or over-quota upload, or ends a live one's
     /// wait. Answers whether a row changed.
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn retry(&self, recording_id: i64) -> Result<bool, String> {
         self.ask(|r| Msg::Retry(recording_id, r)).await?
     }
 
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn pause_all(&self) {
         let _ = self.tx.send(Msg::PauseAll);
     }
 
     /// Also releases the read-only and address-changed holds.
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn resume_all(&self) {
         let _ = self.tx.send(Msg::ResumeAll);
     }
 
-    // K1-27's command calls it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub async fn list(&self) -> Result<Vec<Entry>, String> {
+    pub async fn list(&self) -> Result<Vec<UploadEntry>, String> {
         self.ask(Msg::List).await?
     }
 
-    /// The account was linked or unlinked: releases the holds and plans again.
-    pub fn account_changed(&self) {
-        let _ = self.tx.send(Msg::AccountChanged);
+    /// The account was linked or unlinked, or a `401` unlinked it: releases
+    /// the holds, plans again and tells the window. `read` is the plan and
+    /// usage the link just read, kept as the cache while a link is stored.
+    pub fn account_changed(&self, read: Option<(CloudPlan, CloudUsage)>) {
+        let _ = self.tx.send(Msg::AccountChanged(read));
+    }
+
+    /// Asks for a sync as soon as one may run.
+    pub fn sync_soon(&self) {
+        let _ = self.tx.send(Msg::SyncRequested);
     }
 
     /// The scoreboard or gold curve of these recordings was rewritten. Each
@@ -264,8 +303,6 @@ impl Handle {
 
     /// The plan and usage the last complete sync read, or `None` before one,
     /// after the account changed, and whenever no account is linked.
-    // K1-27's command reads it; nothing else does yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn cached_account(&self) -> Result<Option<(CloudPlan, CloudUsage)>, String> {
         self.ask(Msg::CachedAccount).await
     }
@@ -314,6 +351,7 @@ pub fn spawn(
     recordings_dir: PathBuf,
     now: Arc<Clock>,
     timing: Timing,
+    report: Arc<Report>,
 ) -> (Handle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let now_fn = Arc::clone(&now);
@@ -324,6 +362,7 @@ pub fn spawn(
         recordings_dir,
         now,
         timing,
+        report,
         server: HashMap::new(),
         started_over: HashSet::new(),
         hold: None,
@@ -366,6 +405,7 @@ struct Queue {
     recordings_dir: PathBuf,
     now: Arc<Clock>,
     timing: Timing,
+    report: Arc<Report>,
     server: HashMap<i64, Server>,
     started_over: HashSet<i64>,
     hold: Option<Hold>,
@@ -496,6 +536,9 @@ impl Queue {
                     self.pass();
                 }
                 (id, result) = next_abort(&mut self.aborts) => self.abort_ended(id, result),
+                // A progress figure the rate limit held back. Only while a run
+                // is in flight: nothing else stores parts.
+                () = self.report.flush(&*self.now), if self.run.is_some() => {}
                 () = at(self.stop_at) => {
                     self.stop_at = None;
                     if let Some(run) = self.run.take() {
@@ -541,15 +584,23 @@ impl Queue {
                 self.hold = None;
                 self.pass();
             }
-            Msg::AccountChanged => {
+            Msg::AccountChanged(read) => {
                 self.hold = None;
                 // What was listed, asked or cached belongs to the old link,
                 // and a new one waits a period for its first timed sync.
                 self.sync = None;
-                self.cloud_cache = None;
                 self.sync_requested = false;
                 self.sync_not_before = 0;
                 self.sync_next_at = (self.now)().saturating_add(every_ms(self.timing));
+                // What the link read is kept only while the store still holds
+                // a link: an unlink, or a `401`, may have come since.
+                let linked = matches!(self.account.link(), Ok(Some(_)));
+                self.cloud_cache = if linked { read } else { None };
+                self.publish_account();
+                self.pass();
+            }
+            Msg::SyncRequested => {
+                self.sync_requested = true;
                 self.pass();
             }
             Msg::List(reply) => {
@@ -600,6 +651,12 @@ impl Queue {
     // ------------------------------------------------------------ the user
 
     fn enqueue(&mut self, id: i64) -> Result<Enqueued, String> {
+        // The abort's answer decides what the row is (`AlreadyFinished`
+        // makes it `done`), and a new create would clear the upload it is
+        // aborting.
+        if self.aborting.contains(&id) {
+            return Err("the cancel is still being sent to the server; try again in a moment".to_string());
+        }
         let source = self
             .db
             .upload_source(id)
@@ -619,6 +676,7 @@ impl Queue {
         if result != Enqueued::AlreadyQueued {
             self.forget(id);
             self.hold = None;
+            self.row_written(id);
         }
         self.pass();
         Ok(result)
@@ -644,23 +702,24 @@ impl Queue {
         if changed {
             self.forget(id);
             self.hold = None;
+            self.row_written(id);
         }
         self.pass();
         Ok(changed)
     }
 
-    fn list(&self) -> Result<Vec<Entry>, String> {
+    fn list(&self) -> Result<Vec<UploadEntry>, String> {
         let rows = self.db.upload_queue_rows().map_err(|e| e.to_string())?;
         Ok(rows
             .into_iter()
             .map(|row| {
                 let id = row.upload.recording_id;
                 let waiting = self.waits.get(&id).map(|why| match (why, self.hold) {
-                    (WaitReason::Unlinked, Some(Hold::ReadOnly)) => Waiting::ReadOnly,
-                    (WaitReason::Unlinked, Some(Hold::AddressChanged)) => Waiting::AddressChanged,
-                    (why, _) => Waiting::Plan(*why),
+                    (WaitReason::Unlinked, Some(Hold::ReadOnly)) => UploadWait::ReadOnly,
+                    (WaitReason::Unlinked, Some(Hold::AddressChanged)) => UploadWait::AddressChanged,
+                    (why, _) => UploadWait::from_plan(why),
                 });
-                Entry {
+                UploadEntry {
                     recording_id: id,
                     state: row.upload.state,
                     reason: row.reason,
@@ -797,8 +856,16 @@ impl Queue {
                 Action::Pause(id) | Action::Interrupt(id) => {
                     if in_flight == Some(id) {
                         wants_stop = true;
-                    } else if let Err(e) = self.db.upload_mark_paused(id) {
-                        warn!("cloud", "upload {id}: could not write paused: {e}");
+                    } else {
+                        let was = rows.iter().find(|r| r.upload.recording_id == id).map(|r| r.upload.state);
+                        match self.db.upload_mark_paused(id) {
+                            Ok(()) => {
+                                if was != Some(UploadState::Paused) {
+                                    self.row_written(id);
+                                }
+                            }
+                            Err(e) => warn!("cloud", "upload {id}: could not write paused: {e}"),
+                        }
                     }
                 }
                 Action::MarkDone(id) => {
@@ -811,6 +878,7 @@ impl Queue {
                     if let Err(e) = self.db.upload_refused(id, UploadState::Failed, &why) {
                         warn!("cloud", "upload {id}: could not write failed: {e}");
                     }
+                    self.row_written(id);
                     info!("cloud", "upload {id}: failed: {why}");
                     self.forget(id);
                 }
@@ -845,12 +913,20 @@ impl Queue {
         } else {
             self.stop_at = None;
         }
+        // The row changed when why it waits is set, changes or clears, though
+        // its state did not: a backoff, a game, an account, pause all.
+        let mut changed = Vec::new();
         for (id, why) in &waits {
             if self.waits.get(id) != Some(why) {
                 info!("cloud", "upload {id}: waiting: {}", wait_text(why));
+                changed.push(*id);
             }
         }
+        changed.extend(self.waits.keys().filter(|id| !waits.contains_key(id)).copied());
         self.waits = waits;
+        for id in changed {
+            self.report.waiting(&self.db, id);
+        }
     }
 
     fn failure_reason(&self, id: i64, rows: &[QueueRow]) -> String {
@@ -882,6 +958,7 @@ impl Queue {
         if let Err(e) = self.db.upload_mark_done(id, (self.now)()) {
             warn!("cloud", "upload {id}: could not write done: {e}");
         }
+        self.row_written(id);
         // A `ready` create on a row with no ids stores no vodId. Review data
         // needs one.
         match self.db.upload_row(id) {
@@ -916,10 +993,15 @@ impl Queue {
             self.push_due_front(id);
             return;
         }
-        let (db, account, now, timing) =
-            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        let (db, account, now, timing, report) = (
+            Arc::clone(&self.db),
+            Arc::clone(&self.account),
+            Arc::clone(&self.now),
+            self.timing.transfer,
+            Arc::clone(&self.report),
+        );
         let future = async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
             review::send(&ctx, id).await
         };
         self.review = Some(ReviewRun { id, future: Box::pin(future) });
@@ -995,10 +1077,15 @@ impl Queue {
     fn start_sync(&mut self) {
         // Asked for again while it runs, it runs once more.
         self.sync_requested = false;
-        let (db, account, now, timing) =
-            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        let (db, account, now, timing, report) = (
+            Arc::clone(&self.db),
+            Arc::clone(&self.account),
+            Arc::clone(&self.now),
+            self.timing.transfer,
+            Arc::clone(&self.report),
+        );
         self.sync = Some(Box::pin(async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
             sync::fetch(&ctx).await
         }));
     }
@@ -1037,7 +1124,12 @@ impl Queue {
         if !matches!(self.account.link(), Ok(Some(_))) {
             return;
         }
-        self.cloud_cache = Some((listing.plan.clone(), listing.usage.clone()));
+        let read = Some((listing.plan.clone(), listing.usage.clone()));
+        let account_changed = self.cloud_cache != read;
+        self.cloud_cache = read;
+        if account_changed {
+            self.publish_account();
+        }
         let rows = match self.db.upload_queue_rows() {
             Ok(rows) => rows,
             Err(e) => {
@@ -1081,6 +1173,7 @@ impl Queue {
                     Ok(true) => {
                         self.reviews_due.retain(|due| *due != id);
                         self.forget(id);
+                        self.row_written(id);
                         removed.push(describe_ids(id, vod_of(id)));
                     }
                     Ok(false) => {}
@@ -1089,6 +1182,7 @@ impl Queue {
                 sync::Change::Requeue(id) => match self.db.upload_retry(id) {
                     Ok(true) => {
                         self.forget(id);
+                        self.row_written(id);
                         requeued += 1;
                     }
                     Ok(false) => {}
@@ -1117,29 +1211,31 @@ impl Queue {
             warn!("cloud", "upload {id}: the plan asked for a second send; ignored");
             return;
         }
-        let (db, account, describe, now, timing) = (
+        let (db, account, describe, now, timing, report) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.describe),
             Arc::clone(&self.now),
             self.timing.transfer,
+            Arc::clone(&self.report),
         );
         let future = async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
             match kind {
                 RunKind::Resume => transfer::resume(&ctx, id).await,
                 RunKind::Prepare => {
                     if let Err(e) = begin_prepare(&db, id).await {
-                        return refuse(&db, id, e);
+                        return refuse(&ctx, id, e);
                     }
+                    report.state(&db, id, &*now);
                     match describe_row(&db, &describe, id).await {
                         Ok(create) => transfer::prepare(&ctx, id, &create).await,
-                        Err(why) => refuse(&db, id, why),
+                        Err(why) => refuse(&ctx, id, why),
                     }
                 }
                 RunKind::StartOver => match describe_row(&db, &describe, id).await {
                     Ok(create) => transfer::start_over(&ctx, id, &create).await,
-                    Err(why) => refuse(&db, id, why),
+                    Err(why) => refuse(&ctx, id, why),
                 },
             }
         };
@@ -1168,24 +1264,38 @@ impl Queue {
 
     // ------------------------------------------------------------- cancels
 
-    /// Writes `cancelled`, after asking the server to drop its upload when it
+    /// Writes `cancelled`, then asks the server to drop its upload when it
     /// has one. The abort is a future the loop polls, never awaited inline.
+    ///
+    /// `cancelled` goes first, so a daemon that stops while the `DELETE` is
+    /// out has still recorded the cancel, and nothing sends the request again:
+    /// the server's upload expires on its own and releases its reservation.
+    /// The row keeps its `upload_id` for the abort to read. The abort's
+    /// answer writes nothing more, except `AlreadyFinished`, which turns the
+    /// row `done`: the cloud holds the VOD.
     fn begin_cancel(&mut self, id: i64, abort_server_upload: bool) {
         if self.aborting.contains(&id) {
             return;
         }
+        if let Err(e) = self.db.upload_mark_cancelled(id) {
+            warn!("cloud", "upload {id}: could not write cancelled: {e}");
+            return;
+        }
+        self.row_written(id);
         if !abort_server_upload {
-            if let Err(e) = self.db.upload_mark_cancelled(id) {
-                warn!("cloud", "upload {id}: could not write cancelled: {e}");
-            }
             self.forget(id);
             return;
         }
-        let (db, account, now, timing) =
-            (Arc::clone(&self.db), Arc::clone(&self.account), Arc::clone(&self.now), self.timing.transfer);
+        let (db, account, now, timing, report) = (
+            Arc::clone(&self.db),
+            Arc::clone(&self.account),
+            Arc::clone(&self.now),
+            self.timing.transfer,
+            Arc::clone(&self.report),
+        );
         self.aborting.insert(id);
         self.aborts.push(Box::pin(async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing };
+            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
             (id, transfer::abort(&ctx, id).await)
         }));
     }
@@ -1193,24 +1303,30 @@ impl Queue {
     fn abort_ended(&mut self, id: i64, result: AbortResult) {
         self.aborting.remove(&id);
         match result {
-            AbortResult::Aborted => {
-                if let Err(e) = self.db.upload_mark_cancelled(id) {
-                    warn!("cloud", "upload {id}: could not write cancelled: {e}");
-                }
-            }
+            AbortResult::Aborted => {}
             AbortResult::AlreadyFinished => {
                 self.mark_done(id);
                 self.sync_requested = true;
             }
             AbortResult::TryAgain | AbortResult::NotLinked => {
                 info!("cloud", "upload {id}: cancelled here; the server's upload is left to expire");
-                if let Err(e) = self.db.upload_mark_cancelled(id) {
-                    warn!("cloud", "upload {id}: could not write cancelled: {e}");
-                }
             }
         }
         self.forget(id);
         self.pass();
+    }
+
+    /// `uploadStateChanged` for a row the queue just wrote.
+    fn row_written(&self, id: i64) {
+        self.report.state(&self.db, id, &*self.now);
+    }
+
+    /// `cloudAccountChanged`, from what is stored and what is cached: no call.
+    fn publish_account(&self) {
+        match self.account.status_without_asking(&self.db, self.cloud_cache.clone()) {
+            Ok(status) => self.report.account(status),
+            Err(e) => warn!("cloud", "could not read the account to publish it: {e}"),
+        }
     }
 }
 
@@ -1257,10 +1373,11 @@ async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<
 }
 
 /// A row that cannot be described is `failed`, and nothing is sent.
-fn refuse(db: &Db, id: i64, why: String) -> Outcome {
-    if let Err(e) = db.upload_refused(id, UploadState::Failed, &why) {
+fn refuse(ctx: &Ctx<'_>, id: i64, why: String) -> Outcome {
+    if let Err(e) = ctx.db.upload_refused(id, UploadState::Failed, &why) {
         warn!("cloud", "upload {id}: could not write failed: {e}");
     }
+    ctx.report.state(ctx.db, id, ctx.now);
     Outcome::Failed(why)
 }
 

@@ -257,7 +257,7 @@ fn events_ts(_cfg: &ts_rs::Config) -> String {
          * a variant be added to an existing topic without a client change.\n */\n",
     );
     let _ = writeln!(out, "export const EVENTS_BY_TOPIC = {{");
-    for topic in [Topic::Recording, Topic::Lcu, Topic::Library, Topic::Update, Topic::Daemon] {
+    for topic in [Topic::Recording, Topic::Lcu, Topic::Library, Topic::Update, Topic::Cloud, Topic::Daemon] {
         let names: Vec<String> = event_manifest()
             .iter()
             .filter(|e| e.topic == topic)
@@ -457,6 +457,21 @@ mod tests {
                 events.contains(&format!("\"{wire}\"")),
                 "{wire} is in no topic list"
             );
+        }
+    }
+
+    /// A topic missing from the generator's list would drop its events from
+    /// `EVENTS_BY_TOPIC` without a word.
+    #[test]
+    fn every_event_is_listed_under_its_own_topic() {
+        let events = events_ts(&config());
+        for spec in event_manifest() {
+            let key = lower_camel(&format!("{:?}", spec.topic));
+            let line = events
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("{key}: [")))
+                .unwrap_or_else(|| panic!("no list for topic {key}:\n{events}"));
+            assert!(line.contains(&format!("\"{}\"", lower_camel(spec.name))), "{} is not under {key}", spec.name);
         }
     }
 

@@ -29,6 +29,10 @@ import type {
 } from "../../types";
 import type {
   CaptureStatus,
+  CloudPlan,
+  CloudStatus,
+  CloudUsage,
+  Enqueued,
   GameReview,
   Note,
   NoteKind,
@@ -38,6 +42,8 @@ import type {
   ReviewInput,
   Takeaway,
   TakeawayOwner,
+  UploadEntry,
+  UploadState,
 } from "../contract/types";
 import type { Transport } from "./index";
 
@@ -580,8 +586,167 @@ async function mock<T>(command: string, args?: Record<string, unknown>): Promise
   }
   const review = reviewMock(command, args);
   if (review) return review.value as T;
+  const cloud = cloudMock(command, args);
+  if (cloud) return cloud.value as T;
   if (command in MOCKS) return MOCKS[command] as T;
   throw new Error(`No dev fixture for invoke("${command}")`);
+}
+
+// ------------------------------------------------------------------- cloud
+
+/**
+ * The device account and the upload queue, from fixtures. All ten K1 commands:
+ * the three account commands and the seven upload ones. State is held here and
+ * mutates, so a view sees what the real daemon would.
+ *
+ * The token a link is given is only checked for its shape and is never kept or
+ * returned, as in the daemon.
+ */
+const CLOUD_PLAN: CloudPlan = {
+  id: "free",
+  status: "active",
+  quota_bytes: 5_000_000_000,
+  max_vod_bytes: 2_000_000_000,
+  retention_days: null,
+  max_devices: 2,
+};
+const CLOUD_USAGE: CloudUsage = {
+  used_bytes: 1_200_000_000,
+  reserved_bytes: 300_000_000,
+  vod_count: 4,
+};
+
+const CLOUD_LINKED: CloudStatus = {
+  linked: true,
+  api_base: "https://api.kagerec.gg",
+  display_name: "Ada",
+  plan: CLOUD_PLAN,
+  usage: CLOUD_USAGE,
+  error: null,
+};
+const CLOUD_UNLINKED: CloudStatus = {
+  linked: false,
+  api_base: "https://api.kagerec.gg",
+  display_name: null,
+  plan: null,
+  usage: null,
+  error: null,
+};
+
+let cloudAccount: CloudStatus = { ...CLOUD_LINKED };
+
+function upload(
+  recordingId: number,
+  state: UploadState,
+  over: Partial<UploadEntry> = {},
+): UploadEntry {
+  return {
+    recordingId,
+    state,
+    reason: "manual",
+    queuedAt: 1_764_870_000_000 + recordingId,
+    sourceBytes: 800_000_000,
+    bytesSent: 0,
+    attempts: 0,
+    nextAttemptAt: null,
+    lastError: null,
+    waiting: null,
+    ...over,
+  };
+}
+
+/** One each of uploading, done, failed and queued behind another. */
+const UPLOADS: UploadEntry[] = [
+  upload(1, "uploading", { bytesSent: 320_000_000 }),
+  upload(2, "done", { bytesSent: 800_000_000 }),
+  upload(3, "failed", {
+    attempts: 10,
+    lastError: "gave up after 10 failed attempts: the store answered 503",
+  }),
+  upload(4, "queued", { waiting: { kind: "behind", recordingId: 1 } }),
+];
+
+function uploadAt(recordingId: unknown): number {
+  return UPLOADS.findIndex((u) => u.recordingId === recordingId);
+}
+
+function pauseAll(paused: boolean) {
+  for (const u of UPLOADS) {
+    if (u.state === "queued" || u.state === "uploading" || u.state === "paused") {
+      u.waiting = paused ? { kind: "pausedByUser" } : null;
+    }
+  }
+}
+
+function cloudMock(
+  command: string,
+  args?: Record<string, unknown>,
+): { value: unknown } | undefined {
+  switch (command) {
+    case "cloud_status":
+      return { value: { ...cloudAccount } };
+    case "cloud_link_with_token": {
+      if (cloudAccount.linked) throw new Error("this PC is already linked; unlink it first");
+      const token = String(args?.token ?? "").trim();
+      if (!token.startsWith("kgd_")) throw new Error("that is not a device token");
+      cloudAccount = { ...CLOUD_LINKED };
+      return { value: { ...cloudAccount } };
+    }
+    case "cloud_unlink":
+      cloudAccount = { ...CLOUD_UNLINKED };
+      return { value: { ...cloudAccount } };
+    case "upload_list":
+      return { value: UPLOADS.map((u) => ({ ...u })) };
+    case "upload_enqueue": {
+      const at = uploadAt(args?.recordingId);
+      if (at >= 0) {
+        const u = UPLOADS[at];
+        if (u.state === "failed" || u.state === "over_quota" || u.state === "cancelled") {
+          UPLOADS[at] = upload(u.recordingId, "queued");
+          return { value: "requeued" satisfies Enqueued };
+        }
+        return { value: "alreadyQueued" satisfies Enqueued };
+      }
+      UPLOADS.push(upload(Number(args?.recordingId), "queued"));
+      return { value: "new" satisfies Enqueued };
+    }
+    case "upload_cancel": {
+      const at = uploadAt(args?.recordingId);
+      if (at < 0) throw new Error("there is no upload for this recording");
+      if (UPLOADS[at].state !== "done" && UPLOADS[at].state !== "cancelled") {
+        UPLOADS[at] = { ...UPLOADS[at], state: "cancelled", waiting: null };
+      }
+      return { value: null };
+    }
+    case "upload_retry": {
+      const at = uploadAt(args?.recordingId);
+      if (at < 0) return { value: false };
+      const u = UPLOADS[at];
+      if (u.state === "failed" || u.state === "over_quota") {
+        UPLOADS[at] = { ...u, state: "queued", attempts: 0, lastError: null, nextAttemptAt: null };
+        return { value: true };
+      }
+      return { value: false };
+    }
+    case "upload_pause_all":
+      pauseAll(true);
+      return { value: null };
+    case "upload_resume_all":
+      pauseAll(false);
+      return { value: null };
+    case "cloud_delete_vod": {
+      const at = uploadAt(args?.recordingId);
+      if (at < 0) throw new Error("there is no upload for this recording");
+      if (UPLOADS[at].state !== "done") {
+        throw new Error("the upload has not finished; cancel it instead");
+      }
+      // The real command writes no row and the next sync drops it; the mock
+      // plays that sync at once.
+      UPLOADS.splice(at, 1);
+      return { value: null };
+    }
+  }
+  return undefined;
 }
 
 /**

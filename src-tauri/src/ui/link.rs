@@ -104,6 +104,7 @@ impl DaemonLink {
             crate::contract::events::Topic::Lcu,
             crate::contract::events::Topic::Library,
             crate::contract::events::Topic::Update,
+            crate::contract::events::Topic::Cloud,
             crate::contract::events::Topic::Daemon,
         ];
 

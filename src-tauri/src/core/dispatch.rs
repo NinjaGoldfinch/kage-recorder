@@ -455,12 +455,26 @@ dispatch_table! {
     ctx_result  merge_blocks(into_block_id: i64, from_block_id: i64) -> ();
     /// Imports rows of the review spreadsheet, as the Objectives view parsed them from a CSV, in one transaction. Safe to run twice: rows match existing games within five minutes, and only empty fields are filled.
     ctx_result  import_review_rows(rows: Vec<crate::db::review_import::ImportRow>) -> crate::db::review_import::ImportReport;
-    /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, asked of the server. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
+    /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
     ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
     /// Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
     ctx_async   cloud_link_with_token(token: String) -> crate::cloud::account::CloudStatus;
     /// Revokes this PC's token on the server, then deletes it locally, and deletes it locally even if the server cannot be reached. Revokes at the address the token was issued by.
     ctx_async   cloud_unlink() -> crate::cloud::account::CloudStatus;
+    /// Queues a finished recording for upload. A row already live or done is left alone; a cancelled, failed or over-quota one is queued again. Refused while the cancel of the same upload is still being sent to the server.
+    ctx_async   upload_enqueue(recording_id: i64) -> crate::db::Enqueued;
+    /// Cancels an upload and asks the server to drop its half-sent copy. A finished upload is left alone. The recording file is never touched.
+    ctx_async   upload_cancel(recording_id: i64) -> ();
+    /// Asks again for a failed or over-quota upload, or ends a live one's wait. Answers whether a row changed.
+    ctx_async   upload_retry(recording_id: i64) -> bool;
+    /// Stops uploading until resumed or until the daemon restarts. An upload in flight is given a few seconds to end, then dropped.
+    ctx_async   upload_pause_all() -> ();
+    /// Resumes uploading after pause all, and lifts the read-only and address-changed holds.
+    ctx_async   upload_resume_all() -> ();
+    /// Every upload row, with why it waits when it does. Reads the queue, not the server.
+    ctx_async   upload_list() -> Vec<crate::cloud::queue::UploadEntry>;
+    /// Deletes a recording's finished cloud copy from the server (the recording's upload must be done). Writes no row and deletes no local file: the next sync drops the done row. Answers why when the cloud has no such copy, it belongs to another account, or the upload has not finished.
+    ctx_async   cloud_delete_vod(recording_id: i64) -> ();
 }
 
 #[cfg(test)]
@@ -687,6 +701,11 @@ mod tests {
             // token. A well-formed one would make this suite call the
             // production server.
             "cloud_link_with_token" => json!({ "token": "not-a-device-token" }),
+            // The test `Ctx` has no upload queue, so these refuse before
+            // they reach a row or the network.
+            "upload_enqueue" | "upload_cancel" | "upload_retry" | "cloud_delete_vod" => {
+                json!({ "recordingId": 1 })
+            }
             // The review commands mostly refuse here, on ids that do not
             // exist; what the round trip checks is that they parsed.
             "open_game_for_recording" => json!({ "recordingId": 1 }),

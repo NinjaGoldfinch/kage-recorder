@@ -1143,7 +1143,8 @@ a shipped build.
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card, About block |
 | `game_state_status` | `SupervisorStatus` | the client pill and card, About block |
-| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | nothing in the UI yet; the dev portal's Commands panel drives them. None returns the device token |
+| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | nothing in the UI yet; the dev portal's Commands panel drives them. None returns the device token. `cloud_status` reads the plan and usage from the upload queue's cache and asks the server only when there is none |
+| `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | nothing in the UI yet (the Uploads view is K1-28); the dev portal's Commands panel drives them. Every one is an RPC to the daemon, and `cloud_delete_vod` writes no row and deletes no file |
 | `dev_open_portal` | nothing | the header's dev button, and the 🔎 on each library row (which passes a `recordingId` so the portal opens on it) |
 | `get_update_status` | `UpdateStatus` | settings → About (version + changelog), and the badge on the gear |
 | none | the `updateChannel` pref | the channel dropdown rides `get_ui_prefs`/`set_ui_pref`, so it needs no command of its own |
@@ -1228,6 +1229,7 @@ variant be added to an existing topic without a client change.
 | `lcu` | `LcuPhase` | main UI, dev portal |
 | `library` | `LibraryChanged`, `MatchSummaryPatched`, `RetentionRan` | main UI, dev portal |
 | `update` | `UpdateStatus` | main UI, dev portal |
+| `cloud` | `CloudAccountChanged`, `UploadStateChanged`, `UploadProgress` | main UI, dev portal |
 | `daemon` | `DaemonShuttingDown`, `Lagged` | dev portal; the transport handles `Lagged` itself by re-`hello`ing |
 
 Three details are load-bearing:
@@ -1250,7 +1252,12 @@ Three details are load-bearing:
   the Windows build and a list of tagged `CaptureProblem`s whose `reason` is a
   Windows call's own message: untrusted text. A source the preset names that
   was simply not there is not a failure and is never in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). It is the fourteenth event; the other additions past Appendix B's
-  twelve are `ShowUi` and `RecordingSettled`, the fifteenth.
+  twelve are `ShowUi` and `RecordingSettled`, the fifteenth. The three cloud
+  events (`CloudAccountChanged`, `UploadStateChanged`, `UploadProgress`) make
+  eighteen, on a sixth topic, `cloud`: `UploadProgress` comes up to twice a
+  second during an upload, and on `library` it would wake every library
+  listener that often. Their payloads and every place they are published from
+  are in [cloud.md](cloud.md#contract-additions).
 - **`RecordingSettled` is once per recording, from the pass that settled it**
   (`settle`, [recording-pipeline.md](recording-pipeline.md) section 4b). It
   carries the row's id and means no step after capture is pending: the file
