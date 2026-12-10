@@ -4,52 +4,17 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-#[derive(Clone, Debug)]
-pub struct Req {
-    pub method: String,
-    /// Path and query, as sent.
-    pub path: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
+pub use crate::cloud::fake_wire::{reply, Reply, Req};
+use crate::cloud::fake_wire::{read_request, write_reply, Read};
 
 impl Req {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
-
     pub fn json(&self) -> serde_json::Value {
         serde_json::from_slice(&self.body).unwrap_or(serde_json::Value::Null)
     }
 
     pub fn is_store(&self) -> bool {
         self.path.starts_with("/store/")
-    }
-}
-
-pub struct Reply {
-    pub status: u16,
-    pub body: String,
-    pub headers: Vec<(String, String)>,
-    pub delay: Option<Duration>,
-}
-
-pub fn reply(status: u16, body: &str) -> Reply {
-    Reply { status, body: body.to_string(), headers: Vec::new(), delay: None }
-}
-
-impl Reply {
-    pub fn header(mut self, k: &str, v: &str) -> Self {
-        self.headers.push((k.to_string(), v.to_string()));
-        self
-    }
-
-    pub fn delayed(mut self, d: Duration) -> Self {
-        self.delay = Some(d);
-        self
     }
 }
 
@@ -124,38 +89,10 @@ async fn serve<H>(mut socket: tokio::net::TcpStream, handler: Arc<H>, shared: Ar
 where
     H: Fn(&Req) -> Reply + Send + Sync + 'static,
 {
-    let mut raw = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let head_end = loop {
-        if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-        match socket.read(&mut chunk).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => raw.extend_from_slice(&chunk[..n]),
-        }
+    let req = match read_request(&mut socket, |_| usize::MAX).await {
+        Read::Request(req) => req,
+        Read::TooLarge(_) | Read::Dropped => return,
     };
-    let head = String::from_utf8_lossy(&raw[..head_end]).to_string();
-    let mut lines = head.split("\r\n");
-    let mut first = lines.next().unwrap_or("").split(' ');
-    let method = first.next().unwrap_or("").to_string();
-    let path = first.next().unwrap_or("").to_string();
-    let headers: Vec<(String, String)> = lines
-        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.to_string(), v.trim().to_string())))
-        .collect();
-    let length = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    let mut body = raw[head_end..].to_vec();
-    while body.len() < length {
-        match socket.read(&mut chunk).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-        }
-    }
-    let req = Req { method, path, headers, body };
     let is_put = req.method == "PUT" && req.is_store();
     shared.requests.lock().unwrap().push(req.clone());
 
@@ -188,17 +125,7 @@ where
     if is_put {
         shared.in_flight.fetch_sub(1, Ordering::SeqCst);
     }
-    let mut out = format!(
-        "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
-        answer.status,
-        answer.body.len()
-    );
-    for (k, v) in &answer.headers {
-        out.push_str(&format!("{k}: {v}\r\n"));
-    }
-    out.push_str("\r\n");
-    let _ = socket.write_all(out.as_bytes()).await;
-    let _ = socket.write_all(answer.body.as_bytes()).await;
+    write_reply(&mut socket, &answer).await;
 }
 
 // ------------------------------------------------------------------ listings

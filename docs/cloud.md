@@ -1014,11 +1014,89 @@ Each new view and state is in the screenshot suite.
 
 ## Testing without a server
 
-The devtools build gains a fake `kage-api` and a fake object store, the same
-ones the tests of `cloud::transfer` and `cloud::queue` use. From the dev portal
-a person can stall a part, expire an upload, return `409 QUOTA_EXCEEDED` and
-start a game in the middle of an upload. None of it is compiled into a build
-without `devtools`.
+The devtools build has a fake `kage-api` and a fake object store, driven from
+the dev portal's **Fake server** panel ([dev-portal.md](dev-portal.md)). None of
+it is compiled into a build without `devtools`: `dev::fake_server` is behind
+the feature, the `dev_fake_server_*` commands are in the portal's table only,
+and a test in `core::dispatch` pins that a build without the feature answers
+each of them as unknown.
+
+**What is shared with the tests, and what is not.** `cloud::fake_wire` reads
+one HTTP request and writes one answer, and is used by both fakes. It is
+compiled for tests and for `devtools`, and it never panics on what a client
+sends. The fake that the tests of `cloud::transfer`, `cloud::queue`,
+`cloud::sync` and `core::cloud` use is not the one the portal runs. It is one
+scripted handler per test, it keeps no state between calls and it unwraps
+freely. The portal's fake is new: `dev::fake_server::api::FakeApi` is a state
+machine with no socket and no clock, called with a request and the time, and
+the listener around it owns the I/O.
+
+**What it answers.** Every route of [Routes](#routes), with this document's
+codes and bodies, in the error envelope with an `X-Request-Id`:
+
+| Route | Answers |
+|---|---|
+| any `/v1` route with no, a repeated, a wrong or a revoked token | `401 UNAUTHORIZED` |
+| `GET /v1/me` | The plan below, usage worked out from the VODs |
+| `DELETE /v1/device` | `204`, and the token is revoked |
+| `POST /v1/uploads` | `400 VALIDATION` for a body that breaks the limits table; `200` for a repeat; `413 VOD_TOO_LARGE` over the plan's `maxVodBytes` or 10,000 parts; `409 QUOTA_EXCEEDED` with its four figures when the knob is on or the plan is full; otherwise `201` |
+| `GET /v1/uploads/{id}` | `404` for an unknown or cancelled upload, `410 UPLOAD_EXPIRED` for an expired one, and `ready` with no parts for a finished one |
+| `POST /v1/uploads/{id}/parts` | `1` to `100` distinct integers up to `partCount`; `403` when ready, `410` when expired, `404` when cancelled. The URLs are `http://127.0.0.1:<port>/store/<uploadId>/<n>` and last an hour |
+| `PUT /store/<uploadId>/<n>` | A plain answer, not the envelope: `400` for a `Content-MD5` that is not the body's, `404` for an upload that is not live, otherwise `200` with the part's MD5 as the `ETag`. The bytes are never kept; the store records the ETag and the size |
+| `POST /v1/uploads/{id}/complete` | `400 VALIDATION` with a message starting `parts:` for a wrong ETag or a missing part; `422 UPLOAD_MISMATCH` for a wrong total, which fails the attempt; otherwise `200` with `verification: pending`, and a repeat answers the same |
+| `DELETE /v1/uploads/{id}` | `403` when ready, otherwise `204` |
+| `PUT /v1/vods/{id}/review` | `204` for a JSON object on an uploading or ready VOD |
+| `GET /v1/vods` | Oldest first, `limit` 1 to 200, an opaque cursor, `nextCursor` `null` at the end. A VOD being deleted is listed `deleting` once and then left out, so the sync path for a cloud copy that went away can be tried |
+| `DELETE /v1/vods/{id}` | `403` while uploading, `404` if unknown, otherwise `204` and `deleting` |
+| anything else | `404 NOT_FOUND` |
+
+A body over 1 MiB (2 MiB for the review data) is `400 VALIDATION`, as above. An
+upload with no activity for 48 hours is expired by the clock the fake is given,
+and a repeat create of it answers `201`.
+
+**Where it differs from the server.** The plan is fixed: id `fake`, 50 GiB of
+quota, 8 GiB for one VOD, no retention limit, three devices, display name
+`Fake Kage`. The part size is the smaller of 16 MiB and an eighth of the file,
+so a file under 128 MiB still has several parts to stall (the server's is
+16 MiB always). It has no rate limits, does not read `X-Kage-Client`, and keeps
+no bytes.
+
+**How the daemon is pointed at it.** *Start* binds 127.0.0.1 only, saves the
+current `cloud.api_base` in `settings_kv` as `{"previous": null}` (absent) or
+`{"previous": "<address>"}`, writes the fake's own address beside it, writes
+the fake's address to `cloud.api_base`, and links the token
+`kgd_devtools_fake_server` through `cloud_link_with_token`, so the queue is
+told. It is refused while any link is stored. *Stop* unlinks through
+`cloud_unlink` only when the stored link's address is the fake's, puts
+`cloud.api_base` back (removing it when it was absent) only while it still
+names the fake, removes the two saved keys and stops the listener. It works
+after a restart, when nothing is listening, from what was saved. A link to
+anywhere else is left alone, and the answer says so. The devtools build has its
+own data folder, pipe and Credential Manager target, so none of this touches
+the release build's token.
+
+**The four controls.**
+
+- *Stall* holds every store `PUT` of one part number until *Release*, a re-sent
+  one included. With no number it holds the next `PUT` to arrive, one only.
+  *Release* lets every held `PUT` go and clears the stall; *Stop* does too. A
+  held `PUT` let go after its upload expired is answered `404` and stores
+  nothing.
+- *Expire uploads* makes every upload in progress expired and fails its VOD,
+  which frees its reserved bytes.
+- *Quota exceeded* makes a create answer `409 QUOTA_EXCEEDED`, and `GET /v1/me`
+  report a quota equal to what is used and reserved, so a sync sees no room.
+- *Start a game* and *End the game* send the Simulate panel's own state events
+  through `dev_dispatch_state_event`: `lockfile_present` first when the
+  supervisor is idle, then `gameflow_phase ChampSelect`, and `gameflow_phase
+  EndOfGame`. Champion select counts as a game to `plan::next` and does not
+  start the recorder. A simulated phase is published as `LcuPhase`, as the real
+  gameflow watcher does, because the queue hears a game only from that event.
+
+Pre-flight runs before a create, so a recording the recorder's own reader
+refuses never reaches the fake. A row queued against the fake keeps the fake's
+upload id; cancel it before linking a real server, or the real server answers
+`404` and the upload starts over under the same `clientVodId`.
 
 ## What this does not change
 

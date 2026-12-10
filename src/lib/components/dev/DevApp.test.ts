@@ -11,7 +11,7 @@ import { PANELS } from "../../dev/panels";
  * with every gate green, which is why `main.boot.test.ts` exists for the app;
  * this is its opposite number for `dev.html`.
  *
- * It walks all eleven routes against a stubbed backend and asserts each panel
+ * It walks all twelve routes against a stubbed backend and asserts each panel
  * puts its own heading on the page. It is deliberately shallow: it proves a
  * panel mounts, reads what it asks for, and survives the answer.
  */
@@ -154,6 +154,19 @@ const ANSWERS: Record<string, unknown> = {
     ticks: 0,
     events_fired: 0,
     error: null,
+  },
+  dev_fake_server_status: {
+    running: false,
+    address: null,
+    saved_address: null,
+    api_base: null,
+    previous_api_base: null,
+    previous_saved: false,
+    linked: false,
+    linked_api_base: null,
+    points_at_dead_fake: false,
+    note: null,
+    fake: null,
   },
   dev_retention_preview: {
     policy: { max_total_bytes: null, max_age_days: null },

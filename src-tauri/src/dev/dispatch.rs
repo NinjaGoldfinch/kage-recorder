@@ -280,6 +280,10 @@ mod tests {
                 "after": { "tier": "GOLD", "division": "II", "leaguePoints": 30 },
                 "queue": null
             }),
+            // Refused: no part is numbered 0. The fake itself is started and
+            // stopped by the table's own `start` and `stop` rows.
+            "dev_fake_server_stall" => json!({ "partNumber": 0 }),
+            "dev_fake_server_quota" => json!({ "exceeded": true }),
             _ => json!({}),
         }
     }
@@ -287,6 +291,7 @@ mod tests {
     #[tokio::test]
     async fn every_dev_command_round_trips() {
         let ctx = ctx();
+        let api_base_before = ctx.db.get_ui_prefs().unwrap().get("cloud.api_base").cloned();
         for name in dev_rpc_command_names() {
             let result = dispatch_dev(&ctx, name, sample_args(name)).await;
             if let Err(e) = &result {
@@ -297,6 +302,14 @@ mod tests {
                 assert!(!e.starts_with("unknown dev command"), "{name}: not reachable");
             }
         }
+        // The table starts a fake and links it, then stops it. Nothing may be
+        // left behind: the process-wide slot, the address, or a link.
+        if super::super::dev_state().fake_server.lock().unwrap().is_some() {
+            dispatch_dev(&ctx, "dev_fake_server_stop", json!({})).await.unwrap();
+            panic!("a fake server was left running by the table's rows");
+        }
+        assert_eq!(ctx.db.get_ui_prefs().unwrap().get("cloud.api_base").cloned(), api_base_before);
+        assert!(ctx.cloud.link().unwrap().is_none());
     }
 
     /// The blocking entry point reaches the same commands, and refuses the

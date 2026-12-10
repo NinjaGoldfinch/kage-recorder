@@ -31,6 +31,7 @@ import Output from "./Output.svelte";
 import Commands from "./panels/Commands.svelte";
 import Database from "./panels/Database.svelte";
 import Diagnostics from "./panels/Diagnostics.svelte";
+import FakeServer from "./panels/FakeServer.svelte";
 import Fixtures from "./panels/Fixtures.svelte";
 import Library from "./panels/Library.svelte";
 import Log from "./panels/Log.svelte";
@@ -46,9 +47,9 @@ import TopBar from "./TopBar.svelte";
  * Every panel but Library, which is rendered on its own below.
  *
  * A component that declares no props types as `Record<string, never>`, so one
- * map cannot both hold those ten and accept `payload` on the eleventh. The
+ * map cannot both hold those eleven and accept `payload` on the twelfth. The
  * deep link belongs to exactly one panel, and saying so here costs less than
- * declaring a prop in ten files that ignore it.
+ * declaring a prop in eleven files that ignore it.
  */
 const PANEL_COMPONENTS: Record<string, typeof Overview> = {
   overview: Overview,
@@ -58,6 +59,7 @@ const PANEL_COMPONENTS: Record<string, typeof Overview> = {
   seed: Seed,
   retention: Retention,
   fixtures: Fixtures,
+  "fake-server": FakeServer,
   commands: Commands,
   diagnostics: Diagnostics,
   log: Log,

@@ -1931,7 +1931,16 @@ impl Supervisor {
     /// actions it returns for real: watchers are spawned, the recorder is
     /// started and stopped, DB rows are written. That is the point — this
     /// is not a dry run.
+    ///
+    /// A gameflow phase is published as `LcuPhase` first, as the real watcher
+    /// does, because the upload queue hears about a game only from that event.
     pub fn dev_dispatch(self: &Arc<Self>, event: StateEvent) {
+        if let StateEvent::GameflowPhase(phase) = &event {
+            self.publish(crate::contract::events::Event::LcuPhase {
+                phase: Some(phase.clone()),
+                client_present: true,
+            });
+        }
         self.dispatch(event);
     }
 
@@ -4528,6 +4537,27 @@ mod tests {
         drop(held);
         assert!(!got, "a lock another thread holds is skipped");
         assert!(sup.note_poisoned(Lock::Session), "nothing was noted for it");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The upload queue hears a game only through `LcuPhase`, which the real
+    /// watcher publishes before it dispatches. A simulated phase has to as well.
+    #[cfg(feature = "devtools")]
+    #[test]
+    fn a_simulated_phase_is_published_as_lcu_phase() {
+        let (sup, seen, dir) = supervisor_with_sink();
+        sup.dev_dispatch(StateEvent::GameflowPhase(GameflowPhase::ChampSelect));
+        sup.dev_dispatch(StateEvent::LiveClientUp);
+        let phases: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                ContractEvent::LcuPhase { phase, client_present } => Some((phase.clone(), *client_present)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(phases, vec![(Some(GameflowPhase::ChampSelect), true)]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

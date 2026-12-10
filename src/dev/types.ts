@@ -310,3 +310,53 @@ export interface RecordingReport {
   scoreboard: unknown | null;
   diagnostics: unknown | null;
 }
+
+export type FakeUploadState = "live" | "ready" | "expired" | "cancelled";
+export type FakeVodStatus = "uploading" | "ready" | "failed" | "deleting";
+
+export interface FakeUpload {
+  upload_id: string;
+  vod_id: string;
+  state: FakeUploadState;
+  parts_held: number;
+  part_count: number;
+  expires_at: number;
+}
+
+export interface FakeVod {
+  vod_id: string;
+  client_vod_id: string;
+  status: FakeVodStatus;
+  size_bytes: number;
+  has_review: boolean;
+}
+
+/** The fake's own part of the status, present only while it is running. */
+export interface FakeApiStatus {
+  quota_exceeded: boolean;
+  token_revoked: boolean;
+  /** The next store PUT will be held. */
+  stall_next: boolean;
+  /** Every store PUT of this part is held. */
+  stall_part: number | null;
+  uploads: FakeUpload[];
+  vods: FakeVod[];
+  held: { upload_id: string; part: number }[];
+}
+
+/** What every `dev_fake_server_*` command answers with. */
+export interface FakeServerStatus {
+  running: boolean;
+  address: string | null;
+  saved_address: string | null;
+  /** `cloud.api_base` as stored; null when absent. */
+  api_base: string | null;
+  previous_api_base: string | null;
+  /** Whether an address is saved to be put back (null then means "was absent"). */
+  previous_saved: boolean;
+  linked: boolean;
+  linked_api_base: string | null;
+  points_at_dead_fake: boolean;
+  note: string | null;
+  fake: FakeApiStatus | null;
+}

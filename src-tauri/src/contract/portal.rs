@@ -529,6 +529,59 @@ macro_rules! dev_rpc_command_table {
             { name: "recordingId", kind: "number", default: "", help: "The row to cut. It needs samples: the loading screen's length is measured from them.", optional: false },
         ],
     }
+    /// Starts the fake `kage-api` and object store on 127.0.0.1, points `cloud.api_base` at it (the old value is saved) and links a fake token. Refused while this PC holds a link.
+    dev_fake_server_start {
+        group: "Dev · Cloud",
+        danger: true,
+        call: ctx_async_result() -> $crate::dev::fake_server::FakeServerStatus,
+        args: [],
+    }
+    /// Unlinks the fake token, puts `cloud.api_base` back and stops the fake. A link to anywhere else is left alone.
+    dev_fake_server_stop {
+        group: "Dev · Cloud",
+        danger: true,
+        call: ctx_async_result() -> $crate::dev::fake_server::FakeServerStatus,
+        args: [],
+    }
+    /// The fake's uploads, VODs and held parts, with the address settings and the link.
+    dev_fake_server_status {
+        group: "Dev · Cloud",
+        danger: false,
+        call: ctx_result() -> $crate::dev::fake_server::FakeServerStatus,
+        args: [],
+    }
+    /// Holds every store PUT of one part until released, or the next one to arrive when no part is given.
+    dev_fake_server_stall {
+        group: "Dev · Cloud",
+        danger: false,
+        call: ctx_result(part_number: Option<i64>) -> $crate::dev::fake_server::FakeServerStatus,
+        args: [
+            { name: "partNumber", kind: "number", default: "", help: "blank holds the next part to arrive", optional: true },
+        ],
+    }
+    /// Lets every held part go and clears the stall.
+    dev_fake_server_release {
+        group: "Dev · Cloud",
+        danger: false,
+        call: ctx_result() -> $crate::dev::fake_server::FakeServerStatus,
+        args: [],
+    }
+    /// Expires every upload in progress: the next call about it answers 410 UPLOAD_EXPIRED.
+    dev_fake_server_expire {
+        group: "Dev · Cloud",
+        danger: true,
+        call: ctx_result() -> $crate::dev::fake_server::FakeServerStatus,
+        args: [],
+    }
+    /// While on, creating an upload answers 409 QUOTA_EXCEEDED and the plan has no room left.
+    dev_fake_server_quota {
+        group: "Dev · Cloud",
+        danger: false,
+        call: ctx_result(exceeded: bool) -> $crate::dev::fake_server::FakeServerStatus,
+        args: [
+            { name: "exceeded", kind: "boolean", default: "True", help: "", optional: false },
+        ],
+    }
         }
     };
 }
