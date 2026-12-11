@@ -3,7 +3,7 @@
  * two different tables and no element matches both, but the rule compares the
  * rightmost compound and does not check whether the ancestor parts can
  * co-apply. The sixth, `.card-grid` after `.card + .card-grid`, sets no
- * property the earlier rule touches. As in `app.css`, this is about reading
+ * property the earlier rule touches. As in the old window stylesheet, this is about reading
  * order rather than correctness, and it goes when the rules move into
  * components (DEVELOPMENT.md §19.1). */
 /* Dev portal.

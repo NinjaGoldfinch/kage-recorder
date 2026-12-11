@@ -1663,10 +1663,10 @@ nothing. `.video-error code`, which holds the test server's port, is masked.
 pixels ignored, and no mismatched pixel allowed. If a run differs from the
 last on one machine, something is not pinned; fix that rather than loosen this.
 
-**Glyphs the images do not show.** Plex has none of `← → ⤴ 🗑 🔎` or the
-non-breaking hyphen (U+2011) that the suite can see, and no system font backs it up. They draw as blank space, so the review's key hint
-loses its arrows. Every control and marker is a lucide icon, which draws. No font
-is added.
+**Glyphs the images do not show.** The suite loads no system font, so a glyph
+Plex does not have draws as blank space. Look at an image before relying on an
+arrow or an emoji in text; every control and marker is a lucide icon, which
+draws. No font is added.
 
 **A new state** is an entry in `STATES` in `src/screenshot-states.ts`, which the token test shares; `just screenshots` writes
 its images. Every image carries the settings button's dot, because the mock

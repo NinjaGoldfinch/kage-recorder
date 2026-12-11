@@ -20,8 +20,8 @@ const reviewCss = readFileSync("src/lib/components/review/layout.css", "utf8");
 /**
  * **Every id the stylesheets select has to exist in the markup.**
  *
- * This is the guard for a failure that has already shipped once. the old stylesheet
- * styles the review player through `#review-video`, and WS4.5 rebuilt that
+ * This is the guard for a failure that has already shipped once. The old stylesheet
+ * styled the review player through `#review-video`, and WS4.5 rebuilt that
  * element as a Svelte component holding a `bind:this` reference, which needs
  * no id. The attribute went, the rule stopped matching, and the `<video>` fell
  * back to its intrinsic size: a 1920-wide element inside a wrapper with

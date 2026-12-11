@@ -20,6 +20,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = path.join(import.meta.dirname, "..");
 
@@ -200,4 +201,4 @@ function main() {
   console.log(`colour-literals: ${files} files, no colour literal`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

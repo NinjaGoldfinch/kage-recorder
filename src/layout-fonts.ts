@@ -22,6 +22,7 @@ async function loadFonts() {
         } catch {
           // retried below
         }
+        if (attempt === 9) throw new Error(`the font "${family}" ${weight} did not load`);
         await new Promise((r) => setTimeout(r, 100));
       }
     }
