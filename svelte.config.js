@@ -11,8 +11,8 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
  *
  * `vitePreprocess` is here for `<script lang="ts">` and nothing else. The
  * components carry plain CSS, so there is no style preprocessor to configure
- * and none should be added: `styles/tokens.css` plus a scoped `<style>` block
- * per component is the whole styling story (implementation plan §4.6).
+ * and none should be added: Tailwind utilities and `styles/main.css` are
+ * the whole styling story.
  */
 export default {
   preprocess: vitePreprocess(),

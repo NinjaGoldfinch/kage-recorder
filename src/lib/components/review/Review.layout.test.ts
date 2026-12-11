@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { useLayoutFonts } from "../../../layout-fonts";
 import "../../styles/main.css";
-import "../../styles/app.css";
 
 /**
  * The layout gate (#345): the review page, in Chromium, at every window shape
@@ -153,7 +152,23 @@ describe("the review page at every window shape", () => {
 
   beforeAll(async () => {
     await useLayoutFonts();
-    call.mockResolvedValue([]);
+    // Samples with a side, so the timeline draws its curve: its heading has
+    // the figures and the legend, the tallest the head gets.
+    const samples = Array.from({ length: 40 }, (_, i) => ({
+      id: i + 1,
+      recording_id: row.id,
+      game_time_s: i * 60,
+      video_time_s: i * 60 + 20,
+      our_team: "ORDER",
+      gold_diff: Math.round(Math.sin(i / 5) * 3000),
+      kill_diff: null,
+      cs_diff: null,
+      our_gold: null,
+      our_level: null,
+    }));
+    call.mockImplementation(async (cmd: string) =>
+      cmd === "get_recording_samples" ? samples : [],
+    );
     client.open_game_for_recording.mockResolvedValue(70);
     client.get_game_review.mockResolvedValue({
       game: {
@@ -186,7 +201,7 @@ describe("the review page at every window shape", () => {
     const scroller = document.createElement("div");
     scroller.className = "app-scroll";
     host = document.createElement("main");
-    host.className = "container";
+    host.className = "app-main";
     host.innerHTML = `<section id="review-view" class="review-view"></section>`;
     scroller.append(host);
     appRoot.append(scroller);

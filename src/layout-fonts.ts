@@ -1,50 +1,30 @@
-import regular from "../fixtures/fonts/selawk.woff2?url";
-import bold from "../fixtures/fonts/selawkb.woff2?url";
-import semibold from "../fixtures/fonts/selawksb.woff2?url";
-
 /**
- * The font stack the layout gate (#345) measures with.
+ * The font stack the layout gate (#345) and the screenshot suite measure with.
  *
- * Text width decides most of what those tests check, so the app's stack is
- * pinned: each family resolves to the real Segoe UI where it is installed
- * (Windows, which is what users run and what CI runs) and to Selawik, the
- * metric-compatible open font in `fixtures/fonts/`, where it is not.
+ * Text width decides most of what those tests check, so they wait for the
+ * faces the window itself bundles: IBM Plex Sans and IBM Plex Mono at 400 and
+ * 500, loaded by `styles/main.css` from the `@fontsource` packages. The test
+ * imports that sheet, so nothing here installs a font; this only waits until
+ * the faces are usable, because text measured before then has no width at all.
  */
 export async function useLayoutFonts(): Promise<void> {
-  installFonts();
   await loadFonts();
-}
-
-function installFonts() {
-  const faces: [string, string, number, string][] = [
-    ["Segoe UI Variable Text", "Segoe UI Variable Text", 400, regular],
-    ["Segoe UI Variable Text", "Segoe UI Variable Text Semibold", 600, semibold],
-    ["Segoe UI Variable Text", "Segoe UI Variable Text Bold", 700, bold],
-    ["Segoe UI", "Segoe UI", 400, regular],
-    ["Segoe UI", "Segoe UI Semibold", 600, semibold],
-    ["Segoe UI", "Segoe UI Bold", 700, bold],
-  ];
-  const style = document.createElement("style");
-  style.textContent = faces
-    .map(
-      ([family, local, weight, url]) =>
-        `@font-face{font-family:"${family}";font-weight:${weight};src:local("${local}"),url("${url}") format("woff2")}`,
-    )
-    .join("\n");
-  document.head.append(style);
 }
 
 /** A font that fails its first fetch is never retried, and text then has no
  *  width at all; so ask until it answers. */
 async function loadFonts() {
-  for (const weight of [400, 600, 700]) {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      try {
-        if ((await document.fonts.load(`${weight} 14px "Segoe UI"`)).length > 0) break;
-      } catch {
-        // retried below
+  for (const family of ["IBM Plex Sans", "IBM Plex Mono"]) {
+    for (const weight of [400, 500]) {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          if ((await document.fonts.load(`${weight} 14px "${family}"`)).length > 0) break;
+        } catch {
+          // retried below
+        }
+        if (attempt === 9) throw new Error(`the font "${family}" ${weight} did not load`);
+        await new Promise((r) => setTimeout(r, 100));
       }
-      await new Promise((r) => setTimeout(r, 100));
     }
   }
   await document.fonts.ready;

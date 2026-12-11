@@ -5,7 +5,6 @@ import live from "../../../../fixtures/live-client/allgamedata-paired.json";
 import { useLayoutFonts } from "../../../layout-fonts";
 import type { RecordingRow, Scoreboard, ScoreboardPlayer } from "../../../types";
 import "../../styles/main.css";
-import "../../styles/app.css";
 import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 
@@ -317,7 +316,7 @@ describe("library rows at every window width", () => {
     // The same nesting the app renders, so the standard column cap applies,
     // and the list's grid, shared with `Library.svelte`.
     host = document.createElement("main");
-    host.className = "container";
+    host.className = "app-main";
     host.innerHTML = `<section id="library-view"><div role="list" class="${LIST_CLASS}"></div></section>`;
     document.body.append(host);
     list = host.querySelector(".vod-list") as HTMLElement;

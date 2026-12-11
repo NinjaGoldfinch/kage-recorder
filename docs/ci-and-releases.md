@@ -17,7 +17,7 @@ flowchart TB
         T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
-    subgraph MAIN["Push to main / manual dispatch"]
+    subgraph MAIN["Push to main / tag push / manual run"]
         T["<b>Test</b> (windows-latest)"]
         N["<b>Notices</b> (ubuntu)"]
         V["<b>Version</b> (ubuntu)<br/>settles the version, and whether<br/>this run may publish"]
@@ -92,8 +92,7 @@ other one runs in jsdom, where every box is zero by zero, which is how #342
 shipped with the whole list above green. `src/**/*.layout.test.ts` runs under
 its own config (`vitest.layout.config.ts`), so `npx vitest run` still needs no
 browser. Text width decides most of what it checks, so it pins the row's font
-stack: the real Segoe UI where installed (the Windows runner) and Selawik, the
-metric-compatible open font in `fixtures/fonts/`, anywhere else. To run it on a
+stack: the IBM Plex Sans and Mono the window bundles, on every platform. To run it on a
 dev box, `npx playwright install chromium` once, then `npm run test:layout`.
 
 **The screenshot comparison runs only in a Linux `just check`.** `just
@@ -201,8 +200,7 @@ Three suppressions carry the exceptions, each with its reason where it applies.
 | Where | Rule | Why |
 |---|---|---|
 | `**/*.svelte` | `noUnusedVariables`, `noUnusedImports` | Biome lints a component's `<script>` and does not parse its template, so a prop the markup reads looks unused. A tool limitation, not debt; `svelte-check` does see the template |
-| `app.css`, `dev.css` | `noDescendingSpecificity` | a reading-order convention, not correctness: the higher-specificity selector wins whichever comes first. Five of the six in `dev.css` are false positives, matching `.kv-table th` against `table.grid th` when no element is both |
-| `app.css`, `dev.css` | `noImportantStyles` | `[hidden]` is a bare attribute selector, so any class rule setting `display` beats it. Without the `!important` an error overlay sits over every video |
+| `dev.css` | `noDescendingSpecificity` | a reading-order convention, not correctness: the higher-specificity selector wins whichever comes first. Five of the six in `dev.css` are false positives, matching `.kv-table th` against `table.grid th` when no element is both |
 
 The override that disabled the linter outright for `index.html` and `dev.html`
 is gone. It was there because the markup carried lint errors that could only be

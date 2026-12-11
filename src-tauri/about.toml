@@ -27,6 +27,7 @@ accepted = [
     "BSL-1.0",
     "Unlicense",
     "MPL-2.0",
+    "OFL-1.1",
 ]
 
 # The shipped build: Windows, default features (deny.toml adds

@@ -114,7 +114,7 @@ function next(version) {
     console.error(
       committed
         ? "the change is committed there but not pushed; nothing was deleted"
-        : "the change is not committed; package.json is edited and staged on that branch; nothing was deleted",
+        : "the change is not committed; package.json may be edited on that branch; nothing was deleted",
     );
     process.exit(1);
   }

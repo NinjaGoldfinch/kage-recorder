@@ -15,11 +15,12 @@
   --rail-min: 22rem;
   --rail-max: 30rem;
   /* What sits under the player in its column: the 1rem gap, the timeline card
-   * at its smallest (its padding, heading, legend and a 5.5rem track) and the
-   * key hint. It only has to be close, because the player's own height comes
+   * at its smallest (its padding, its two-line heading with the legend and a
+   * 5.5rem track) and the key hint, measured with the graph drawn. It only has
+   * to be close, because the player's own height comes
    * from layout (see `.player-area`); this is what the column's width and the
    * timeline's growth are estimated from. */
-  --below-player: 12.1rem;
+  --below-player: 13.375rem;
   /* Only for the stacked layout, where the page scrolls anyway: everything
    * above and below the player that should stay on screen with it. */
   --player-chrome: 21.25rem;
@@ -30,7 +31,7 @@
  * scroll into. `:has` rather than a class set from the router: the `hidden`
  * attribute is already the one statement of which view is showing, and a
  * second mechanism is one that can disagree with it. */
-.container:has(> .review-view:not([hidden])) {
+.app-main:has(> .review-view:not([hidden])) {
   max-width: 100rem;
   padding-bottom: 1rem;
 }
@@ -96,7 +97,7 @@
     height: 100vh;
   }
 
-  .container:has(> .review-view:not([hidden])) {
+  .app-main:has(> .review-view:not([hidden])) {
     flex: 1 1 auto;
     display: flex;
     flex-direction: column;

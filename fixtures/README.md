@@ -24,11 +24,9 @@ recording backend.
 - LCU / Live Client Data JSON fixtures land here — every response shape
   the app depends on gets captured the first time it's seen, per
   [docs/league-client.md](../docs/league-client.md#fixtures).
-- `fonts/`: Selawik (regular, semibold, bold), Microsoft's open font with
-  Segoe UI's metrics, under the SIL Open Font License 1.1 (`fonts/LICENSE.txt`).
-  Test-only: the layout gate (#345) loads it where Segoe UI itself is not
-  installed, so text measures on Linux close to how it does on Windows. It is
-  never bundled or shipped.
+- `fonts/screenshots.fonts.conf`: the fontconfig file the screenshot suite
+  starts Chromium with. It declares no font, so every glyph comes from the IBM
+  Plex the window bundles.
 - `review/spreadsheet.csv` — a CSV export in the shape of the review
   spreadsheet the WS9 importer replaces. It has quoted multi-line bullet
   cells, a doubled quote, a day-first date with a weekday, 12- and 24-hour

@@ -6,8 +6,9 @@
  * the decision out is what makes the states testable without an updater.
  *
  * The module's own reason for being quiet is unchanged and lives in
- * `Update.svelte`: CI publishes a release for every commit on `main`, so
- * "something newer exists" is true most days.
+ * `Update.svelte`: an alpha is a manual run of `ci.yml`
+ * on `main` with `publish_release` set, so a newer build can appear at any
+ * time.
  */
 
 import type { UpdateStatus } from "../../types";

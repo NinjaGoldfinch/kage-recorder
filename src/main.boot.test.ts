@@ -114,13 +114,11 @@ describe("booting the frontend", () => {
     localStorage.removeItem("kage.review.railOpen");
   });
 
-  it("links main.css, then app.css, inside <head>", () => {
+  it("links main.css, and no other stylesheet, inside <head>", () => {
     const head = indexHtml.slice(indexHtml.indexOf("<head>"), indexHtml.indexOf("</head>"));
-    const main = head.indexOf('href="/src/lib/styles/main.css"');
-    const app = head.indexOf('href="/src/lib/styles/app.css"');
-    expect(main).toBeGreaterThan(-1);
-    expect(app).toBeGreaterThan(main);
-    // Plain stylesheet links block render, so both are in place before paint.
+    expect(head.indexOf('href="/src/lib/styles/main.css"')).toBeGreaterThan(-1);
+    expect(head.match(/src\/lib\/styles\//g)).toHaveLength(1);
+    // A plain stylesheet link blocks render, so it is in place before paint.
     expect(head).toMatch(/<link rel="stylesheet" href="\/src\/lib\/styles\/main\.css"/);
   });
 

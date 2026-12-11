@@ -107,8 +107,8 @@ function openDevPortal() {
     >
       <!--
         **The entire announcement that an update exists.** Deliberately not a
-        toast or a notification: CI releases every commit on main, so this
-        would fire most days.
+        toast or a notification: an alpha is a manual run of ci.yml on
+        main, so a newer build can appear at any time.
       -->
       {#if update.offering}
         <span class="update-dot absolute top-1 right-1 size-2 rounded-full bg-text ring-2 ring-bg">
