@@ -20,7 +20,7 @@ on:
       publish_release:
         description: "Publish an alpha (only on main; fails on any other ref)"
         type: boolean
-        default: false
+        default: true
 
 # Superseded pull-request runs are cancelled, which is most of the minute
 # saving. Pushes to main are deliberately NOT grouped together: each
