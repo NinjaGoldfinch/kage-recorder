@@ -203,7 +203,7 @@ mod tests {
             }};
         }
         let n = all_boundary_types!(check);
-        assert_eq!(n, 67, "the boundary type list changed; update the count deliberately");
+        assert_eq!(n, 72, "the boundary type list changed; update the count deliberately");
     }
 
     /// The decision above, made executable. Rendering with ts-rs's default
