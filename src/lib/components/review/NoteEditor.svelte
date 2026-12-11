@@ -21,6 +21,7 @@
 -->
 
 <script lang="ts">
+import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import { onMount, untrack } from "svelte";
 import type { NoteKind } from "../../contract/types";
 import { NOTE_KINDS, noteStyle } from "../../review/notes";
@@ -75,31 +76,43 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="note-editor" role="group" aria-label={props.label} onkeydown={onKey}>
-  <div class="note-editor-head">
-    <span class="note-editor-label">{props.label}</span>
-    <select
-      class="note-editor-kind"
-      aria-label="Kind"
-      bind:this={picker}
-      bind:value={kind}
-      style="--note-color:{noteStyle(kind).color}"
-    >
-      {#each NOTE_KINDS as k (k)}
-        <option value={k}>{noteStyle(k).icon} {noteStyle(k).label}</option>
-      {/each}
-    </select>
+<div class="note-editor flex flex-col gap-2" role="group" aria-label={props.label} onkeydown={onKey}>
+  <div class="note-editor-head flex items-center gap-2">
+    <span class="note-editor-label font-medium tabular-nums">{props.label}</span>
+    <!-- DESIGN.md's Select, written out here because `bind:this` has to reach
+         the `<select>` for the Enter key. The options are the label alone: a
+         `<option>` draws no icon. -->
+    <span class="relative ml-auto inline-flex">
+      <select
+        class="note-editor-kind h-8 appearance-none control pr-8 pl-3 text-sm"
+        aria-label="Kind"
+        bind:this={picker}
+        bind:value={kind}
+      >
+        {#each NOTE_KINDS as k (k)}
+          <option value={k}>{noteStyle(k).label}</option>
+        {/each}
+      </select>
+      <ChevronDown
+        size={16}
+        strokeWidth={1.5}
+        aria-hidden="true"
+        class="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-muted"
+      />
+    </span>
   </div>
   <textarea
-    class="note-editor-text"
+    class="note-editor-text control max-h-[8lh] min-h-11 w-full resize-none field-sizing-content px-3 py-2 text-sm"
     bind:this={text}
     bind:value={body}
     rows="2"
     placeholder="What happened here?"
     aria-label="Note"
   ></textarea>
-  <div class="note-editor-actions">
-    <span class="hint">Enter saves &middot; Shift+Enter new line &middot; Esc cancels</span>
+  <div class="note-editor-actions flex items-center gap-2">
+    <span class="mr-auto text-xs text-muted"
+      >Enter saves &middot; Shift+Enter new line &middot; Esc cancels</span
+    >
     <button type="button" class="btn btn-ghost" onclick={props.oncancel}>Cancel</button>
     <button type="button" class="btn btn-primary" disabled={empty || saving} onclick={() => void save()}>
       Save

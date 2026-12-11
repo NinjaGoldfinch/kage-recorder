@@ -13,6 +13,9 @@
 -->
 
 <script lang="ts">
+import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
+import PanelRightOpen from "@lucide/svelte/icons/panel-right-open";
 import { untrack } from "svelte";
 import { formatTime, vodHeading } from "../../../format";
 import { onViewChange, showView } from "../../../router";
@@ -23,18 +26,33 @@ import { placeNotes } from "../../review/notes";
 import { Player } from "../../review/player.svelte";
 import { closeReview, gameReview, openReviewForRecording } from "../../stores/gameReview.svelte";
 import { closeRecording, review } from "../../stores/review.svelte";
-import type { MetricKey } from "../../timeline/graph";
+import { type MetricKey, ourSide } from "../../timeline/graph";
 import NoteEditor from "./NoteEditor.svelte";
 import PlayerControls from "./PlayerControls.svelte";
 import ReviewRail from "./ReviewRail.svelte";
 import Timeline from "./Timeline.svelte";
+import "./layout.css";
 
 const player = new Player();
 
-const heading = $derived(
+// The long heading, with the matchup. Its own "— Win" is left to `result`,
+// which draws the word as the library row does, so it is said once.
+const title = $derived(
   review.recording
-    ? vodHeading(review.recording, laneOpponent(review.recording)?.champion ?? null)
+    ? vodHeading(
+        { ...review.recording, win: null },
+        laneOpponent(review.recording)?.champion ?? null,
+      )
     : "",
+);
+
+// The library row's outcome word and its colour; nothing for an undecided game.
+const result = $derived(
+  review.recording && review.recording.win !== null
+    ? review.recording.win
+      ? { word: "Victory", colour: "text-win" }
+      : { word: "Defeat", colour: "text-loss" }
+    : null,
 );
 
 // When, how long, which queue and how it went, under the heading.
@@ -45,6 +63,9 @@ const facts = $derived(review.recording ? reviewFacts(review.recording) : []);
 const without = $derived(
   review.recording ? recordedWithout(review.recording.diagnostics_json) : null,
 );
+
+// The map side we played, for the Events tab's dots.
+const side = $derived(ourSide(review.samples));
 
 /** The game's timed notes, placed in this recording. */
 const placedNotes = $derived(
@@ -112,38 +133,53 @@ $effect(() => player.listen(document));
 
 <svelte:window onpointerup={player.endScrub} onpointercancel={player.endScrub} />
 
-<div class="review-header">
-  <button type="button" class="back-btn" onclick={close}>&larr; Back</button>
-  <div class="review-title">
-    <h2>{heading}</h2>
+<div class="review-header mb-3 flex items-start gap-4">
+  <button type="button" class="back-btn btn btn-secondary shrink-0" onclick={close}>
+    <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />Library
+  </button>
+  <div class="min-w-0 flex-1">
+    <div class="flex items-baseline gap-3">
+      <h2 class="m-0 truncate text-xl font-medium">{title}</h2>
+      {#if result !== null}
+        <span class="review-result shrink-0 font-medium {result.colour}">{result.word}</span>
+      {/if}
+    </div>
     {#if facts.length > 0}
-      <p class="review-facts">
-        {#each facts as fact, i (i)}<span>{fact}</span>{/each}
-      </p>
+      <p class="review-facts m-0 truncate text-13 text-muted tabular-nums">{facts.join(" · ")}</p>
     {/if}
   </div>
   <button
     type="button"
-    class="icon-btn rail-toggle"
+    class="rail-toggle btn btn-ghost size-9 shrink-0 p-0"
     aria-pressed={!player.railOpen}
     aria-label={player.railOpen ? "Hide the review panel" : "Show the review panel"}
     title={player.railOpen ? "Theatre mode: hide the review panel (t)" : "Show the review panel (t)"}
-    onclick={player.toggleRail}>◧</button
+    onclick={player.toggleRail}
   >
+    {#if player.railOpen}
+      <PanelRightClose size={16} strokeWidth={1.5} aria-hidden="true" />
+    {:else}
+      <PanelRightOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+    {/if}
+  </button>
 </div>
 
 {#if without}
-  <p class="review-without" role="note">{without.full}</p>
+  <p class="review-without mt-0 mb-2 text-sm wrap-anywhere text-warn" role="note">{without.full}</p>
 {/if}
 
 <div class="review-body" bind:this={player.body}>
   <div class="review-layout" class:rail-closed={!player.railOpen}>
     <div class="review-main">
       <div class="player-area">
-        <div class="player-wrap" bind:this={player.wrap}>
+        <div
+          class="player-wrap relative overflow-hidden rounded-lg bg-bg ring-1 ring-border"
+          bind:this={player.wrap}
+        >
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
             id="review-video"
+            class="bg-bg"
             bind:this={player.video}
             onclick={player.onVideoClick}
             onloadedmetadata={player.onLoadedMetadata}
@@ -156,9 +192,14 @@ $effect(() => player.listen(document));
           ></video>
 
           {#if player.videoError}
-            <div class="video-error">
-              <p>{player.videoError.message}</p>
-              <code>{player.videoError.detail}</code>
+            <div
+              class="video-error absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-bg/95 p-6 text-center text-text"
+            >
+              <p class="m-0">{player.videoError.message}</p>
+              <code
+                class="block max-w-full rounded bg-raised px-2 py-1 font-mono text-xs wrap-break-word text-text-2"
+                >{player.videoError.detail}</code
+              >
             </div>
           {/if}
 
@@ -166,7 +207,9 @@ $effect(() => player.listen(document));
             <!-- Keyed, because the editor seeds itself once from its props and
                  editing a second note straight after a first has to reseed. -->
             {#key player.composer.composing}
-              <div class="note-composer">
+              <div
+                class="note-composer absolute bottom-18 left-1/2 z-[3] w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 rounded-md border border-border-strong bg-bg/95 p-3 shadow-lg"
+              >
                 <NoteEditor
                   label="Note at {formatTime(player.composer.composing.tsMs / 1000)}"
                   kind={player.composer.composing.note?.kind}
@@ -221,7 +264,7 @@ $effect(() => player.listen(document));
         notes={placedNotes}
       />
 
-      <p class="hint review-keys">
+      <p class="review-keys mt-2 mb-0 truncate text-xs text-muted">
         Space play &middot; &larr; &rarr; 5s &middot; [ ] markers &middot; d / D deaths &middot; n note
         &middot; Esc back to video &middot; t theatre &middot; f fullscreen &middot; m mute
       </p>
@@ -237,6 +280,7 @@ $effect(() => player.listen(document));
       onstamp={player.noteAtPlayhead}
       onnoteedit={player.editNote}
       notes={placedNotes}
+      {side}
     />
   </div>
 </div>

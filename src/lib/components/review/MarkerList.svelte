@@ -12,10 +12,12 @@
 -->
 
 <script lang="ts">
+import Plus from "@lucide/svelte/icons/plus";
 import { formatTime } from "../../../format";
 import type { MarkerRow } from "../../../types";
 import type { Note } from "../../contract/types";
 import { noteStyle, type PlacedNote } from "../../review/notes";
+import { TINT } from "../../review/tints";
 import {
   currentItem,
   type EventFilter,
@@ -23,8 +25,9 @@ import {
   listItems,
   matchesFilter,
 } from "../../timeline/events";
-import { markerStyle } from "../../timeline/markers";
-import MarkerTimes from "./MarkerTimes.svelte";
+import type { Side } from "../../timeline/graph";
+import { markerStyle, markerTint } from "../../timeline/markers";
+import ReviewIcon from "./ReviewIcon.svelte";
 
 interface Props {
   markers: readonly MarkerRow[];
@@ -47,6 +50,8 @@ interface Props {
   /** Pauses and opens a new note at the playhead, the same as the `n` key. */
   onstamp?: () => void;
   onnotedelete?: (noteId: number) => void;
+  /** The map side we played, which tints the dots as the timeline's markers. */
+  side?: Side | null;
 }
 
 const {
@@ -58,6 +63,7 @@ const {
   onnoteedit,
   onstamp,
   onnotedelete,
+  side = null,
 }: Props = $props();
 
 /**
@@ -108,79 +114,93 @@ $effect(() => {
 </script>
 
 {#if markers.length > 0 || notes.length > 0 || onstamp}
-  <div class="event-filters">
+  <div
+    class="event-filters sticky top-0 z-[1] flex items-start gap-2 border-b border-border bg-surface px-3 py-2"
+  >
     {#if markers.length > 0 || notes.length > 0}
-      <div class="event-filter-chips" role="group" aria-label="Show">
+      <div class="event-filter-chips flex flex-wrap gap-1" role="group" aria-label="Show">
         {#each FILTERS as f (f.value)}
           <button
             type="button"
-            class="event-filter"
+            class="event-filter btn h-7 px-2.5 text-xs font-normal {filter === f.value
+              ? 'btn-secondary'
+              : 'btn-ghost'}"
             aria-pressed={filter === f.value}
             disabled={counts[f.value] === 0}
             onclick={() => (filter = f.value)}
-            >{f.label} <span class="event-filter-count">{counts[f.value]}</span></button
+            >{f.label} <span class="event-filter-count ml-1 text-muted tabular-nums"
+              >{counts[f.value]}</span
+            ></button
           >
         {/each}
       </div>
     {/if}
-    <!-- The mouse's way to the `n` key, beside the notes it adds to. It sat
-         over the Review tab's free-notes box until that box went. -->
+    <!-- The mouse's way to the `n` key, beside the notes it adds to. -->
     {#if onstamp}
       <button
         type="button"
-        class="btn-ghost stamp-btn"
+        class="stamp-btn btn btn-ghost ml-auto h-8 shrink-0 px-3"
         title="Pause and add a timed note at the playhead (n)"
-        onclick={onstamp}>+ Note</button
+        onclick={onstamp}><Plus size={16} strokeWidth={1.5} aria-hidden="true" />Note</button
       >
     {/if}
   </div>
 {/if}
 
 <ul
-  class="marker-list"
+  class="marker-list m-0 flex-1 list-none p-0 text-sm"
   bind:this={list}
   onpointerenter={() => (reading = true)}
   onpointerleave={() => (reading = false)}
 >
   {#if markers.length === 0 && notes.length === 0}
-    <li class="hint">No markers recorded for this game. Press n to add a note.</li>
+    <li class="px-3 py-2 text-muted">No markers recorded for this game. Press n to add a note.</li>
   {:else if items.length === 0}
-    <li class="hint">Nothing of this kind in this game.</li>
+    <li class="px-3 py-2 text-muted">Nothing of this kind in this game.</li>
   {:else}
     {#each items as item, i (item.type === "event" ? `e${item.row.marker.id}` : `n${item.placed.note.id}`)}
       {#if item.type === "event"}
         <!--
-          `review.ts` put a `data-time` on each row and read it back in a
-          delegated click handler on the list. The seek is a callback now, so
-          nothing has to parse its own attribute.
-
-          **Click only, no keyboard, and that is the port being faithful rather
-          than the port being careless.** These rows carried no `tabindex` and
-          no key handler before, so adding them here would be a behaviour
-          change in a task whose exit criterion is that a review session is
-          identical. The gap is real and worth its own issue, alongside the
-          same question about a library row.
+          Click only, no keyboard: these rows carried no `tabindex` and no key
+          handler before, and a restyle is not the place to change that. The
+          gap is real and worth its own issue, alongside the same question
+          about a library row.
         -->
         {@const row = item.row}
         {@const marker = row.marker}
+        {@const style = markerStyle(marker)}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
+          class="flex items-center gap-3 border-b border-border px-3 py-2 last:border-b-0 {row.beyond
+            ? 'cursor-default opacity-60'
+            : 'cursor-pointer hover:bg-text/3'}"
           class:beyond-footage={row.beyond}
           class:current={i === current}
+          class:bg-raised={i === current}
           aria-current={i === current ? "true" : undefined}
-          style="--marker-color:{markerStyle(marker).color}"
           title={row.beyond ? "This recording ends before this happened" : undefined}
           onclick={() => {
             if (!row.beyond) onseek(marker.video_time_s);
           }}
         >
-          <span class="marker-icon">{markerStyle(marker).icon}</span>
-          <span class="marker-label"
-            >{row.label}{#if row.count > 1}<span class="marker-count">{` ×${row.count}`}</span
+          <span
+            class="marker-game-time w-14 shrink-0 text-text-2 tabular-nums"
+            title="Game clock">{formatTime(marker.game_time_s)}</span
+          >
+          <span
+            class="marker-dot size-2 shrink-0 rounded-full"
+            style="background-color:{TINT[markerTint(style, side)]}"
+          ></span>
+          <span class="marker-label min-w-0 truncate text-text"
+            >{row.label}{#if row.count > 1}<span class="marker-count text-muted tabular-nums"
+                >{` ×${row.count}`}</span
               >{/if}</span
           >
-          <MarkerTimes {marker} />
+          <span
+            class="ml-auto shrink-0 text-xs text-muted tabular-nums"
+            title="Position in the recording">{formatTime(marker.video_time_s)}</span
+          >
         </li>
       {:else}
         <!--
@@ -193,11 +213,11 @@ $effect(() => {
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
-          class="note-row"
+          class="note-row group flex cursor-pointer items-start gap-3 border-b border-border px-3 py-2 last:border-b-0 hover:bg-text/3"
           class:expanded={expanded === note.id}
           class:current={i === current}
+          class:bg-raised={i === current}
           aria-current={i === current ? "true" : undefined}
-          style="--marker-color:{style.color}"
           onclick={() => {
             // A drag that selected some of the note, to copy it, ends in a
             // click as well; that one is not a seek.
@@ -206,40 +226,58 @@ $effect(() => {
             expanded = expanded === note.id ? null : note.id;
           }}
         >
-          <span class="marker-icon" title={style.label}>{style.icon}</span>
-          <span class="note-body">{note.body}</span>
+          <span
+            class="marker-game-time w-14 shrink-0 text-text-2 tabular-nums"
+            title="Game clock">{formatTime(note.ts_ms / 1000)}</span
+          >
+          <span class="mt-1 shrink-0" style="color:{TINT[style.tint]}" title={style.label}
+            ><ReviewIcon name="pin" size={12} /></span
+          >
+          <!-- Cut to two lines until the row is clicked open: the ellipsis is
+               what says there is more, and one long note cannot take the space
+               of ten kills. It wraps rather than ellipsizing to one line
+               because it is the user's own words. -->
+          <span
+            class="note-body min-w-0 flex-1 overflow-hidden wrap-anywhere whitespace-pre-wrap text-text {expanded ===
+            note.id
+              ? ''
+              : 'line-clamp-2'}">{note.body}</span
+          >
           <!--
-            The same two clocks, in the same columns, as an event's. The
-            actions share their box so that on hover they cover exactly the
-            clocks, whatever height the body wraps to.
+            The actions cover exactly the recording position on hover or focus
+            rather than sitting beside it: a hidden button that still took its
+            width would push a note's position left of every event's, and the
+            column would stop reading down the list. With no hover to reveal
+            them on (a touch screen) they are static and always visible beside
+            the position, so an invisible button never takes a tap.
           -->
-          <span class="note-side">
-            <span class="marker-times">
-              <span class="marker-game-time" title="Game clock">{formatTime(note.ts_ms / 1000)}</span>
-              <span class="hint" title="Position in the recording"
-                >{formatTime(item.placed.videoTimeS)}</span
-              >
-            </span>
-            <span class="note-actions">
+          <span class="note-side relative flex shrink-0 items-center">
+            <span
+              class="text-xs text-muted tabular-nums group-hover:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-0"
+              title="Position in the recording">{formatTime(item.placed.videoTimeS)}</span
+            >
+            <span
+              class="note-actions absolute inset-y-0 right-0 flex items-center gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:opacity-100"
+            >
               <button
                 type="button"
-                class="icon-btn"
+                class="btn btn-ghost size-7 p-0"
                 aria-label="Edit note"
                 title="Edit"
                 onclick={(e) => {
                   e.stopPropagation();
                   onnoteedit?.(note);
-                }}>✎</button
+                }}><ReviewIcon name="pencil" size={14} /></button
               >
               <button
                 type="button"
-                class="icon-btn btn-danger"
+                class="btn btn-danger size-7 p-0"
                 aria-label="Delete note"
                 title="Delete"
                 onclick={(e) => {
                   e.stopPropagation();
                   onnotedelete?.(note.id);
-                }}>✕</button
+                }}><ReviewIcon name="x" size={14} /></button
               >
             </span>
           </span>
@@ -250,7 +288,7 @@ $effect(() => {
 </ul>
 
 {#if beyond.length > 0}
-  <p class="hint marker-list-note">
+  <p class="marker-list-note m-0 px-3 py-2 text-sm text-muted">
     <strong>
       {beyond.length}
       {beyond.length === 1 ? "marker names a moment" : "markers name moments"} after this recording

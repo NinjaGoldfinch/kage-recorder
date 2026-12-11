@@ -721,7 +721,7 @@ flowchart TB
     GRID --> MAIN[".review-main<br/><small>inline-size container</small>"]
     GRID --> RAIL[".review-rail<br/><small>stretched to the row; panels scroll inside</small>"]
     MAIN --> AREA[".player-area<br/><small>size container, ≤ the video's height at full width</small>"]
-    MAIN --> TL[".vod-timeline<br/><small>5.5rem, + up to 5.5rem of spare height</small>"]
+    MAIN --> TL[".vod-timeline<br/><small>a card; its track 5.5rem, + up to 5.5rem of spare height</small>"]
     MAIN --> KEYS[".review-keys<br/><small>one line</small>"]
     AREA --> PLAYER[".player-wrap<br/><small>min(100cqw, 100cqh × ratio)</small>"]
 ```
@@ -761,18 +761,29 @@ Details that are load-bearing rather than tidy:
   is `display: contents` for that reason, and `Review.layout.test.ts` builds
   the page under a real `#app-root` so a wrapper that breaks the chain fails
   the gate. Alpha.174 shipped with the harness leaving it out.
-- **`--below-player` is the only estimate, and it is small.** It is the
-  timeline at its smallest plus the one-line key hint, both fixed sizes inside
-  this component, and it feeds only the column's width and the timeline's
-  growth. The player's own height is measured by layout (`.player-area` is a
+- **`--below-player` is the only estimate, and it is small.** It is the 1rem
+  gap, the timeline card at its smallest (its padding, heading line, legend and
+  a 5.5rem track) plus the one-line key hint, all fixed sizes inside this
+  component, and it feeds only the column's width and the timeline's growth. It
+  is 12.1rem, measured: under the player, with the track at 5.5rem, the card and
+  hint came to 193px at 1280×720, 1366×768 and 1600×900. Measure it again when
+  the card's heading, legend or padding changes, with a throwaway test that
+  prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
   flex item), so an estimate a little off costs a sliver of width, never the
   ruler. It replaced `--player-chrome` and `--rail-chrome`, which summed the
   app bar, the padding and the header by hand, fit one window shape, and moved
   silently whenever anything above the player did.
-- **The key hint never wraps in the fitted layout.** A second line would be a
-  line the estimate does not know about. It is about 48.5em of text, so below
-  that column width its font gets a little smaller, and only past a 0.7rem
-  floor is it cut.
+- **The key hint never wraps.** A second line would be a line the estimate does
+  not know about. It is `text-xs` at every size, one line, and cut with an
+  ellipsis when the column is narrower than its text.
+- **The fitted layout's rules are in `review/layout.css`,** which `Review.svelte`
+  imports, so the app, the screenshot suite and the layout harness all get it.
+  It is plain CSS in `rem` (the `@property`, `:has()` and container query rules
+  do not belong in a component's `<style>`), and holds only the sizes that
+  depend on each other. Colour, type and spacing are classes in the components.
+- **The player card is a ring, not a border,** so the video fills `.player-wrap`
+  exactly and the layout test's one-pixel check holds. In fullscreen its corner
+  and ring are dropped.
 - **`--spare-height` is a registered `<length>`.** It is computed on
   `.review-layout` against `.review-body`; unregistered, it would be
   substituted as text into `.timeline-body` and its `cqw` resolved against
@@ -782,7 +793,9 @@ Details that are load-bearing rather than tidy:
   timeline or rail to leave room for.
 
 Below 900px wide or 480px tall the rail drops under the player, the page
-scrolls, and the player keeps the old `--player-chrome` cap. No app window
+scrolls, and the player keeps the `--player-chrome` cap, which is the player's
+top edge, the card and hint under it and the page's bottom padding (21.25rem,
+measured at 800×700, 800×900 and 700×600, where the sum was 338px). No app window
 gets there; a browser pointed at the dev server can.
 
 `Review.layout.test.ts` holds all of this in place: the real `Review` under the
@@ -792,7 +805,7 @@ fails if the page scrolls, the ruler, hint or rail ends below the window, the
 player is not the recording's shape or is under 28rem, or space is left over
 that something should have taken.
 
-**Theatre mode folds the rail away** (the ◧ button in the review header, or
+**Theatre mode folds the rail away** (the panel button at the right of the review header, or
 `t`), and the player column takes the width. The player's height cap still
 binds, so the video grows only as far as the height allows and centres rather
 than pushing the ruler down. The rail is hidden, not unmounted, so a half-typed
@@ -1652,11 +1665,10 @@ nothing. `.video-error code`, which holds the test server's port, is masked.
 pixels ignored, and no mismatched pixel allowed. If a run differs from the
 last on one machine, something is not pinned; fix that rather than loosen this.
 
-**Glyphs the images do not show.** Selawik has none of `← → ✓ ✗ ✕ ★ ⭐ ● ◧ ▶ ⏸
-⚙ ⛶ ⤴ ✎ 🗑 📌 🔊 🔇 🔎 💀 🐉 🏰 👑 ⚔ 🩸 🔥 🤝 🦅 🪱 💠` or the non-breaking hyphen
-(U+2011). They draw as blank space, so the review's Back button loses its arrow, the
-player's play, mute, settings and fullscreen buttons are invisible, and every
-marker icon is empty. No font is added.
+**Glyphs the images do not show.** Selawik has none of `← → ⤴ 🗑 🔎` or the
+non-breaking hyphen (U+2011). They draw as blank space, so the review's key hint
+loses its arrows. Every control and marker is a lucide icon, which draws. No font
+is added.
 
 **A new state** is an entry in `STATES` in the suite; `just screenshots` writes
 its images. Every image carries the settings button's dot, because the mock
@@ -1732,8 +1744,10 @@ bare `button` look, as `:where(.container) button:not(:where(.btn, …))` with t
 specificity it always had, so a view's own rule such as `.icon-btn` still wins
 the way it did. It reaches only buttons under `<main class="container">`, which
 is every view today (`App.svelte`), so a view button rendered anywhere else
-would lose its look. It goes when R1-05 to R1-07 have restyled the buttons that
-rely on it, and R1-08 deletes whatever is left.
+would lose its look. After R1-06 no view button needs it: every button in
+`review/` carries `btn` or is a `btn` with single-utility overrides, and the
+only buttons without a `btn` class are in AppBar and ClientStatus, which sit
+outside `main.container`. It is left in `app.css` for R1-08 to delete.
 
 **Icons** are `@lucide/svelte` components (ISC, pinned in `package.json`),
 imported one by one from `@lucide/svelte/icons/<name>` and always drawn with
@@ -1795,13 +1809,54 @@ forbids; it waits for a redesign.
 `:hover` and `:focus-visible`) now ends each head in `:not(:where(.control))`, at
 the same specificity, so a field with `control` escapes it and a library field
 without it does not. `.retention-form` and `.retention-field` are dead rules, and
-so is `.status` where Storage dropped it; R1-08 deletes them. Three rules from the
-deleted section style R1-06's components and are kept verbatim at the end of the
-file: `.save-status` (ReviewRail), `.stamp-btn` (MarkerList) and `.note-editor-text`
-(NoteEditor). A native field has its own font, so `main.css` gives a `control`
+so is `.status` where Storage dropped it; R1-08 deletes them. The three rules that
+R1-07 kept for R1-06's components (`.save-status`, `.stamp-btn`,
+`.note-editor-text`) are gone: they are classes in ReviewRail, MarkerList and
+NoteEditor now. A native field has its own font, so `main.css` gives a `control`
 field `font: inherit` in the base layer; without it a textarea falls back to a
 font the screenshot suite does not have, and Chromium aborts. With no preflight,
 a list or paragraph the new views use also sets its own margin.
+
+**The review page** (R1-06) has no rules in `app.css`: its Review view, In-player
+controls, VOD timeline and Timed notes sections, the trailing rail and note
+editor block, and the wider-column rules are deleted. `.hint` stays, for the dev
+portal. Taken straight from `DESIGN.md`: Card (the player, the timeline, the
+rail), Tabs (the rail), the Segmented control (the timeline's metric), Select
+(speed, audio track and the note's kind), Fields (the note), Tooltip (the
+timeline's tooltip and the playhead's time label), Charts (the team colours and
+the fill, 50% of the colour at the far edge to 4% at the baseline), the team
+colour 25% into `surface` for a marker, with its text in the team colour, and
+the small count mark (a cluster's number). **New, and not in `DESIGN.md`**,
+for the owner to record in ninja-design:
+
+- The player: a card with the controls over the video on a `bg` scrim, every
+  control a lucide icon, the time as `14:32 / 32:14` in tabular figures, and speed
+  and audio track as two Selects in a floating panel behind the gear. The
+  approved mockup puts them in the bar; the player can be 448px wide. The
+  letterbox behind the video, in fullscreen and before it loads, is `bg`.
+- The timeline: a card with a heading line (the figure at the playhead and at
+  the end), a legend, the metric as a segmented control, the markers along the
+  bottom and a playhead with a time label. The fill follows the map side from
+  `our_team` (ORDER is Blue, CHAOS Red), never win and loss, and the legend reads
+  "Blue, your side" then "Red", or the other way round. With `our_team` null the
+  graph is not drawn at all (the existing `noSide` state), so there is no legend.
+- The marker tints and icons (`timeline/markers.ts`). Every marker except a death
+  is ours and takes our side's colour; a death takes the other side's. With no
+  side known every known kind is `text-2` and the icon alone tells them apart. An
+  unknown kind is `circle-dot` in `muted`.
+- The Events tab's dot uses the same team colours. `DESIGN.md` gives them to
+  "the Blue side of the map, in a chart"; the list repeats the timeline's
+  markers, so the same tint is right, but it is new.
+- The note tints (`review/notes.ts`). Every kind is neutral (`text-2`) and the icon
+  and label tell the kinds apart: pencil, x, check, a question mark and a lightbulb.
+  `NoteStyle.tint` is the one table to change.
+- `text-2` for every marker when the side is unknown, and `bg` as the player's
+  letterbox, both above.
+
+A colour is named by its token and mapped to its full `var(--color-…)` in
+`review/tints.ts`, never built from the name: Tailwind emits a theme variable
+only when a source file writes it out, so `var(--color-${tint})` would leave the
+team colours out of the build.
 
 **The layout harness loads `main.css`.** `vitest.layout.config.ts` has the
 Tailwind plugin and the two layout tests import `main.css` before `app.css`, as

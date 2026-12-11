@@ -21,7 +21,7 @@ import "../../styles/app.css";
  * 2. the player is not the recording's shape (it would be letterboxed), or
  *    is narrower than the 28rem floor;
  * 3. space is left over that something should have taken: between the
- *    player and the timeline at all, under the key hint while the timeline
+ *    player card and the timeline card beyond their 1rem gap, under the key hint while the timeline
  *    could still grow, or beside the player while the rail could still widen.
  *
  * Both with the rail open and in theatre mode.
@@ -121,10 +121,12 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
     out.push("the player fills its area in neither direction");
   }
 
-  const head = box(host, ".timeline-head");
-  if (head.top - player.bottom > REM) {
+  // To the card, not to its heading, which sits inside the card's padding. The
+  // card is 1rem under the player, and a little for rounding.
+  const card = box(host, ".vod-timeline");
+  if (card.top - player.bottom > REM + 0.5) {
     out.push(
-      `${(head.top - player.bottom).toFixed(0)}px is left between the player and the timeline`,
+      `${(card.top - player.bottom).toFixed(0)}px is left between the player and the timeline`,
     );
   }
 

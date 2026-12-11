@@ -3,8 +3,10 @@ import type { MarkerRow } from "../../types";
 import {
   isElder,
   isShown,
+  MARKER_STYLE,
   markerLabel,
   markerStyle,
+  markerTint,
   multikillLabel,
   splitByFootage,
 } from "./markers";
@@ -157,16 +159,51 @@ describe("isElder", () => {
 });
 
 describe("markerStyle", () => {
-  it("gives every known kind an icon and a colour", () => {
-    expect(markerStyle(marker("kill")).icon).toBe("⚔️");
-    expect(markerStyle(marker("death")).color).toBe("#e53935");
+  it("gives every known kind an icon and says whose it is", () => {
+    expect(markerStyle(marker("kill")).icon).toBe("swords");
+    expect(markerStyle(marker("death")).icon).toBe("skull");
+    expect(markerStyle(marker("kill")).ours).toBe(true);
+    expect(markerStyle(marker("death")).ours).toBe(false);
+  });
+
+  it("makes every kind but a death ours, with an icon of its own", () => {
+    const kinds = Object.keys(MARKER_STYLE);
+    for (const kind of kinds) {
+      expect(markerStyle(marker(kind)).ours).toBe(kind !== "death");
+    }
+    expect(new Set(kinds.map((k) => MARKER_STYLE[k].icon)).size).toBe(kinds.length);
   });
 
   it("still draws a marker it has never heard of", () => {
-    // A marker that vanished would be worse than a grey dot.
+    // A marker that vanished would be worse than a muted dot.
     const style = markerStyle(marker("from_the_future"));
-    expect(style.icon).toBe("●");
+    expect(style.icon).toBe("circle-dot");
     expect(style.label).toBe("from_the_future");
+    expect(style.ours).toBeNull();
+  });
+});
+
+describe("markerTint", () => {
+  const kill = markerStyle(marker("kill"));
+  const death = markerStyle(marker("death"));
+  const unknown = markerStyle(marker("from_the_future"));
+
+  it("tints ours in our side's colour and a death in the other's", () => {
+    expect(markerTint(kill, "blue")).toBe("team-blue");
+    expect(markerTint(death, "blue")).toBe("team-red");
+    expect(markerTint(kill, "red")).toBe("team-red");
+    expect(markerTint(death, "red")).toBe("team-blue");
+  });
+
+  it("is text-2 for a known kind when the side is unknown", () => {
+    expect(markerTint(kill, null)).toBe("text-2");
+    expect(markerTint(death, null)).toBe("text-2");
+  });
+
+  it("is muted for a kind it does not know, whatever the side", () => {
+    for (const side of ["blue", "red", null] as const) {
+      expect(markerTint(unknown, side)).toBe("muted");
+    }
   });
 });
 
