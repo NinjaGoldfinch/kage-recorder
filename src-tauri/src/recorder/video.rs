@@ -38,11 +38,6 @@ impl VideoQuality {
             _ => None,
         }
     }
-
-    /// Standard for a missing or unrecognised value.
-    pub fn from_pref(value: Option<&str>) -> VideoQuality {
-        value.and_then(VideoQuality::parse).unwrap_or_default()
-    }
 }
 
 /// What the video encoder is asked for.
@@ -75,12 +70,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_or_unrecognised_value_is_standard() {
-        for value in [None, Some(""), Some("Standard"), Some("high"), Some("8")] {
-            assert_eq!(VideoQuality::from_pref(value), VideoQuality::Standard, "{value:?}");
-            assert_eq!(params(VideoQuality::from_pref(value)).bitrate_bps, 8_000_000);
+    fn an_unrecognised_value_parses_to_nothing_and_so_reads_as_standard() {
+        // `Db::get_video_quality` takes `unwrap_or_default` of this.
+        for value in ["", "Standard", "high", "8"] {
+            let level = VideoQuality::parse(value).unwrap_or_default();
+            assert_eq!(level, VideoQuality::Standard, "{value:?}");
+            assert_eq!(params(level).bitrate_bps, 8_000_000);
         }
-        assert_eq!(VideoQuality::from_pref(Some("standard")), VideoQuality::Standard);
+        assert_eq!(VideoQuality::parse("standard"), Some(VideoQuality::Standard));
     }
 
     #[test]

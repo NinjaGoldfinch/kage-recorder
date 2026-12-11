@@ -39,22 +39,29 @@ pub struct Output {
     encoded: Vec<Encoded>,
 }
 
+/// What the video is: the frame size, the frame rate, and the bitrate and GOP
+/// asked of the encoder.
+#[derive(Clone, Copy, Debug)]
+pub struct VideoFormat {
+    pub size: Size,
+    pub fps: u32,
+    pub params: VideoParams,
+}
+
 impl Output {
-    /// Activates `encoder` for `size` at `fps` and an AAC encoder for each of
+    /// Activates `encoder` for `format` and an AAC encoder for each of
     /// `audio_tracks` tracks, into a file at `path` that is created at the
     /// first keyframe. A hardware encoder is asked for texture input, which a
     /// D3D11-aware one gets; `slots` is how many slots frames come from.
-    /// `params` is the video bitrate and GOP asked of the encoder.
     pub fn create(
         path: &Path,
         device: &Device,
-        size: Size,
-        fps: u32,
+        format: VideoFormat,
         encoder: &select::Encoder,
         slots: usize,
         audio_tracks: usize,
-        params: VideoParams,
     ) -> Result<Output, String> {
+        let VideoFormat { size, fps, params } = format;
         let (width, height) = (size.width, size.height);
         let video = VideoEncoder::create(
             encoder,

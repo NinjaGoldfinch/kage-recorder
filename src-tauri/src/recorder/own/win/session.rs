@@ -20,7 +20,7 @@ use super::audio::{AudioStart, AudioTracks};
 use super::capture::{self, Capture, Slot};
 use super::device::{self, Device};
 use super::encode;
-use super::output::Output;
+use super::output::{Output, VideoFormat};
 use super::process;
 use super::scale::{self, Fitter};
 use crate::recorder::CaptureProblem;
@@ -612,7 +612,8 @@ impl Recording {
         // Nothing is on disk yet: the file is created at the first keyframe.
         let size = Size::new(width, height);
         let tracks = layout.tracks.len();
-        let output = Output::create(path, &warm.device, size, FPS, chosen, SLOTS, tracks, video)?;
+        let format = VideoFormat { size, fps: FPS, params: video };
+        let output = Output::create(path, &warm.device, format, chosen, SLOTS, tracks)?;
         let (status, warning) =
             status::check_loaded(&warm.choice, &warm.adapters, &warm.encoders, output.loaded())?;
         if let Some(warning) = warning {

@@ -212,8 +212,8 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
 
     let size = Size::new(W, H);
     let tracks = layout.tracks.len();
-    let mut output =
-        output::Output::create(out, &device, size, session::FPS, &encoder, slots.len(), tracks, VideoParams::default())?;
+    let format = output::VideoFormat { size, fps: session::FPS, params: VideoParams::default() };
+    let mut output = output::Output::create(out, &device, format, &encoder, slots.len(), tracks)?;
     let loaded = output.loaded().clone();
     let how = output.describe();
     let origin = 1_000 * clock::HNS_PER_SECOND;
