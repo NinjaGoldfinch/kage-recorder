@@ -353,7 +353,7 @@ impl AudioTracks {
     /// source that stopped part-way.
     pub fn restart_game(&mut self, hwnd: HWND) -> Option<String> {
         let i = self.inputs.iter().position(|input| input.game)?;
-        let (target, what) = match target(&AudioSourceKind::Game, hwnd, &mut None) {
+        let (target, what) = match target(&AudioSourceKind::Game, hwnd, None, &mut None) {
             Ok(found) => found,
             Err(e) => return Some(format!("its audio was not found ({e}); the game track stays silent")),
         };
