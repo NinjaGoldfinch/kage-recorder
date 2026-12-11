@@ -151,7 +151,10 @@ pub fn dev_health(
         total_bytes: ctx.db.total_size_bytes().map_err(|e| e.to_string())?,
         free_bytes: retention::free_space_bytes(&ctx.recordings_dir).unwrap_or(0) as i64,
         record_floor_bytes: retention::min_free_bytes_to_record(
-            ctx.db.get_video_quality().unwrap_or_default(),
+            ctx.db.get_video_quality().unwrap_or_else(|e| {
+                crate::warn!("dev", "could not read the video quality ({e}), using the default");
+                Default::default()
+            }),
         ) as i64,
         counts,
         policy: ctx.db.get_retention_policy().map_err(|e| e.to_string())?,

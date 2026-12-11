@@ -666,9 +666,12 @@ pub struct Callbacks {
 ///   temporaries of one expression, in that order.
 /// - `on_snapshot` holds `session` while taking `pending_game`, and drops
 ///   `session` before it `try_lock`s the recorder.
-/// - `start_recording`, `sync_capture_backend` and `check_capture` take
+/// - `start_recording`, `sync_capture_backend` and `check_capture_lost` take
 ///   `recorder` with nothing else held, and `dispatch_one` releases `machine`
 ///   before it executes an action.
+/// - `with_recorder_and_state` holds `recorder` and takes `machine` for each
+///   state read, which is the order above. It is held for the length of a
+///   capture check, so `sync_capture_backend` and the rest wait for it.
 ///
 /// **The database.** A database call is made under the recorder lock (the
 /// finalize, retention) or under no supervisor lock. It is never made under
@@ -687,7 +690,8 @@ pub struct Callbacks {
 /// **Outside this file.** The recorder is shared with the daemon's `Ctx`. At
 /// present no code outside holds that lock across a call into the supervisor:
 /// `core/mod.rs` (`is_recording`, `start_recording`, `stop_recording`,
-/// `get_capture_status`), `dev/info.rs`, `daemon/update.rs`, `lib.rs` and
+/// `get_capture_status`, and `capture_check` through
+/// `with_recorder_and_state`), `dev/info.rs`, `daemon/update.rs`, `lib.rs` and
 /// `release_before_exit` each take it alone. It must stay so: `dispatch`,
 /// `finalize_for_shutdown` and anything that starts or stops a recording take
 /// the recorder themselves, and the lock is not re-entrant.
@@ -898,6 +902,25 @@ impl Supervisor {
     fn emit_library_changed(&self, reason: crate::contract::events::LibraryChangeReason) {
         self.emit(SupervisorEvent::LibraryChanged);
         self.publish(crate::contract::events::Event::LibraryChanged { reason });
+    }
+
+    /// Runs `f` with the recorder held and a way to read the machine's state
+    /// under that hold. For the capture check, which must decide that no game
+    /// is starting and then keep the recorder for its whole length, so a game
+    /// that starts meanwhile waits for it rather than racing it.
+    ///
+    /// The order is `recorder` then `machine`, as everywhere (see the lock
+    /// notes on `Supervisor`); the state is read through `state` and the
+    /// machine lock is let go of before it returns. `f` should do nothing but
+    /// read the state and call the recorder: a panic in it poisons the lock
+    /// the whole daemon shares.
+    pub fn with_recorder_and_state<R>(
+        &self,
+        f: impl FnOnce(&mut dyn Recorder, &dyn Fn() -> GameState) -> R,
+    ) -> R {
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
+        let state = || self.lock(Lock::Machine, &self.machine).machine.state.clone();
+        f(recorder.as_mut(), &state)
     }
 
     pub fn status(&self) -> SupervisorStatus {
@@ -1415,7 +1438,7 @@ impl Supervisor {
         // The backend's watch (`capture_watch`) is what notices a lost
         // capture at once; this is the net under it, a second later at most,
         // should that call never come. `try_lock` for the reason above.
-        self.check_capture(false);
+        self.check_capture_lost(false);
 
         for marker in added {
             // `None` even though a row now exists. The row is deliberately not
@@ -1689,7 +1712,7 @@ impl Supervisor {
         let supervisor = Arc::downgrade(self);
         Arc::new(move || {
             let Some(supervisor) = supervisor.upgrade() else { return };
-            tauri::async_runtime::spawn_blocking(move || supervisor.check_capture(true));
+            tauri::async_runtime::spawn_blocking(move || supervisor.check_capture_lost(true));
         })
     }
 
@@ -1703,7 +1726,7 @@ impl Supervisor {
     /// The recorder reports a loss once, so this and the poll's check cannot
     /// both act on the same one. The lock is released before the dispatch,
     /// whose stop takes it again.
-    fn check_capture(self: &Arc<Self>, wait: bool) {
+    fn check_capture_lost(self: &Arc<Self>, wait: bool) {
         let recorder = if wait {
             Some(self.lock(Lock::Recorder, &self.recorder))
         } else {
@@ -3082,7 +3105,7 @@ mod tests {
         let opened = sup.db.unfinished_recordings().unwrap()[0].id;
 
         // A poll while the capture is fine changes nothing.
-        sup.check_capture(true);
+        sup.check_capture_lost(true);
         assert_eq!(sup.status().state, GameState::Recording);
 
         // The worker dies, and its reply thread calls the watch.
@@ -3106,7 +3129,7 @@ mod tests {
         assert_eq!(capture_problems(&seen).len(), 1);
 
         // A second report of the same loss (the poll's net) does nothing.
-        sup.check_capture(false);
+        sup.check_capture_lost(false);
         assert_eq!(sup.status().state, GameState::WaitingForGame);
 
         // The next poll starts a fresh recording of the rest of the game.
@@ -4542,7 +4565,7 @@ mod tests {
     }
 
     #[test]
-    fn the_capture_check_still_runs_on_a_poisoned_recorder_nobody_holds() {
+    fn the_capture_loss_check_still_runs_on_a_poisoned_recorder_nobody_holds() {
         let asked = Arc::new(AtomicUsize::new(0));
         let (sup, _seen, _told) =
             supervisor_recording_with(Box::new(AskedRecorder { asked: Arc::clone(&asked) }));
@@ -4552,7 +4575,7 @@ mod tests {
         });
         assert!(sup.recorder.is_poisoned());
 
-        sup.check_capture(false);
+        sup.check_capture_lost(false);
 
         assert_eq!(asked.load(Ordering::Relaxed), 1, "it was asked, not skipped as busy");
         assert!(sup.recorder.is_poisoned(), "the flag is left set");

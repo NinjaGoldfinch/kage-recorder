@@ -698,6 +698,12 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
             paths.assets.clone(),
             paths.ffmpeg.clone(),
         );
+        // This build's own folder for a capture check's file, named by the
+        // identifier so `kage` and `kage-dev` never share one. Emptied once
+        // here: a daemon killed mid-check leaves its file until then.
+        let check_dir = std::env::temp_dir().join(format!("{IDENTIFIER}-capture-check"));
+        core::clear_check_dir(&check_dir);
+        ctx.set_check_dir(check_dir);
         {
             let events = events.clone();
             ctx.set_library_changed_notifier(Box::new(move || {

@@ -26,6 +26,8 @@ const ctx = devContext();
 const env = $derived(ctx.env);
 const health = $derived(dev.health);
 const recorder = $derived(health?.recorder ?? null);
+/** The floor in decimal gigabytes, as the documents state it. */
+const gigabytes = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
 const lowSpace = $derived(
   (health?.free_bytes ?? Number.POSITIVE_INFINITY) < (health?.record_floor_bytes ?? 0),
 );
@@ -56,8 +58,8 @@ const lowSpace = $derived(
         [
           "Preflight",
           lowSpace
-            ? `would REFUSE — under the ${bytes(health.record_floor_bytes)} minimum`
-            : `would allow — at least ${bytes(health.record_floor_bytes)} free`,
+            ? `would REFUSE — under the ${gigabytes(health.record_floor_bytes)} minimum`
+            : `would allow — at least ${gigabytes(health.record_floor_bytes)} free`,
         ],
       ]}
     />

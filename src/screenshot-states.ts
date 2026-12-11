@@ -7,11 +7,11 @@ import { initDaemonStatus, whenDaemonReachable } from "./lib/stores/daemon.svelt
 import { addNote } from "./lib/stores/gameReview.svelte";
 import { applyDefaultSort, refreshDiskUsage, refreshLibrary } from "./lib/stores/library.svelte";
 import { review, setDuration } from "./lib/stores/review.svelte";
-import { loadAudioSettings, syncFromPrefs } from "./lib/stores/settings.svelte";
+import { loadAudioSettings, loadCaptureCheck, syncFromPrefs } from "./lib/stores/settings.svelte";
 import { initStatus, stopStatusPolling } from "./lib/stores/status.svelte";
 import { clearToast, toast } from "./lib/stores/toast.svelte";
 import { refreshUpdateStatus } from "./lib/stores/update.svelte";
-import { mockTransport } from "./lib/transport/mock";
+import { CAPTURE_CHECK_FIXTURE, mockTransport } from "./lib/transport/mock";
 import { forgetThemeCache, loadPrefs } from "./prefs";
 import { initRouting, mountApp, showView } from "./router";
 
@@ -302,6 +302,22 @@ export const STATES: State[] = [
     },
   },
   settings("Capture"),
+  {
+    // The Capture check card with a report that has one problem.
+    ...settings("Capture"),
+    name: "settings-capture-check",
+    enter: async () => {
+      overrides.set("get_capture_check", () => CAPTURE_CHECK_FIXTURE);
+      await loadCaptureCheck();
+      showView("settings");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("get_capture_check");
+      await loadCaptureCheck();
+      await backToLibrary();
+    },
+  },
   settings("Storage"),
   settings("Advanced"),
   { ...settings("About"), name: "settings-about-update-offered" },

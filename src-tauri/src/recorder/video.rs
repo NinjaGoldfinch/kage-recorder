@@ -29,6 +29,15 @@ pub enum VideoQuality {
 }
 
 impl VideoQuality {
+    /// The stored word: `parse`'s inverse.
+    pub fn word(self) -> &'static str {
+        match self {
+            VideoQuality::Smaller => "smaller",
+            VideoQuality::Standard => "standard",
+            VideoQuality::Sharper => "sharper",
+        }
+    }
+
     /// The stored word. Exactly `smaller`, `standard` or `sharper`.
     pub fn parse(value: &str) -> Option<VideoQuality> {
         match value {

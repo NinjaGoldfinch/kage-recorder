@@ -38,7 +38,7 @@ flowchart TB
     ICONS["lib/stores/icons.svelte.ts<br/><small>owns: when art has arrived</small>"]
     REVV["lib/components/review/<br/><small>Review (imperative island), Timeline,<br/>PlayerControls, ReviewRail, MarkerList,<br/>MarkerTimes, NoteEditor</small>"]
     REVS["lib/stores/review.svelte.ts<br/><small>owns: which recording, its markers,<br/>samples and window</small>"]
-    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Capture, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
+    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Capture, CaptureCheck, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
     SETS["lib/stores/settings.svelte.ts<br/><small>owns: autostart, audio, capture status,<br/>retention, the folder, mirrored prefs</small>"]
     UPD["lib/stores/update.svelte.ts<br/><small>owns: the update status</small>"]
     TL["lib/timeline/<br/><small>window, clusters, graph, stem,<br/>markers, events, navigate · pure, tested</small>"]
@@ -1158,6 +1158,8 @@ a shipped build.
 | `get_audio_preset` / `set_audio_preset` | `AudioPreset` / nothing | settings → audio |
 | `list_audio_inputs` | `Vec<AudioInputDevice>` | settings → microphone picker |
 | `get_capture_status` | `CaptureStatus` | settings → advanced → capture; the client card's recorder row |
+| `capture_check` | `CaptureCheckOutcome` | settings → capture → "Capture check". Takes about fifteen seconds and holds the recorder, so the window's other calls wait; a refusal is an answer |
+| `get_capture_check` | `CaptureCheckReport` or null | the same card: the last report, kept by the daemon |
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card, About block |
 | `game_state_status` | `SupervisorStatus` | the client pill and card, About block |
@@ -1563,7 +1565,7 @@ glyph leaves one focused.
 
 ### Settings, and the three things that outlived it
 
-Settings is a page heading, a list of eight sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds one card, "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
+Settings is a page heading, a list of eight sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds two cards: "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`, and "Capture check" (`CaptureCheck.svelte`, over `lib/settings/captureCheck.ts`), a button that runs `capture_check` and the last report under it, from `loadCaptureCheck` and `runCaptureCheck` in the settings store); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
 
 A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a native `<select>` with a chevron, whose other props land on the `<select>`.
 

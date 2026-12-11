@@ -856,6 +856,16 @@ macro_rules! production_form_table {
         danger: false,
         args: [],
     }
+    capture_check {
+        group: "Recorder",
+        danger: true,
+        args: [],
+    }
+    get_capture_check {
+        group: "Recorder",
+        danger: false,
+        args: [],
+    }
     get_capture_status {
         group: "Recorder",
         danger: false,

@@ -338,6 +338,25 @@ jobs:
           ./scripts/window-capture-runs.ps1 -Runs 1 -Folder "${{ runner.temp }}/kage-test-recording/window"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The capture check: the capture worker opens a window of its own and the
+      # check records it for two seconds (`the_capture_check_records_its_own_window`,
+      # which goes through the same `check_window.rs` as the command, so the
+      # runner proves the window's style). It deletes its file, so
+      # scripts/window-capture-runs.ps1, which takes a frame from a kept file, is
+      # not used. Required, like the window step, and fails when no test ran.
+      # What the runner cannot show: any audio source opening, the hardware
+      # encoder, and a real game's window.
+      - name: The capture check (software encoder)
+        timeout-minutes: 10
+        shell: pwsh
+        working-directory: src-tauri
+        env:
+          KAGE_FORCE_SOFTWARE_ENCODER: "1"
+        run: |
+          $out = cargo test --locked --features devtools --tests the_capture_check_records_its_own_window -- --ignored --nocapture 2>&1 | Tee-Object -Variable log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($log -match 'test result: ok\. 1 passed')) { throw 'the capture check test did not run' }
+
       # --- Does it actually run? -------------------------------------------
       #
       # `just check` is a claim about types, units and framing. None of it

@@ -64,6 +64,11 @@ macro_rules! all_boundary_types {
     ($m:ident) => {
         $m!(
             crate::backfill::BackfillReport,
+            crate::capture_check::CaptureCheckOutcome,
+            crate::capture_check::CaptureCheckReport,
+            crate::capture_check::CheckPart,
+            crate::capture_check::PartKind,
+            crate::capture_check::PartState,
             crate::cloud::account::CloudPlan,
             crate::cloud::account::CloudStatus,
             crate::cloud::account::CloudUsage,

@@ -291,6 +291,9 @@ pub struct Summary {
     pub clock: Option<AudioClock>,
     pub packets: u64,
     pub silent_packets: u64,
+    /// The largest absolute sample delivered, as a fraction of full scale.
+    /// What the capture check calls a signal.
+    pub peak: f32,
     pub discontinuities: u64,
     /// QPC-mode packets whose own stamp failed the check.
     pub substituted: u64,
@@ -708,6 +711,7 @@ fn pump(
             }
             summary.packets += 1;
             summary.silent_packets += u64::from(raw.silent);
+            summary.peak = raw.pcm.iter().fold(summary.peak, |peak, s| peak.max(s.abs()));
             summary.discontinuities += u64::from(raw.discontinuity);
             let packet = Packet {
                 hns,

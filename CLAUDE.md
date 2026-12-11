@@ -69,7 +69,7 @@ recording or lose a marker.
 | Dev portal (`devtools` feature) | serves `dev_*` over the pipe | hosts `dev.html`, and owns the commands that need a window or the shell |
 
 The third process is the capture worker, the same binary run with
-`--capture-worker`. The daemon starts it only while League runs.
+`--capture-worker`. The daemon starts it only while League runs, or for a capture check.
 
 ## The gates
 

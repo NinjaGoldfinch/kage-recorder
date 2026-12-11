@@ -8,7 +8,7 @@
 //   events    src-tauri/src/contract/events.rs (contract_events!)
 //   types     src-tauri/src/contract/types.rs  (the boundary list)
 
-import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureStatus, CloudStatus, DiskUsage, EnforcementReport, Enqueued, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus, UploadEntry } from "./types";
+import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureCheckOutcome, CaptureCheckReport, CaptureStatus, CloudStatus, DiskUsage, EnforcementReport, Enqueued, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus, UploadEntry } from "./types";
 
 /**
  * How a command reaches the backend. Supplied by the caller rather
@@ -62,6 +62,10 @@ export function createClient(invoke: Invoke) {
       invoke("set_audio_preset", { preset }) as Promise<null>,
     get_capture_status: (): Promise<CaptureStatus> =>
       invoke("get_capture_status", {}) as Promise<CaptureStatus>,
+    capture_check: (): Promise<CaptureCheckOutcome> =>
+      invoke("capture_check", {}) as Promise<CaptureCheckOutcome>,
+    get_capture_check: (): Promise<CaptureCheckReport | null> =>
+      invoke("get_capture_check", {}) as Promise<CaptureCheckReport | null>,
     list_audio_inputs: (): Promise<Array<AudioInputDevice>> =>
       invoke("list_audio_inputs", {}) as Promise<Array<AudioInputDevice>>,
     extract_audio_track: (recordingPath: string, trackIndex: number): Promise<string> =>

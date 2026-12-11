@@ -63,10 +63,10 @@ fn reply(stdout: &mut BufReader<ChildStdout>) -> serde_json::Value {
 }
 
 fn handshake(child: &mut Child, stdout: &mut BufReader<ChildStdout>) {
-    send(child, r#"{"type":"hello","protocol":2}"#);
+    send(child, r#"{"type":"hello","protocol":3}"#);
     let hello = reply(stdout);
     assert_eq!(hello["type"], "hello", "{hello}");
-    assert_eq!(hello["protocol"], 2, "{hello}");
+    assert_eq!(hello["protocol"], 3, "{hello}");
     assert_eq!(hello["pid"], child.id(), "{hello}");
 }
 

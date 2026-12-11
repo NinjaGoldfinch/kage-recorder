@@ -581,19 +581,19 @@ Read: `src-tauri/src/recorder/own/win/tests.rs` (the three `#[ignore]`d tests),
 `src/lib/components/settings/`. After: R0-01, R1-07, R2-10. Checked by: Windows
 CI, then the owner's PC.
 
-- [ ] A `capture_check` command records about ten seconds of a window the app
+- [x] A `capture_check` command records about ten seconds of a window the app
       opens itself, with the encoder and the audio sources the current settings
       would use for a game, then deletes the file.
-- [ ] It reports, for each of video capture, the encoder, each audio source and
+- [x] It reports, for each of video capture, the encoder, each audio source and
       the written file, whether it worked and why not. The file is judged by the
       recorder's own reader. The encoder line says hardware or software, and a
       fall back to software is reported as a problem, not hidden.
-- [ ] What it decides from the results is a pure function with unit tests that
+- [x] What it decides from the results is a pure function with unit tests that
       run on any machine.
-- [ ] It refuses to run while a game is being recorded.
-- [ ] Settings has a "Check capture" button that shows the report. The result of
+- [x] It refuses to run while a game is being recorded.
+- [x] Settings has a "Check capture" button that shows the report. The result of
       the last run, with the app version, is kept and shown in the diagnostics.
-- [ ] The contract is regenerated, and the mock transport answers the command.
+- [x] The contract is regenerated, and the mock transport answers the command.
 
 ## R2-09 Split the database module
 

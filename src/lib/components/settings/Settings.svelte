@@ -11,6 +11,7 @@ import { whenDaemonReachable } from "../../stores/daemon.svelte";
 import {
   loadAudioSettings,
   loadAutostart,
+  loadCaptureCheck,
   loadCaptureStatus,
   loadRecordingsDir,
   loadRetentionPolicy,
@@ -64,6 +65,7 @@ $effect(() => {
     void loadRecordingsDir();
     void loadAudioSettings();
     void loadCaptureStatus();
+    void loadCaptureCheck();
   });
 });
 </script>

@@ -149,6 +149,12 @@ pub struct SourceStop {
     pub holds: u64,
     /// The capture ended on an error of its own before the recording did.
     pub ended_early: bool,
+    /// Packets the source delivered, and how many of them Windows flagged
+    /// silent. Set from the source's own summary; zero when it has none.
+    pub packets: u64,
+    pub silent_packets: u64,
+    /// The largest absolute sample, in millionths of full scale.
+    pub peak_millionths: u32,
 }
 
 impl SourceStop {
@@ -163,6 +169,9 @@ impl SourceStop {
             jumps: s.jumps,
             holds: s.holds,
             ended_early,
+            packets: 0,
+            silent_packets: 0,
+            peak_millionths: 0,
         }
     }
 }
@@ -446,6 +455,9 @@ mod tests {
             jumps: 0,
             holds: 3,
             ended_early: false,
+            packets: 0,
+            silent_packets: 0,
+            peak_millionths: 0,
         }
     }
 
@@ -465,6 +477,9 @@ mod tests {
                         jumps: 0,
                         holds: 0,
                         ended_early: true,
+                        packets: 0,
+                        silent_packets: 0,
+                        peak_millionths: 0,
                     },
                 ],
                 clipped: 12,

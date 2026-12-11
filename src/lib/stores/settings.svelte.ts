@@ -23,7 +23,7 @@ import type {
   EnforcementReport,
   RetentionPolicy,
 } from "../../types";
-import type { CaptureStatus } from "../contract/types";
+import type { CaptureCheckOutcome, CaptureCheckReport, CaptureStatus } from "../contract/types";
 import { knownPreset, presetFor, usesMic } from "../settings/audio";
 import { backfillSummary } from "../settings/backfill";
 import {
@@ -95,6 +95,11 @@ let micDevices = $state<AudioInputDevice[]>([]);
 let captureStatus = $state<CaptureStatus | null>(null);
 let captureStatusError = $state<string | null>(null);
 
+let captureCheck = $state<CaptureCheckReport | null>(null);
+let captureCheckBusy = $state(false);
+let captureCheckRefusal = $state<string | null>(null);
+let captureCheckError = $state<string | null>(null);
+
 let retention = $state<RetentionForm>({
   sizeEnabled: false,
   sizeGb: "",
@@ -143,6 +148,18 @@ export const settings = {
   },
   get captureStatusError() {
     return captureStatusError;
+  },
+  get captureCheck() {
+    return captureCheck;
+  },
+  get captureCheckBusy() {
+    return captureCheckBusy;
+  },
+  get captureCheckRefusal() {
+    return captureCheckRefusal;
+  },
+  get captureCheckError() {
+    return captureCheckError;
   },
   get retention() {
     return retention;
@@ -275,6 +292,40 @@ export async function loadCaptureStatus(): Promise<void> {
     console.error("Failed to read the capture status", err);
     captureStatus = null;
     captureStatusError = `Couldn't read this: ${err}`;
+  }
+}
+
+/**
+ * The last capture check's report. The daemon writes it and nothing in the
+ * window does: it is read here and never saved as a preference.
+ */
+export async function loadCaptureCheck(): Promise<void> {
+  try {
+    captureCheck = await call<CaptureCheckReport | null>("get_capture_check");
+  } catch (err) {
+    console.error("Failed to read the last capture check", err);
+    captureCheck = null;
+  }
+}
+
+/**
+ * Runs the check, which takes about fifteen seconds. A refusal (a game is
+ * starting or being recorded) is an answer, shown in place; a failure to ask
+ * is shown too, since nothing else would say it.
+ */
+export async function runCaptureCheck(): Promise<void> {
+  captureCheckBusy = true;
+  captureCheckRefusal = null;
+  captureCheckError = null;
+  try {
+    const outcome = await call<CaptureCheckOutcome>("capture_check");
+    if (outcome.outcome === "ran") captureCheck = outcome.report;
+    else captureCheckRefusal = outcome.reason;
+  } catch (err) {
+    console.error("The capture check failed", err);
+    captureCheckError = `Couldn't run the check: ${err}`;
+  } finally {
+    captureCheckBusy = false;
   }
 }
 

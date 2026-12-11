@@ -1,6 +1,6 @@
 # 0009. Capture runs in a separate worker, only while League runs
 
-Status: accepted
+Status: accepted; amended by 0031
 
 Origin: the old design guide, §2.2 and §12, at the base commit; ninja-recorder#241.
 

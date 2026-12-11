@@ -43,7 +43,7 @@ pub use review::{
     update_takeaway,
 };
 
-use crate::warn;
+use crate::{info, warn};
 use crate::db;
 use crate::lcu;
 use crate::recorder::audio::{AudioInputDevice, AudioPreset};
@@ -82,6 +82,8 @@ pub struct Ctx {
     /// writes rows as it goes, so it needs to say the library moved *after* the
     /// command that started it has returned. See `library_notifier`.
     on_library_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The capture check's folder (`set_check_dir`).
+    check_dir: Option<PathBuf>,
     /// Start-on-login control, behind a trait for the same reason: the only
     /// implementation wraps `tauri-plugin-autostart`, whose manager is
     /// reached through an `AppHandle`.
@@ -152,6 +154,7 @@ impl Ctx {
             update: Mutex::new(CheckResult::Pending),
             on_update_request: None,
             on_quit_request: None,
+            check_dir: None,
             cloud: Arc::new(crate::cloud::account::Account::new()),
             uploads: std::sync::OnceLock::new(),
         }
@@ -185,6 +188,14 @@ impl Ctx {
     /// ends its message loop. See `quit_recorder`.
     pub fn set_quit_requester(&mut self, request: Box<dyn Fn() + Send + Sync>) {
         self.on_quit_request = Some(request);
+    }
+
+    /// Where a capture check writes its file: this build's own folder, never
+    /// under the recordings folder. `None` (what `Ctx::new` leaves, so the
+    /// tests that call every command never open a window) means no check is
+    /// available in this process.
+    pub fn set_check_dir(&mut self, dir: PathBuf) {
+        self.check_dir = Some(dir);
     }
 
     /// `set_library_changed_notifier`.
@@ -459,6 +470,175 @@ pub fn start_recording(ctx: &Ctx) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .start(config)
         .map_err(|e| e.to_string())
+}
+
+/// The name of every file a capture check writes, which is how a leftover is
+/// told from anything else in its folder.
+const CHECK_FILE_PREFIX: &str = "check-";
+
+/// Removes what a killed daemon left in the capture check's folder: files of
+/// the check's own name and then the folder, which stays if anything else is in
+/// it. Called once when the daemon starts.
+pub fn clear_check_dir(dir: &Path) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(CHECK_FILE_PREFIX) && name.ends_with(".mp4") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// Removes the check's file and then its folder when it goes out of scope, on
+/// every path out of the check, a panic included.
+struct CheckFile<'a> {
+    path: &'a Path,
+    dir: &'a Path,
+}
+
+impl Drop for CheckFile<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.path);
+        let _ = std::fs::remove_dir(self.dir);
+    }
+}
+
+/// Records about ten seconds of a test window with the encoder and the audio
+/// sources a game would use, reads the file back, deletes it, and answers with
+/// what each part did (`capture_check::judge`). Keeps the report as the last
+/// one (`captureCheck`, written here and nowhere else).
+///
+/// **It holds the recorder for its whole length**, about fifteen seconds, so a
+/// game that starts meanwhile waits for it rather than racing it, and two
+/// checks cannot overlap. Everything that takes the recorder waits too:
+/// `sync_capture_backend` after each dispatch (so the lockfile watch, the
+/// gameflow watch and the Live Client poll each park on their first event),
+/// `is_recording`, `get_capture_status`, the dev health view, the update gate,
+/// `quit_recorder` and the release at exit. A quit or an install during a
+/// check waits for it. The daemon's RPC also serves one connection's requests
+/// in order and forwards no event while one is answered, so the window's other
+/// calls and its events wait the same fifteen seconds, as they do for
+/// `backfill_match_metadata`.
+///
+/// Refused, as an answer and not an error, unless the state is `Idle` or
+/// `ClientRunning` with nothing recording (`capture_check::admit`), decided
+/// while the recorder is held. The worker is released afterwards only if the
+/// state is `Idle`, the supervisor's own rule; with the client open it is left
+/// warm for the next game.
+pub async fn capture_check(
+    ctx: &Ctx,
+) -> Result<crate::capture_check::CaptureCheckOutcome, String> {
+    let dir = ctx
+        .check_dir
+        .clone()
+        .ok_or("this process cannot run a capture check")?;
+    let supervisor = Arc::clone(&ctx.supervisor);
+    let db = Arc::clone(&ctx.db);
+    tauri::async_runtime::spawn_blocking(move || run_capture_check(&supervisor, &db, &dir))
+        .await
+        .map_err(|e| format!("the capture check stopped unexpectedly: {e}"))?
+}
+
+/// The last capture check's report, or `None` when none has run.
+pub fn get_capture_check(
+    ctx: &Ctx,
+) -> Result<Option<crate::capture_check::CaptureCheckReport>, String> {
+    ctx.db.get_capture_check().map_err(|e| e.to_string())
+}
+
+/// `capture_check`, synchronously: the I/O around the pure decisions.
+fn run_capture_check(
+    supervisor: &state_machine::Supervisor,
+    db: &db::Db,
+    dir: &Path,
+) -> Result<crate::capture_check::CaptureCheckOutcome, String> {
+    use crate::capture_check::{self as check, CaptureCheckOutcome, CaptureCheckReport};
+
+    // Read before the lock, so the database is never asked under it.
+    let audio = db.get_audio_preset().unwrap_or_else(|e| {
+        warn!("capture-check", "could not read the audio preset ({e}), using the default");
+        Default::default()
+    });
+    let quality = db.get_video_quality().unwrap_or_else(|e| {
+        warn!("capture-check", "could not read the video quality ({e}), using the default");
+        Default::default()
+    });
+    let video = crate::recorder::video::params(quality);
+    let ran_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let path = dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}.mp4"));
+    let config = crate::recorder::CheckConfig {
+        path: path.clone(),
+        audio: audio.clone(),
+        video,
+        seconds: check::CHECK_SECONDS,
+    };
+
+    let _file = CheckFile { path: &path, dir };
+    let ran = supervisor.with_recorder_and_state(|recorder, state| {
+        check::admit(&state(), recorder.is_recording())?;
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            return Ok(Err(format!("could not make the capture check's folder: {e}")));
+        }
+        let ran = recorder.capture_check(config).map_err(|e| e.to_string());
+        // The supervisor's own rule: nothing is plausible at Idle, so the
+        // worker the check brought up goes. A client that is open keeps it.
+        if state() == state_machine::GameState::Idle {
+            recorder.release();
+        }
+        Ok::<_, String>(ran)
+    });
+    let ran = match ran {
+        Ok(ran) => ran,
+        Err(reason) => return Ok(CaptureCheckOutcome::Refused { reason }),
+    };
+
+    // The recorder's call has returned, so nothing holds the file: a worker
+    // that timed out has been killed and reaped by now.
+    let file = std::fs::File::open(&path)
+        .and_then(|mut f| crate::mp4::read::summarize(&mut f))
+        .map_err(|e| e.to_string());
+    let deleted = match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", path.display()))
+        }
+        _ => Ok(()),
+    };
+    let parts = check::judge(ran, file, deleted);
+    let report = CaptureCheckReport {
+        ran_at_ms,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        windows_build: crate::recorder::problem::windows_build(),
+        level: quality.word().to_string(),
+        bitrate_bps: video.bitrate_bps,
+        audio_preset: serde_json::to_value(&audio)
+            .ok()
+            .and_then(|v| v.get("preset").and_then(|p| p.as_str().map(String::from)))
+            .unwrap_or_default(),
+        seconds: check::CHECK_SECONDS,
+        verdict: check::verdict(&parts),
+        parts,
+    };
+    if let Err(e) = db.set_capture_check(&report) {
+        warn!("capture-check", "could not keep the report: {e}");
+    }
+    info!(
+        "capture-check",
+        "capture check, Kage {}, {} at {} bps, {}: {}",
+        report.app_version,
+        report.level,
+        report.bitrate_bps,
+        report.audio_preset,
+        report.verdict
+    );
+    for part in &report.parts {
+        info!("capture-check", "  {}: {:?}: {}", part.label, part.state, part.detail);
+    }
+    Ok(CaptureCheckOutcome::Ran { report })
 }
 
 pub fn stop_recording(ctx: &Ctx) -> Result<String, String> {

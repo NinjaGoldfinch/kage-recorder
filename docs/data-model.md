@@ -664,6 +664,7 @@ agree**, because either can be the one reading a key the other never wrote.
 | `defaultSort` | `newest` / `oldest` / `longest` / `champion` | `newest` | `src/prefs.ts` |
 | `audio_preset` | JSON `AudioPreset` | `Game` | `db::get_audio_preset` |
 | `videoQuality` | `smaller` / `standard` / `sharper` | `standard` | `db::get_video_quality`, at each recording's start. Missing, empty or unrecognised is `standard` (5, 8 and 12 Mbps) |
+| `captureCheck` | JSON `CaptureCheckReport` | none | `db::get_capture_check`. Written by the daemon only (`capture_check`); the window reads it and never writes it. Unparseable reads as none |
 | `capture_backend` | whatever an earlier release stored | none | nothing. Earlier releases chose between two capture backends with it; one is left, and a row still there is ignored |
 | `closeAction` | `close-window` / `hide` / `quit` | `close-window` | `core::CloseAction` |
 | `notifications` | `on` / `off` | `on` | `core::NotificationPrefs` |
