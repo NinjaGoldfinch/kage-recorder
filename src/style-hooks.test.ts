@@ -14,6 +14,8 @@ import indexHtml from "../index.html?raw";
  */
 const appCss = readFileSync("src/lib/styles/app.css", "utf8");
 const devCss = readFileSync("src/lib/styles/dev.css", "utf8");
+/** The review's fitted layout, which holds `#review-video`'s rules. */
+const reviewCss = readFileSync("src/lib/components/review/layout.css", "utf8");
 
 /**
  * **Every id the stylesheets select has to exist in the markup.**
@@ -81,6 +83,11 @@ describe("the stylesheets' hooks exist", () => {
     expect(orphans, "a rule that matches nothing renders as a styling bug").toEqual([]);
   });
 
+  it("the review's layout.css selects no id the markup does not declare", () => {
+    const orphans = idSelectors(reviewCss).filter((id) => !declared.has(id));
+    expect(orphans).toEqual([]);
+  });
+
   it("dev.css selects no id the markup does not declare", () => {
     const orphans = idSelectors(devCss).filter((id) => !declared.has(id));
     expect(orphans).toEqual([]);
@@ -90,7 +97,7 @@ describe("the stylesheets' hooks exist", () => {
     // Proves the matcher rather than the tree: `#review-video` is the exact
     // selector that broke, and a regex that stopped finding id selectors would
     // otherwise make the two assertions above vacuous.
-    expect(idSelectors(appCss)).toContain("review-video");
+    expect(idSelectors(reviewCss)).toContain("review-video");
     expect(idSelectors("#review-video { width: 100% }")).toEqual(["review-video"]);
   });
 
