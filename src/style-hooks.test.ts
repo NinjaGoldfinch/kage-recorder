@@ -12,7 +12,7 @@ import indexHtml from "../index.html?raw";
  * having one. See `src/node-fs.d.ts` for why `fs` is declared rather than
  * installed.
  */
-const appCss = readFileSync("src/lib/styles/app.css", "utf8");
+const mainCss = readFileSync("src/lib/styles/main.css", "utf8");
 const devCss = readFileSync("src/lib/styles/dev.css", "utf8");
 /** The review's fitted layout, which holds `#review-video`'s rules. */
 const reviewCss = readFileSync("src/lib/components/review/layout.css", "utf8");
@@ -20,7 +20,7 @@ const reviewCss = readFileSync("src/lib/components/review/layout.css", "utf8");
 /**
  * **Every id the stylesheets select has to exist in the markup.**
  *
- * This is the guard for a failure that has already shipped once. `app.css`
+ * This is the guard for a failure that has already shipped once. the old stylesheet
  * styles the review player through `#review-video`, and WS4.5 rebuilt that
  * element as a Svelte component holding a `bind:this` reference, which needs
  * no id. The attribute went, the rule stopped matching, and the `<video>` fell
@@ -72,14 +72,14 @@ describe("the stylesheets' hooks exist", () => {
   it("is reading real files", () => {
     // A `?raw` import that resolved to nothing would make every assertion
     // below pass forever.
-    expect(appCss.length).toBeGreaterThan(1000);
+    expect(mainCss.length).toBeGreaterThan(1000);
     expect(devCss.length).toBeGreaterThan(1000);
     expect(declared.size).toBeGreaterThan(1);
     expect(declared.has("app-root")).toBe(true);
   });
 
-  it("app.css selects no id the markup does not declare", () => {
-    const orphans = idSelectors(appCss).filter((id) => !declared.has(id));
+  it("main.css selects no id the markup does not declare", () => {
+    const orphans = idSelectors(mainCss).filter((id) => !declared.has(id));
     expect(orphans, "a rule that matches nothing renders as a styling bug").toEqual([]);
   });
 
@@ -91,6 +91,11 @@ describe("the stylesheets' hooks exist", () => {
   it("dev.css selects no id the markup does not declare", () => {
     const orphans = idSelectors(devCss).filter((id) => !declared.has(id));
     expect(orphans).toEqual([]);
+  });
+
+  it("keeps the window's sheet and the portal's apart", () => {
+    expect(indexHtml).not.toContain("dev.css");
+    expect(devHtml).not.toContain("main.css");
   });
 
   it("would have caught the player", () => {

@@ -36,6 +36,8 @@ export default defineConfig({
 
   test: {
     include: ["src/**/*.screenshot.test.ts"],
+    // Two files drive one viewport each; run them one after the other.
+    fileParallelism: false,
     browser: {
       enabled: true,
       headless: true,

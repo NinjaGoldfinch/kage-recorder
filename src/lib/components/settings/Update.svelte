@@ -1,9 +1,9 @@
 <!--
   The update row in Settings → About.
 
-  **Quiet about interrupting, not about telling.** CI publishes a release for
-  every commit on `main`, so "something newer exists" is true most days, and a
-  toast on each one is noise the user learns to dismiss without reading. The
+  **Quiet about interrupting, not about telling.** An alpha is a manual run
+  of `ci.yml` on `main` with `publish_release` set, so a newer build can appear
+  at any time, and a toast on each one is noise the user learns to dismiss without reading. The
   announcement is a dot; what this row says is as much as it has, because
   deciding whether to restart mid-session is the user's call and they cannot
   make it from a version number alone. See DEVELOPMENT.md §14.
@@ -24,7 +24,7 @@ import UpdateNotes from "./UpdateNotes.svelte";
 
 const CHANNELS: { value: UpdateChannelPref; label: string }[] = [
   { value: "stable", label: "Stable — releases only" },
-  { value: "alpha", label: "Alpha — every build" },
+  { value: "alpha", label: "Alpha — between releases" },
 ];
 
 // A download in flight owns the row. `update.installing` is what stops a
@@ -44,7 +44,7 @@ function chooseChannel(value: UpdateChannelPref) {
   <dt class="min-w-0">
     <span class="text-sm font-medium">Update channel</span>
     <p id="update-channel-hint" class="mt-0.5 mb-0 text-13 font-normal text-muted">
-      Alpha publishes on every commit and is not tested before release.
+      Alpha is published by hand from main and is not tested before release.
       Switching back to Stable offers nothing until a release overtakes the
       alpha you are on.
     </p>

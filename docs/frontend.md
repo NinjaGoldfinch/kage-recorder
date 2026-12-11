@@ -56,7 +56,7 @@ flowchart TB
     CONTRACT["lib/contract/<br/><small>GENERATED from Rust</small>"]
     FMT["format.ts<br/><small>pure formatters + label fallbacks</small>"]
     TYPES["types.ts<br/><small>mirrors the Rust serde structs</small>"]
-    STYLES["lib/styles/<br/><small>tokens.css · app.css · dev.css</small>"]
+    STYLES["lib/styles/<br/><small>main.css · dev.css</small>"]
 
     MAIN --> ROUTER
     MAIN --> APP
@@ -754,7 +754,7 @@ column widths and the timeline's growth are worked out from it too.
 Details that are load-bearing rather than tidy:
 
 - **The height comes down an unbroken flex chain from `<body>`.** `body` is
-  `100vh`, and `.app-scroll` (the box under the title bar), `.container`,
+  `100vh`, and `.app-scroll` (the box under the title bar), `.app-main`,
   `.review-view` and `.review-body` each flex to fill their parent. `.review-body` is a size container, so its content gives
   it no height: one plain block anywhere in that chain makes it zero, and the
   player and rail with it. `#app-root`, the element `App.svelte` mounts into,
@@ -765,8 +765,11 @@ Details that are load-bearing rather than tidy:
   gap, the timeline card at its smallest (its padding, heading line, legend and
   a 5.5rem track) plus the one-line key hint, all fixed sizes inside this
   component, and it feeds only the column's width and the timeline's growth. It
-  is 12.1rem, measured: under the player, with the track at 5.5rem, the card and
-  hint came to 193px at 1280×720, 1366×768 and 1600×900. Measure it again when
+  is 13.375rem, measured: with the graph drawn (its figures and legend) and the
+  track at 5.5rem, the gap, card and hint came to 214px at 960×640. The heading
+  keeps two lines' height in every state, so a recording with no graph is the
+  same height. `Review.layout.test.ts` loads samples for that reason: without
+  them the legend is absent and the estimate fits the wrong card. Measure it again when
   the card's heading, legend or padding changes, with a throwaway test that
   prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
   flex item), so an estimate a little off costs a sliver of width, never the
@@ -1510,10 +1513,6 @@ were never what "vanilla" meant here.
 `<link>`s, so both are in place before first paint. A stylesheet that arrived
 over a JS import would paint unstyled first. See "Theming".
 
-#### The stylesheet is one global sheet
-
-`src/lib/styles/app.css` is one global sheet, on purpose. Svelte scopes a component's `<style>` to that component's own template, so a rule written in one component and matching an element another renders silently stops applying. `.vod-items .vod-slot` is the shape of the problem: the positioning belongs to `Build`, the box belongs to `Slot`, and distributing them needs `:global()` in exactly the places where it is easy to be wrong. A change that splits it is verified component by component against a running window.
-
 ### The player is an island, and the island has a coastline
 
 The player is not the same shape as the other views.
@@ -1645,9 +1644,8 @@ has no setup view. The empty library with League closed is the first launch.
 config refuses to load elsewhere and an image made on Windows or macOS is never
 committed. Chromium's fontconfig file (`fixtures/fonts/screenshots.fonts.conf`)
 declares no font directory, so Chromium takes no font from the machine and
-every glyph comes from a font the suite loads: Selawik, under the Segoe UI
-names, and under the three names `--font-mono` lists, so mono text is drawn in
-Selawik. What is left that can differ is the Chromium build (fixed by the
+every glyph comes from a font the window bundles: IBM Plex Sans and Mono,
+loaded by `main.css` and waited for by `src/layout-fonts.ts`. What is left that can differ is the Chromium build (fixed by the
 Playwright version in `package-lock.json`) and the CPU.
 
 **What is fixed.** The clock (`Date` only, set to 2025-08-20 12:00 UTC, so
@@ -1665,89 +1663,97 @@ nothing. `.video-error code`, which holds the test server's port, is masked.
 pixels ignored, and no mismatched pixel allowed. If a run differs from the
 last on one machine, something is not pinned; fix that rather than loosen this.
 
-**Glyphs the images do not show.** Selawik has none of `← → ⤴ 🗑 🔎` or the
-non-breaking hyphen (U+2011). They draw as blank space, so the review's key hint
+**Glyphs the images do not show.** Plex has none of `← → ⤴ 🗑 🔎` or the
+non-breaking hyphen (U+2011) that the suite can see, and no system font backs it up. They draw as blank space, so the review's key hint
 loses its arrows. Every control and marker is a lucide icon, which draws. No font
 is added.
 
-**A new state** is an entry in `STATES` in the suite; `just screenshots` writes
+**A new state** is an entry in `STATES` in `src/screenshot-states.ts`, which the token test shares; `just screenshots` writes
 its images. Every image carries the settings button's dot, because the mock
 offers an update by default.
 
 ## Theming
 
-There is one theme, dark. `index.html` links two stylesheets in `<head>`, in
-this order, so both block render and both are in place before first paint:
+There is one theme, dark, and one stylesheet. `index.html` links
+`src/lib/styles/main.css` in `<head>`, so it blocks render and is in place before
+first paint. **Nothing else should load it.** A second `<link>`, or a JS `import`
+inside a component, arrives after first paint. The screenshot suite and the two
+layout tests import it, because they do not load `index.html`. `dev.css` styles
+the dev portal and loads only from `dev.html`; `index.html` links no `dev.css`
+and `dev.html` no `main.css`, which `src/style-hooks.test.ts` asserts.
 
-1. `src/lib/styles/main.css`, the entry sheet. It imports Tailwind's theme and
-   utilities layers, then `ninja-design/theme.css` and
-   `ninja-design/base.css`, the tokens and base rules shared with the site.
-2. `src/lib/styles/app.css`, which pulls in `tokens.css` with an `@import` on
-   its first line. `tokens.css` holds every custom property the window had
-   before; its dark values are the plain `:root` values.
+**What `main.css` holds.** Tailwind's theme, preflight and utilities, then
+`ninja-design/theme.css` and `ninja-design/base.css`, the tokens and base rules
+shared with the site, then the bundled fonts, then the shared utilities below
+and the few rules a window needs that a page does not. Everything sits in a
+layer, declared as `theme, base, components, utilities`. Preflight is in the
+base layer, so it resets margins, headings, lists, images and buttons, and its
+`[hidden]` rule (`display: none !important`) still beats a class that sets
+`display`. In the base layer are also the window's selection rules (`:root` is
+`user-select: none`; paths, IDs, form fields, code and the saved takeaway,
+objective and note text are selectable), `body` as a `100vh` column that never
+scrolls, and `#app-root` as `display: contents`. In the components layer are
+`.app-scroll`, the box under the title bar that scrolls, and `.app-main`, the
+views' column (`max-width: 70rem`, the old 1120px). It is not called `container`,
+which is Tailwind's own utility.
 
-**Nothing else should load either file.** A second `<link>`, or a JS `import`
-inside a component, arrives after first paint. The screenshot suite imports
-both in the same order, because it does not load `index.html`.
+**The three shared names are `ninja-design`'s.** `--font-sans`, `--font-mono`
+and `--ease` were in both the old tokens and the package; the old tokens are
+gone, so `font-sans` and `font-mono` resolve to `'IBM Plex Sans', system-ui,
+sans-serif` and `'IBM Plex Mono', ui-monospace, monospace`.
 
-**Layers.** Everything in `main.css` sits in a layer, declared as `theme, base,
-components, utilities`. Every rule in `app.css` and `tokens.css` is unlayered,
-so it beats every Tailwind and `ninja-design` rule whatever the specificity or
-the order. That is what keeps every view as it was.
+**`body` is `ninja-design`'s 14px with a 20px line height.** The root stays at
+the user agent's 16px, so a `rem` size does not move; text that inherits the
+body's size went from 16/24 to 14/20.
 
-**Three names are in both sets:** `--font-sans`, `--font-mono` and `--ease`.
-The old `:root` values win, because they are unlayered and load later, so the
-window keeps its fonts and easing. Tailwind's `font-sans` and `font-mono`
-utilities resolve to the old values until R1-08 deletes the old sheets.
-
-**`body` inherits.** `ninja-design/base.css` sets colour, font family, a 14px
-size and a line height on `body`. The window has always inherited 16px, 1.5
-and `--text` from `:root`, so `app.css`'s `body` rule sets those four to
-`inherit`. Without the lines every view would shrink. R1-08 removes them with
-the file.
+**Fonts.** IBM Plex Sans and IBM Plex Mono, weights 400 and 500 only (no weight
+is above 500), from `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono`
+(OFL-1.1, allowed in `deny.toml`). `main.css` imports each package's `400.css`
+and `500.css`. Every `@font-face` there carries its subset's `unicode-range`, so
+a window loads only the woff2 files its strings need, and every subset Plex
+ships (Latin, Latin Extended, Cyrillic, Greek, Vietnamese) draws in Plex. Vite
+bundles the files into the build; nothing is fetched at run time. The single
+subset files (`latin-400.css` and the like) have no `unicode-range` and are not
+used. `font-synthesis` is off, and `b`, `strong` and `th` are 500, so a weight
+above 500 never draws.
 
 **What `ninja-design/base.css` adds beyond `body`:** an `outline-color` of
 `--color-accent` on every element, a `:focus-visible` outline, and
-`html:has(dialog:modal) { overflow: hidden }`. All are in the base layer, so
-`app.css` overrides them: it has its own unlayered `:focus-visible`, every
-outline in it is a shorthand that sets the colour, and `body` already has
-`overflow: hidden`.
+`html:has(dialog:modal) { overflow: hidden }`. The focus rule sets no
+`border-radius`, so the outline follows each control's own `rounded-*` corner.
 
-**Preflight is left out.** `main.css` imports `tailwindcss/theme.css` and
-`tailwindcss/utilities.css` and not `tailwindcss/preflight.css`, because
-preflight resets user-agent defaults (heading sizes, margins, button and list
-styles) that `app.css` relies on. The full `@import "tailwindcss"` was
-measured to change every screenshot. It comes in with R1-08.
+**Colour.** Two checks keep the window to the design's colours. `just colours`
+(`scripts/colour-literals.mjs`) fails on a colour literal in `src/` (a hex, an
+`rgb()`, `hsl()`, `oklch()` or other colour function with a figure, a CSS named
+colour in a value position, or a Tailwind default-palette utility such as
+`bg-slate-500`). It skips comments, the dev portal (`src/dev/`,
+`src/lib/components/dev/` and `src/lib/styles/dev.css`) and `*.test.ts`, which
+do not ship, and checks its own matcher on planted strings before it walks.
+`src/lib/App.colours.screenshot.test.ts` renders every state the screenshot suite
+has, at both sizes, and fails on any element whose computed colour (text,
+background, the drawn borders and outline, and `fill`, `stroke` and `stop-color`
+on elements that paint) is neither a `ninja-design` token nor one of the tints in
+its `TINTS` table. Transparent passes, and `currentColor` is the element's own
+text colour, which is checked itself. It does not check images and art tiles,
+`box-shadow`, gradients, `::placeholder`, `::selection`, scrollbars or
+`accent-color`. A tint is added to `TINTS` only when `DESIGN.md`'s Tints table or
+this document states it; the ones in use that `DESIGN.md` does not list are
+`loss/15` and `loss/50` (`btn-armed`), `win/15`, `warn/10` and `warn/40`, and a
+team colour at 25% into `surface` (the timeline markers).
 
-**Utilities already exist.** Tailwind detects class names in the source tree,
-so a word the markup uses, such as `container`, `hidden`, `flex` or `grow`,
-gets a rule in the utilities layer. `app.css` is unlayered and wins, and the
-screenshots are identical.
-
-**Buttons.** `main.css` has a base rule in `@layer base` that does for a button
-what preflight would: it inherits font and colour, and has no fill, border or
-padding of its own. The shared utilities sit beside it, written once there with
-`@utility`, because `ninja-design` publishes no classes: `card`, `control`,
-`raised-ring`, `chip`, `btn`, `btn-primary`, `btn-secondary` and `btn-ghost` as
-`DESIGN.md`'s "Shared utilities" table gives them, with its two white
-highlights written as `--color-text` at 6% and 25%, so no colour is a literal.
-The old classes map to them: `primary` is `btn btn-primary`, `ghost` is `btn
-btn-ghost` (or `btn-ghost` alone on a button a view already sizes), an unclassed
-shared button is `btn btn-secondary`, and `small` is `btn h-8 … px-3`, as
-"Secondary, small" has it. Two are this application's own: `btn-danger` is a
-secondary button that turns `loss` on hover, and `btn-armed` is the `loss` tint
-(15% fill, `loss` text, a 50% inset ring) for a danger button waiting for its
-second press. `tiny` appears only in the dev portal, which `dev.css` styles.
-
-**A transitional rule remains for view-owned buttons.** `app.css` keeps the old
-bare `button` look, as `:where(.container) button:not(:where(.btn, …))` with the
-specificity it always had, so a view's own rule such as `.icon-btn` still wins
-the way it did. It reaches only buttons under `<main class="container">`, which
-is every view today (`App.svelte`), so a view button rendered anywhere else
-would lose its look. After R1-06 no view button needs it: every button in
-`review/` carries `btn` or is a `btn` with single-utility overrides, and the
-only buttons without a `btn` class are in AppBar and ClientStatus, which sit
-outside `main.container`. It is left in `app.css` for R1-08 to delete.
+**Buttons.** Preflight makes a button inherit its font and colour and gives it
+no fill, border or padding; `main.css` adds the pointer and the disabled look.
+The shared utilities sit beside it, written once there with `@utility`, because
+`ninja-design` publishes no classes: `card`, `control`, `raised-ring`, `chip`,
+`btn`, `btn-primary`, `btn-secondary` and `btn-ghost` as `DESIGN.md`'s "Shared
+utilities" table gives them, with its two white highlights written as
+`--color-text` at 6% and 25%, so no colour is a literal. Two are this
+application's own: `btn-danger` is a secondary button that turns `loss` on hover,
+and `btn-armed` is the `loss` tint (15% fill, `loss` text, a 50% inset ring) for
+a danger button waiting for its second press. Every button under `<main>` carries
+`btn`; the only ones without it are in AppBar and ClientStatus, outside `main`.
+Each view button sets its own height, so preflight's `font: inherit` changes no
+button's height.
 
 **Icons** are `@lucide/svelte` components (ISC, pinned in `package.json`),
 imported one by one from `@lucide/svelte/icons/<name>` and always drawn with
@@ -1779,7 +1785,7 @@ one thing in the window that moves, which is motion beyond `DESIGN.md`'s Motion
 section. Every other control has a 150ms colour transition and the 0.98 press.
 
 **Settings, the update views, the review form and Objectives** (R1-07) use the
-utilities above and no longer have rules in `app.css`: its Settings, Updates and
+utilities above and no longer have old-sheet rules: its Settings, Updates and
 "Review form and objectives" sections are gone. Taken straight from
 `DESIGN.md`: Cards (a settings section, an Objectives group), Headings, Fields
 (`control`), the Segmented control's container and its Current item, Select, and
@@ -1804,12 +1810,10 @@ the Tag (the review's "auto"). **New, and not in `DESIGN.md`:**
 Objectives keeps its layout and its small upper-case label, which `DESIGN.md`
 forbids; it waits for a redesign.
 
-**What the old sheet still does to these views.** The global field rule in
-`app.css` (`input[type="search"]`, `input[type="number"]`, `select` and their
-`:hover` and `:focus-visible`) now ends each head in `:not(:where(.control))`, at
-the same specificity, so a field with `control` escapes it and a library field
-without it does not. `.retention-form` and `.retention-field` are dead rules, and
-so is `.status` where Storage dropped it; R1-08 deletes them. The three rules that
+**The old sheet is gone.** Every field carries `control` (or is a checkbox, the
+hidden file input, the volume range or the Select wrapper), so the old global
+field rules, `.retention-form`, `.retention-field`, `.status` and `.hint` are
+deleted. The three rules that
 R1-07 kept for R1-06's components (`.save-status`, `.stamp-btn`,
 `.note-editor-text`) are gone: they are classes in ReviewRail, MarkerList and
 NoteEditor now. A native field has its own font, so `main.css` gives a `control`
@@ -1817,10 +1821,9 @@ field `font: inherit` in the base layer; without it a textarea falls back to a
 font the screenshot suite does not have, and Chromium aborts. With no preflight,
 a list or paragraph the new views use also sets its own margin.
 
-**The review page** (R1-06) has no rules in `app.css`: its Review view, In-player
+**The review page** (R1-06) has no old-sheet rules: its Review view, In-player
 controls, VOD timeline and Timed notes sections, the trailing rail and note
-editor block, and the wider-column rules are deleted. `.hint` stays, for the dev
-portal. Taken straight from `DESIGN.md`: Card (the player, the timeline, the
+editor block, and the wider-column rules are deleted. Taken straight from `DESIGN.md`: Card (the player, the timeline, the
 rail), Tabs (the rail), the Segmented control (the timeline's metric), Select
 (speed, audio track and the note's kind), Fields (the note), Tooltip (the
 timeline's tooltip and the playhead's time label), Charts (the team colours and
@@ -1859,8 +1862,8 @@ only when a source file writes it out, so `var(--color-${tint})` would leave the
 team colours out of the build.
 
 **The layout harness loads `main.css`.** `vitest.layout.config.ts` has the
-Tailwind plugin and the two layout tests import `main.css` before `app.css`, as
-the screenshot suite does, so the shell and the shared buttons render styled
+Tailwind plugin and the two layout tests import `main.css`, as the screenshot
+suite does, so the shell and the shared buttons render styled
 there. The review test's stand-in title bar is a 44px (`h-11`) element.
 
 `localStorage` is a cache for preferences that are read before IPC answers.

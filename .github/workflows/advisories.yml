@@ -12,9 +12,9 @@
 # notices.
 #
 # Deliberately separate from `ci.yml` rather than a scheduled trigger on it:
-# `ci.yml` is the workflow that publishes releases, and a cron
-# arriving in that workflow would have to be excluded from every one of those
-# paths. A 20-line file is cheaper than that.
+# `ci.yml` is the workflow that publishes releases, and a cron arriving in
+# that workflow would have to be kept out of its version, build and release
+# jobs. A 20-line file is cheaper than that.
 name: Advisories
 
 on:

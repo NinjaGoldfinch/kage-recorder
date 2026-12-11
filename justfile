@@ -69,7 +69,7 @@ rust-crates:
 # - No `cargo fmt` step: formatting the Rust tree is task R0-03.
 
 # The gate: every step, in order, stopping at the first failure
-check: lint typecheck typecheck-svelte test-frontend test-screenshots contract test-rust test-rust-devtools clippy clippy-devtools
+check: lint colours typecheck typecheck-svelte test-frontend test-screenshots contract test-rust test-rust-devtools clippy clippy-devtools
     echo all gates passed
 
 # The devtools build: the window, the daemon and the dev portal
@@ -82,6 +82,13 @@ dev:
 # Lint and format check (Biome)
 lint:
     npx --no-install biome ci .
+
+# Fails on a colour literal (a hex, rgb(), a named colour, a Tailwind palette
+# class) in src/, outside the dev portal. Plain node, no install needed.
+
+# No colour literal outside the tokens
+colours:
+    node scripts/colour-literals.mjs
 
 # `npm run`, not `npx tsc`: two packages here ship a `tsc` binary, and the
 # script names the checker it means by path.

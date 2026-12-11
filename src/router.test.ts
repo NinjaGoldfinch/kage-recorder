@@ -45,7 +45,7 @@ function register(r: Router) {
   r.registerView("settings", views.settings);
 
   // Where the Svelte root goes. In the app this is `#svelte-root`, the last
-  // child of `.container`; here it only has to be a node the vanilla views
+  // child of `.app-main`; here it only has to be a node the vanilla views
   // are not inside, which is the whole of what "beside them" means.
   host = document.createElement("div");
   document.body.append(host);

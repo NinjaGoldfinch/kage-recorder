@@ -1,6 +1,7 @@
 <!--
-  Search, the three derived filters, the result filter, pinned-only, sort, and
-  the two folder actions.
+  Search, the three derived filters, the result filter, pinned-only and sort.
+  The two folder actions, rescan and refresh, are in the library's heading
+  line, so this row fits one line on a wide window.
 
   The result filter is DESIGN.md's segmented control, with one departure: its
   items are buttons with `aria-pressed`, not links with `aria-current`, because
@@ -17,14 +18,10 @@
 
 <script lang="ts">
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
-import FolderSearch from "@lucide/svelte/icons/folder-search";
 import Pin from "@lucide/svelte/icons/pin";
-import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import Search from "@lucide/svelte/icons/search";
 import { ANY } from "../../library/filters";
 import { library } from "../../stores/library.svelte";
-
-const { onrefresh, onrescan }: { onrefresh: () => void; onrescan: () => void } = $props();
 
 const controls = library.controls;
 
@@ -33,16 +30,6 @@ const RESULTS = [
   { value: "wins", label: "Wins" },
   { value: "losses", label: "Losses" },
 ] as const;
-let rescanning = $state(false);
-
-async function rescan() {
-  rescanning = true;
-  try {
-    await onrescan();
-  } finally {
-    rescanning = false;
-  }
-}
 </script>
 
 <div class="toolbar mb-4 flex flex-wrap items-center gap-2">
@@ -131,25 +118,6 @@ async function rescan() {
       aria-hidden="true"
     />
   </span>
-
-  <button
-    type="button"
-    class="btn ml-auto h-8 btn-secondary px-3"
-    disabled={rescanning}
-    onclick={rescan}
-  >
-    <FolderSearch size={16} strokeWidth={1.5} aria-hidden="true" />
-    Rescan folder
-  </button>
-  <button
-    type="button"
-    class="btn size-8 btn-secondary px-0"
-    aria-label="Refresh library"
-    title="Refresh library"
-    onclick={onrefresh}
-  >
-    <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
-  </button>
 </div>
 
 <!--

@@ -1,10 +1,10 @@
 /**
  * The updater's state - WS4 task 4.4.
  *
- * **Quiet about interrupting, not about telling.** CI publishes a release for
- * every commit on `main`, so "something newer exists" is true most days, and a
- * toast or a system notification on each one is noise the user learns to
- * dismiss without reading. The announcement is a dot and nothing more.
+ * **Quiet about interrupting, not about telling.** An alpha is a
+ * manual run of `ci.yml` on `main` with `publish_release` set, so a newer
+ * build can appear at any time, and a toast or a system notification on each
+ * one is noise the user learns to dismiss without reading. The announcement is a dot and nothing more.
  *
  * What the panel says is a separate question, and the answer is: as much as it
  * has. The version, and what changed, because deciding whether to restart

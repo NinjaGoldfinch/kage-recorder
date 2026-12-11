@@ -3,7 +3,6 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/lib/styles/main.css" />
-    <link rel="stylesheet" href="/src/lib/styles/app.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kage</title>
     <script type="module" src="/src/main.ts"></script>
@@ -14,9 +13,8 @@
          `App.svelte` since WS4.6: the app bar, the daemon strip, the views,
          the quit dialog and the toast were all hand-written here until then.
 
-         What is in `<head>` is not markup: the two stylesheets, `main.css` and
-         then `app.css`, which block render so both are in place before first
-         paint, and the module script. -->
+         What is in `<head>` is not markup: the stylesheet, `main.css`, which blocks
+         render so it is in place before first paint, and the module script. -->
     <div id="app-root"></div>
   </body>
 </html>

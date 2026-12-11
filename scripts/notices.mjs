@@ -98,6 +98,15 @@ async function bundledPackages() {
         name: "notices:collect-packages",
         generateBundle(_options, bundle) {
           for (const chunk of Object.values(bundle)) {
+            if (chunk.type === "asset") {
+              // A font reaches the bundle as a CSS `url()` asset, not as a
+              // module. `originalFileNames` are relative to the root.
+              for (const name of chunk.originalFileNames ?? []) {
+                const dir = packageDir(join(root, name));
+                if (dir) dirs.add(dir);
+              }
+              continue;
+            }
             if (chunk.type !== "chunk") continue;
             for (const [id, module] of Object.entries(chunk.modules)) {
               if (module.renderedLength === 0) continue;

@@ -178,7 +178,7 @@ function openSettings() {
     {/if}
     <span class="client-label truncate font-medium" role="status" aria-live="polite">{pill.label}</span>
     {#if pill.detail}
-      <span class="client-detail truncate text-muted tabular-nums"><span aria-hidden="true">· </span>{pill.detail}</span>
+      <span class="client-detail truncate text-muted tabular-nums"><span aria-hidden="true">{"· "}</span>{pill.detail}</span>
     {/if}
     <ChevronDown class="flex-none text-muted" size={16} strokeWidth={1.5} aria-hidden="true" />
   </button>

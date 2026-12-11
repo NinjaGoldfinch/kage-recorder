@@ -13,6 +13,8 @@
 -->
 
 <script lang="ts">
+import FolderSearch from "@lucide/svelte/icons/folder-search";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import { call, hasDevCommands } from "../../../bridge";
 import { showView } from "../../../router";
 import type { RecordingRow } from "../../../types";
@@ -31,6 +33,24 @@ import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 import StatsBar from "./StatsBar.svelte";
 import Toolbar from "./Toolbar.svelte";
+
+let rescanning = $state(false);
+
+async function rescan() {
+  rescanning = true;
+  try {
+    await rescanRecordings();
+  } finally {
+    rescanning = false;
+  }
+}
+
+function refresh() {
+  // Both, as the button always has: the figure under "On disk" is free
+  // space, which a refresh of the row set alone would leave stale.
+  void refreshLibrary();
+  void refreshDiskUsage();
+}
 
 const rows = $derived(library.visible);
 const filtering = $derived(library.filtersActive && library.rows.length > 0);
@@ -54,18 +74,27 @@ $effect(() => {
 
 <header class="mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
   <h1 class="m-0 text-32 font-medium">Library</h1>
-  <StatsBar stats={library.stats} />
+  <div class="flex flex-wrap items-end gap-x-8 gap-y-4">
+    <StatsBar stats={library.stats} />
+    <div class="flex items-center gap-2">
+      <button type="button" class="btn h-8 btn-secondary px-3" disabled={rescanning} onclick={rescan}>
+        <FolderSearch size={16} strokeWidth={1.5} aria-hidden="true" />
+        Rescan folder
+      </button>
+      <button
+        type="button"
+        class="btn size-8 btn-secondary px-0"
+        aria-label="Refresh library"
+        title="Refresh library"
+        onclick={refresh}
+      >
+        <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    </div>
+  </div>
 </header>
 
-<Toolbar
-  onrefresh={() => {
-    // Both, as the button always has: the figure under "On disk" is free
-    // space, which a refresh of the row set alone would leave stale.
-    void refreshLibrary();
-    void refreshDiskUsage();
-  }}
-  onrescan={rescanRecordings}
-/>
+<Toolbar />
 
 {#if rows.length === 0}
   <!--

@@ -19,7 +19,7 @@
  * | `transport/` | WS2.6, WS3.6 | `invoke.ts` and `mock.ts` landed in WS2.6; `pipe.ts` is WS3.6 |
  * | `stores/` | WS4.3–4.6 | LANDED: `library`, `icons`, `settings`, `update`, `about`, `review`, `toast`, `daemon`, `quit`, `status` |
  * | `library/`, `timeline/`, `settings/`, `review/` | WS4.2–4.5 | LANDED: the pure logic, with its tests |
- * | `styles/tokens.css` | WS4.1 | LANDED: every custom property, moved out of `styles.css` unchanged |
+ * | `styles/main.css` | R1-08 | LANDED: the window's only stylesheet: Tailwind, `ninja-design`, the bundled fonts and the shared utilities |
  *
  * The stores are not yet driven by the daemon's event stream, which is what
  * §4.2 describes. `status.ts` still calls `refreshLibrary` when a

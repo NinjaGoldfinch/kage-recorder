@@ -498,11 +498,12 @@ fn wire_updates(app: &tauri::AppHandle, ctx: &mut core::Ctx) {
 // process that owns the `Ctx` the About block reads: `get_update_status` goes
 // over the pipe to the daemon.
 //
-// `run_update_check` and `run_update_install` above are wired onto this
-// process's own `Ctx` by `wire_updates`, and nothing calls them: the only
-// callers of the requester are `core::check_for_update` and
-// `core::install_update`, which run only from `core`'s dispatch table, and the
-// window's `rpc` forwards every command to the daemon instead of dispatching.
+// `run_update_check` and `run_update_install` above are reached only through
+// the requester `wire_updates` sets on this process's own `Ctx`, and nothing
+// in this process invokes that requester: its only callers are
+// `core::check_for_update` and `core::install_update`, which run only from
+// `core`'s dispatch table, and the window's `rpc` forwards every command to the
+// daemon instead of dispatching.
 
 /// The main window's label. Matches `capabilities/default.json`'s
 /// `"windows": ["main"]`, which is what Tauri would have used implicitly when

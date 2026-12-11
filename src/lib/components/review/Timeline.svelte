@@ -186,7 +186,7 @@ function hideTooltip(e: MouseEvent) {
   style="--tl-ours:{ours}; --tl-theirs:{theirs}"
 >
   <div class="timeline-head mb-3 flex items-start justify-between gap-4">
-    <div class="flex min-w-0 flex-col gap-1">
+    <div class="flex min-h-10 min-w-0 flex-col gap-1">
       {#if view.kind === "curve"}
         <p class="timeline-figures m-0 flex flex-wrap items-baseline gap-x-3 text-sm tabular-nums">
           <span class="font-medium">{view.label}</span>
@@ -316,7 +316,7 @@ function hideTooltip(e: MouseEvent) {
           {@const tint = TINT[markerTint(style, side)]}
           <button
             type="button"
-            class="marker-glyph btn pointer-events-auto absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 rounded p-0 hover:z-[3] hover:scale-115"
+            class="marker-glyph btn pointer-events-auto absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 rounded p-0 hover:z-[3]"
             data-space-plays="true"
             data-cluster={index}
             style="left:{percent.toFixed(3)}%; --marker-tint:{tint}; color:var(--marker-tint); background-color:color-mix(in oklab, var(--marker-tint) 25%, var(--color-surface))"

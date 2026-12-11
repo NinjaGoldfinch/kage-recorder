@@ -1,24 +1,20 @@
-/* The entry stylesheet: Tailwind, then the tokens and base rules shared with
- * the site (`ninja-design`). `index.html` links it before `app.css`, so it
- * is in place before first paint.
+/* The window's only stylesheet: Tailwind (with its preflight), the tokens and
+ * base rules shared with the site (`ninja-design`), the bundled fonts and the
+ * few rules a window needs that a page does not. `index.html` links it, so it
+ * is in place before first paint. There is no other sheet in the window;
+ * `dev.css` styles the devtools portal and loads only from `dev.html`.
  *
- * The old sheets load after it. Every rule in `app.css` and `tokens.css` is
- * unlayered, so it beats every rule here, all of which sit in a layer.
+ * `--font-sans`, `--font-mono` and `--ease` are `ninja-design`'s. The body is
+ * `base.css`'s 14px/20px; the root stays at the user agent's 16px, so `rem`
+ * sizes do not move.
  *
- * Three custom property names are in both sets: `--font-sans`, `--font-mono`
- * and `--ease`. The old `:root` values win, because they are unlayered and
- * load later. The window therefore keeps its current fonts and easing, and
- * Tailwind's `font-sans` and `font-mono` utilities resolve to the old values
- * until R1-08.
- *
- * Tailwind's preflight is left out until the old stylesheet goes (R1-08): it
- * resets user-agent defaults (heading sizes, margins, button and list styles)
- * that `app.css` relies on. So `tailwindcss/index.css` is imported as its
- * theme and utilities layers only.
- *
- * What preflight would do for a button is done here, in `@layer base`: a
- * button inherits its font and colour and has no border, fill or padding of
- * its own. `app.css` is unlayered, so any button it still styles is unaffected.
+ * Fonts: IBM Plex Sans and IBM Plex Mono at 400 and 500, from the
+ * `@fontsource` packages, bundled by Vite and never fetched at run time. Each
+ * `@font-face` in the weight files carries its subset's `unicode-range`, so a
+ * window loads only the files its strings need, and every subset Plex ships
+ * (Latin, Latin Extended, Cyrillic, Greek, Vietnamese) draws in Plex. No weight
+ * above 500 is used (DESIGN.md), so `font-synthesis` is off and `b`, `strong`
+ * and `th` are 500.
  *
  * The shared utilities below are DESIGN.md's "Shared utilities" table, written
  * once here because the package publishes no classes. `btn-danger` and
@@ -27,22 +23,96 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "tailwindcss/preflight.css" layer(base);
 @import "ninja-design/theme.css";
 @import "ninja-design/base.css" layer(base);
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
 
 @layer base {
+  /* Preflight gives a button its font, colour, border and fill; what it does
+   * not give is the pointer and the disabled look. */
   button {
-    font: inherit;
-    color: inherit;
-    background-color: transparent;
-    border: 0 solid;
-    padding: 0;
     cursor: pointer;
   }
 
   button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  :root {
+    font-synthesis: none;
+  }
+
+  :where(b, strong, th) {
+    font-weight: 500;
+  }
+
+  /* This is a window, not a page. A webview brings every browser reflex with
+   * it: dragging across a card leaves half of it highlighted, a double-click
+   * selects the word under it. Selection is off by default and switched back
+   * on for text worth copying: paths, versions, IDs, error detail and what the
+   * user typed. The form controls are not optional, because Chromium applies
+   * an inherited `user-select: none` inside them too. `desktop.ts` handles the
+   * half CSS cannot see (the context menu, drags, the browser's shortcuts). */
+  :root {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable],
+  code,
+  .takeaway-body,
+  .objective-body,
+  .note-body,
+  .selectable {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Exactly the window, and never scrolled itself: the app bar is the title
+   * bar, so it stays put and `.app-scroll` under it is what scrolls. A column,
+   * because the app bar and the content are stacked siblings. */
+  body {
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* The element `App.svelte` mounts into takes no box of its own, so the app
+   * bar, the strips and `.app-main` are the body's flex items. As a plain block
+   * it would be as tall as its content, and the review's height, which comes
+   * down a flex chain from `<body>`, would stop here. */
+  #app-root {
+    display: contents;
+  }
+}
+
+/* Everything under the app bar: the strips and the views. The review sizes
+ * itself from this box's height, through `.app-main`, when its media query
+ * says the window is big enough to fit it without scrolling. */
+@layer components {
+  .app-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  /* The views' column. Not `container`, which is Tailwind's own utility. */
+  .app-main {
+    width: 100%;
+    max-width: 70rem;
+    margin-inline: auto;
+    padding: 1.5rem 1.5rem 2rem;
   }
 }
 
@@ -103,13 +173,4 @@
  * the rest `btn-ghost`. */
 @utility segmented {
   @apply inline-flex flex-wrap gap-0.5 rounded-[10px] bg-surface p-0.5 ring-1 ring-border ring-inset;
-}
-
-/* A native field has a font of its own (a textarea is monospace). A field that
- * carries `control` has no old rule to inherit it from, and preflight, which
- * would reset it, is not loaded. In the base layer so `text-sm` still wins. */
-@layer base {
-  :where(input, select, textarea).control {
-    font: inherit;
-  }
 }

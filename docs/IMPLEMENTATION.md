@@ -370,14 +370,14 @@ After: R1-04. Checked by: the gate.
 
 Read: `src/lib/styles/`. After: R1-05, R1-06, R1-07. Checked by: the gate.
 
-- [ ] `app.css` and `tokens.css` are deleted. No component uses a class that
+- [x] `app.css` and `tokens.css` are deleted. No component uses a class that
       only they defined.
-- [ ] A test renders every view from R1-01 and fails if any element's computed
+- [x] A test renders every view from R1-01 and fails if any element's computed
       colour, background or border colour is not a `ninja-design` token, or a
       token at a stated alpha.
-- [ ] A check in `just check` fails on a colour literal in any `.svelte`, `.ts`
+- [x] A check in `just check` fails on a colour literal in any `.svelte`, `.ts`
       or `.css` file outside `src/dev/` and the dev portal.
-- [ ] `dev.css` still styles the dev portal and loads only there.
+- [x] `dev.css` still styles the dev portal and loads only there.
 
 ---
 

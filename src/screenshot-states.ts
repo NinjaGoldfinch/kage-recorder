@@ -1,0 +1,358 @@
+import { expect, vi } from "vitest";
+import { call } from "./bridge";
+import { useLayoutFonts } from "./layout-fonts";
+import App from "./lib/App.svelte";
+import { client, setClientGame, setClientLcu } from "./lib/stores/client.svelte";
+import { initDaemonStatus, whenDaemonReachable } from "./lib/stores/daemon.svelte";
+import { addNote } from "./lib/stores/gameReview.svelte";
+import { applyDefaultSort, refreshDiskUsage, refreshLibrary } from "./lib/stores/library.svelte";
+import { review, setDuration } from "./lib/stores/review.svelte";
+import { loadAudioSettings, syncFromPrefs } from "./lib/stores/settings.svelte";
+import { initStatus, stopStatusPolling } from "./lib/stores/status.svelte";
+import { clearToast, toast } from "./lib/stores/toast.svelte";
+import { refreshUpdateStatus } from "./lib/stores/update.svelte";
+import { mockTransport } from "./lib/transport/mock";
+import { forgetThemeCache, loadPrefs } from "./prefs";
+import { initRouting, mountApp, showView } from "./router";
+
+/**
+ * What the screenshot suite and the token test both render: the states of the
+ * window, the sizes they are drawn at, and the boot that mounts `App.svelte`
+ * over the mock transport the way `main.ts` does. If `main.ts` changes, change
+ * `boot` with it. To add a state, add an entry to `STATES`.
+ *
+ * Beside `layout-fonts.ts`, not under `src/lib`: a module only tests import
+ * is not part of the application, or of its coverage.
+ */
+export const SIZES: [number, number][] = [
+  [960, 640],
+  [1920, 1080],
+];
+export const NOW = Date.parse("2025-08-20T12:00:00Z");
+
+export const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const $ = <T extends Element = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector);
+
+// --- Answers the mock does not give -----------------------------------------
+
+type Answer = (args?: Record<string, unknown>) => unknown;
+const overrides = new Map<string, Answer>();
+
+/** A flat tile, its colour taken from the key: no text, so no font is needed. */
+function tile(key: string): string {
+  let h = 0;
+  for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="hsl(${h % 360} 45% 45%)"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+function iconSet(request: Record<string, unknown>) {
+  const out: Record<string, Record<string, string>> = {};
+  const fields: [string, string][] = [
+    ["champions", "champions"],
+    ["items", "items"],
+    ["spells", "spells"],
+    ["spellIds", "spell_ids"],
+    ["runes", "runes"],
+    ["positions", "positions"],
+    ["profileIcons", "profile_icons"],
+  ];
+  for (const [from, to] of fields) {
+    out[to] = {};
+    for (const key of (request[from] as unknown[] | undefined) ?? []) {
+      out[to][String(key)] = tile(`${to}:${key}`);
+    }
+  }
+  return out;
+}
+
+const realInvoke = mockTransport.invoke.bind(mockTransport);
+
+function answerFromTheSuite() {
+  vi.spyOn(mockTransport, "invoke").mockImplementation((command, args) => {
+    const override = overrides.get(command);
+    if (override) return Promise.resolve(override(args as Record<string, unknown>)) as never;
+    if (command === "resolve_icons") {
+      const request = (args as { request?: Record<string, unknown> } | undefined)?.request ?? {};
+      return Promise.resolve(iconSet(request)) as never;
+    }
+    if (command === "get_autostart") {
+      return Promise.resolve({ enabled: false, supported: true }) as never;
+    }
+    return realInvoke(command, args);
+  });
+}
+
+// --- Boot -------------------------------------------------------------------
+
+export async function pause() {
+  await frame();
+  await frame();
+  await sleep(150);
+}
+
+export async function boot() {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  answerFromTheSuite();
+  localStorage.clear();
+
+  const style = document.createElement("style");
+  style.textContent =
+    "*,*::before,*::after{animation:none !important;transition:none !important;caret-color:transparent !important}";
+  document.head.append(style);
+  await useLayoutFonts();
+
+  const host = document.createElement("div");
+  host.id = "app-root";
+  document.body.append(host);
+
+  // Mirrors `main.ts`.
+  forgetThemeCache();
+  initDaemonStatus();
+  void refreshUpdateStatus();
+  initRouting();
+  mountApp(App, host);
+  whenDaemonReachable(() => {
+    void refreshLibrary();
+    void refreshDiskUsage();
+    void loadPrefs().then((prefs) => {
+      syncFromPrefs();
+      applyDefaultSort(prefs.defaultSort);
+    });
+  });
+
+  // One poll's worth, the real one, so About reads what `npm run dev` shows.
+  initStatus();
+  await vi.waitFor(() => expect(client.game).not.toBeNull());
+  stopStatusPolling();
+
+  await vi.waitFor(() => expect($("#library-view article")).not.toBeNull());
+  await pause();
+}
+
+// --- States -----------------------------------------------------------------
+
+export interface State {
+  name: string;
+  enter: () => Promise<void> | void;
+  /** Run before each size, for what has a timer of its own. */
+  perSize?: () => Promise<void> | void;
+  leave?: () => Promise<void> | void;
+  /** Elements whose text varies between machines. */
+  mask?: () => Element[];
+}
+
+const fixtureLcu = () => call<Parameters<typeof setClientLcu>[0]>("lcu_status");
+const fixtureGame = () => call<Parameters<typeof setClientGame>[0]>("game_state_status");
+
+async function restoreClient() {
+  setClientLcu(await fixtureLcu());
+  setClientGame(await fixtureGame());
+}
+
+function scrollTop() {
+  const scroll = $(".app-scroll");
+  if (scroll) scroll.scrollTop = 0;
+}
+
+async function backToLibrary() {
+  showView("library");
+  scrollTop();
+  await pause();
+}
+
+async function openReview(): Promise<void> {
+  showView("library");
+  await vi.waitFor(() => expect($("#library-view article")).not.toBeNull());
+  const rows = await call<{ id: number; duration_s: number | null }[]>("list_recordings");
+  $<HTMLElement>("#library-view article")?.click();
+  await vi.waitFor(() => expect($(".video-error")).not.toBeNull());
+  // The row's own length, so the timeline agrees with the header.
+  setDuration(rows.find((r) => r.id === 14)?.duration_s ?? 1700);
+  await vi.waitFor(() => expect(review.shown.length).toBeGreaterThan(0));
+  await pause();
+}
+
+async function closeReview() {
+  $<HTMLElement>("#review-view .back-btn")?.click();
+  await backToLibrary();
+}
+
+const reviewMask = () => Array.from(document.querySelectorAll(".video-error code"));
+
+function settings(heading: string): State {
+  return {
+    name: `settings-${heading
+      .toLowerCase()
+      .replace(/&/g, "")
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")}`,
+    enter: async () => {
+      showView("settings");
+      await pause();
+    },
+    // After each resize: the section is chosen through the list, which is how
+    // a person reaches it, and the page is put back at the top.
+    perSize: async () => {
+      const scroll = $(".app-scroll");
+      const item = [
+        ...document.querySelectorAll<HTMLButtonElement>("#settings-view nav button"),
+      ].find((b) => b.textContent?.trim().startsWith(heading));
+      if (!scroll || !item) throw new Error(`no settings section ${heading}`);
+      item.click();
+      scroll.scrollTop = 0;
+      await pause();
+    },
+    leave: backToLibrary,
+  };
+}
+
+const lcuClosed = {
+  connected: false,
+  phase: null,
+  summoner: null,
+  profile_icon_id: null,
+  error: null,
+};
+
+function clientCard(
+  lcu: Parameters<typeof setClientLcu>[0],
+  game: Parameters<typeof setClientGame>[0],
+): State {
+  return {
+    name: "",
+    enter: async () => {
+      setClientLcu(lcu);
+      setClientGame(game);
+      $<HTMLElement>(".client-pill")?.click();
+      await pause();
+    },
+    leave: async () => {
+      $<HTMLElement>(".client-pill")?.click();
+      await restoreClient();
+      await pause();
+    },
+  };
+}
+
+export const STATES: State[] = [
+  {
+    name: "library-empty",
+    enter: async () => {
+      overrides.set("list_recordings", () => []);
+      overrides.set("get_disk_usage", () => ({
+        total_bytes: 0,
+        recording_count: 0,
+        free_bytes: 214_000_000_000,
+      }));
+      setClientLcu(lcuClosed);
+      setClientGame({ state: "Idle", last_finalized: null, recording_elapsed_s: null });
+      await refreshLibrary();
+      await refreshDiskUsage();
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("list_recordings");
+      overrides.delete("get_disk_usage");
+      await restoreClient();
+      await refreshLibrary();
+      await refreshDiskUsage();
+      await pause();
+    },
+  },
+  { name: "library-rows", enter: pause },
+  { name: "review-markers", enter: openReview, leave: closeReview, mask: reviewMask },
+  {
+    name: "review-notes",
+    enter: async () => {
+      await openReview();
+      await addNote(240_000, "good", "Clean trade into the first dragon");
+      await addNote(1_105_000, "mistake", "Walked up with no vision");
+      $<HTMLElement>("#rail-tab-events")?.click();
+      await pause();
+    },
+    leave: closeReview,
+    mask: reviewMask,
+  },
+  settings("Appearance"),
+  settings("Background & tray"),
+  settings("Notifications"),
+  settings("Audio"),
+  {
+    // The saved microphone is not among the active inputs: the picker still
+    // shows it, by the name the daemon stored.
+    ...settings("Audio"),
+    name: "settings-audio-mic-not-connected",
+    enter: async () => {
+      overrides.set("get_audio_preset", () => ({
+        preset: "game_mic",
+        mic_device_id: "{0.0.1.00000000}.{9d1f0c52-unplugged}",
+        mic_name: "Rode NT-USB",
+      }));
+      await loadAudioSettings();
+      showView("settings");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("get_audio_preset");
+      await loadAudioSettings();
+      await backToLibrary();
+    },
+  },
+  settings("Capture"),
+  settings("Storage"),
+  settings("Advanced"),
+  { ...settings("About"), name: "settings-about-update-offered" },
+  {
+    name: "objectives",
+    enter: async () => {
+      showView("objectives");
+      await pause();
+    },
+    leave: backToLibrary,
+  },
+  {
+    ...clientCard(lcuClosed, { state: "Idle", last_finalized: null, recording_elapsed_s: null }),
+    name: "client-closed",
+  },
+  {
+    ...clientCard(
+      {
+        connected: true,
+        phase: "ChampSelect",
+        summoner: "FixtureSummoner#OCE",
+        profile_icon_id: 29,
+        error: null,
+      },
+      { state: "ClientRunning", last_finalized: null, recording_elapsed_s: null },
+    ),
+    name: "client-champ-select",
+  },
+  {
+    ...clientCard(
+      {
+        connected: true,
+        phase: "InProgress",
+        summoner: "FixtureSummoner#OCE",
+        profile_icon_id: 29,
+        error: null,
+      },
+      { state: "Recording", last_finalized: null, recording_elapsed_s: 754 },
+    ),
+    name: "client-recording",
+  },
+  {
+    name: "toast-info",
+    enter: () => {},
+    perSize: () => toast("Rescanned the recordings folder: nothing new."),
+    leave: () => clearToast(),
+  },
+  {
+    name: "toast-error",
+    enter: () => {},
+    perSize: () => toast("Couldn't delete the recording: the file is in use.", "error"),
+    leave: () => clearToast(),
+  },
+];

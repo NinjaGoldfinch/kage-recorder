@@ -11,9 +11,8 @@
 
   Every view lives here now.
 
-  It imports no stylesheet. `index.html` links `styles/main.css` and then
-  `styles/app.css` (which pulls in `tokens.css`) before first paint; a
-  stylesheet arriving later over a JS import would paint unstyled first.
+  It imports no stylesheet. `index.html` links `styles/main.css`, the
+  window's only stylesheet, before first paint; a stylesheet arriving later over a JS import would paint unstyled first.
 
   **No `{@html}` on any recording-derived string** anywhere below this point.
   `db::reconcile` imports whatever video file the user drops into the folder,
@@ -70,7 +69,7 @@ $effect(() => {
 
   <CaptureStrip />
 
-  <main class="container">
+  <main class="app-main">
     <section bind:this={libraryNode} id="library-view">
       <Library />
     </section>
