@@ -1081,5 +1081,10 @@ re-runs a remux, a trim or a summary pass.
 
 `retention::has_room_to_record` runs as a preflight from both
 `Supervisor::start_recording` and the manual `start_recording` command, and
-refuses below **1 GiB free** on the recordings volume. It fails *open* on a
+refuses below one hour of recording at the chosen video level on the
+recordings volume: the level's bitrate plus one 160 kbps audio track, about
+2.3, 3.7 and 5.5 GB (decimal) for Smaller, Standard and Sharper
+(`retention::min_free_bytes_to_record`, from `video::params`). The level is read
+once at the recording's start and used for both the floor and the encoder, so
+they agree; a missing or unrecognised level is Standard. It fails *open* on a
 stat error, because a check that could not run is not a reason to lose a game.

@@ -9,7 +9,7 @@ These are Kage's own records, written from this repository's history. Issue numb
 ```markdown
 # NNNN. The decision, stated as a sentence
 
-Status: accepted | superseded by NNNN
+Status: accepted | accepted; amended by NNNN | superseded by NNNN
 
 Origin: the ninja-recorder issue (`ninja-recorder#N`), and the date only if it is known.
 
@@ -63,3 +63,4 @@ Optional.
 | [0027](0027-review-belongs-to-a-game.md) | A review belongs to a game, and notes are in game time | accepted | §20 |
 | [0028](0028-keep-raw-league-documents.md) | Keep each game's raw League documents and re-derive from them | accepted | §21 |
 | [0029](0029-chosen-microphone-found-stood-in-or-waited-for.md) | A chosen microphone is found again, stood in for, or waited for | accepted | the saved-microphone bug |
+| [0030](0030-free-space-floor-follows-video-level.md) | The free-space floor is one hour of recording at the chosen level | accepted | §6 |

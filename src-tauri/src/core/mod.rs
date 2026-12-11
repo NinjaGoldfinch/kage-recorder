@@ -443,14 +443,16 @@ pub struct LcuStatus {
 // ---------------------------------------------------------------- recorder
 
 pub fn start_recording(ctx: &Ctx) -> Result<(), String> {
-    if !retention::has_room_to_record(&ctx.recordings_dir) {
+    // Read once: the floor and the bitrate come from the same level.
+    let quality = ctx.db.get_video_quality().map_err(|e| e.to_string())?;
+    if !retention::has_room_to_record(&ctx.recordings_dir, quality) {
         return Err("Not enough free disk space to start recording".to_string());
     }
     let config = RecordConfig {
         output_dir: ctx.recordings_dir.clone(),
         file_stem: format!("recording-{}", chrono_stamp()),
         audio: ctx.db.get_audio_preset().map_err(|e| e.to_string())?,
-        video: crate::recorder::video::params(ctx.db.get_video_quality().map_err(|e| e.to_string())?),
+        video: crate::recorder::video::params(quality),
     };
     ctx.recorder
         .lock()

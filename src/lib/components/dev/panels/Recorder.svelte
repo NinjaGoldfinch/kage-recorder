@@ -26,7 +26,9 @@ const ctx = devContext();
 const env = $derived(ctx.env);
 const health = $derived(dev.health);
 const recorder = $derived(health?.recorder ?? null);
-const lowSpace = $derived((health?.free_bytes ?? Number.POSITIVE_INFINITY) < 1024 ** 3);
+const lowSpace = $derived(
+  (health?.free_bytes ?? Number.POSITIVE_INFINITY) < (health?.record_floor_bytes ?? 0),
+);
 </script>
 
 <PanelHead
@@ -54,8 +56,8 @@ const lowSpace = $derived((health?.free_bytes ?? Number.POSITIVE_INFINITY) < 102
         [
           "Preflight",
           lowSpace
-            ? "would REFUSE — under the 1 GiB minimum"
-            : "would allow — at least 1 GiB free",
+            ? `would REFUSE — under the ${bytes(health.record_floor_bytes)} minimum`
+            : `would allow — at least ${bytes(health.record_floor_bytes)} free`,
         ],
       ]}
     />

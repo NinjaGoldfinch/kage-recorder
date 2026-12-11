@@ -247,6 +247,7 @@ const deathsHint = $derived.by(() => {
               <label class="flex items-baseline gap-2">
                 <input
                   type="checkbox"
+                  class="accent-text-2"
                   checked={objective.ticked}
                   onchange={(e) => void setTicked(objective.objective_id, e.currentTarget.checked)}
                 />

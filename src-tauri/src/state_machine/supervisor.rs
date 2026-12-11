@@ -1450,8 +1450,19 @@ impl Supervisor {
     /// than silently wrong; not expected to occur outside that manual
     /// double-start collision.
     fn start_recording(self: &Arc<Self>) {
-        if !crate::retention::has_room_to_record(&self.recordings_dir) {
-            error!("state_machine", "refusing to start recording: insufficient free disk space");
+        // Read once, at this recording's start: the floor and the encoder's
+        // bitrate come from the same level, so they always agree.
+        let quality = self.db.get_video_quality().unwrap_or_else(|e| {
+            warn!("state_machine", "could not read the video quality ({e}), using the default");
+            Default::default()
+        });
+        if !crate::retention::has_room_to_record(&self.recordings_dir, quality) {
+            let free = crate::retention::free_space_bytes(&self.recordings_dir).unwrap_or(0);
+            error!(
+                "state_machine",
+                "refusing to start recording: {free} bytes free, {} needed at {quality:?}",
+                crate::retention::min_free_bytes_to_record(quality)
+            );
             self.emit(SupervisorEvent::RecordingFailed(
                 "not enough free disk space to record this game".into(),
             ));
@@ -1480,10 +1491,7 @@ impl Supervisor {
             }),
             // Per recording too: a level chosen during a game is the next
             // game's, never this one's.
-            video: crate::recorder::video::params(self.db.get_video_quality().unwrap_or_else(|e| {
-                warn!("state_machine", "could not read the video quality ({e}), using the default");
-                Default::default()
-            })),
+            video: crate::recorder::video::params(quality),
         };
         // What the recording starts with, for saving a microphone it finds
         // again: `start` consumes the config.

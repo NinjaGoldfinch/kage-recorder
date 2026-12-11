@@ -71,7 +71,8 @@ mod tests {
 
     #[test]
     fn an_unrecognised_value_parses_to_nothing_and_so_reads_as_standard() {
-        // `Db::get_video_quality` takes `unwrap_or_default` of this.
+        // `Db::get_video_quality` falls back to the default, with a warning,
+        // when this gives `None` for a value that is there.
         for value in ["", "Standard", "high", "8"] {
             let level = VideoQuality::parse(value).unwrap_or_default();
             assert_eq!(level, VideoQuality::Standard, "{value:?}");

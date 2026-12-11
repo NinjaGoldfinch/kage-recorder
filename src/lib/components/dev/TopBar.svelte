@@ -10,8 +10,10 @@ import Pill from "./Pill.svelte";
 const health = $derived(dev.health);
 const dbPath = $derived(dev.env ? splitDbPath(dev.env.db_path) : null);
 
-/** Under a gigabyte is the point the recorder starts refusing. */
-const lowSpace = $derived((health?.free_bytes ?? Number.POSITIVE_INFINITY) < 1024 ** 3);
+/** Under the floor is the point the recorder starts refusing. */
+const lowSpace = $derived(
+  (health?.free_bytes ?? Number.POSITIVE_INFINITY) < (health?.record_floor_bytes ?? 0),
+);
 </script>
 
 <header class="dev-topbar">

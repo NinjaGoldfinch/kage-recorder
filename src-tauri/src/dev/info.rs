@@ -97,6 +97,8 @@ pub struct DevHealth {
     pub recorder: DevRecorderView,
     pub total_bytes: i64,
     pub free_bytes: i64,
+    /// What the next recording needs free, at the level chosen now.
+    pub record_floor_bytes: i64,
     pub counts: RowCounts,
     pub policy: db::RetentionPolicy,
     pub replay_running: bool,
@@ -148,6 +150,9 @@ pub fn dev_health(
         recorder,
         total_bytes: ctx.db.total_size_bytes().map_err(|e| e.to_string())?,
         free_bytes: retention::free_space_bytes(&ctx.recordings_dir).unwrap_or(0) as i64,
+        record_floor_bytes: retention::min_free_bytes_to_record(
+            ctx.db.get_video_quality().unwrap_or_default(),
+        ) as i64,
         counts,
         policy: ctx.db.get_retention_policy().map_err(|e| e.to_string())?,
         replay_running: super::dev_state().replay.lock().map_err(|e| e.to_string())?.is_some(),
