@@ -7,9 +7,12 @@
 // things — move a number, and push a tag — and never invokes a compiler.
 //
 // The model, in one line: **package.json's version is what we are building
-// toward**, and every commit on main publishes an alpha prerelease of it.
+// toward**. Nothing publishes because a commit landed on main. An alpha is a
+// manual run of ci.yml on main with `publish_release`, named
+// <version>-alpha.N, where N counts commits since the one that declared the
+// version. A stable release is a tag that `cut` pushes.
 //
-//   npm run release -- next 1.0.0   declare it; alphas become 1.0.0-alpha.N
+//   npm run release -- next 1.0.0   declare it, on a branch, for a pull request
 //   npm run release -- cut          it is ready; tag v<declared>, CI ships it
 //
 // See DEVELOPMENT.md §15.
@@ -51,9 +54,10 @@ function compare(a, b) {
 /**
  * Refuses to act on a tree that is not exactly what CI will see.
  *
- * Both subcommands push, and both are read back by a workflow that builds
- * from the pushed ref. Acting on a dirty or stale tree means tagging a
- * commit that does not contain what was just looked at.
+ * Both subcommands start from main and are read back by a workflow that
+ * builds from what they push (a tag for `cut`, a branch for `next`). Acting on
+ * a dirty or stale tree means tagging a commit that does not contain what was
+ * just looked at.
  */
 function requireCleanMain() {
   if (git("status", "--porcelain")) {
@@ -83,13 +87,52 @@ function next(version) {
 
   const pkg = JSON.parse(readFileSync(PKG, "utf8"));
   if (pkg.version === version) fail(`already declared ${version}`);
-  pkg.version = version;
-  writeFileSync(PKG, `${JSON.stringify(pkg, null, 2)}\n`);
 
-  git("add", PKG);
-  git("commit", "-m", `chore(release): work toward ${version}`);
-  git("push", "origin", "main");
-  console.log(`declared ${version}; the next push to main publishes ${version}-alpha.N`);
+  // Every refusal comes before anything is changed, so a refusal leaves the
+  // tree clean and on main. `main` takes no direct push (it requires a pull
+  // request and signed commits), so the declaration goes on a branch of its own.
+  const branch = `release-next-${version}`;
+  // `git branch --list` and `ls-remote` print nothing when the branch is
+  // absent, where `rev-parse` would throw.
+  if (git("branch", "--list", branch)) fail(`branch ${branch} already exists here`);
+  if (git("ls-remote", "--heads", "origin", branch)) {
+    fail(`branch ${branch} already exists on origin`);
+  }
+
+  git("switch", "-c", branch);
+  let committed = false;
+  try {
+    pkg.version = version;
+    writeFileSync(PKG, `${JSON.stringify(pkg, null, 2)}\n`);
+    git("add", PKG);
+    // No signing flag either way: the person's own git configuration decides.
+    git("commit", "-m", `chore(release): work toward ${version}`);
+    committed = true;
+    git("push", "-u", "origin", branch);
+  } catch (err) {
+    console.error(`error: stopped on branch ${branch}: ${err.message}`);
+    console.error(
+      committed
+        ? "the change is committed there but not pushed; nothing was deleted"
+        : "the change is not committed; package.json is edited and staged on that branch; nothing was deleted",
+    );
+    process.exit(1);
+  }
+  git("switch", "main");
+
+  console.log(`declared ${version} on branch ${branch}, and pushed it.`);
+  console.log(`open the pull request: ${pullRequestUrl(branch)}`);
+  console.log(
+    `once it merges, an alpha is a manual run of ci.yml on main with publish_release; it is named ${version}-alpha.N, where N counts commits since the declaration.`,
+  );
+}
+
+/** Where to open a pull request for `branch`, or just its name if the remote is not GitHub. */
+function pullRequestUrl(branch) {
+  const remote = git("remote", "get-url", "origin");
+  const m = remote.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/);
+  if (!m) return `branch ${branch} on ${remote}`;
+  return `https://github.com/${m[1]}/${m[2]}/compare/main...${branch}?expand=1`;
 }
 
 function cut() {

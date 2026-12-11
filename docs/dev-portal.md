@@ -182,8 +182,7 @@ under the app data folder is the devtools build's own:
 Sharing one folder would put two daemons recording every game into **one file**, one `recordings` table and one resume sweep, which corrupts both builds' copy of each game. Why the folder is split rather than given a per-build file name is in
 [daemon.md](daemon.md#the-pipe), "Each build has its own data folder".
 
-A devtools install therefore starts with an **empty library**, including one
-upgraded from a build that shared the release folder. To get data into it:
+A devtools install therefore starts with an **empty library**. To get data into it:
 
 - **Seed** writes rows, markers and samples; its Review-ready preset copies
   `fixtures/sample.mp4` so the player has a file that decodes.

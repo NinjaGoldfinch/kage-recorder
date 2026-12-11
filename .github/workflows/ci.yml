@@ -3,28 +3,29 @@ name: CI
 on:
   push:
     branches: [main]
-    # A stable release is cut by pushing a tag, and only ever by a person
-    # running `npm run release -- cut`. Everything that lands on main
-    # publishes an *alpha prerelease* instead (DEVELOPMENT.md §15).
+    # A push to main builds and tests and publishes nothing. A stable
+    # release is a pushed tag, made by a person running `npm run release --
+    # cut`. An alpha is a manual run on main (below). No release is ever
+    # published by a push to main.
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
   # Pull requests run `test` only (see `build` below), so a manual run is
   # how the full matrix — including the devtools bundle — gets exercised
   # from a branch before it is merged. A manual run only builds unless
-  # `publish_release` is set, which is both how the release path gets
-  # tested off main and the escape hatch for re-cutting a release from a
-  # commit whose own run was lost.
+  # `publish_release` is set, and that input publishes an alpha only on
+  # main: on any other ref the `version` job fails with an error, because a
+  # release is a person's act on main.
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Mint a version and publish a release"
+        description: "Publish an alpha (only on main; fails on any other ref)"
         type: boolean
         default: false
 
 # Superseded pull-request runs are cancelled, which is most of the minute
-# saving. Pushes to main are deliberately NOT grouped together: each one
-# owes a release, so cancelling an in-flight run because a second commit
-# landed would silently drop that commit's build.
+# saving. Pushes to main are deliberately NOT grouped together: each
+# push's build and test result is wanted, so cancelling an in-flight run
+# because a second commit landed would leave that commit unchecked.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -36,15 +37,14 @@ jobs:
   #
   # **The number a human moves, and the number CI counts.** `package.json`
   # holds the version being built toward, and only `npm run release -- next`
-  # changes it. CI never invents one — it appends `-alpha.<commits since the
-  # newest stable tag>`, which keeps the property the old commit-distance
-  # scheme was built around: the version is a pure function of the commit, so
-  # two pushes landing at once cannot claim the same one and re-running a
-  # commit updates its own release rather than minting a second.
+  # changes it. CI never invents one: it appends `-alpha.<N>`, where N counts
+  # commits since the commit that declared the version. The version is a pure
+  # function of the commit, so two runs cannot claim the same one and
+  # re-running a commit updates its own release rather than minting a second.
   #
-  # What changed is that the *base* no longer moves on its own. It used to
-  # advance a minor per commit, which made `1.0.0` a number you arrived at by
-  # accident rather than declared (DEVELOPMENT.md §15).
+  # Which runs publish: a pushed stable tag, and a manual run on main with
+  # `publish_release`. A push to main does not. `publish_release` on any other
+  # ref fails here, before anything compiles.
   #
   # Skipped entirely on pull requests, which neither build nor release.
   version:
@@ -84,6 +84,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           FORCE: ${{ inputs.publish_release }}
           REF: ${{ github.ref }}
+          CAN_PUBLISH: ${{ steps.can_publish.outputs.can_publish }}
         run: |
           set -euo pipefail
           declared=$(node -p "require('./package.json').version")
@@ -94,6 +95,14 @@ jobs:
           # ambiguous enough that not every grep accepts it (ugrep rejects it
           # outright), and this is not worth depending on the runner's.
           newest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed '/-/d' | sort -V | tail -1)
+
+          # A release is a person's act on main (an alpha) or a pushed stable
+          # tag. Asking to publish from anywhere else is refused here, so it is
+          # said before a bundle is built. `inputs` is empty on a push.
+          if [ "$FORCE" = "true" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::publish_release is only allowed on main (this run is on $REF); a release from any other ref is refused" >&2
+            exit 1
+          fi
 
           if [ "${REF#refs/tags/v}" != "$REF" ]; then
             # A tag push: the deliberate act. `release.mjs` only ever tags the
@@ -106,45 +115,61 @@ jobs:
               exit 1
             fi
             channel=stable
-            release=true
-          else
-            if [ -n "$newest" ] && [ "${newest#v}" = "$declared" ]; then
-              # Alphas of an already-released version sort *below* it —
-              # 0.9.0-alpha.1 < 0.9.0 — so every one would be invisible to the
-              # updater. Declare the next version first.
-              echo "::error::package.json still says $declared, which is already released as $newest. Run: npm run release -- next <x.y.z>" >&2
-              exit 1
+            # Only the push of the tag publishes. A manual run on a tag builds.
+            if [ "$EVENT" = "push" ]; then
+              release=true
+            else
+              release=false
             fi
+          else
             # Anchored on the commit that *declared* this version, not on the
             # newest stable tag. Those coincide only when a declaration
             # immediately follows a cut, and when they diverge the number is
-            # nonsense: 1.0.0 was declared eleven commits after v0.188.0, so
-            # its first alpha published as `1.0.0-alpha.11`. The counter is
-            # meant to say "the Nth alpha of the version being built toward",
-            # which is what people read it as.
+            # nonsense. N counts commits since the declaring commit, plus one,
+            # so the declaring commit's own build is alpha.1; after a merge
+            # commit the first possible alpha is a higher number, and alphas
+            # published by hand leave gaps.
             #
             # `-S` finds the commit where that exact version string entered
-            # package.json, so the declaration's own build is alpha.1.
+            # package.json.
             anchor=$(git log -1 --format=%H -S"\"version\": \"$declared\"" -- package.json)
             if [ -n "$anchor" ]; then
               n=$(( $(git rev-list --count "${anchor}..HEAD") + 1 ))
             elif [ -n "$newest" ]; then
               # No anchor: the version predates this scheme, or history was
-              # rewritten under it. Fall back to the old measure rather than
-              # publishing everything as alpha.1.
+              # rewritten under it. Fall back to the distance from the newest
+              # stable tag rather than publishing everything as alpha.1.
               n=$(git rev-list --count "${newest}..HEAD")
             else
               n=$(git rev-list --count HEAD)
             fi
             version="${declared}-alpha.${n}"
             channel=alpha
-            # A plain manual run builds without publishing, so an installer
-            # produced off a branch never claims to be a release.
-            if [ "$EVENT" = "push" ] || [ "$FORCE" = "true" ]; then
+            # Only a manual run that asks for it publishes, and the guard above
+            # has already limited that to main. A push to main, a plain manual
+            # run and a run on a branch build without publishing.
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$FORCE" = "true" ]; then
               release=true
             else
               release=false
             fi
+          fi
+
+          if [ "$channel" = "alpha" ] && [ -n "$newest" ] && [ "${newest#v}" = "$declared" ]; then
+            # Alphas of an already-released version sort *below* it —
+            # 0.9.0-alpha.1 < 0.9.0 — so every one would be invisible to the
+            # updater. A run that would publish stops; one that only builds
+            # says so and carries on.
+            if [ "$release" = "true" ]; then
+              echo "::error::package.json still says $declared, which is already released as $newest. Run: npm run release -- next <x.y.z>" >&2
+              exit 1
+            fi
+            echo "::warning::package.json still says $declared, which is already released as $newest. Declare the next version before publishing an alpha: npm run release -- next <x.y.z>"
+          fi
+
+          # Asked to publish and cannot: say so rather than skip silently.
+          if [ "$release" = "true" ] && [ "$CAN_PUBLISH" != "true" ]; then
+            echo "::warning::This run asked to publish, but the signing key is not visible to it, so nothing will be published."
           fi
 
           echo "declared=$declared newest_stable=${newest:-<none>} -> $version ($channel, release=$release)"
@@ -757,16 +782,6 @@ jobs:
           }
           Write-Host "the installer ships the app alone, and its shortcut starts $named.exe"
 
-          # The hooks that remove the capture folder an earlier release
-          # installed (#220, #308). Named in tauri.windows.conf.json, and the
-          # devtools config is merged over that file, so this is where "both
-          # bundles carry them" is a fact rather than a reading of the merge
-          # rules.
-          if (-not (Select-String -Path $nsi.FullName -Pattern '^\s*!include\s+".*installer-hooks\.nsh"' -Quiet)) {
-            throw "installer.nsi does not include installer-hooks.nsh; an update would leave the earlier release's capture folder behind"
-          }
-          Write-Host "the installer includes the hooks that remove an earlier release's capture folder"
-
           # ffmpeg's licence texts and source record (#53). The staging step put
           # them in the resource folder; this reads back that the generated
           # installer actually installs each one.
@@ -785,39 +800,28 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Publishes a release for every commit that lands on main, from the
-  # bundles the matrix above just produced. Nothing is rebuilt.
+  # Publishes a release from the bundles the matrix above just produced.
+  # Nothing is rebuilt. It runs for a pushed stable tag and for a manual run
+  # on main with `publish_release`; a push to main never reaches it.
   #
   # `needs: [version, test, notices, build]` is the gate that makes this safe
   # to publish unattended rather than leave as a draft: it cannot start until
   # tsc, cargo test and clippy have all gone green on the same commit, and the
   # notices the installer carries match what it links, so "published" already
-  # means "tested". Publishing creates the tag, which
-  # becomes the base `version` counts from next time.
-  #
-  # This replaces the old release.yml, which triggered on a manually pushed
-  # tag and then had to go hunting for the ci.yml run that matched the
-  # commit. Running in the same workflow makes the artifacts local, so the
-  # cross-run download dance and its `actions: read` token are both gone.
+  # means "tested". Publishing creates the release's tag; `version` does not
+  # read the alpha tags, only the stable ones.
   release:
     name: Release
-    # Two conditions, and the second is a guard rather than policy.
-    #
-    # **Without it, the first push to main in a fresh clone publishes a
-    # release.** `version` sets `release=true` for any push to main, so merging
-    # a branch mints `<declared>-alpha.<n>`, builds two Windows bundles, and
-    # then fails partway through this job — *after* creating the GitHub Release
-    # — because the updater artifacts cannot be signed. That leaves a broken
-    # release to delete by hand, on a repository whose README says there are
-    # none.
+    # Two conditions. `version` decides whether this run is allowed to publish
+    # at all (a stable tag push, or a manual run on main asking for it); the
+    # second is whether this repository holds a signing key.
     #
     # `can_publish` comes from the `version` job because **the `secrets` context
-    # is not available in a job-level `if`** — it has to be read inside a step
+    # is not available in a job-level `if`**: it has to be read inside a step
     # and handed on as an output. The signing key doubles as the switch that
     # says "this repository is allowed to publish": a fork has none and quietly
-    # builds without publishing. This repository now holds the key, so it
-    # publishes — the pair is the same one v1 ships with, because the public
-    # half is baked into every installer already in the field.
+    # builds without publishing, and a run that asks to publish without the key
+    # builds and publishes nothing.
     if: needs.version.outputs.release == 'true' && needs.version.outputs.can_publish == 'true'
     needs: [version, test, notices, build]
     runs-on: ubuntu-latest
@@ -837,31 +841,28 @@ jobs:
           name: kage-windows-latest-${{ github.sha }}
           path: artifacts/windows
 
-      # Notes are derived from the commit range since the previous release,
-      # so each release describes its own changes instead of repeating a
-      # hardcoded blurb. Uses git log rather than GitHub's own generator
-      # because that one lists merged PRs only, and this repo mixes PRs
-      # with commits pushed straight to main — those would silently go
-      # unlisted. Merge commits are dropped as noise, as are the version-bump
-      # commits that older ranges still contain; nothing bumps a version in
-      # the repo any more. The previous release is the newest *tag*, which
-      # this job creates on every publish, so each range is exactly one
-      # commit's worth of changes unless a run failed. The standing install
-      # caveats are appended below the changelog; keep them in sync with
-      # docs/windows-verification.md as the capture-backend status changes.
+      # Notes are derived from a commit range, so each release describes its
+      # own changes instead of repeating a hardcoded blurb. Uses git log rather
+      # than GitHub's own generator because that one lists merged PRs only.
+      # Merge commits are dropped as noise. The range starts at the
+      # highest-sorting *other* tag (stable tags only, for a stable release),
+      # never the tag this run is creating. The standing install caveats are
+      # appended below the changelog.
       - name: Build release notes
         env:
           TAG: v${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
         run: |
-          # A stable release describes the whole cycle since the last stable
-          # one; an alpha describes the commit that produced it. Measuring
-          # both from the last stable tag would make every alpha repeat the
-          # entire changelog so far.
+          # A stable release lists the changes since the highest-sorting other
+          # stable tag; an alpha since the highest-sorting other tag of either
+          # kind. `$TAG` is left out of both: on a tag push the checkout holds
+          # it already, and a re-run of an alpha finds its own tag, so the range
+          # would be empty. `sort -V` puts `v2.0.0` below `v2.0.0-alpha.3`, so
+          # this is the highest-sorting tag, not always the latest release.
           if [ "$CHANNEL" = "stable" ]; then
-            PREV=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed '/-/d' | sort -V | tail -1)
+            PREV=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed '/-/d' | awk -v t="$TAG" '$0 != t' | sort -V | tail -1)
           else
-            PREV=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -1)
+            PREV=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | awk -v t="$TAG" '$0 != t' | sort -V | tail -1)
           fi
           # Two files, because they have two audiences. `changelog.md` is
           # what changed and nothing else — it goes into the update manifest,
@@ -874,13 +875,13 @@ jobs:
             echo "## What's changed"
             echo
             if [ -n "$PREV" ]; then
-              git log --no-merges --invert-grep --grep='^Bump version to' \
+              git log --no-merges \
                 --pretty=format:'- %s' "${PREV}..${GITHUB_SHA}"
               echo
               echo
               echo "**Full changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${GITHUB_SHA}"
             else
-              git log --no-merges --invert-grep --grep='^Bump version to' \
+              git log --no-merges \
                 --pretty=format:'- %s' "${GITHUB_SHA}"
               echo
             fi
@@ -899,7 +900,7 @@ jobs:
 
           ---
 
-          **This build is not fully verified.** v2 rebuilt the process model: the recorder is now a headless daemon and the window is a client of it. A live ranked game has now been captured end to end on real hardware: markers, the library row, playback and seeking, notifications raised with no window open, and a recording that carried on after the window was closed. What is still unchecked is the recorder being killed mid-game, the in-app updater's install half, and the resource budgets. Expect rough edges, and see https://github.com/NinjaGoldfinch/ninja-recorder/issues/130 for what is still being checked.
+          Kage records League of Legends games on Windows through Windows.Graphics.Capture and keeps a library of them. What a person checks before a build is promoted is in https://github.com/NinjaGoldfinch/kage-recorder/blob/main/docs/windows-verification.md.
 
           Unsigned build: Windows SmartScreen will warn on first run. No code-signing certificate is configured yet.
           CAVEATS

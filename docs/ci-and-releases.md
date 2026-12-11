@@ -20,9 +20,9 @@ flowchart TB
     subgraph MAIN["Push to main / manual dispatch"]
         T["<b>Test</b> (windows-latest)"]
         N["<b>Notices</b> (ubuntu)"]
-        V["<b>Version</b> (ubuntu)<br/>commit distance from<br/>the newest real tag"]
+        V["<b>Version</b> (ubuntu)<br/>settles the version, and whether<br/>this run may publish"]
         B["<b>Build</b> (windows ×2)<br/>native bundles:<br/>NSIS · devtools NSIS"]
-        R["<b>Release</b> (ubuntu)<br/>publishes from the bundles<br/>the run just produced"]
+        R["<b>Release</b> (ubuntu)<br/>only for a pushed stable tag or a<br/>manual run on main with publish_release<br/>publishes from the bundles the run produced"]
         V --> B
         V --> R
         T --> R
@@ -459,18 +459,27 @@ Settled **before anything compiles**, because the version is baked into the
 binary, the installer filename and the About block.
 
 `package.json`'s version is what the project is *building toward*, and only
-`npm run release -- next <x.y.z>` moves it. CI never invents one: see
-[ci-and-releases.md](ci-and-releases.md#version-and-channels) for the reasoning.
+`npm run release -- next <x.y.z>` moves it. CI never invents one: it only
+appends the alpha suffix.
 
 | Trigger | Version | Published as |
 |---|---|---|
-| push to `main` | `<declared>-alpha.<commits since this version was declared>` | prerelease |
+| push to `main` | the alpha form, `<declared>-alpha.<N>` | nothing: it builds and tests only, with or without the signing key |
 | push of a `v*` tag | the tag, cross-checked against `package.json` | stable release |
-| manual dispatch | the alpha form | nothing, unless `publish_release` |
+| manual run on `main` | the alpha form | nothing, unless `publish_release` is set; then an alpha prerelease |
+| manual run on any other branch or a tag | the alpha form, or the tag's version | nothing. With `publish_release` set, the `version` job fails with an error |
+
+No release is ever published by a push to `main`. Every release is a person's
+act: an alpha is a manual run of `ci.yml` on `main` with `publish_release` set
+(Actions → CI → Run workflow, or the factory's Alpha button, which dispatches
+on `main`), and a stable release is the tag `npm run release -- cut` pushes.
+`main` requires a pull request and signed commits, which is why a person's
+declaration of the next version arrives as a pull request.
 
 Still a pure function of the commit: the base comes from a file, the counter
-from `git rev-list --count` against the commit that declared it. Simultaneous pushes cannot claim the same version
-and re-running a commit updates its own release.
+from `git rev-list --count` against the commit that declared it. Simultaneous
+runs cannot claim the same version and re-running a commit updates its own
+release.
 
 **Alphas are prereleases, and that is load-bearing.** GitHub excludes
 prereleases from `/releases/latest/download/`, which is the stable channel's
@@ -488,23 +497,13 @@ workflow publishes to. They must name this repository: a manifest address pointi
 
 ### What a version number means
 
-`package.json`'s version is **what we are building toward**. Only `npm run release -- next <x.y.z>` changes it, in its own commit. CI never invents a version: on a push to `main` it appends `-alpha.<commits since this version was declared>`, so alphas read `1.0.0-alpha.1`, `1.0.0-alpha.2`, and the base moves only when a person moves it. The version is a **pure function of the commit**, so two pushes landing at once cannot claim the same one, and re-running a commit updates its own release rather than minting a second.
+`package.json`'s version is **what we are building toward**. Only `npm run release -- next <x.y.z>` changes it, in a commit of its own on a branch. CI never invents a version: on every run that is not a tag push it appends `-alpha.<N>`, where N is the number of commits since the commit that declared this version, plus one. N counts commits; it is not "the Nth alpha". Alphas are published by hand, so the numbers have gaps, and after a declaration merged with a merge commit the first alpha that can be published is `alpha.2`. The base moves only when a person moves it. The version is a **pure function of the commit**, so two runs cannot claim the same one, and re-running a commit updates its own release rather than minting a second.
 
-only when a declaration immediately follows a cut, and the first time they did
-not the number was nonsense: 1.0.0 was declared eleven commits after
-`v0.188.0`, so its first alpha published as `1.0.0-alpha.11`. The counter is
-read as "the Nth alpha of the version being built toward", so that is what it
-now counts: `git log -1 -S` finds the commit where the version string entered
-`package.json`, which makes the declaration's own build alpha.1. The purity property survives intact: the base comes from a file, the
-counter from `git rev-list --count`, and both are functions of the commit.
+The counter is anchored on the commit that *declared* the version, not on the newest stable tag. The two coincide only when a declaration immediately follows a cut, and when they did not the number was nonsense: 1.0.0 was declared eleven commits after `v0.188.0`, so its first alpha published as `1.0.0-alpha.11`. `git log -1 -S` finds the commit where the version string entered `package.json`. The purity property survives: the base comes from a file, the counter from `git rev-list --count`, and both are functions of the commit.
 
-A stable release is a tag push, and `npm run release -- cut` is the only thing
-that should produce one. CI cross-checks the tag against `package.json` and
-fails if they disagree, because a tag pushed by hand against a different tree
+A stable release is a tag push, and `npm run release -- cut` is the only thing that should produce one. CI cross-checks the tag against `package.json` and fails if they disagree, because a tag pushed by hand against a different tree would publish a release named after a version it does not contain. A manual run on a tag builds and publishes nothing. The script owns the version *decision* and never invokes a compiler; CI owns the build and never invents a version.
 
-A stable release is a tag push, and `npm run release -- cut` is the only thing that should produce one. CI cross-checks the tag against `package.json` and fails if they disagree, because a tag pushed by hand against a different tree would publish a release named after a version it does not contain. The script owns the version *decision* and never invokes a compiler; CI owns the build and never invents a version.
-
-**The guard that will actually fire.** Forgetting to declare the next version after cutting a release leaves `package.json` at a version that is already out, and alphas of it sort **below** it, since `0.9.0-alpha.1 < 0.9.0`, so every alpha would be invisible to the updater while looking perfectly fine in the releases list. CI fails the `version` job in that case, naming the command to run. `release.mjs` also refuses a `next` version at or below the newest stable tag: the version can only go up.
+**The guard that will actually fire.** Forgetting to declare the next version after cutting a release leaves `package.json` at a version that is already out, and alphas of it sort **below** it, since `0.9.0-alpha.1 < 0.9.0`, so every alpha would be invisible to the updater while looking perfectly fine in the releases list. A run that would publish fails the `version` job in that case, naming the command to run; a run that only builds prints a warning, so pushes to `main` between a cut and the next declaration still build and test. `release.mjs` also refuses a `next` version at or below the newest stable tag: the version can only go up.
 
 Alphas are prereleases, and that separates the channels ([decision 0026](decisions/0026-alphas-are-prereleases.md)).
 
@@ -514,13 +513,31 @@ Alphas are prereleases, and that separates the channels ([decision 0026](decisio
 
 ```bash
 npm run release -- cut              # tags the declared version; CI ships it
-npm run release -- next 1.0.0       # start building toward the next one
+npm run release -- next 1.0.0       # declare the next one, on a branch
 ```
 
-The script only moves a number and pushes a tag: it never builds. Forgetting
-`next` leaves `package.json` on a released version, and alphas of it sort
-*below* it, so the `version` job fails rather than publishing invisible
-builds.
+`cut` needs a clean `main` in sync with `origin`. It pushes only the tag, and
+CI publishes the stable release from that push. Tags matching `v*` without a
+`-` can be created only by the owner; the `-alpha.N` tags that the `release`
+job creates are outside that rule.
+
+`next` checks the same, that the version is above the newest stable tag, that
+it is not already declared and that the branch `release-next-<x.y.z>` exists
+neither locally nor on `origin`. Only then does it create that branch, edit
+`package.json`, commit with the person's own git configuration (it passes no
+signing flag), push the branch, switch back to `main` and print the address to
+open the pull request. It does not push to `main`, which requires a pull
+request and signed commits. If the commit or the push fails it says which
+branch it stopped on and whether the change is committed, and deletes nothing.
+
+To publish an alpha, run `ci.yml` on `main` with `publish_release` set:
+Actions → CI → Run workflow, or `gh workflow run ci.yml --ref main -f
+publish_release=true`. On any other ref that input fails the `version` job.
+
+The script only moves a number and pushes a tag or a branch: it never builds.
+Forgetting `next` leaves `package.json` on a released version, and alphas of
+it sort *below* it, so a run that would publish one fails rather than
+publishing invisible builds.
 
 ## Build
 
@@ -532,7 +549,7 @@ flowchart TB
     W2 -->|"yes"| FV
     WS --> FV["Check the staged ffmpeg against its pin<br/><small>stage-ffmpeg.ps1 -Verify</small>"]
     FV --> W5["tauri build → NSIS installer"]
-    W5 --> C["Assert the installer's shortcut starts the app,<br/>that it carries the installer hooks,<br/>and that it installs ffmpeg's licence texts<br/><small>MAINBINARYNAME, the installer-hooks.nsh include<br/>and ffmpeg\FFMPEG-* in the generated installer.nsi</small>"]
+    W5 --> C["Assert the installer's shortcut starts the app,<br/>and that it installs ffmpeg's licence texts<br/><small>MAINBINARYNAME and ffmpeg\FFMPEG-*<br/>in the generated installer.nsi</small>"]
     C --> U["Upload artifact (7-day retention)"]
     W5 -.->|"push / manual only"| W6["Second bundle: --features devtools"]
     W6 --> C
@@ -541,7 +558,9 @@ flowchart TB
 `tauri.windows.conf.json` bundles `src-tauri/target/ffmpeg/` as a resource,
 and `daemon::ffmpeg` and `lib.rs::ffmpeg_path` resolve `ffmpeg/ffmpeg.exe`
 under the resource directory at runtime. Nothing else is staged: the capture
-backend is part of the executable.
+backend is part of the executable. A Rust test in `daemon`
+(`the_bundle_stages_ffmpeg_where_it_is_looked_for`) pins the resource folder
+ffmpeg is looked for in, which is as far as a Linux gate can see.
 ffmpeg is resolved with `.ok()`: optional at runtime, so a missing binary
 degrades to unseekable-but-playable recordings. At build time it is not
 optional: the staging step fails the job if the download fails or does not
@@ -625,24 +644,12 @@ deliberate. Not building it keeps it out of the installer; naming the main
 binary decides the shortcut, and would still be needed the day this package
 grows a second binary that does have to ship.
 
-### The installer hooks that remove a capture folder
-
-`tauri.windows.conf.json` names `src-tauri/nsis/installer-hooks.nsh` as `bundle.windows.nsis.installerHooks`, and Tauri's template `!include`s it. The post-install and post-uninstall hooks remove a `$INSTDIR\libobs` folder left by an earlier release. Kage installs to a new folder, so a default install has nothing for them to remove. A test in `src-tauri/src/daemon/mod.rs` still pins them. Removing the hooks and the test is the owner's call. The capture worker needs no hook: it runs the main executable, so the template's own by-name kill ends it.
-
-The same build step reads the generated `installer.nsi` back and fails if it
-does not include the hooks. Both bundles are checked, because the devtools one
-is `tauri.devtools.conf.json` merged over the rest and the question is whether
-the merge kept the Windows file's `nsis` block. A Rust test in `daemon`
-(`the_bundle_stages_ffmpeg_where_it_is_looked_for`) pins the config key, the
-resource folder ffmpeg is looked for in, and that both hooks and their
-`RMDir /r` are still there, which is as far as a Linux gate can see: nothing
-here runs makensis before the Windows leg does, and nothing in CI runs an
-installer.
-
 ## Release
 
-Runs for every commit that lands on `main`, and for a manual dispatch that
-opts in via the `publish_release` input.
+Runs only for a pushed stable tag, and for a manual run on `main` with the
+`publish_release` input set. A push to `main` builds and tests and never
+reaches it, with or without the signing key. A run that asks to publish
+without the key builds, prints a warning and publishes nothing.
 
 ```mermaid
 sequenceDiagram
@@ -652,36 +659,35 @@ sequenceDiagram
     participant A as Workflow artifacts
     participant G as GitHub Releases
 
-    par on every push to main
+    par in the same run
         T->>T: tsc, cargo test ×2, clippy ×2
     and
         B->>A: upload the windows bundles
     end
-    Note over CI: needs [version, test, build],<br/>cannot start until both are green
+    Note over CI: needs [version, test, notices, build],<br/>cannot start until all are green
     CI->>A: download the bundles
     Note over CI: nothing is rebuilt
-    CI->>CI: git log since the newest tag → notes.md
+    CI->>CI: git log since the highest-sorting other tag → notes.md
     CI->>CI: append standing install caveats
-    CI->>CI: latest.json from the installer + its .sig
+    CI->>CI: latest.json (or alpha.json) from the installer + its .sig
     CI->>G: publish release v<version>, creating the tag
-    Note over G: the new tag becomes the base<br/>`version` counts from next time
     Note over G: installed Windows builds poll<br/>releases/latest/download/latest.json
 ```
 
-**It publishes rather than drafts.** The `needs: [version, test, build]` gate
+**It publishes rather than drafts.** The `needs: [version, test, notices, build]` gate
 already withholds this job until `tsc`, `cargo test` and `clippy` have all
 gone green on that exact commit, so "published" already means "tested". A
 human clicking Publish afterwards added latency, not a check.
 
-**Release notes** come from `git log` over the range since the previous
-release, not GitHub's own generator: that one lists merged PRs only, and this
-repo mixes PRs with commits pushed straight to `main`, which would silently go
-unlisted. Merge commits and old version-bump commits are filtered out.
-
-Because every successful run now creates a tag, each release's notes cover
-exactly one commit's worth of changes: unless a run failed before reaching
-this job, in which case the next one picks up the whole range since the last
-tag.
+**Release notes** come from `git log --no-merges` over a range, not GitHub's
+own generator, which lists merged PRs only. The range starts at the
+highest-sorting *other* tag: for a stable release, the highest other stable
+tag; for an alpha, the highest other tag of either kind. The tag the run is
+creating is left out, because on a tag push the checkout already holds it and
+a re-run of an alpha finds its own, which would make the range empty. `sort -V`
+puts `v2.0.0` below `v2.0.0-alpha.3`, so this is the highest-sorting tag, not
+always the latest release. The notes describe Kage and link to
+`docs/windows-verification.md`; the unsigned-build line follows them.
 
 **The devtools installer is never attached** to a release. See
 [dev-portal.md](dev-portal.md).

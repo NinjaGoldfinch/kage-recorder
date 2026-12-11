@@ -1126,11 +1126,6 @@ mod tests {
     /// map, which is the one this can read. It is optional at run time, so a
     /// build that staged it somewhere the daemon does not look would pass
     /// every other gate and show up as recordings that cannot be scrubbed.
-    ///
-    /// The hooks are pinned for the same reason: nothing on Linux runs
-    /// makensis, so a hook the config stopped naming would go unnoticed. What
-    /// they do is remove the capture folder an earlier release installed,
-    /// which this one no longer ships or replaces.
     #[test]
     fn the_bundle_stages_ffmpeg_where_it_is_looked_for() {
         let conf: serde_json::Value =
@@ -1140,20 +1135,6 @@ mod tests {
             Some("ffmpeg"),
             "ffmpeg is looked for at <resources>/ffmpeg/ffmpeg.exe"
         );
-        assert_eq!(
-            conf["bundle"]["windows"]["nsis"]["installerHooks"].as_str(),
-            Some("nsis/installer-hooks.nsh"),
-            "tauri.windows.conf.json must hand the hooks to the NSIS bundler"
-        );
-
-        let hooks = include_str!("../../nsis/installer-hooks.nsh");
-        for needle in [
-            "!macro NSIS_HOOK_POSTINSTALL",
-            "!macro NSIS_HOOK_POSTUNINSTALL",
-            r#"RMDir /r "$INSTDIR\libobs""#,
-        ] {
-            assert!(hooks.contains(needle), "installer-hooks.nsh lost {needle:?}");
-        }
     }
 
     /// Every path the daemon uses hangs off the data directory, which is what

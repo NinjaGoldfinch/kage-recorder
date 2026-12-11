@@ -141,7 +141,9 @@ not choose them.
 - [x] The update check points at this repository's releases. The comment about
       the old repository's redirect is removed with the code it explained.
 - [x] Both smoke scripts pass under the new names.
-- [x] No file outside `docs/` contains the old name, apart from R0-06's import.
+- [x] No file outside `docs/` contains the old name, apart from the README's
+      origin line, links to the old repository's issues, R0-06's import and
+      the release notes R0-07 rewrites.
 - [x] `README.md` describes Kage, says what it came from in one line, and its
       install and development sections are true.
 
@@ -193,6 +195,39 @@ the gate, then the owner's PC.
 - [x] A failed copy leaves Kage with an empty library and a log line, never a
       half-written database.
 - [x] It runs once. A second start does nothing.
+
+## R0-07 Clear what the seed left
+
+The seed carried a few things that describe `ninja-recorder` or libobs and that
+no other task owns.
+
+Read: `src-tauri/nsis/installer-hooks.nsh`, `src-tauri/tauri.windows.conf.json`,
+`.github/workflows/ci.yml` (the release notes and the `version` job),
+`scripts/release.mjs`, `docs/ci-and-releases.md` ("Version and channels",
+"Release"), `docs/daemon.md`. After: R0-05. Checked by: Windows CI.
+
+- [x] The NSIS hooks that remove `$INSTDIR\libobs` are removed, with the hook
+      file and its `installerHooks` entry. Kage installs to a new folder, so no
+      install of it ever had that directory.
+- [x] The release notes CI writes describe Kage as it is and link nothing in
+      `ninja-recorder`.
+- [x] A push to `main` builds and tests but publishes nothing, with or
+      without the signing key. A release comes only from a pushed `v*` tag
+      (stable) or a manual run on `main` with `publish_release` set (alpha).
+      A manual run with `publish_release` set on any other branch fails in
+      the `version` job and publishes nothing. The `version` job, the
+      comments in `ci.yml`, `release.mjs` and `update.rs`, and the trigger
+      table and "Release" section of `docs/ci-and-releases.md` say so.
+- [x] `npm run release -- next` no longer pushes to `main`, which refuses a
+      direct push: it commits on a branch of its own, pushes that branch and
+      prints where to open the pull request. `cut` still pushes only a tag.
+- [x] The code comments that disagree with `docs/daemon.md` say what the code
+      does: the header of `daemon/update.rs` (the install half has landed),
+      the top of `update.rs` (where the network half lives), and in `lib.rs`
+      the passage before `MAIN_WINDOW_LABEL` and the count of plugins registered
+      before `setup`.
+- [x] `docs/daemon.md` says what is, with no "used to", and "The cost,
+      accepted" no longer mentions a build that shared the folder.
 
 ---
 
