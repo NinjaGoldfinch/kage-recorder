@@ -264,6 +264,8 @@ export interface RecordingDiagnostics {
   backend: string;
   markers: number;
   samples: number;
+  /** Bits per second the encoder was asked for; absent when unknown. */
+  video_bitrate_bps?: number | null;
 }
 
 /** Mirrors `dev::recording_api::Provenance`. `source` is null when nothing

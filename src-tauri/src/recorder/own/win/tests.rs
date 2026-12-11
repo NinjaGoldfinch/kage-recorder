@@ -84,6 +84,7 @@ use super::{audio, capture, device, encode, output, scale, session};
 use crate::mp4;
 use crate::recorder::audio::{AudioLayout, AudioPreset};
 use crate::recorder::own::fit::Size;
+use crate::recorder::video::VideoParams;
 use crate::recorder::own::select::{self, Choice};
 use crate::recorder::own::{clock, feed, mix};
 
@@ -212,7 +213,7 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
     let size = Size::new(W, H);
     let tracks = layout.tracks.len();
     let mut output =
-        output::Output::create(out, &device, size, session::FPS, &encoder, slots.len(), tracks)?;
+        output::Output::create(out, &device, size, session::FPS, &encoder, slots.len(), tracks, VideoParams::default())?;
     let loaded = output.loaded().clone();
     let how = output.describe();
     let origin = 1_000 * clock::HNS_PER_SECOND;

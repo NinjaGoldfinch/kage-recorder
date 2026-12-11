@@ -66,7 +66,7 @@ Startup recovery runs the same remux on a recovered file, after `mp4::write::rep
 - **Forcing it.** A devtools build started with `KAGE_FORCE_SOFTWARE_ENCODER=1` picks the software encoder as a `SoftwareFallback` whose reason is "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)" (`select::choose`), so the log line, `backend_name`, the stop summary and the diagnostics are exactly a real fallback's. The daemon decides (`select::software_forced`: devtools, and exactly `1`) and hands the answer to the worker explicitly, setting the variable or removing it, so a release build neither reads it nor lets its worker inherit it. It is a way to test a path, never a setting.
 - **The second GPU vendor is unverified.** Only NVIDIA hardware and software-only have been tried, so the AMD and Intel orderings are untested ([measurement.md](measurement.md#62-the-capture-gate)). The software path's CPU cost on the gameplay machine is in [measurement.md](measurement.md#63-the-exit-run).
 - **The floor.** Build 19041 or newer (`recorder::own::select::MIN_BUILD`, pinned by a test) ([0006](decisions/0006-windows-build-19041-floor.md)). A devtools build started with `KAGE_IGNORE_OS_FLOOR=1` offers the backend below the floor, logging a warning each time (`select::floor_ignored`); a release build never reads the variable.
-- **Defaults.** 1080p60, H.264, about 8 Mbps CBR; resolution follows the game window.
+- **Defaults.** 1080p60, H.264 CBR at the chosen quality, 8 Mbps by default; resolution follows the game window. The quality is a setting with three levels, Smaller 5 Mbps, Standard 8 Mbps and Sharper 12 Mbps (`recorder::video`), read from `settings_kv` when each recording starts and sent to the worker in `Start`, so it applies from the next recording and never to one in progress. Only the bitrate differs between levels. The sizes Settings shows for a thirty-minute game are worked out, not measured: the video plus one 160 kbps audio track, in decimal GB, 1.2, 1.8 and 2.7.
 - **H.264 and AAC specifically**, because WebView2's `<video>` decodes them natively ([0004](decisions/0004-h264-aac-fragmented-mp4.md)). Audio is one AAC track per captured source at 160 kbps, track 0 being the combined mix.
 
 ## Audio tracks
@@ -327,7 +327,7 @@ Media Foundation's sink writer holds one audio stream, so the backend does not u
   recording ends with what it has). Microsoft's software MFT is synchronous:
   `ProcessInput`, then `ProcessOutput` until it wants more, fed NV12 in system
   memory.
-- **`ICodecAPI`**: CBR 8 Mbps, a GOP of 120, low-latency mode and **no
+- **`ICodecAPI`**: CBR at the chosen bitrate (5, 8 or 12 Mbps), a GOP of 120, low-latency mode and **no
   B-frames**, so the output order is the presentation order. A property an
   encoder refuses is logged in the start line, not fatal. Keyframes are read
   from `MFSampleExtension_CleanPoint`; the SPS and PPS from the first keyframe,

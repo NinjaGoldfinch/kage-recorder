@@ -20,6 +20,8 @@ pub mod job;
 pub mod remux;
 // What a recording lost to a failure, and how a person is told (#10).
 pub mod problem;
+// The video quality setting and the encoder parameters it means.
+pub mod video;
 // Also compiled on Windows under `cfg(test)`: `state_machine::supervisor`'s
 // unit tests use `StubRecorder` as a platform-agnostic dummy `Recorder`
 // regardless of which real backend the current platform ships.
@@ -27,6 +29,7 @@ pub mod problem;
 pub mod stub;
 
 use audio::{AudioLayout, AudioPreset};
+use video::VideoParams;
 pub use problem::{CaptureProblem, Explained};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +54,10 @@ pub struct RecordConfig {
     /// as `RecorderError::Backend` below.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub audio: AudioPreset,
+    /// The video encoder's parameters, read from the setting when the
+    /// recording starts. Only the Windows backend acts on it.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub video: VideoParams,
 }
 
 impl RecordConfig {
@@ -102,6 +109,12 @@ pub struct RecordingOutput {
     /// written with the row (`settle`). `NotNeeded` for a backend with no
     /// file to remux.
     pub remux: crate::settle::StepState,
+    /// The video bitrate the encoder was asked for, in bits per second: the
+    /// daemon's figure, sent in `Start`. Not a measurement of the file, and
+    /// an encoder can refuse the `ICodecAPI` property, which the worker's
+    /// start line in `worker.log` then names. `None` for a backend that wrote
+    /// no video.
+    pub video_bitrate_bps: Option<u32>,
 }
 
 #[derive(Debug, thiserror::Error)]

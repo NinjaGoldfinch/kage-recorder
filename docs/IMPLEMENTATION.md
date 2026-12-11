@@ -451,14 +451,14 @@ Read: `src-tauri/src/recorder/own/win/encode.rs`, `h264.rs`, `session.rs`,
 `src-tauri/src/recorder/own/plan.rs`, `src/lib/components/settings/`. After:
 R0-01, R1-07. Checked by: Windows CI, then the owner's PC.
 
-- [ ] A quality setting with three named levels, stored in `settings_kv`, with
+- [x] A quality setting with three named levels, stored in `settings_kv`, with
       8 Mbps as the default so nothing changes for someone who never opens it.
       The plan gives each level's bitrate and its size for a thirty-minute game.
-- [ ] A pure function turns the setting into encoder parameters. Its cases are
+- [x] A pure function turns the setting into encoder parameters. Its cases are
       unit tests that run on any machine.
-- [ ] The setting applies from the next recording, never to one in progress.
-- [ ] Settings shows it, with the size for each level.
-- [ ] The recording's diagnostics record the bitrate it was made with.
+- [x] The setting applies from the next recording, never to one in progress.
+- [x] Settings shows it, with the size for each level.
+- [x] The recording's diagnostics record the bitrate it was made with.
 - [ ] The pull request lists what the owner should record: one game at each
       level, with the file sizes.
 

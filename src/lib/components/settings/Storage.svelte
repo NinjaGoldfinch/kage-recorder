@@ -69,7 +69,7 @@ function submit(e: Event) {
     <span class="text-sm font-medium">Retention policy</span>
     <p class="mt-0.5 mb-0 text-13 text-muted">
       Pinned recordings are exempt from both limits. When a limit is hit, the
-      oldest non&#8209;pinned recordings are removed first &mdash; checked on app
+      oldest <span class="whitespace-nowrap">non-pinned</span> recordings are removed first &mdash; checked on app
       start and after every recording finishes.
     </p>
 

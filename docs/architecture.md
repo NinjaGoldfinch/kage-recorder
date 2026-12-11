@@ -95,7 +95,7 @@ flowchart TB
 | `recorder/own/select.rs` | Which H.264 encoder: hardware by adapter vendor (NVIDIA → AMD → Intel), the software MFT only as a marked fallback; the Windows build floor (19041, OBS's, untested on Windows 10) and its devtools-only override; a preset's checked audio layout (every preset since #238) | `rank`, `Choice`, `availability`, `floor_ignored`, `audio_layout` |
 | `recorder/own/stats.rs` | The session summary, logged by the worker in `worker.log` and copied into `daemon.log` from its `Started`/`Stopped` replies: one line at start (size, adapter, encoder and whether it is the software fallback, each source's root, or why it was left out or failed, the tracks), one at stop (ticks, repeated ticks, the worst late tick, each source's clock, raw ppm, slips, gaps and holds, clipping, size, fragments, finalize), and one for the repair and the remux, rendered from plain counters ([daemon.md](daemon.md#logging)) | `render_start`, `render_stop`, `render_remux`, `Cadence` |
 | `recorder/own/status.rs` | The even frame size, whether the encoder that was activated is the one `rank` chose, and the backend's name (`own (ready: …)`, `own (software encoding: …)`, `own (unavailable: …)`) | `even_size`, `check_loaded`, `Status` |
-| `recorder/own/win/` | Everything that calls Windows, and the only part of `own/` gated to it: the adapters and D3D11 device, the WGC capture with its border off, `scale` (frames into the fixed-size slots: a copy, or the D3D11 video processor when the window has been resized; the same processor, told BT.709 studio range, does `convert`'s BGRA → NV12), the process table, one thread per audio source (the game and applications by process loopback, include mode; the microphone and the desktop from their endpoints, the desktop with a silent keep-alive; all 48 kHz stereo float), every track's mix (`audio::AudioTracks`), the encoders driven directly (`h264`: the H.264 MFT, asynchronous or synchronous as it declares, 8 Mbps CBR, GOP 120, low latency, no B-frames, textures in where it is D3D11-aware; `aac`: an AAC MFT per track, 160 kbps), `output` (frames, encoders and the `own::mux` file together), and the session thread that owns them, which runs in the capture worker (`host`: the session as the worker's `Host`). `OwnRecorder` is the daemon's thin client of that worker, and repairs the file of a worker that died | `OwnRecorder`, `session::run`, `host::SessionHost`, `audio::start`, `audio::AudioTracks`, `h264::VideoEncoder`, `aac::AacEncoder`, `convert::Frames`, `output::Output`, `scale::Processor`, `scale::Fitter` |
+| `recorder/own/win/` | Everything that calls Windows, and the only part of `own/` gated to it: the adapters and D3D11 device, the WGC capture with its border off, `scale` (frames into the fixed-size slots: a copy, or the D3D11 video processor when the window has been resized; the same processor, told BT.709 studio range, does `convert`'s BGRA → NV12), the process table, one thread per audio source (the game and applications by process loopback, include mode; the microphone and the desktop from their endpoints, the desktop with a silent keep-alive; all 48 kHz stereo float), every track's mix (`audio::AudioTracks`), the encoders driven directly (`h264`: the H.264 MFT, asynchronous or synchronous as it declares, CBR at the chosen level's bitrate (8 Mbps by default), GOP 120, low latency, no B-frames, textures in where it is D3D11-aware; `aac`: an AAC MFT per track, 160 kbps), `output` (frames, encoders and the `own::mux` file together), and the session thread that owns them, which runs in the capture worker (`host`: the session as the worker's `Host`). `OwnRecorder` is the daemon's thin client of that worker, and repairs the file of a worker that died | `OwnRecorder`, `session::run`, `host::SessionHost`, `audio::start`, `audio::AudioTracks`, `h264::VideoEncoder`, `aac::AacEncoder`, `convert::Frames`, `output::Output`, `scale::Processor`, `scale::Fitter` |
 | `recorder/own/worker/` | The capture worker, `kage --capture-worker` (#241): the process the session thread runs in, spawned only while League runs. The line protocol both sides share, the worker's loop (EOF is a shutdown), the pure lifetime rule, and the daemon's client with its timeouts, which puts the worker in a `recorder::job` | `run`, `protocol::{Request, Reply}`, `serve::serve`, `lifetime::Lifetime`, `client::Worker` |
 | `recorder/job.rs` | The kill-on-close job object the backend puts its capture worker in, so a daemon that dies takes it along (#241, #307). The backend hands over its `Child` | `Job::contain` |
 | `recorder/problem.rs` | What a recording lost to a capture failure, backend-agnostic: the `CaptureProblem` enum that crosses the worker's pipe, `RecordingOutput`, the `captureProblems` event and `diagnostics_json`, and the words of the daemon's notification for it ([decision 0011](decisions/0011-failure-shown-absence-not.md)) | `CaptureProblem`, `notification`, `refused_message`, `windows_build` |
@@ -285,7 +285,7 @@ sequenceDiagram
     T-->>R: status (ranked encoder)
     S->>R: start(config)
     Note over R: plan every track of the preset
-    R->>T: Start { path, plan }
+    R->>T: Start { path, plan, video }
     Note over T: find window, WGC first frame
     T->>A: start each source (the game: root::game_root)
     A-->>T: captures running (or left out: a failure, or only absent)
@@ -398,8 +398,10 @@ panels describe the recorder that is actually capturing rather than the UI's
 for the two that have one it is as of the last call the backend handled,
 because a `&self` read once a second must not wait on a pipe.
 
-`start` takes the user's audio preset and `stop` reports the track layout it
-actually wrote: reported, not assumed, because a microphone can be unplugged
+`start` takes the user's audio preset and the video parameters, which the daemon
+reads from the video quality setting at each recording's start (so a change
+applies from the next recording), and `stop` reports the track layout it
+actually wrote and the video bitrate the encoder was asked for: reported, not assumed, because a microphone can be unplugged
 mid-game and the library row has to describe the file that exists
 ([capture.md](capture.md#audio-tracks)).
 `current_audio` is the same layout as known once `start` returns (the sources
@@ -438,7 +440,7 @@ flowchart LR
     MX --> WR["mp4::write::Writer"]
 ```
 
-Both H.264 paths set CBR 8 Mbps, a GOP of 120, low latency and no B-frames
+Both H.264 paths set CBR at the chosen bitrate (8 Mbps by default), a GOP of 120, low latency and no B-frames
 through `ICodecAPI`, and read keyframes from `MFSampleExtension_CleanPoint`.
 `own::mux` creates the file at the first keyframe, whose SPS and PPS the
 `moov` needs (taken from `MF_MT_MPEG_SEQUENCE_HEADER` if an encoder does not

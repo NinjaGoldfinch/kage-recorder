@@ -11,6 +11,10 @@ export type CloseActionPref = "close-window" | "hide" | "quit";
 // the two channels are separated by *URL*, never by version comparison,
 // because semver says `1.1.0-alpha.1 > 1.0.0` (DEVELOPMENT.md §15).
 export type UpdateChannelPref = "stable" | "alpha";
+// How sharp the recorded video is. Mirrors Rust's `recorder::video::VideoQuality`,
+// which turns it into the encoder's bitrate; the figures shown for each level
+// are in `lib/settings/video.ts`.
+export type VideoQualityPref = "smaller" | "standard" | "sharper";
 // Notification switches. Stored as "on"/"off" strings rather than booleans
 // because `settings_kv` is a text table and Rust parses the same two words.
 export type TogglePref = "on" | "off";
@@ -24,6 +28,7 @@ export interface Prefs {
   updateChannel: UpdateChannelPref;
   defaultSort: SortKey;
   closeAction: CloseActionPref;
+  videoQuality: VideoQualityPref;
   notifications: TogglePref;
   notifyRecordingStarted: TogglePref;
   notifyRecordingFinished: TogglePref;
@@ -40,6 +45,7 @@ export const DEFAULT_PREFS: Prefs = {
   updateChannel: "stable",
   defaultSort: "newest",
   closeAction: "close-window",
+  videoQuality: "standard",
   // These four mirror Rust's `NotificationPrefs::default`; both sides have to
   // agree, because either can be the one that reads a missing key.
   notifications: "on",
@@ -67,6 +73,10 @@ function isToggle(value: unknown): value is TogglePref {
 
 function isCloseAction(value: unknown): value is CloseActionPref {
   return value === "close-window" || value === "hide" || value === "quit";
+}
+
+function isVideoQuality(value: unknown): value is VideoQualityPref {
+  return value === "smaller" || value === "standard" || value === "sharper";
 }
 
 function isUpdateChannel(value: unknown): value is UpdateChannelPref {
@@ -106,6 +116,7 @@ export async function loadPrefs(): Promise<Prefs> {
     // reads the value straight out of SQLite anyway.
     closeAction: DEFAULT_PREFS.closeAction,
     updateChannel: DEFAULT_PREFS.updateChannel,
+    videoQuality: DEFAULT_PREFS.videoQuality,
     notifications: DEFAULT_PREFS.notifications,
     notifyRecordingStarted: DEFAULT_PREFS.notifyRecordingStarted,
     notifyRecordingFinished: DEFAULT_PREFS.notifyRecordingFinished,
@@ -117,6 +128,7 @@ export async function loadPrefs(): Promise<Prefs> {
     const stored = await call<Record<string, string>>("get_ui_prefs");
     if (isSort(stored.defaultSort)) prefs.defaultSort = stored.defaultSort;
     if (isCloseAction(stored.closeAction)) prefs.closeAction = stored.closeAction;
+    if (isVideoQuality(stored.videoQuality)) prefs.videoQuality = stored.videoQuality;
     if (isUpdateChannel(stored.updateChannel)) {
       prefs.updateChannel = stored.updateChannel;
     }

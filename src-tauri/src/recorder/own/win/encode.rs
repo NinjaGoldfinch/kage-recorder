@@ -27,15 +27,10 @@ use windows::core::{GUID, PWSTR};
 use crate::recorder::own::select;
 use crate::recorder::own::status::Loaded;
 
-/// 8 Mbps at a constant rate, DEVELOPMENT.md §2.4's figure.
-pub const VIDEO_BITRATE: u32 = 8_000_000;
 /// 160 kbps stereo AAC, DEVELOPMENT.md §2.4's figure, in the
 /// bytes-per-second unit Microsoft's AAC encoder takes. It
 /// accepts 12 000, 16 000, 20 000 and 24 000; this is 20 000.
 pub const AAC_BYTES_PER_SECOND: u32 = 20_000;
-/// Two seconds at 60 fps. The mux closes a fragment before each keyframe, so
-/// this bounds how much a kill can cost.
-pub const GOP_FRAMES: u32 = 120;
 
 // --- Attributes and media types ----------------------------------------------
 

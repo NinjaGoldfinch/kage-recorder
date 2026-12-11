@@ -401,7 +401,7 @@ JSON value per line on the worker's stdin and stdout, after a `Hello` that
 carries a protocol version (`own::worker::protocol`, shared by both sides). The
 session thread did not change: it still receives `Command`s on a channel, and
 the worker's loop (`own::worker::serve`) holds the other end. `Start` takes two
-lines from the daemon, the path and then the origin, because the file's t = 0
+lines from the daemon, the path, the audio plan and the video parameters (protocol 2) and then the origin, because the file's t = 0
 is still the last thing the daemon's `start` reads: QPC is one clock for the
 whole machine, so the instant the daemon reads is the one the worker places
 tick 0 at.

@@ -347,6 +347,7 @@ const STATES: State[] = [
       await backToLibrary();
     },
   },
+  settings("Capture"),
   settings("Storage"),
   settings("Advanced"),
   { ...settings("About"), name: "settings-about-update-offered" },

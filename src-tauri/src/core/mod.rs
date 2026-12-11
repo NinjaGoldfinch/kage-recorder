@@ -450,6 +450,7 @@ pub fn start_recording(ctx: &Ctx) -> Result<(), String> {
         output_dir: ctx.recordings_dir.clone(),
         file_stem: format!("recording-{}", chrono_stamp()),
         audio: ctx.db.get_audio_preset().map_err(|e| e.to_string())?,
+        video: crate::recorder::video::params(ctx.db.get_video_quality().map_err(|e| e.to_string())?),
     };
     ctx.recorder
         .lock()

@@ -148,6 +148,8 @@ struct Active {
     /// The sources that should have opened and did not, reported at the
     /// stop with whatever else the recording lost (`RecordingOutput`).
     problems: Vec<CaptureProblem>,
+    /// The video bitrate this recording was asked for, in bits per second.
+    video_bitrate_bps: u32,
 }
 
 impl OwnRecorder {
@@ -318,7 +320,8 @@ impl Recorder for OwnRecorder {
         self.spawn_for(action)?;
         // The plan crosses the pipe as the layout it describes, which is
         // `CapturePlan::layout`'s exact inverse.
-        let request = Request::Start { path: path.clone(), plan: plan.layout() };
+        let request =
+            Request::Start { path: path.clone(), plan: plan.layout(), video: config.video };
         let started = match self.ask(request, START_WAIT)? {
             Reply::Started { result } => result,
             other => return Err(self.out_of_step(other)),
@@ -344,8 +347,9 @@ impl Recorder for OwnRecorder {
         }
         info!(
             "recorder",
-            "own backend recording: {}; {} of the {planned} source(s) planned opened; {}",
+            "own backend recording: {}; video {} Mbps; {} of the {planned} source(s) planned opened; {}",
             status.backend_name(),
+            config.video.bitrate_bps / 1_000_000,
             audio.sources.len(),
             plan::describe(&audio)
         );
@@ -363,7 +367,13 @@ impl Recorder for OwnRecorder {
         // A worker lost before this recording is not this recording's loss.
         self.lost = None;
         self.loss_reported = false;
-        self.active = Some(Active { path, found_microphone, audio, problems });
+        self.active = Some(Active {
+            path,
+            found_microphone,
+            audio,
+            problems,
+            video_bitrate_bps: config.video.bitrate_bps,
+        });
         Ok(())
     }
 
@@ -383,7 +393,7 @@ impl Recorder for OwnRecorder {
     /// (`problem::stop_problem`), for the supervisor to store and say.
     fn stop(&mut self) -> Result<RecordingOutput, RecorderError> {
         let action = self.decide(Call::Stop);
-        let Active { path, audio, mut problems, .. } =
+        let Active { path, audio, mut problems, video_bitrate_bps, .. } =
             self.active.take().ok_or(RecorderError::NotRecording)?;
         // Carried out below if the worker is still there to end; a pending
         // release means nothing once nothing is recording.
@@ -488,7 +498,14 @@ impl Recorder for OwnRecorder {
         let remux_state =
             crate::settle::remux_result(remux.as_ref().map(|(result, _)| result));
 
-        Ok(RecordingOutput { path, audio, problems, duration_s, remux: remux_state })
+        Ok(RecordingOutput {
+            path,
+            audio,
+            problems,
+            duration_s,
+            remux: remux_state,
+            video_bitrate_bps: Some(video_bitrate_bps),
+        })
     }
 
     fn is_recording(&self) -> bool {

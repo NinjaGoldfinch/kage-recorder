@@ -38,12 +38,12 @@ flowchart TB
     ICONS["lib/stores/icons.svelte.ts<br/><small>owns: when art has arrived</small>"]
     REVV["lib/components/review/<br/><small>Review (imperative island), Timeline,<br/>PlayerControls, ReviewRail, MarkerList,<br/>MarkerTimes, NoteEditor</small>"]
     REVS["lib/stores/review.svelte.ts<br/><small>owns: which recording, its markers,<br/>samples and window</small>"]
-    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
+    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Capture, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
     SETS["lib/stores/settings.svelte.ts<br/><small>owns: autostart, audio, capture status,<br/>retention, the folder, mirrored prefs</small>"]
     UPD["lib/stores/update.svelte.ts<br/><small>owns: the update status</small>"]
     TL["lib/timeline/<br/><small>window, clusters, graph, stem,<br/>markers, events, navigate · pure, tested</small>"]
     LIBP["lib/library/<br/><small>filters, sort, stats, scoreboard,<br/>build, problems · pure, tested</small>"]
-    SETP["lib/settings/<br/><small>notes, backfill, retention, audio,<br/>capture, update, about · pure, tested</small>"]
+    SETP["lib/settings/<br/><small>notes, backfill, retention, audio,<br/>capture, video, update, about · pure, tested</small>"]
     REVP["lib/review/<br/><small>hotkeys, playback, rail,<br/>clock, facts, notes · pure, tested</small>"]
     REVR["lib/review/*.svelte.ts<br/><small>Player, PlayerAudio, NoteComposer<br/>owns: the player's elements and state,<br/>one per page</small>"]
     RFV["lib/components/reviewform/<br/><small>ReviewForm, RatingControl</small>"]
@@ -282,7 +282,7 @@ images and F5, and a window wants none of it. What each half handles:
 
 | Behaviour | Where | Exemption |
 |---|---|---|
-| Text selection | `styles.css`, `user-select` | Form fields, `code`, `.mono`, `.about-list dd`, and anything marked `.selectable` |
+| Text selection | `styles.css`, `user-select` | Form fields, `code`, anything with the `select-text` utility, and anything marked `.selectable` |
 | Context menu | `contextmenu` | Text fields (it is the Cut/Copy/Paste menu there); every build that can inspect |
 | Drag images | `dragstart` | Text fields |
 | Middle-click autoscroll | `mousedown`, button 1 | none |
@@ -1551,7 +1551,7 @@ glyph leaves one focused.
 
 ### Settings, and the three things that outlived it
 
-Settings is a page heading, a list of seven sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name; About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
+Settings is a page heading, a list of eight sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds one card, "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
 
 A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a native `<select>` with a chevron, whose other props land on the `<select>`.
 

@@ -145,6 +145,7 @@ pub(super) fn decide(
         windows_build: ctx.windows_build,
         unreadable_polls: session.map_or(0, |s| s.unreadable_polls),
         unreadable_at_end: session.map(|s| s.unreadable_at_end),
+        video_bitrate_bps: output.video_bitrate_bps,
     };
     // A row without diagnostics is worth strictly more than no row, so an
     // encoding failure never fails the finalize.
@@ -244,6 +245,7 @@ mod tests {
             problems: vec![],
             duration_s: None,
             remux: StepState::NotNeeded,
+            video_bitrate_bps: None,
         }
     }
 
@@ -382,6 +384,25 @@ mod tests {
 
         assert_eq!(s.write.row.duration_s, Some(120.0));
         assert_eq!(s.write.facts.ended_at, Some(STARTED + 120_000));
+    }
+
+    #[test]
+    fn the_video_bitrate_is_stored_and_left_out_when_unknown() {
+        let out = RecordingOutput { video_bitrate_bps: Some(5_000_000), ..output() };
+        let s = stored(decide(Some(session()), Ok(out), &ctx()));
+        assert_eq!(diagnostics(&s).video_bitrate_bps, Some(5_000_000));
+
+        let s = stored(decide(Some(session()), Ok(output()), &ctx()));
+        let json = s.write.row.diagnostics_json.clone().unwrap();
+        assert!(!json.contains("video_bitrate_bps"), "{json}");
+        assert_eq!(diagnostics(&s).video_bitrate_bps, None);
+    }
+
+    #[test]
+    fn diagnostics_written_before_the_bitrate_existed_read_as_unknown() {
+        let old = r#"{"game_id":null,"queue_id":null,"is_custom":false,"polls":0,"first_game_time_s":null,"last_game_time_s":null,"ever_matched":false,"alignment_offset_s":null,"backend":"own","markers":0,"samples":0}"#;
+        let d: RecordingDiagnostics = serde_json::from_str(old).unwrap();
+        assert_eq!(d.video_bitrate_bps, None);
     }
 
     #[test]

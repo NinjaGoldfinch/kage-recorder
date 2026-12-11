@@ -32,6 +32,7 @@ use crate::recorder::own::root;
 use crate::recorder::own::select::{self, Choice};
 use crate::recorder::own::stats;
 use crate::recorder::own::status::{self, Status};
+use crate::recorder::video::VideoParams;
 use crate::recorder::own::watch::{self, Candidate, Due, Lost, Verdict, Watch};
 use crate::recorder::window;
 use crate::{info, warn};
@@ -110,6 +111,8 @@ pub enum Command {
     Start {
         path: PathBuf,
         plan: CapturePlan,
+        /// The video encoder's parameters for this recording.
+        video: VideoParams,
         reply: Sender<Result<Started, String>>,
         origin: Receiver<i64>,
     },
@@ -198,9 +201,9 @@ impl Session {
                 Command::Prepare(reply) => {
                     let _ = reply.send(self.warm_up().map(status_of));
                 }
-                Command::Start { path, plan, reply, origin } => {
+                Command::Start { path, plan, video, reply, origin } => {
                     self.ended = None;
-                    if self.record(path, &plan, reply, origin, commands) {
+                    if self.record(path, &plan, video, reply, origin, commands) {
                         return;
                     }
                 }
@@ -309,6 +312,7 @@ impl Session {
         &mut self,
         path: PathBuf,
         plan: &CapturePlan,
+        video: VideoParams,
         reply: Sender<Result<Started, String>>,
         origin: Receiver<i64>,
         commands: &Receiver<Command>,
@@ -320,7 +324,7 @@ impl Session {
                 return false;
             }
         };
-        let mut recording = match Recording::begin(warm, &path, plan) {
+        let mut recording = match Recording::begin(warm, &path, plan, video) {
             Ok(recording) => recording,
             Err(e) => {
                 let _ = reply.send(Err(e));
@@ -516,7 +520,12 @@ impl Recording {
     /// Finds the window, starts WGC, waits for the first frame, then brings
     /// the encoder up and checks it. Everything that can fail does so before
     /// `start` returns, so a start that succeeds is one that is recording.
-    fn begin(warm: &Warm, path: &std::path::Path, plan: &CapturePlan) -> Result<Recording, String> {
+    fn begin(
+        warm: &Warm,
+        path: &std::path::Path,
+        plan: &CapturePlan,
+        video: VideoParams,
+    ) -> Result<Recording, String> {
         let deadline = Instant::now() + START_WAIT;
         let hwnd = loop {
             if let Some(hwnd) = window::find_by_class()
@@ -603,7 +612,7 @@ impl Recording {
         // Nothing is on disk yet: the file is created at the first keyframe.
         let size = Size::new(width, height);
         let tracks = layout.tracks.len();
-        let output = Output::create(path, &warm.device, size, FPS, chosen, SLOTS, tracks)?;
+        let output = Output::create(path, &warm.device, size, FPS, chosen, SLOTS, tracks, video)?;
         let (status, warning) =
             status::check_loaded(&warm.choice, &warm.adapters, &warm.encoders, output.loaded())?;
         if let Some(warning) = warning {
@@ -613,8 +622,8 @@ impl Recording {
             "recorder",
             "own backend: {width}x{height} at {FPS} fps, H.264 {} Mbps CBR, GOP {}, no B-frames, \
              {}; AAC {} kbps per track, {}; into {} (one fragment per GOP)",
-            encode::VIDEO_BITRATE / 1_000_000,
-            encode::GOP_FRAMES,
+            video.bitrate_bps / 1_000_000,
+            video.gop_frames,
             output.describe(),
             encode::AAC_BYTES_PER_SECOND * 8 / 1000,
             plan::describe(&layout),

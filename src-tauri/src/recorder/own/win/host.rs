@@ -17,6 +17,7 @@ use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::plan::CapturePlan;
 use crate::recorder::own::status::Status;
 use crate::recorder::own::worker::protocol::Started;
+use crate::recorder::video::VideoParams;
 use crate::recorder::own::worker::serve::{Host, Stopped};
 use crate::warn;
 
@@ -66,12 +67,17 @@ impl Host for SessionHost {
         self.ask(Command::Prepare)?
     }
 
-    fn start(&mut self, path: PathBuf, plan: AudioLayout) -> Result<Started, String> {
+    fn start(
+        &mut self,
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+    ) -> Result<Started, String> {
         self.origin = None;
         // The plan arrived as the layout it describes (`protocol::Request`).
         let plan = CapturePlan { sources: plan.sources, tracks: plan.tracks };
         let (origin, receiver) = channel();
-        let started = self.ask(|reply| Command::Start { path, plan, reply, origin: receiver })??;
+        let started = self.ask(|reply| Command::Start { path, plan, video, reply, origin: receiver })??;
         self.origin = Some(origin);
         let summary = Some(started.summary);
         let problems = started.problems;
