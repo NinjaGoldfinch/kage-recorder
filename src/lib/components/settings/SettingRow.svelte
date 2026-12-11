@@ -22,10 +22,10 @@ interface Props {
 const { label, hint = null, copy, children }: Props = $props();
 </script>
 
-<div class="setting-row">
-  <div class="setting-copy">
-    <span class="setting-label">{label}</span>
-    {#if copy}{@render copy()}{:else if hint}<p class="setting-hint">{hint}</p>{/if}
+<div class="flex items-center justify-between gap-4 py-3">
+  <div class="min-w-0">
+    <span class="text-sm font-medium">{label}</span>
+    {#if copy}{@render copy()}{:else if hint}<p class="mt-0.5 mb-0 text-13 text-muted">{hint}</p>{/if}
   </div>
-  {@render children()}
+  <div class="shrink-0">{@render children()}</div>
 </div>

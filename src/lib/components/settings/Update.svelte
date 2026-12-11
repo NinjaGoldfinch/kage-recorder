@@ -19,6 +19,7 @@ import {
   recheckForChannel,
   update,
 } from "../../stores/update.svelte";
+import Select from "../controls/Select.svelte";
 import UpdateNotes from "./UpdateNotes.svelte";
 
 const CHANNELS: { value: UpdateChannelPref; label: string }[] = [
@@ -39,10 +40,17 @@ function chooseChannel(value: UpdateChannelPref) {
 }
 </script>
 
-<div>
-  <dt>Update channel</dt>
-  <dd>
-    <select
+<div class="flex justify-between gap-4 py-3">
+  <dt class="min-w-0">
+    <span class="text-sm font-medium">Update channel</span>
+    <p id="update-channel-hint" class="mt-0.5 mb-0 text-13 font-normal text-muted">
+      Alpha publishes on every commit and is not tested before release.
+      Switching back to Stable offers nothing until a release overtakes the
+      alpha you are on.
+    </p>
+  </dt>
+  <dd class="m-0 shrink-0">
+    <Select
       aria-describedby="update-channel-hint"
       value={settings.prefs.updateChannel}
       onchange={(e) =>
@@ -51,20 +59,15 @@ function chooseChannel(value: UpdateChannelPref) {
       {#each CHANNELS as channel (channel.value)}
         <option value={channel.value}>{channel.label}</option>
       {/each}
-    </select>
-    <p id="update-channel-hint" class="setting-hint">
-      Alpha publishes on every commit and is not tested before release.
-      Switching back to Stable offers nothing until a release overtakes the
-      alpha you are on.
-    </p>
+    </Select>
   </dd>
 </div>
 
-<div>
-  <dt>Updates</dt>
-  <dd>
+<div class="flex flex-wrap justify-between gap-x-4 py-3">
+  <dt class="text-sm font-medium">Updates</dt>
+  <dd class="m-0 text-right text-sm text-text-2">
     <span>{text}</span>
-    <span class="about-update-actions">
+    <span class="ml-2 inline-flex gap-2 align-middle">
       <button
         type="button"
         class="btn h-8 btn-ghost px-3"
@@ -80,13 +83,15 @@ function chooseChannel(value: UpdateChannelPref) {
         >
       {/if}
     </span>
-    <!--
-      The changelog stays up while a download runs. It is what the user was
-      reading to decide, and removing it the instant they act is the one moment
-      it is least welcome.
-    -->
-    {#if update.row?.offering}
-      <UpdateNotes notes={update.row.notes} />
-    {/if}
   </dd>
+  <!--
+    The changelog stays up while a download runs. It is what the user was
+    reading to decide, and removing it the instant they act is the one moment
+    it is least welcome.
+  -->
+  {#if update.row?.offering}
+    <dd class="m-0 w-full">
+      <UpdateNotes notes={update.row.notes} />
+    </dd>
+  {/if}
 </div>

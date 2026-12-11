@@ -1,10 +1,10 @@
 /**
- * The three rating controls, and the colour each answer wears.
+ * The three rating controls, and the tone each answer carries.
  *
- * The tones follow the spreadsheet the review form replaces: a good answer is
- * green, a middling one amber and a bad one red, whatever the word is. So
- * "win" and "good" share a tone even though they belong to different
- * questions, and the stylesheet only has to know three tones.
+ * The tone is a hook (`data-tone`), not a colour: a good answer is "good", a
+ * middling one "mid" and a bad one "bad", whatever the word is. What a lit
+ * answer looks like is `RatingControl`'s decision, from the answer's value:
+ * Win and Loss keep the result colours and the rest are the current item.
  */
 
 import type { GameResult, LaneRating, MentalRating } from "../contract/types";

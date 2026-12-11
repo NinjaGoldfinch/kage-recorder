@@ -299,3 +299,75 @@ describe("about", () => {
     expect(el.textContent).toContain("THIRD_PARTY_NOTICES.txt");
   });
 });
+
+describe("the section list", () => {
+  const NAMES = [
+    "Appearance",
+    "Audio",
+    "Background & tray",
+    "Notifications",
+    "Storage",
+    "Advanced",
+    "About",
+  ];
+  const items = (el: HTMLElement) => [
+    ...el.querySelectorAll<HTMLButtonElement>('nav[aria-label="Settings sections"] button'),
+  ];
+  const panel = (el: HTMLElement, title: string) =>
+    [...el.querySelectorAll("section")]
+      .find((s) => s.querySelector("h3")?.textContent?.trim() === title)
+      ?.closest<HTMLElement>("div[hidden], div");
+
+  it("lists the seven sections in order, with Appearance shown", async () => {
+    const el = render();
+    await settle();
+    expect(items(el).map((b) => b.textContent?.trim())).toEqual(NAMES);
+    expect(items(el)[0]?.getAttribute("aria-current")).toBe("true");
+    expect(panel(el, "Appearance")?.hidden).toBe(false);
+    for (const name of NAMES.slice(1)) expect(panel(el, name)?.hidden).toBe(true);
+  });
+
+  it("shows the section that is clicked and hides the rest", async () => {
+    const el = render();
+    await settle();
+    items(el)[6]?.click();
+    await settle();
+    expect(panel(el, "About")?.hidden).toBe(false);
+    expect(panel(el, "Appearance")?.hidden).toBe(true);
+    expect(items(el)[6]?.getAttribute("aria-current")).toBe("true");
+    expect(items(el)[0]?.hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("puts the update dot on About while an update is offered", async () => {
+    stubBackend({
+      get_update_status: {
+        kind: "available",
+        installable: true,
+        offer: { version: "2.1.0", notes: null },
+      },
+    });
+    const updates = await import("../../stores/update.svelte");
+    await updates.refreshUpdateStatus();
+    const el = render();
+    await settle();
+    expect(updates.update.offering).toBe(true);
+    expect(items(el)[6]?.textContent).toContain("An update is available");
+    expect(items(el)[0]?.textContent).not.toContain("An update is available");
+  });
+});
+
+describe("the on/off settings", () => {
+  it("are switches", async () => {
+    const el = render();
+    await settle();
+    for (const label of [
+      "Start on login",
+      "Notifications",
+      "Notify when recording starts",
+      "Notify when a recording is saved",
+      "Notify about recording problems",
+    ]) {
+      expect(el.querySelector(`[aria-label="${label}"]`)?.getAttribute("role")).toBe("switch");
+    }
+  });
+});

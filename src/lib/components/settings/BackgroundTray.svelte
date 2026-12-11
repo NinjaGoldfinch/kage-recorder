@@ -3,7 +3,9 @@
 <script lang="ts">
 import type { CloseActionPref } from "../../../prefs";
 import { setAutostart, setPref, settings } from "../../stores/settings.svelte";
+import Select from "../controls/Select.svelte";
 import SettingRow from "./SettingRow.svelte";
+import SettingsSection from "./SettingsSection.svelte";
 
 const DEFAULT_HINT =
   "Launch Kage into the tray when you sign in, with no window, " +
@@ -26,12 +28,12 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
 ];
 </script>
 
-<section class="settings-group">
-  <h3>Background &amp; tray</h3>
-
+<SettingsSection title="Background &amp; tray">
   <SettingRow label="Start on login" {hint}>
     <input
       type="checkbox"
+      role="switch"
+      class="switch"
       aria-label="Start on login"
       checked={settings.autostart?.enabled ?? false}
       disabled={settings.autostartBusy ||
@@ -43,22 +45,22 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
 
   <SettingRow label="Close button">
     {#snippet copy()}
-      <p class="setting-hint">
+      <p class="mt-0.5 mb-0 text-13 text-muted">
         The recorder runs as its own background process, so closing the window
         and quitting are not the same thing.
       </p>
-      <ul class="setting-hint setting-choices">
+      <ul class="m-0 mt-2 list-disc space-y-1 pl-5 text-13 text-muted">
         <li>
-          <strong>Close the window</strong> frees the memory the window was using.
+          <strong class="font-medium text-text-2">Close the window</strong> frees the memory the window was using.
           Recording carries on, and the tray icon reopens it.
         </li>
         <li>
-          <strong>Hide the window</strong> keeps it loaded so reopening is instant,
+          <strong class="font-medium text-text-2">Hide the window</strong> keeps it loaded so reopening is instant,
           at the cost of its memory the whole time. Recording carries on.
         </li>
         <li>
-          <strong>Quit Kage</strong> stops the recorder too.
-          <strong>Nothing is recorded in the background afterwards</strong>, until
+          <strong class="font-medium text-text-2">Quit Kage</strong> stops the recorder too.
+          <strong class="font-medium text-text-2">Nothing is recorded in the background afterwards</strong>, until
           you open the app again. If a game is being recorded it asks first, and
           finishes saving that recording before exiting.
         </li>
@@ -69,7 +71,7 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
       close button does, and Rust re-reads it from SQLite on every close, so a
       slow write cannot desync anything.
     -->
-    <select
+    <Select
       aria-label="Close button"
       value={settings.prefs.closeAction}
       onchange={(e) =>
@@ -78,6 +80,6 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
       {#each CLOSE_ACTIONS as action (action.value)}
         <option value={action.value}>{action.label}</option>
       {/each}
-    </select>
+    </Select>
   </SettingRow>
-</section>
+</SettingsSection>

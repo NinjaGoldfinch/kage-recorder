@@ -9,7 +9,10 @@
 import type { AudioPresetKey } from "../../../types";
 import { micOptions, trackPreview } from "../../settings/audio";
 import { saveAudioPreset, settings } from "../../stores/settings.svelte";
+import Select from "../controls/Select.svelte";
+import Callout from "./Callout.svelte";
 import SettingRow from "./SettingRow.svelte";
+import SettingsSection from "./SettingsSection.svelte";
 
 const PRESETS: { value: AudioPresetKey; label: string }[] = [
   { value: "game", label: "Game" },
@@ -23,9 +26,7 @@ const options = $derived(
 );
 </script>
 
-<section class="settings-group">
-  <h3>Audio</h3>
-
+<SettingsSection title="Audio">
   <SettingRow
     label="What to capture"
     hint="Your microphone is only ever recorded on a preset that names it."
@@ -35,6 +36,9 @@ const options = $derived(
         <button
           type="button"
           role="radio"
+          class="btn h-7 px-3 font-normal {settings.audioPreset === preset.value
+            ? 'btn-secondary'
+            : 'btn-ghost'}"
           aria-checked={settings.audioPreset === preset.value}
           onclick={() => void saveAudioPreset(preset.value)}>{preset.label}</button
         >
@@ -52,7 +56,7 @@ const options = $derived(
       `escapeAttr` on the id and `escapeHtml` on the label; an `{#each}` needs
       neither.
     -->
-    <select
+    <Select
       aria-label="Microphone"
       disabled={!settings.micEnabled}
       value={settings.micDeviceId}
@@ -62,15 +66,15 @@ const options = $derived(
       {#each options as option (option.id)}
         <option value={option.id}>{option.label}</option>
       {/each}
-    </select>
+    </Select>
   </SettingRow>
 
-  <div class="setting-block">
-    <span class="setting-label">Tracks</span>
-    <p class="setting-hint">
+  <div class="py-3">
+    <span class="text-sm font-medium">Tracks</span>
+    <p class="mt-0.5 mb-0 text-13 text-muted">
       Each recording gets one combined track plus an isolated track per source,
       so you can mute or extract any of them later.
     </p>
-    <p class="callout">{trackPreview(settings.audioPreset)}</p>
+    <Callout>{trackPreview(settings.audioPreset)}</Callout>
   </div>
-</section>
+</SettingsSection>

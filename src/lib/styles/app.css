@@ -185,9 +185,9 @@ body {
   color: var(--text-muted);
 }
 
-input[type="search"],
-input[type="number"],
-select {
+input[type="search"]:not(:where(.control)),
+input[type="number"]:not(:where(.control)),
+select:not(:where(.control)) {
   padding: 0.45em 0.7em;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
@@ -200,15 +200,15 @@ select {
     box-shadow var(--dur) var(--ease);
 }
 
-input[type="search"]:hover,
-input[type="number"]:hover,
-select:hover {
+input[type="search"]:hover:not(:where(.control)),
+input[type="number"]:hover:not(:where(.control)),
+select:hover:not(:where(.control)) {
   border-color: var(--border-strong);
 }
 
-input[type="search"]:focus-visible,
-input[type="number"]:focus-visible,
-select:focus-visible {
+input[type="search"]:focus-visible:not(:where(.control)),
+input[type="number"]:focus-visible:not(:where(.control)),
+select:focus-visible:not(:where(.control)) {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
@@ -2064,225 +2064,7 @@ kbd {
   color: var(--text);
 }
 
-/* --- Settings ---------------------------------------------------- */
-
-.settings-group {
-  margin-bottom: var(--sp-5);
-  padding: var(--sp-4) var(--sp-5);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background-color: var(--bg-surface);
-  box-shadow: var(--shadow-1);
-}
-
-.settings-group h3 {
-  margin: 0 0 var(--sp-3);
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: var(--text-subtle);
-}
-
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4);
-  padding: var(--sp-3) 0;
-  border-top: 1px solid var(--border);
-}
-
-.setting-row:first-of-type {
-  border-top: none;
-}
-
-.setting-block {
-  padding: var(--sp-3) 0 0;
-  border-top: 1px solid var(--border);
-}
-
-.setting-copy {
-  min-width: 0;
-}
-
-.setting-label {
-  font-weight: 550;
-}
-
-.setting-hint {
-  margin: 0.15rem 0 0;
-  font-size: var(--fs-sm);
-  color: var(--text-subtle);
-}
-
-.mono {
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
-}
-
-.segmented {
-  display: inline-flex;
-  flex-shrink: 0;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background-color: var(--bg-surface-2);
-}
-
-.segmented button {
-  border: none;
-  background: none;
-  padding: 0.3em 0.8em;
-  border-radius: var(--r-xs);
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-
-.segmented button:hover:not(:disabled) {
-  background-color: var(--bg-surface-hover);
-  border-color: transparent;
-  color: var(--text);
-}
-
-.segmented button[aria-checked="true"] {
-  background-color: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-.settings-group .retention-form {
-  margin-top: var(--sp-3);
-}
-
-.callout {
-  margin: var(--sp-3) 0 0;
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background-color: var(--bg-surface-2);
-  font-size: var(--fs-md);
-  color: var(--text-muted);
-}
-
-.callout-warn {
-  border-color: color-mix(in srgb, var(--warn-fg) 45%, transparent);
-  background-color: color-mix(in srgb, var(--warn-fg) 12%, transparent);
-  color: var(--warn-fg);
-}
-
-.about-list {
-  display: grid;
-  gap: var(--sp-3);
-  margin: 0;
-}
-
-/* Direct children only. Each label/value pair is a `div` in this list, but
- * so is the update panel's changelog block nested inside one of the `dd`s —
- * and a descendant selector caught that too, laying its bullet list and its
- * trailing paragraph out as two columns of a 10rem grid. */
-.about-list > div {
-  display: grid;
-  grid-template-columns: 10rem 1fr;
-  gap: var(--sp-3);
-  align-items: baseline;
-}
-
-.about-list dt {
-  font-size: var(--fs-sm);
-  color: var(--text-subtle);
-}
-
-.about-list dd {
-  margin: 0;
-  font-size: var(--fs-md);
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 620px) {
-  .setting-row {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .about-list > div {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
-}
-
-/* The per-option explanations under the close-button setting. A list, because
-   three consequences run together in one paragraph is how nobody reads them. */
-.setting-choices {
-  margin: var(--sp-2) 0 0;
-  padding-left: 1.1rem;
-  list-style: disc;
-}
-
-.setting-choices li + li {
-  margin-top: var(--sp-1);
-}
-
-/* --- Updates ----------------------------------------------------- */
-
-.about-update-actions {
-  display: inline-flex;
-  gap: var(--sp-2);
-  margin-left: var(--sp-2);
-  vertical-align: middle;
-}
-
-/* What changed, in the About row. Capped and scrollable rather than
- * unbounded: a release that collects a fortnight of commits would otherwise
- * push the rest of the settings page off the screen. */
-.update-notes {
-  margin-top: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  max-height: 11rem;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background-color: var(--bg-inset);
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-
-.update-notes ul {
-  margin: 0;
-  padding-left: 1.1rem;
-}
-
-.update-notes li {
-  margin: 0.15rem 0;
-  overflow-wrap: anywhere;
-}
-
-.update-notes p {
-  margin: 0.15rem 0;
-  overflow-wrap: anywhere;
-}
-
-/* --- Review form and objectives (WS9) ----------------------------- */
-
-/* The rating tones follow the spreadsheet the form replaces: good is green,
- * middling amber, bad red. Only the lit answer wears one; an unlit control
- * stays neutral so an unrated game reads as unrated. Amber has no background
- * token, so it is mixed from the warning foreground the way the win and loss
- * backgrounds are tints of theirs. */
-.segmented.rating button[aria-checked="true"][data-tone="good"] {
-  background-color: var(--win-bg);
-  color: var(--win-fg);
-}
-
-.segmented.rating button[aria-checked="true"][data-tone="mid"] {
-  background-color: color-mix(in srgb, var(--warn-fg) 16%, transparent);
-  color: var(--warn-fg);
-}
-
-.segmented.rating button[aria-checked="true"][data-tone="bad"] {
-  background-color: var(--loss-bg);
-  color: var(--loss-fg);
-}
+/* --- Review rail and note editor fields (moved from the review form's section) --- */
 
 .save-status {
   margin-left: auto;
@@ -2300,210 +2082,12 @@ kbd {
   font-weight: 600;
 }
 
-/* The review form in the rail. Sections are divided by a rule rather than
- * boxed, because the rail is already the box. It is a column at least as tall
- * as the rail, so the notes can take whatever height the rest leaves. */
-.review-form {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.review-section {
-  padding: var(--sp-3) 0;
-  border-top: 1px solid var(--border);
-}
-
-.review-section:first-child {
-  padding-top: 0;
-  border-top: none;
-}
-
-.review-section h3 {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: var(--text-subtle);
-}
-
-.rating-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-1) 0;
-}
-
-.rating-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-weight: 550;
-  font-size: var(--fs-md);
-}
-
-.rating-row .segmented button {
-  padding: 0.25em 0.65em;
-}
-
-/* Says the answer came from the recording, not from the user, until the
- * user changes it. */
-.auto-tag {
-  padding: 0 0.45em;
-  border-radius: var(--r-pill);
-  background-color: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: lowercase;
-}
-
-.review-numbers {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
-}
-
-.review-numbers .field {
-  display: grid;
-  gap: var(--sp-1);
-  align-content: start;
-  min-width: 0;
-}
-
-.field-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-
-.review-numbers input {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
-
-.field-with-button {
-  display: flex;
-  gap: var(--sp-1);
-}
-
-.clock-btn {
-  flex-shrink: 0;
-}
-
-.review-numbers .field.invalid input {
-  border-color: var(--loss-fg);
-}
-
-.field-hint {
-  margin: var(--sp-2) 0 0;
-  font-size: var(--fs-sm);
-  color: var(--text-subtle);
-}
-
 .stamp-btn {
   padding: 0.15em 0.6em;
   font-size: var(--fs-sm);
 }
 
-.review-section h3 + .field-hint {
-  margin-top: 0;
-}
-
-.review-section .review-checklist li,
-.review-section .review-takeaways li {
-  gap: var(--sp-2);
-  padding: var(--sp-1) 0;
-  font-size: var(--fs-md);
-}
-
-.review-checklist,
-.review-takeaways,
-.objective-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.review-checklist li,
-.review-takeaways li,
-.objective-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) 0;
-  border-top: 1px solid var(--border);
-}
-
-.review-checklist li:first-child,
-.review-takeaways li:first-child,
-.objective-list li:first-child {
-  border-top: none;
-}
-
-.review-checklist .check {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-}
-
-.takeaway-body,
-.objective-body {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.takeaway-add,
-.objective-add {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-  margin-top: var(--sp-3);
-}
-
-.review-section .takeaway-add {
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
-}
-
-/* One line until there is more to say; grows with what is typed. */
-.takeaway-add textarea {
-  resize: none;
-  field-sizing: content;
-  min-height: 2.2em;
-  max-height: 8em;
-}
-
-.takeaway-add textarea,
-.objective-add input {
-  flex: 1;
-}
-
-/* A takeaway being rewritten: the add box's own form, in the row's place. */
-.review-section .takeaway-edit {
-  flex: 1;
-  margin-top: 0;
-}
-
-.objective-list {
-  margin-top: var(--sp-3);
-}
-
-/* The review's own text fields, dressed like the search box and the
- * selects above: the form's, and the timed-note editor's. Scoped rather
- * than added to that global rule, which would restyle every text input in
- * the dev portal's shared sheet. The note editor was missed once and drew
- * the platform's grey box beside a themed select. */
-.review-numbers input,
-.takeaway-add textarea,
-.objective-add input,
+/* The timed-note editor's text field, dressed like the selects above. */
 .note-editor-text {
   padding: 0.45em 0.7em;
   border-radius: var(--r-sm);
@@ -2514,31 +2098,8 @@ kbd {
   font-size: var(--fs-md);
 }
 
-.review-numbers input:focus-visible,
-.takeaway-add textarea:focus-visible,
-.objective-add input:focus-visible,
 .note-editor-text:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
-}
-
-.import-outcome {
-  margin-top: var(--sp-3);
-  font-size: var(--fs-sm);
-}
-
-.import-outcome p {
-  margin: 0 0 var(--sp-2);
-}
-
-.import-errors-title {
-  color: var(--loss-fg);
-  font-weight: 600;
-}
-
-.import-errors {
-  margin: 0;
-  padding-left: 1.2em;
-  color: var(--text-muted);
 }

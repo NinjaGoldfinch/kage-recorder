@@ -11,32 +11,34 @@
 <script lang="ts">
 import { refusalNote, softwareNote } from "../../settings/capture";
 import { settings } from "../../stores/settings.svelte";
+import Callout from "./Callout.svelte";
+import SettingsSection from "./SettingsSection.svelte";
 
 const status = $derived(settings.captureStatus);
 const refusal = $derived(status ? refusalNote(status) : null);
 const software = $derived(status ? softwareNote(status) : null);
 </script>
 
-<section class="settings-group">
-  <h3>Advanced</h3>
-
-  <div class="setting-row">
-    <div class="setting-copy">
-      <span class="setting-label">Capture</span>
-      <p class="setting-hint">What records your games.</p>
+<SettingsSection title="Advanced">
+  <div class="flex items-center justify-between gap-4 py-3">
+    <div class="min-w-0">
+      <span class="text-sm font-medium">Capture</span>
+      <p class="mt-0.5 mb-0 text-13 text-muted">What records your games.</p>
       {#if settings.captureStatusError}
-        <p class="setting-hint">{settings.captureStatusError}</p>
+        <p class="mt-0.5 mb-0 text-13 text-muted">{settings.captureStatusError}</p>
       {:else if status}
-        <p class="setting-hint">In use now: <span class="mono">{status.active}</span></p>
+        <p class="mt-0.5 mb-0 text-13 text-muted">
+          In use now: <span class="font-mono select-text wrap-anywhere">{status.active}</span>
+        </p>
       {/if}
     </div>
   </div>
 
   {#if software}
-    <p class="callout callout-warn">{software}</p>
+    <Callout warn>{software}</Callout>
   {/if}
 
   {#if refusal}
-    <p class="callout callout-warn">{refusal}</p>
+    <Callout warn>{refusal}</Callout>
   {/if}
-</section>
+</SettingsSection>

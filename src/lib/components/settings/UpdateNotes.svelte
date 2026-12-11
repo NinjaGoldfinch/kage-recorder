@@ -7,7 +7,8 @@
   DOM nodes with `createElement` and `textContent` for exactly that reason;
   interpolating a parsed structure gets the same guarantee from the template.
 
-  **An `{@html}` here would throw it away.** `notes.test.ts` covers the parser
+  Each span is interpolated, and the classes are static. **An `{@html}` here
+  would throw it away.** `notes.test.ts` covers the parser
   and `Update.test.ts` covers this component, and both would fail.
 -->
 
@@ -19,12 +20,14 @@ const blocks = $derived(parseNotes(notes));
 </script>
 
 {#if blocks.length > 0}
-  <div class="update-notes">
+  <div
+    class="update-notes mt-2 max-h-44 overflow-y-auto rounded-md bg-bg px-3 py-2 text-13 text-text-2 ring-1 ring-inset ring-border"
+  >
     {#each blocks as block, i (i)}
       {#if block.kind === "list"}
-        <ul>
+        <ul class="m-0 list-disc pl-5">
           {#each block.items as item, j (j)}
-            <li>
+            <li class="my-0.5 wrap-anywhere">
               {#each item as span, k (k)}
                 {#if span.strong}<strong>{span.text}</strong>{:else}{span.text}{/if}
               {/each}
@@ -32,7 +35,7 @@ const blocks = $derived(parseNotes(notes));
           {/each}
         </ul>
       {:else}
-        <p>
+        <p class="my-0.5 wrap-anywhere">
           {#each block.spans as span, j (j)}
             {#if span.strong}<strong>{span.text}</strong>{:else}{span.text}{/if}
           {/each}
