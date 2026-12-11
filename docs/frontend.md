@@ -38,7 +38,7 @@ flowchart TB
     ICONS["lib/stores/icons.svelte.ts<br/><small>owns: when art has arrived</small>"]
     REVV["lib/components/review/<br/><small>Review (imperative island), Timeline,<br/>PlayerControls, ReviewRail, MarkerList,<br/>MarkerTimes, NoteEditor</small>"]
     REVS["lib/stores/review.svelte.ts<br/><small>owns: which recording, its markers,<br/>samples and window</small>"]
-    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow</small>"]
+    SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
     SETS["lib/stores/settings.svelte.ts<br/><small>owns: autostart, audio, capture status,<br/>retention, the folder, mirrored prefs</small>"]
     UPD["lib/stores/update.svelte.ts<br/><small>owns: the update status</small>"]
     TL["lib/timeline/<br/><small>window, clusters, graph, stem,<br/>markers, events, navigate · pure, tested</small>"]
@@ -1545,7 +1545,11 @@ glyph leaves one focused.
 
 ### Settings, and the three things that outlived it
 
-Settings is eight components under `lib/components/settings/`, and `Update.svelte` and `UpdateNotes.svelte` over `lib/stores/update.svelte.ts`. Three things sit beside it that are not part of the view:
+Settings is a page heading, a list of seven sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name; About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
+
+A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a native `<select>` with a chevron, whose other props land on the `<select>`.
+
+Three things sit beside it that are not part of the view:
 
 **`status.ts` owns the poll timer and the app bar's two pills.** It also publishes three lines to `lib/stores/about.svelte.ts`; the wording lives in `lib/settings/about.ts`, where it can be tested.
 
@@ -1604,7 +1608,8 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 
 **What is captured**, each at 960×640 and 1920×1080 (34 images): the library
 empty and with rows, the review page with markers and with notes, each settings
-section (the About one with the update notice), the objectives, the client card
+section (the About one with the update notice; each image shows one section,
+chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording, and an info and an error toast. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the library's 1400px column cap, so it shows
@@ -1643,7 +1648,7 @@ last on one machine, something is not pinned; fix that rather than loosen this.
 
 **Glyphs the images do not show.** Selawik has none of `← → ✓ ✗ ✕ ★ ⭐ ● ◧ ▶ ⏸
 ⚙ ⛶ ⤴ ✎ 🗑 📌 🔊 🔇 🔎 💀 🐉 🏰 👑 ⚔ 🩸 🔥 🤝 🦅 🪱 💠` or the non-breaking hyphen
-(U+2011). They draw as blank space, so both Back buttons lose their arrow, the
+(U+2011). They draw as blank space, so the review's Back button loses its arrow, the
 player's play, mute, settings and fullscreen buttons are invisible, and every
 marker icon is empty. No font is added.
 
@@ -1752,6 +1757,45 @@ the two strips are built from the Card and Tooltip patterns; and the pill's
 spinner (`loader-circle` with `animate-spin`, off under reduced motion) is the
 one thing in the window that moves, which is motion beyond `DESIGN.md`'s Motion
 section. Every other control has a 150ms colour transition and the 0.98 press.
+
+**Settings, the update views, the review form and Objectives** (R1-07) use the
+utilities above and no longer have rules in `app.css`: its Settings, Updates and
+"Review form and objectives" sections are gone. Taken straight from
+`DESIGN.md`: Cards (a settings section, an Objectives group), Headings, Fields
+(`control`), the Segmented control's container and its Current item, Select, and
+the Tag (the review's "auto"). **New, and not in `DESIGN.md`:**
+
+- The settings layout: the list and the card (owner-approved from mockups,
+  2026-12-11). `DESIGN.md` lists "a settings window" under "Not decided".
+- The switch, `switch` in `main.css`, for every on/off setting and the retention
+  limits. A track and a knob, `text-2` when on (never the accent, because a
+  selection is not lavender), and the knob jumps rather than slides. There is no
+  slider and no path picker: Storage shows the folder with an "Open folder"
+  button.
+- `Select`, the native select with a `chevron-down`.
+- `segmented`, the container only, with `btn` items: `btn-secondary` for the
+  current one, `btn-ghost` for the rest, `font-normal`.
+- The callout: a `raised` block with a ring inside a card, `warn`-tinted for a
+  warning.
+- The rating tones. A lit Win or Loss on Game and Lane is `win` or `loss` at 15%.
+  A lit Neutral and every lit Mental answer is the current item, so `win` and
+  `loss` only ever mean a result. `data-tone` stays as a hook.
+
+Objectives keeps its layout and its small upper-case label, which `DESIGN.md`
+forbids; it waits for a redesign.
+
+**What the old sheet still does to these views.** The global field rule in
+`app.css` (`input[type="search"]`, `input[type="number"]`, `select` and their
+`:hover` and `:focus-visible`) now ends each head in `:not(:where(.control))`, at
+the same specificity, so a field with `control` escapes it and a library field
+without it does not. `.retention-form` and `.retention-field` are dead rules, and
+so is `.status` where Storage dropped it; R1-08 deletes them. Three rules from the
+deleted section style R1-06's components and are kept verbatim at the end of the
+file: `.save-status` (ReviewRail), `.stamp-btn` (MarkerList) and `.note-editor-text`
+(NoteEditor). A native field has its own font, so `main.css` gives a `control`
+field `font: inherit` in the base layer; without it a textarea falls back to a
+font the screenshot suite does not have, and Chromium aborts. With no preflight,
+a list or paragraph the new views use also sets its own margin.
 
 **The layout harness loads `main.css`.** `vitest.layout.config.ts` has the
 Tailwind plugin and the two layout tests import `main.css` before `app.css`, as

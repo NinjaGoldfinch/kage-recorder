@@ -19,6 +19,10 @@
 -->
 
 <script lang="ts">
+import CornerRightUp from "@lucide/svelte/icons/corner-right-up";
+import Pencil from "@lucide/svelte/icons/pencil";
+import Timer from "@lucide/svelte/icons/timer";
+import Trash2 from "@lucide/svelte/icons/trash-2";
 import { formatClock, parseClock, parseCount } from "../../reviewform/fields";
 import { GAME_CHOICES, LANE_CHOICES, MENTAL_CHOICES } from "../../reviewform/ratings";
 import {
@@ -148,8 +152,8 @@ const deathsHint = $derived.by(() => {
 </script>
 
 {#if gameReview.current}
-  <div class="review-form">
-    <section class="review-section">
+  <div class="review-form flex flex-[1_0_auto] flex-col">
+    <section class="review-section border-t border-border py-3 first:border-t-0 first:pt-0">
       <RatingControl
         label="Game"
         choices={GAME_CHOICES}
@@ -170,13 +174,14 @@ const deathsHint = $derived.by(() => {
         onchange={(v) => edit({ mental_rating: v })}
       />
 
-      <div class="review-numbers">
-        <div class="field" class:invalid={clearInvalid}>
-          <label class="field-label" for="review-clear">Clear time</label>
-          <span class="field-with-button">
+      <div class="review-numbers mt-2 grid grid-cols-[1.5fr_1fr_1fr] gap-2">
+        <div class="grid min-w-0 content-start gap-1">
+          <label class="inline-flex items-center gap-1 text-13 text-muted" for="review-clear">Clear time</label>
+          <span class="flex gap-1">
             <input
               id="review-clear"
               type="text"
+              class="control h-8 w-full min-w-0 px-2 text-sm aria-invalid:border-loss"
               inputmode="numeric"
               placeholder="m:ss"
               aria-invalid={clearInvalid}
@@ -185,34 +190,39 @@ const deathsHint = $derived.by(() => {
             />
             <button
               type="button"
-              class="icon-btn clock-btn"
+              class="clock-btn btn size-8 shrink-0 btn-ghost px-0"
               aria-label="Use the game time at the playhead"
               title="Use the game time at the playhead"
-              onclick={clearFromPlayhead}>⏱</button
+              onclick={clearFromPlayhead}
+              ><Timer size={16} strokeWidth={1.5} aria-hidden="true" /></button
             >
           </span>
         </div>
-        <div class="field" class:invalid={smitesInvalid}>
-          <label class="field-label" for="review-smites">Smites</label>
+        <div class="grid min-w-0 content-start gap-1">
+          <label class="inline-flex items-center gap-1 text-13 text-muted" for="review-smites">Smites</label>
           <input
             id="review-smites"
             type="text"
+            class="control h-8 w-full min-w-0 px-2 text-sm aria-invalid:border-loss"
             inputmode="numeric"
             aria-invalid={smitesInvalid}
             value={smitesText}
             oninput={(e) => onSmites(e.currentTarget.value)}
           />
         </div>
-        <div class="field" class:invalid={deathsInvalid}>
-          <label class="field-label" for="review-deaths"
+        <div class="grid min-w-0 content-start gap-1">
+          <label class="inline-flex items-center gap-1 text-13 text-muted" for="review-deaths"
             >Deaths
             {#if gameReview.isAuto("deaths")}
-              <span class="auto-tag" title="From the end-of-game stats">auto</span>
+              <span
+                class="auto-tag rounded-sm border border-border px-1 text-xs font-normal text-muted"
+                title="From the end-of-game stats">auto</span>
             {/if}</label
           >
           <input
             id="review-deaths"
             type="text"
+            class="control h-8 w-full min-w-0 px-2 text-sm aria-invalid:border-loss"
             inputmode="numeric"
             placeholder={gameReview.current.death_markers === null
               ? ""
@@ -223,18 +233,18 @@ const deathsHint = $derived.by(() => {
           />
         </div>
       </div>
-      {#if deathsHint}<p class="field-hint">{deathsHint}</p>{/if}
+      {#if deathsHint}<p class="mt-2 mb-0 text-13 text-muted">{deathsHint}</p>{/if}
     </section>
 
-    <section class="review-section">
-      <h3>Reviewing against</h3>
+    <section class="review-section border-t border-border py-3 first:border-t-0 first:pt-0">
+      <h3 class="m-0 mb-2 text-13 text-muted">Reviewing against</h3>
       {#if gameReview.current.objectives.length === 0}
-        <p class="field-hint">No objectives were active when this game started.</p>
+        <p class="m-0 text-13 text-muted">No objectives were active when this game started.</p>
       {:else}
-        <ul class="review-checklist">
+        <ul class="review-checklist m-0 list-none p-0">
           {#each gameReview.current.objectives as objective (objective.objective_id)}
-            <li>
-              <label class="check">
+            <li class="flex items-center gap-2 border-t border-border py-1 text-sm first:border-t-0">
+              <label class="flex items-baseline gap-2">
                 <input
                   type="checkbox"
                   checked={objective.ticked}
@@ -242,7 +252,7 @@ const deathsHint = $derived.by(() => {
                 />
                 <span>{objective.body}</span>
                 {#if objective.status !== "active"}
-                  <span class="hint">({objective.status})</span>
+                  <span class="text-muted">({objective.status})</span>
                 {/if}
               </label>
             </li>
@@ -251,81 +261,85 @@ const deathsHint = $derived.by(() => {
       {/if}
     </section>
 
-    <section class="review-section">
-      <h3>Takeaways</h3>
+    <section class="review-section border-t border-border py-3 first:border-t-0 first:pt-0">
+      <h3 class="m-0 mb-2 text-13 text-muted">Takeaways</h3>
       {#if gameReview.current.takeaways.length > 0}
-        <ul class="review-takeaways">
+        <ul class="review-takeaways m-0 list-none p-0">
           {#each gameReview.current.takeaways as takeaway (takeaway.id)}
-            <li>
+            <li class="flex items-center gap-2 border-t border-border py-1 text-sm first:border-t-0">
               {#if editingTakeaway === takeaway.id}
-                <form class="takeaway-add takeaway-edit" onsubmit={saveTakeaway}>
+                <form class="takeaway-add flex flex-1 items-start gap-2" onsubmit={saveTakeaway}>
                   <textarea
+                    class="control max-h-32 min-h-9 flex-1 resize-none px-3 py-2 text-sm field-sizing-content"
                     aria-label="Takeaway"
                     title="Enter saves; Shift+Enter starts a new line; Esc cancels"
                     bind:value={editingText}
                     onkeydown={editTakeawayKey}
                     use:focusAtEnd
                   ></textarea>
-                  <button type="button" class="btn btn-ghost" onclick={() => (editingTakeaway = null)}
+                  <button type="button" class="btn h-8 btn-ghost px-3" onclick={() => (editingTakeaway = null)}
                     >Cancel</button
                   >
                   <button
                     type="submit"
-                    class="btn btn-primary"
+                    class="btn h-8 btn-primary px-3"
                     disabled={editingText.trim() === ""}>Save</button
                   >
                 </form>
               {:else}
-                <span class="takeaway-body">{takeaway.body}</span>
+                <span class="takeaway-body min-w-0 flex-1 wrap-anywhere">{takeaway.body}</span>
                 <button
                   type="button"
-                  class="icon-btn"
+                  class="btn size-8 shrink-0 btn-ghost px-0"
                   aria-label="Edit takeaway"
                   title="Edit takeaway"
                   onclick={() => {
                     editingTakeaway = takeaway.id;
                     editingText = takeaway.body;
                   }}
-                  >✎</button
+                  ><Pencil size={16} strokeWidth={1.5} aria-hidden="true" /></button
                 >
                 {#if takeaway.promoted_to_id === null}
                   <button
                     type="button"
-                    class="icon-btn"
+                    class="btn size-8 shrink-0 btn-ghost px-0"
                     aria-label="Promote to objective"
                     title="Promote to objective"
-                    onclick={() => void promoteTakeaway(takeaway.id)}>⤴</button
+                    onclick={() => void promoteTakeaway(takeaway.id)}
+                    ><CornerRightUp size={16} strokeWidth={1.5} aria-hidden="true" /></button
                   >
                 {:else}
-                  <span class="hint">Promoted</span>
+                  <span class="text-muted">Promoted</span>
                 {/if}
                 <button
                   type="button"
-                  class="icon-btn btn-danger"
+                  class="btn size-8 shrink-0 btn-danger px-0"
                   aria-label="Delete takeaway"
                   title="Delete takeaway"
-                  onclick={() => void deleteTakeaway(takeaway.id)}>🗑</button
+                  onclick={() => void deleteTakeaway(takeaway.id)}
+                  ><Trash2 size={16} strokeWidth={1.5} aria-hidden="true" /></button
                 >
               {/if}
             </li>
           {/each}
         </ul>
       {/if}
-      <form class="takeaway-add" onsubmit={submitTakeaway}>
+      <form class="takeaway-add mt-2 flex items-start gap-2" onsubmit={submitTakeaway}>
         <textarea
           rows="1"
+          class="control max-h-32 min-h-9 flex-1 resize-none px-3 py-2 text-sm field-sizing-content"
           aria-label="New takeaway"
           placeholder="What will you do differently?"
           title="Enter adds it; Shift+Enter starts a new line"
           bind:value={newTakeaway}
           onkeydown={takeawayKey}
         ></textarea>
-        <button type="submit" class="btn btn-primary" disabled={newTakeaway.trim() === ""}>Add</button>
+        <button type="submit" class="btn h-8 btn-primary px-3" disabled={newTakeaway.trim() === ""}>Add</button>
       </form>
     </section>
   </div>
 {:else if gameReview.loading}
-  <p class="hint">Loading…</p>
+  <p class="m-0 text-muted">Loading…</p>
 {:else}
-  <p class="hint">No game is open.</p>
+  <p class="m-0 text-muted">No game is open.</p>
 {/if}

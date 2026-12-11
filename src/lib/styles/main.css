@@ -88,3 +88,28 @@
 @utility btn-armed {
   @apply bg-loss/15 text-loss text-xs font-medium shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-loss)_50%,transparent)];
 }
+
+/* An on/off setting. DESIGN.md has no switch, so this is this application's
+ * own: a checkbox drawn as a track with a knob. Checked is `text-2`, never
+ * lavender, because a selected state is not the accent. Only colours
+ * transition; the knob jumps, since nothing but a pressed button moves. */
+@utility switch {
+  @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-raised ring-1 ring-border-strong transition-colors ring-inset before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-muted before:transition-colors before:content-[''] checked:bg-text-2 checked:ring-text-2 checked:before:left-[1.125rem] checked:before:bg-bg disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+/* The container for a set of mutually exclusive choices (DESIGN.md's
+ * segmented control). Its corner is the site's own 10px, which DESIGN.md lists
+ * under "Not decided". The items are `btn`s: the current one `btn-secondary`,
+ * the rest `btn-ghost`. */
+@utility segmented {
+  @apply inline-flex flex-wrap gap-0.5 rounded-[10px] bg-surface p-0.5 ring-1 ring-border ring-inset;
+}
+
+/* A native field has a font of its own (a textarea is monospace). A field that
+ * carries `control` has no old rule to inherit it from, and preflight, which
+ * would reset it, is not loaded. In the base layer so `text-sm` still wins. */
+@layer base {
+  :where(input, select, textarea).control {
+    font: inherit;
+  }
+}

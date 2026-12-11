@@ -1,12 +1,12 @@
 <!--
-  The settings view - WS4 task 4.4.
+  The settings view: a page heading, a list of sections down the left, and the
+  chosen section as a card on the right.
 
-  Replaces `settings.ts` and `update.ts`, which are both deleted, and the
-  `#settings-view` markup with them.
+  Every section stays mounted and the others are `hidden`, so each keeps its
+  effects and timers, and the view's tests see all of them.
 -->
 
 <script lang="ts">
-import { showView } from "../../../router";
 import { whenDaemonReachable } from "../../stores/daemon.svelte";
 import {
   loadAudioSettings,
@@ -15,6 +15,7 @@ import {
   loadRecordingsDir,
   loadRetentionPolicy,
 } from "../../stores/settings.svelte";
+import { update } from "../../stores/update.svelte";
 import About from "./About.svelte";
 import Advanced from "./Advanced.svelte";
 import Appearance from "./Appearance.svelte";
@@ -22,6 +23,18 @@ import AudioSettings from "./AudioSettings.svelte";
 import BackgroundTray from "./BackgroundTray.svelte";
 import Notifications from "./Notifications.svelte";
 import Storage from "./Storage.svelte";
+
+const SECTIONS = [
+  { id: "appearance", label: "Appearance" },
+  { id: "audio", label: "Audio" },
+  { id: "background", label: "Background & tray" },
+  { id: "notifications", label: "Notifications" },
+  { id: "storage", label: "Storage" },
+  { id: "advanced", label: "Advanced" },
+  { id: "about", label: "About" },
+] as const;
+
+let current = $state<(typeof SECTIONS)[number]["id"]>("appearance");
 
 /**
  * **All five are RPCs, so all five wait for the daemon.**
@@ -53,17 +66,38 @@ $effect(() => {
 });
 </script>
 
-<div class="view-header">
-  <button type="button" class="back-btn" onclick={() => showView("library")}>
-    &larr; Back
-  </button>
-  <h2>Settings</h2>
-</div>
+<h2 class="m-0 mb-6 text-32 font-medium">Settings</h2>
 
-<Appearance />
-<BackgroundTray />
-<Notifications />
-<AudioSettings />
-<Storage />
-<Advanced />
-<About />
+<div class="grid items-start gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+  <nav aria-label="Settings sections" class="flex flex-col gap-1">
+    {#each SECTIONS as section (section.id)}
+      <button
+        type="button"
+        class="btn h-8 w-full justify-start px-3 font-normal {current === section.id
+          ? 'btn-secondary'
+          : 'btn-ghost'}"
+        aria-current={current === section.id ? "true" : undefined}
+        onclick={() => (current = section.id)}
+      >
+        {section.label}
+        <!-- The app bar's dot is the only other announcement of an update, and
+             this view opens on a section that does not show it. -->
+        {#if section.id === "about" && update.offering}
+          <span class="size-2 rounded-full bg-text">
+            <span class="sr-only">An update is available</span>
+          </span>
+        {/if}
+      </button>
+    {/each}
+  </nav>
+
+  <div class="min-w-0">
+    <div hidden={current !== "appearance"}><Appearance /></div>
+    <div hidden={current !== "audio"}><AudioSettings /></div>
+    <div hidden={current !== "background"}><BackgroundTray /></div>
+    <div hidden={current !== "notifications"}><Notifications /></div>
+    <div hidden={current !== "storage"}><Storage /></div>
+    <div hidden={current !== "advanced"}><Advanced /></div>
+    <div hidden={current !== "about"}><About /></div>
+  </div>
+</div>

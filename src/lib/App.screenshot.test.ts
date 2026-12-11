@@ -56,11 +56,6 @@ import "./styles/app.css";
  * store's own setter, given the row's own length. The recording opened is
  * id 14, the first row in the default sort.
  *
- * **Identical images.** At 1920x1080 `settings-advanced` and
- * `settings-about-update-offered` are the same file: both sections fit, so the
- * scroll clamps to the same maximum. They are kept so each section has an
- * image at each size.
- *
  * Every image carries the settings button's dot, because the mock offers an
  * update by default.
  *
@@ -244,17 +239,16 @@ function settings(heading: string): State {
       showView("settings");
       await pause();
     },
-    // After each resize: the offset that puts a heading at the top depends on
-    // the layout, so one worked out at the previous size is wrong at this one.
+    // After each resize: the section is chosen through the list, which is how
+    // a person reaches it, and the page is put back at the top.
     perSize: async () => {
       const scroll = $(".app-scroll");
-      const title = [...document.querySelectorAll("#settings-view h3")].find(
-        (h) => h.textContent?.trim() === heading,
-      );
-      if (!scroll || !title) throw new Error(`no settings section ${heading}`);
+      const item = [
+        ...document.querySelectorAll<HTMLButtonElement>("#settings-view nav button"),
+      ].find((b) => b.textContent?.trim().startsWith(heading));
+      if (!scroll || !item) throw new Error(`no settings section ${heading}`);
+      item.click();
       scroll.scrollTop = 0;
-      scroll.scrollTop =
-        title.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
       await pause();
     },
     leave: backToLibrary,
@@ -420,7 +414,7 @@ describe("every view", () => {
       await state.enter();
       for (const [width, height] of SIZES) {
         await page.viewport(width, height);
-        state.perSize?.();
+        await state.perSize?.();
         await pause();
         (document.activeElement as HTMLElement | null)?.blur();
         const mask = (state.mask?.() ?? []).map((el) => page.elementLocator(el));

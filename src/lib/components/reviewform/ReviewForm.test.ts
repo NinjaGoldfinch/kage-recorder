@@ -181,12 +181,23 @@ describe("opening a review", () => {
 });
 
 describe("ratings", () => {
-  it("lights the chosen answer in its tone and saves the whole review", async () => {
+  it("lights the chosen answer and saves the whole review", async () => {
     const el = await open();
     radio(el, "Lane", "Neutral").click();
     await settle();
     expect(radio(el, "Lane", "Neutral").getAttribute("aria-checked")).toBe("true");
     expect(radio(el, "Lane", "Neutral").dataset.tone).toBe("mid");
+    // A result keeps its colour; anything else lit is the plain current item.
+    expect(radio(el, "Lane", "Neutral").classList.contains("btn-secondary")).toBe(true);
+    radio(el, "Lane", "Loss").click();
+    await settle();
+    expect(radio(el, "Lane", "Loss").classList.contains("text-loss")).toBe(true);
+    radio(el, "Mental", "Bad").click();
+    await settle();
+    expect(radio(el, "Mental", "Bad").classList.contains("btn-secondary")).toBe(true);
+    expect(radio(el, "Mental", "Bad").classList.contains("text-loss")).toBe(false);
+    radio(el, "Lane", "Neutral").click();
+    await settle();
     expect(store.gameReview.status).toBe("unsaved");
 
     await store.flushReview();

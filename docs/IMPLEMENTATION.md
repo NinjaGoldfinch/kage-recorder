@@ -321,11 +321,13 @@ Read: `DESIGN.md` ("Fields", "Choosing between views", "Headings"), the
 of `app.css`, `src/lib/components/settings/`, `reviewform/`, `objectives/`.
 After: R1-04. Checked by: the gate.
 
-- [ ] Every settings section, the update views, the review form and the
+- [x] Every settings section, the update views, the review form and the
       objectives are restyled.
-- [ ] A switch, a slider and a path picker are controls `DESIGN.md` does not
-      have. The plan proposes each.
-- [ ] Their sections are deleted from `app.css`.
+- [x] A switch is a control `DESIGN.md` does not have; the plan proposes one and
+      every on/off setting uses it. Settings has no slider and no path picker
+      (Storage shows the folder with an "Open folder" button), so neither is
+      proposed.
+- [x] Their sections are deleted from `app.css`.
 
 ## R1-08 Remove the old stylesheet
 

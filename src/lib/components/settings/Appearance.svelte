@@ -4,7 +4,9 @@
 import type { SortKey } from "../../../prefs";
 import { applyDefaultSort } from "../../stores/library.svelte";
 import { setPref, settings } from "../../stores/settings.svelte";
+import Select from "../controls/Select.svelte";
 import SettingRow from "./SettingRow.svelte";
+import SettingsSection from "./SettingsSection.svelte";
 
 const SORTS: { value: SortKey; label: string }[] = [
   { value: "newest", label: "Newest first" },
@@ -21,11 +23,9 @@ function chooseSort(value: SortKey) {
 }
 </script>
 
-<section class="settings-group">
-  <h3>Appearance</h3>
-
+<SettingsSection title="Appearance">
   <SettingRow label="Default sort" hint="Applied when the app opens.">
-    <select
+    <Select
       aria-label="Default sort"
       value={settings.prefs.defaultSort}
       onchange={(e) => chooseSort((e.currentTarget as HTMLSelectElement).value as SortKey)}
@@ -33,6 +33,6 @@ function chooseSort(value: SortKey) {
       {#each SORTS as sort (sort.value)}
         <option value={sort.value}>{sort.label}</option>
       {/each}
-    </select>
+    </Select>
   </SettingRow>
-</section>
+</SettingsSection>
