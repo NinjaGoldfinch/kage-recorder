@@ -587,8 +587,13 @@ fn run_capture_check(
     let ran_at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    let own_dir = dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}"));
-    let path = own_dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}.mp4"));
+    // Two checks can start in the same millisecond, before either holds the
+    // recorder, so the name carries a counter as well.
+    static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{CHECK_FILE_PREFIX}{ran_at_ms}-{n}");
+    let own_dir = dir.join(&name);
+    let path = own_dir.join(format!("{name}.mp4"));
     let config = crate::recorder::CheckConfig {
         path: path.clone(),
         audio: audio.clone(),
