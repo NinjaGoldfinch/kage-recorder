@@ -27,6 +27,7 @@ import {
   togglePin,
 } from "../../stores/library.svelte";
 import { openRecording } from "../../stores/review.svelte";
+import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 import StatsBar from "./StatsBar.svelte";
 import Toolbar from "./Toolbar.svelte";
@@ -51,7 +52,10 @@ $effect(() => {
 });
 </script>
 
-<StatsBar stats={library.stats} />
+<header class="mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+  <h1 class="m-0 text-32 font-medium">Library</h1>
+  <StatsBar stats={library.stats} />
+</header>
 
 <Toolbar
   onrefresh={() => {
@@ -71,28 +75,33 @@ $effect(() => {
     nothing.
   -->
   {#if filtering}
-    <div class="empty-state">
-      <p class="empty-title">No recordings match these filters</p>
-      <p class="hint">
+    <div class="empty-state card p-5">
+      <p class="m-0 text-base font-medium text-text">No recordings match these filters</p>
+      <p class="mt-1 mb-0 text-sm text-muted">
         {#if library.rows.length === 1}
           The one recording in the library does not match.
         {:else}
           {library.rows.length} recordings in the library &mdash; none of them match.
         {/if}
       </p>
-      <button type="button" class="btn btn-ghost" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="btn btn-secondary mt-4" onclick={clearFilters}>Clear filters</button>
     </div>
   {:else}
-    <div class="empty-state">
-      <p class="empty-title">No recordings yet</p>
-      <p class="hint">
+    <div class="empty-state card p-5">
+      <p class="m-0 text-base font-medium text-text">No recordings yet</p>
+      <p class="mt-1 mb-0 text-sm text-muted">
         Recordings appear here once a game finishes &mdash; or any video file dropped
         into the recordings folder, via &ldquo;Rescan folder&rdquo; above.
       </p>
     </div>
   {/if}
 {:else}
-  <div class="vod-list" role="list">
+  <!--
+    One grid for the whole list, and every row a subgrid of it, so the columns
+    line up down the list: result, champion with spells and runes, score, items,
+    versus, slack and menu.
+  -->
+  <div class={LIST_CLASS} role="list">
     {#each rows as row (row.id)}
       <Row
         {row}

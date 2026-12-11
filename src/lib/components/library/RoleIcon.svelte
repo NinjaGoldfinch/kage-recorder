@@ -2,7 +2,7 @@
   A lane icon: the client's own, from Community Dragon (`cdragon.rs`).
 
   **A mask, not a picture.** The file is used for its shape alone and the
-  stylesheet fills it, so the badge takes the theme's colour rather than the
+  glyph's background fills it, so the badge takes the theme's colour rather than the
   client's gold. That is also why nothing fetched is ever inserted as markup:
   the SVG is only ever a CSS image, the same as a portrait is.
 
@@ -12,8 +12,9 @@
   that, the portrait simply has no badge, which is what an unknown role looks
   like too. The row is the same shape either way.
 
-  `role` is one of the five words DEVELOPMENT.md §3.1 names; any other value
-  resolves to nothing.
+  The badge sits on the portrait's bottom-left corner, in a round plate with a
+  hairline. `role` is one of the five position words; any other value resolves
+  to nothing.
 -->
 
 <script lang="ts">
@@ -35,7 +36,16 @@ const src = $derived.by(() => {
 </script>
 
 {#if src !== null}
-  <span class="vod-role" data-role={role} title={role}>
-    <span class="vod-role-glyph" style:--role-icon={`url("${src}")`} aria-hidden="true"></span>
+  <span
+    class="vod-role absolute -bottom-2 -left-2 size-6 rounded-full bg-bg p-0.5 ring-1 ring-border-strong ring-inset"
+    data-role={role}
+    title={role}
+  >
+    <span
+      class="vod-role-glyph block size-full bg-text-2"
+      style:mask={`url("${src}") center / contain no-repeat`}
+      style:-webkit-mask={`url("${src}") center / contain no-repeat`}
+      aria-hidden="true"
+    ></span>
   </span>
 {/if}

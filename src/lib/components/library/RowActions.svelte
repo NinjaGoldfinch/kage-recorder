@@ -1,20 +1,29 @@
 <!--
-  Pin, delete and (behind devtools) inspect.
+  The row's menu: Pin, Delete and (behind devtools) Inspect, behind one
+  "more" button at the row's right end.
 
-  Delete is a **two-step on the button itself** rather than a modal: the first
-  click arms it, the second deletes, and it disarms itself after four seconds.
-  Cheaper than a dialog, and it keeps the destructive action next to the thing
-  it destroys.
+  Delete is a **two-step on the item itself** rather than a modal: the first
+  click arms it and keeps the menu open, the second deletes, and it disarms
+  itself after four seconds or when the menu closes. Cheaper than a dialog, and
+  it keeps the destructive action next to the thing it destroys.
 
-  The arming lives here, per row, rather than in the library's state. In
-  `library.ts` it could not: the grid was rebuilt with `innerHTML` on every
-  render, so the armed button was a node that kept being thrown away, and one
-  module-level `armedForDelete` plus a `querySelector` to find the button again
-  was the only way to survive that. Svelte keeps the element, so the flag can
-  live where the button does.
+  The arming lives here, per row, rather than in the library's state. Svelte
+  keeps the element, so the flag can live where the button does.
+
+  **The menu is not in DESIGN.md.** Its surface is a card with the floating
+  shadow of a tooltip, opening down and to the left of the trigger. Keyboard:
+  Enter, Space or ArrowDown on the trigger opens it on the first item, ArrowUp
+  on the last; arrows move with wrap-around, Home and End jump; Escape closes
+  it and returns focus to the trigger; Tab, focus leaving it, or a click outside
+  closes it. The open state is local to the row.
 -->
 
 <script lang="ts">
+import Ellipsis from "@lucide/svelte/icons/ellipsis";
+import Pin from "@lucide/svelte/icons/pin";
+import ScanSearch from "@lucide/svelte/icons/scan-search";
+import Trash2 from "@lucide/svelte/icons/trash-2";
+import { tick } from "svelte";
 import type { RecordingRow } from "../../../types";
 
 interface Props {
@@ -27,12 +36,84 @@ interface Props {
 
 const { row, onpin, ondelete, oninspect, showInspect }: Props = $props();
 
+const uid = $props.id();
+const triggerId = `${uid}-trigger`;
+const menuId = `${uid}-menu`;
+
+let open = $state(false);
 let armed = $state(false);
 let armTimer: ReturnType<typeof setTimeout> | undefined;
+let root: HTMLElement;
+let trigger: HTMLButtonElement;
+let menu = $state<HTMLElement | null>(null);
+
+const ITEM = "btn btn-ghost h-8 w-full justify-start rounded-none px-3 font-normal";
+
+function items(): HTMLElement[] {
+  return menu ? Array.from(menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')) : [];
+}
+
+async function show(at: "first" | "last") {
+  open = true;
+  await tick();
+  const all = items();
+  (at === "first" ? all[0] : all[all.length - 1])?.focus();
+}
+
+function close(refocus: boolean) {
+  open = false;
+  disarm();
+  if (refocus) trigger?.focus();
+}
+
+function onTriggerKey(e: KeyboardEvent) {
+  if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+    e.preventDefault();
+    if (open) close(false);
+    else void show("first");
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    void show("last");
+  }
+}
+
+function onMenuKey(e: KeyboardEvent) {
+  const all = items();
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  const go = (i: number) => {
+    e.preventDefault();
+    all[(i + all.length) % all.length]?.focus();
+  };
+  switch (e.key) {
+    case "ArrowDown":
+      go(at + 1);
+      break;
+    case "ArrowUp":
+      go(at < 0 ? -1 : at - 1);
+      break;
+    case "Home":
+      go(0);
+      break;
+    case "End":
+      go(-1);
+      break;
+    case "Escape":
+      e.preventDefault();
+      close(true);
+      break;
+    case "Tab":
+      close(false);
+      break;
+  }
+}
+
+function onFocusOut(e: FocusEvent) {
+  if (open && !root.contains(e.relatedTarget as Node | null)) close(false);
+}
 
 function onDelete() {
   if (armed) {
-    disarm();
+    close(true);
     ondelete(row);
     return;
   }
@@ -46,6 +127,21 @@ function disarm() {
   armed = false;
 }
 
+function choose(act: (row: RecordingRow) => void) {
+  close(true);
+  act(row);
+}
+
+// A click anywhere else closes the menu, as it does the client card.
+$effect(() => {
+  if (!open) return;
+  const away = (e: PointerEvent) => {
+    if (!root.contains(e.target as Node)) close(false);
+  };
+  document.addEventListener("pointerdown", away);
+  return () => document.removeEventListener("pointerdown", away);
+});
+
 // A row that scrolls out, gets filtered away or is re-sorted takes its timer
 // with it. Without this the callback still fires, on a component that is no
 // longer rendering anything.
@@ -54,45 +150,87 @@ $effect(() => () => clearTimeout(armTimer));
 
 <!--
   Clicks here must not fall through to opening the VOD. `stopPropagation` on
-  the group rather than on each button: `library.ts` did this by checking
-  `closest(".vod-actions")` in a delegated handler on the grid, and the
-  equivalent here is to stop it at the same boundary.
+  the group rather than on each button, at the boundary the row's own handler
+  would otherwise cross.
 -->
 <span
-  class="vod-actions"
+  class="vod-actions relative"
+  bind:this={root}
   onclick={(e) => e.stopPropagation()}
   onkeydown={(e) => e.stopPropagation()}
+  onfocusout={onFocusOut}
   role="presentation"
 >
   <button
-    class="icon-btn pin-btn"
-    class:pinned={row.pinned}
+    bind:this={trigger}
+    id={triggerId}
     type="button"
-    aria-pressed={row.pinned}
-    title={row.pinned ? "Unpin" : "Pin (exempt from disk retention)"}
-    onclick={() => onpin(row)}>📌</button
+    class="btn btn-ghost size-8 px-0 aria-expanded:bg-raised aria-expanded:text-text"
+    aria-label="Recording actions"
+    title="Recording actions"
+    aria-haspopup="menu"
+    aria-expanded={open}
+    aria-controls={open ? menuId : undefined}
+    onclick={() => (open ? close(false) : void show("first"))}
+    onkeydown={onTriggerKey}
   >
-  <button
-    class="icon-btn btn-danger"
-    class:btn-armed={armed}
-    type="button"
-    aria-label="Delete recording"
-    title="Delete recording"
-    onclick={onDelete}>{armed ? "Delete?" : "🗑"}</button
-  >
-  <!--
-    Devtools only, revealed the same way the portal button is: asked for, never
-    configured. `library.ts` rendered it hidden and toggled a class after the
-    probe answered, because the markup had to have one shape. Here the probe's
-    answer is a prop, so the button simply is not rendered.
-  -->
-  {#if showInspect}
-    <button
-      class="icon-btn dev-only"
-      type="button"
-      aria-label="Inspect in the dev portal"
-      title="Inspect in the dev portal"
-      onclick={() => oninspect(row)}>🔎</button
+    <Ellipsis size={16} strokeWidth={1.5} aria-hidden="true" />
+  </button>
+
+  {#if open}
+    <div
+      bind:this={menu}
+      id={menuId}
+      role="menu"
+      aria-labelledby={triggerId}
+      tabindex="-1"
+      class="vod-menu absolute top-full right-0 z-30 mt-1 min-w-44 card py-1 shadow-lg"
+      onkeydown={onMenuKey}
     >
+      <button
+        class="pin-btn {ITEM}"
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={row.pinned}
+        tabindex="-1"
+        title={row.pinned ? "Unpin" : "Pin (exempt from disk retention)"}
+        onclick={() => choose(onpin)}
+      >
+        <Pin size={16} strokeWidth={1.5} aria-hidden="true" />
+        {row.pinned ? "Unpin" : "Pin"}
+      </button>
+      <button
+        class={ITEM}
+        class:btn-armed={armed}
+        type="button"
+        role="menuitem"
+        tabindex="-1"
+        aria-label="Delete recording"
+        title="Delete recording"
+        onclick={onDelete}
+      >
+        <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
+        {armed ? "Delete?" : "Delete"}
+      </button>
+      <!--
+        Devtools only, revealed the same way the portal button is: asked for,
+        never configured. The probe's answer is a prop, so the item simply is
+        not rendered until it says yes.
+      -->
+      {#if showInspect}
+        <button
+          class="dev-only {ITEM}"
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          aria-label="Inspect in the dev portal"
+          title="Inspect in the dev portal"
+          onclick={() => choose(oninspect)}
+        >
+          <ScanSearch size={16} strokeWidth={1.5} aria-hidden="true" />
+          Inspect in dev portal
+        </button>
+      {/if}
+    </div>
   {/if}
 </span>

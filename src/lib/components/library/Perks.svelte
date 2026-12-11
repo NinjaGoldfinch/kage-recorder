@@ -2,16 +2,16 @@
   A player's summoner spells and rune page, as a 2×2 block beside the portrait.
 
   Order is load-bearing: the grid fills by column, so the four slots land as
-  spell 1, spell 2 | keystone, secondary tree. Spells are square and runes
-  round, which is how the game draws each.
+  spell 1, spell 2 | keystone, secondary tree. Each slot is 28px; spells have
+  rounded corners and runes are round, which is how the game draws each.
 
   **A game with no rune page draws no rune slots** (#281). Augment modes such
   as ARAM Mayhem have none, so two empty frames would stand for a page that
   never existed rather than one that is missing. The column is `auto`, and the
   shared grid keeps every other column where it is.
 
-  Used for both players, which is the point: the opponent's block is ours,
-  with their spells and their page (#341).
+  Only our block is drawn in the library; the opponent's build is on the review
+  page.
 -->
 
 <script lang="ts">
@@ -45,15 +45,15 @@ const spells = $derived.by((): SlotSpec[] => {
             kind: "spell" as const,
             key: s,
             title: s,
-            extra: "vod-spell",
+            extra: "vod-spell size-7 rounded",
           }))
         : (player.spell_ids ?? []).map((id) => ({
             kind: "spell-id" as const,
             key: id,
             title: `Spell ${id}`,
-            extra: "vod-spell",
+            extra: "vod-spell size-7 rounded",
           }));
-  const empty: SlotSpec = { kind: null, key: "", title: "", extra: "vod-spell" };
+  const empty: SlotSpec = { kind: null, key: "", title: "", extra: "vod-spell size-7 rounded" };
   return [...named.slice(0, 2), ...Array(Math.max(0, 2 - named.length)).fill(empty)];
 });
 
@@ -65,19 +65,19 @@ const page = $derived(
           kind: "rune" as const,
           key: runes.keystone_id,
           title: runes.keystone || "Keystone",
-          extra: "vod-rune",
+          extra: "vod-rune size-7 rounded-full",
         },
         {
           kind: "rune" as const,
           key: runes.secondary_tree_id,
           title: "Secondary tree",
-          extra: "vod-rune",
+          extra: "vod-rune size-7 rounded-full",
         },
       ],
 );
 </script>
 
-<span class="vod-perks" aria-hidden="true">
+<span class="vod-perks grid grid-flow-col grid-rows-2 gap-1" aria-hidden="true">
   {#each [...spells, ...page] as slot, i (i)}
     <Slot kind={slot.kind} key={slot.key} title={slot.title} extra={slot.extra} />
   {/each}

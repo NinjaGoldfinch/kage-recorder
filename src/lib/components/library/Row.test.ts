@@ -1,5 +1,6 @@
 import { mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatBytes } from "../../../format";
 import type { RecordingRow } from "../../../types";
 import Row from "./Row.svelte";
 
@@ -95,8 +96,8 @@ describe("a row with nothing known", () => {
     // The shape is the point. An imported file has a path and a size and
     // nothing else, and it has to sit in the same grid as a ranked game.
     const el = render(row());
-    // Each is one column (the matchup four), and the row's columns are the
-    // list's: a missing block would shift every column after it (#341).
+    // Each is one column, and the row's columns are the list's: a missing
+    // block would shift every column after it.
     for (const block of [
       ".vod-meta",
       ".vod-portrait",
@@ -123,7 +124,7 @@ describe("a row with nothing known", () => {
     expect(badge?.getAttribute("title")).toBe("Jungle");
     // The icon is a mask the stylesheet fills, never an <img> of the gold.
     const glyph = badge?.querySelector<HTMLElement>(".vod-role-glyph");
-    expect(glyph?.style.getPropertyValue("--role-icon")).toBe('url("position-jungle.svg")');
+    expect(glyph?.getAttribute("style")).toContain("position-jungle.svg");
     expect(badge?.querySelector("img, svg")).toBeNull();
     // The opponent played the same role, so theirs carries no badge.
     expect(known.querySelectorAll(".vod-role")).toHaveLength(1);
@@ -157,24 +158,30 @@ describe("a row with nothing known", () => {
 
   it("carries no outcome, which is how undecided is said", () => {
     // Absent rather than a third word: a word is on every decided row, so no
-    // word means undecided.
+    // word means undecided, and the stripe is the neutral one. Nothing in the
+    // data tells a remake from an unknown result.
     const el = render(row());
     expect(el.querySelector(".vod-row")?.getAttribute("data-outcome")).toBe("unknown");
     expect(el.querySelector(".vod-outcome")).toBeNull();
+    expect(el.querySelector(".vod-stripe")?.classList.contains("bg-muted")).toBe(true);
   });
 });
 
 describe("the outcome", () => {
-  it("says Win and marks the row", () => {
+  it("says Victory, in win, and marks the row", () => {
     const el = render(row({ win: true }));
     expect(el.querySelector(".vod-row")?.getAttribute("data-outcome")).toBe("win");
-    expect(el.querySelector(".vod-outcome")?.textContent).toBe("Win");
+    expect(el.querySelector(".vod-outcome")?.textContent).toBe("Victory");
+    expect(el.querySelector(".vod-outcome")?.classList.contains("text-win")).toBe(true);
+    expect(el.querySelector(".vod-stripe")?.classList.contains("bg-win")).toBe(true);
   });
 
-  it("says Loss and marks the row", () => {
+  it("says Defeat, in loss, and marks the row", () => {
     const el = render(row({ win: false }));
     expect(el.querySelector(".vod-row")?.getAttribute("data-outcome")).toBe("loss");
-    expect(el.querySelector(".vod-outcome")?.textContent).toBe("Loss");
+    expect(el.querySelector(".vod-outcome")?.textContent).toBe("Defeat");
+    expect(el.querySelector(".vod-outcome")?.classList.contains("text-loss")).toBe(true);
+    expect(el.querySelector(".vod-stripe")?.classList.contains("bg-loss")).toBe(true);
   });
 });
 
@@ -207,27 +214,67 @@ describe("the rank column", () => {
   });
 });
 
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function openMenu(el: HTMLElement) {
+  el.querySelector<HTMLButtonElement>('[aria-label="Recording actions"]')?.click();
+  await tick();
+}
+
 describe("the actions", () => {
-  it("reflects the pinned state on the button", () => {
-    expect(
-      render(row({ pinned: true }))
-        .querySelector(".pin-btn")
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(
-      render(row({ pinned: false }))
-        .querySelector(".pin-btn")
-        ?.getAttribute("aria-pressed"),
-    ).toBe("false");
+  it("shows a pin beside the result word only when pinned", () => {
+    const pinned = render(row({ pinned: true, win: true }));
+    expect(pinned.querySelector(".vod-meta .vod-pinned svg")).not.toBeNull();
+    expect(pinned.querySelector(".vod-pinned")?.textContent).toContain("Pinned");
+    expect(render(row({ pinned: false, win: true })).querySelector(".vod-pinned")).toBeNull();
   });
 
-  it("hides the inspect button unless the build has the dev commands", () => {
-    expect(
-      render(row(), false).querySelector('[aria-label="Inspect in the dev portal"]'),
-    ).toBeNull();
-    expect(
-      render(row(), true).querySelector('[aria-label="Inspect in the dev portal"]'),
-    ).not.toBeNull();
+  it("reflects the pinned state on the menu's pin item", async () => {
+    const pinned = render(row({ pinned: true }));
+    await openMenu(pinned);
+    expect(pinned.querySelector(".pin-btn")?.getAttribute("aria-checked")).toBe("true");
+    const loose = render(row({ pinned: false }));
+    await openMenu(loose);
+    expect(loose.querySelector(".pin-btn")?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("hides the inspect item unless the build has the dev commands", async () => {
+    const without = render(row(), false);
+    await openMenu(without);
+    expect(without.querySelector('[aria-label="Inspect in the dev portal"]')).toBeNull();
+    const withIt = render(row(), true);
+    await openMenu(withIt);
+    expect(withIt.querySelector('[aria-label="Inspect in the dev portal"]')).not.toBeNull();
+  });
+});
+
+describe("a row with no spells", () => {
+  it("still draws two empty spell frames, sized", () => {
+    const frames = render(row()).querySelectorAll(".vod-perks .vod-slot-empty");
+    expect(frames).toHaveLength(2);
+    for (const f of frames) expect(f.classList.contains("size-7")).toBe(true);
+  });
+});
+
+describe("the level badge and the line under the row", () => {
+  it("shows our level on the portrait, and nothing when it is unknown", () => {
+    const board = JSON.stringify({
+      players: [{ champion: "Ahri", team: "ORDER", is_us: true, level: 18, items: [], spells: [] }],
+    });
+    const el = render(row({ champion: "Ahri", scoreboard_json: board }));
+    const badge = el.querySelector(".vod-portrait-wrap .vod-level");
+    expect(badge?.textContent?.trim()).toBe("18");
+    expect(badge?.getAttribute("title")).toBe("Level 18");
+    expect(render(row({ champion: "Ahri" })).querySelector(".vod-level")).toBeNull();
+  });
+
+  it("says length, size and age in one line", () => {
+    const el = render(row({ duration_s: 1860, size_bytes: 3 * 1024 * 1024 * 1024 }));
+    const when = el.querySelector(".vod-when");
+    expect(when?.textContent).toContain("31:00");
+    expect(when?.querySelector(".vod-size")?.textContent).toBe(formatBytes(3 * 1024 * 1024 * 1024));
+    expect(when?.querySelector("time")).not.toBeNull();
+    expect(el.querySelector(".vod-slack .vod-size")).toBeNull();
   });
 });
 
@@ -277,8 +324,9 @@ describe("a row with a full scoreboard", () => {
     const el = render(withBoard());
     const versus = el.querySelector(".vod-versus");
     expect(versus?.getAttribute("data-unknown")).toBeNull();
-    expect(versus?.textContent).toContain("4");
-    expect(versus?.textContent).toContain("198 CS");
+    expect(versus?.textContent).toContain("Zed");
+    expect(versus?.textContent?.replace(/\s+/g, "")).toContain("4/6/2");
+    expect(versus?.textContent).not.toContain("198 CS");
   });
 
   const laner = (
@@ -312,12 +360,13 @@ describe("a row with a full scoreboard", () => {
         laner("Caitlyn", "CHAOS", "Bottom", { role_item: 3008 }),
       ],
     };
-    const [ours, theirs] = boxesOf(render(row({ scoreboard_json: JSON.stringify(board) })));
+    const grids = boxesOf(render(row({ scoreboard_json: JSON.stringify(board) })));
+    // Only our build is in the row; the opponent's is on the review page.
+    expect(grids).toHaveLength(1);
+    const [ours] = grids;
     expect(ours).toHaveLength(8);
     expect(ours?.[3]?.getAttribute("title")).toBe("Item 3363");
     expect(ours?.[7]?.getAttribute("title")).toBe("Item 3006");
-    expect(theirs).toHaveLength(8);
-    expect(theirs?.[7]?.getAttribute("title")).toBe("Item 3008");
   });
 
   it("draws seven boxes for every other role, and never its quest token", () => {
@@ -329,18 +378,19 @@ describe("a row with a full scoreboard", () => {
       ],
     };
     const el = render(row({ scoreboard_json: JSON.stringify(board) }));
-    for (const grid of boxesOf(el)) expect(grid).toHaveLength(7);
+    const grids = boxesOf(el);
+    expect(grids).toHaveLength(1);
+    expect(grids[0]).toHaveLength(7);
     expect(el.querySelector('[title="Item 1209"]')).toBeNull();
   });
 
-  it("draws the opponent in our shape: portrait, spells, line and build", () => {
-    // The pair reads as a comparison only if the two halves are the same
-    // blocks in the same order (#341).
+  it("names the opponent and their K/D/A only", () => {
     const versus = render(withBoard()).querySelector(".vod-versus");
-    expect(versus?.querySelector(".vod-portrait")).not.toBeNull();
-    expect(versus?.querySelector(".vod-perks")).not.toBeNull();
-    expect(versus?.querySelector(".vod-stats")).not.toBeNull();
-    expect(versus?.querySelector(".vod-items")).not.toBeNull();
+    expect(versus?.querySelector(".vod-versus-name")?.textContent).toBe("Zed");
+    expect(versus?.querySelector(".vod-versus-kda")).not.toBeNull();
+    for (const part of [".vod-portrait", ".vod-perks", ".vod-stats", ".vod-items"]) {
+      expect(versus?.querySelector(part), part).toBeNull();
+    }
   });
 
   it("renders every inventory slot, filled or not", () => {
@@ -444,19 +494,28 @@ describe("the actions do not open the recording", () => {
    * meaningful against the parent handler it is actually guarding, which is
    * the article's.
    */
+  it("opening the menu does not open it", async () => {
+    const onopen = vi.fn();
+    const el = render(row(), false, { onopen });
+    await openMenu(el);
+    expect(onopen).not.toHaveBeenCalled();
+  });
+
   it("pinning does not open it", async () => {
     const onopen = vi.fn();
     const el = render(row(), false, { onopen });
+    await openMenu(el);
     el.querySelector<HTMLButtonElement>(".pin-btn")?.click();
-    await Promise.resolve();
+    await tick();
     expect(onopen).not.toHaveBeenCalled();
   });
 
   it("arming a delete does not open it", async () => {
     const onopen = vi.fn();
     const el = render(row(), false, { onopen });
+    await openMenu(el);
     el.querySelector<HTMLButtonElement>('[aria-label="Delete recording"]')?.click();
-    await Promise.resolve();
+    await tick();
     expect(onopen).not.toHaveBeenCalled();
   });
 

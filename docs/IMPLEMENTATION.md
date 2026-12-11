@@ -292,12 +292,14 @@ Read: `DESIGN.md` ("Containers", "Small marks", "Tables", "Bars"), the "Stats
 bar", "Toolbar" and "VOD cards" sections of `app.css`,
 `src/lib/components/library/`. After: R1-04. Checked by: the gate.
 
-- [ ] The stats bar, the toolbar and the recording row are restyled. A row is
+- [x] The stats bar, the toolbar and the recording row are restyled. A row is
       the site's result row: the coloured left edge with the word beside it.
-- [ ] `win`, `loss` and the neutral edge are used only for a game's result.
-- [ ] `Row.layout.test.ts` passes for every kind of row in its list, updated
+- [x] `win`, `loss` and the neutral edge are used only for a game's result, and
+      `loss` also for our own death count, as `DESIGN.md`'s match row draws it.
+- [x] `Row.layout.test.ts` passes for every kind of row in its list, updated
       where a size changed on purpose.
-- [ ] Their sections are deleted from `app.css`.
+- [x] Their sections are deleted from `app.css`, except the unused `.empty-title`
+      rule, left so this deletion and R1-07's do not touch; R1-08 deletes it.
 
 ## R1-06 Restyle the review page
 

@@ -8,6 +8,9 @@
   Every slot starts blank and fills in when the CDN answers, so a row renders
   identically offline, just without pictures. The `title` carries what each one
   is, which is the whole of what a row with no art can tell you.
+
+  The box owns only its fill and its clip. The caller passes the size and the
+  corner in `extra`, since a portrait, a spell and an item differ in both.
 -->
 
 <script lang="ts">
@@ -19,8 +22,7 @@ interface Props {
   kind?: "champion" | "item" | "spell" | "spell-id" | "rune" | null;
   key?: string | number;
   title?: string;
-  /** Extra class on the box, for the few slots the stylesheet sizes
-   *  differently (`vod-versus-portrait`). */
+  /** Utility classes for the box's size and corner. */
   extra?: string;
 }
 
@@ -50,11 +52,11 @@ const src = $derived.by(() => {
 </script>
 
 {#if kind === null}
-  <span class="vod-slot vod-slot-empty {extra}"></span>
+  <span class="vod-slot vod-slot-empty block overflow-hidden bg-raised ring-1 ring-border ring-inset {extra}"></span>
 {:else}
-  <span class="vod-slot {extra}" {title}>
+  <span class="vod-slot block overflow-hidden bg-raised {extra}" {title}>
     {#if src}
-      <img {src} alt="" loading="lazy" />
+      <img {src} alt="" loading="lazy" class="block size-full object-cover" />
     {/if}
   </span>
 {/if}
