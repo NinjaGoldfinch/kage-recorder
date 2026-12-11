@@ -12,6 +12,9 @@
   **Both are shown rather than one**, because the pair is also the only place a
   bad alignment is visible: a kill the list calls 24:30 that seeks to black is
   a story the two numbers tell together and neither tells alone.
+
+  Used by the timeline's tooltip. The Events list writes the two clocks itself,
+  in columns of their own: the game clock first, the recording position last.
 -->
 
 <script lang="ts">

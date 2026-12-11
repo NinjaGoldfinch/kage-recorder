@@ -247,15 +247,17 @@ $effect(() => {
             The actions cover exactly the recording position on hover or focus
             rather than sitting beside it: a hidden button that still took its
             width would push a note's position left of every event's, and the
-            column would stop reading down the list.
+            column would stop reading down the list. With no hover to reveal
+            them on (a touch screen) they are static and always visible beside
+            the position, so an invisible button never takes a tap.
           -->
           <span class="note-side relative flex shrink-0 items-center">
             <span
-              class="text-xs text-muted tabular-nums group-focus-within:opacity-0 group-hover:opacity-0"
+              class="text-xs text-muted tabular-nums group-hover:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-0"
               title="Position in the recording">{formatTime(item.placed.videoTimeS)}</span
             >
             <span
-              class="note-actions absolute inset-y-0 right-0 flex items-center gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+              class="note-actions absolute inset-y-0 right-0 flex items-center gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:opacity-100"
             >
               <button
                 type="button"
