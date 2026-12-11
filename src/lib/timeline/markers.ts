@@ -11,35 +11,83 @@
 
 import type { MarkerRow } from "../../types";
 
+/** A lucide icon, by the name `ReviewIcon` maps to a component. */
+export type IconKey =
+  | "swords"
+  | "skull"
+  | "handshake"
+  | "flame"
+  | "crown"
+  | "eye"
+  | "bug"
+  | "castle"
+  | "gem"
+  | "star"
+  | "zap"
+  | "droplet"
+  | "circle-dot"
+  | "pin"
+  | "pencil"
+  | "x"
+  | "check"
+  | "circle-question-mark"
+  | "lightbulb";
+
+/**
+ * A colour, by the name of its ninja-design token. Never a colour itself:
+ * `tints.ts` holds the one table from a name to its `var()`.
+ */
+export type TintKey = "team-blue" | "team-red" | "text-2" | "muted";
+
 export interface MarkerStyle {
-  icon: string;
+  icon: IconKey;
   label: string;
-  color: string;
+  /**
+   * Whether the marker is ours: a kill, an assist, an objective we took. A
+   * death is the one that is not. Null is a kind this build has no entry for.
+   */
+  ours: boolean | null;
 }
 
 export const MARKER_STYLE: Record<string, MarkerStyle> = {
-  kill: { icon: "⚔️", label: "Kill", color: "#43a047" },
-  death: { icon: "💀", label: "Death", color: "#e53935" },
-  assist: { icon: "🤝", label: "Assist", color: "#1e88e5" },
-  dragon: { icon: "🐉", label: "Dragon", color: "#8e24aa" },
-  baron: { icon: "👑", label: "Baron", color: "#6d4c41" },
-  herald: { icon: "🦅", label: "Herald", color: "#00897b" },
-  voidgrubs: { icon: "🪱", label: "Voidgrubs", color: "#c0ca33" },
-  turret: { icon: "🏰", label: "Turret", color: "#fb8c00" },
-  inhibitor: { icon: "💠", label: "Inhibitor", color: "#5e35b1" },
-  ace: { icon: "⭐", label: "Ace", color: "#fdd835" },
-  multikill: { icon: "🔥", label: "Multikill", color: "#f4511e" },
-  first_blood: { icon: "🩸", label: "First Blood", color: "#d81b60" },
+  kill: { icon: "swords", label: "Kill", ours: true },
+  death: { icon: "skull", label: "Death", ours: false },
+  assist: { icon: "handshake", label: "Assist", ours: true },
+  dragon: { icon: "flame", label: "Dragon", ours: true },
+  baron: { icon: "crown", label: "Baron", ours: true },
+  herald: { icon: "eye", label: "Herald", ours: true },
+  voidgrubs: { icon: "bug", label: "Voidgrubs", ours: true },
+  turret: { icon: "castle", label: "Turret", ours: true },
+  inhibitor: { icon: "gem", label: "Inhibitor", ours: true },
+  ace: { icon: "star", label: "Ace", ours: true },
+  multikill: { icon: "zap", label: "Multikill", ours: true },
+  first_blood: { icon: "droplet", label: "First Blood", ours: true },
 };
 
 /**
- * A kind with no entry still gets a glyph.
+ * A kind with no entry still gets an icon.
  *
  * `kind` is a TEXT column and a newer build can write one this one has never
- * heard of; a marker that vanished would be worse than a grey dot.
+ * heard of; a marker that vanished would be worse than a muted dot.
  */
 export function markerStyle(marker: MarkerRow): MarkerStyle {
-  return MARKER_STYLE[marker.kind] ?? { icon: "●", label: marker.kind, color: "#999" };
+  return MARKER_STYLE[marker.kind] ?? { icon: "circle-dot", label: marker.kind, ours: null };
+}
+
+/**
+ * The token a marker is tinted with, from the map side we played.
+ *
+ * Every marker but a death is ours, so it takes our side's colour; a death
+ * takes the other side's. With no side known (`our_team` null) a known kind is
+ * `text-2`, and the icon alone tells kinds apart, as it must anyway: colour is
+ * never the only signal. A kind this build does not know is always `muted`.
+ */
+export function markerTint(style: MarkerStyle, side: "blue" | "red" | null): TintKey {
+  if (style.ours === null) return "muted";
+  if (side === null) return "text-2";
+  const ours: TintKey = side === "blue" ? "team-blue" : "team-red";
+  const theirs: TintKey = side === "blue" ? "team-red" : "team-blue";
+  return style.ours ? ours : theirs;
 }
 
 /**

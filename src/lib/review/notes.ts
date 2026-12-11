@@ -10,24 +10,28 @@
 
 import type { MarkerRow, SampleRow } from "../../types";
 import type { Note, NoteKind } from "../contract/types";
+import type { IconKey, TintKey } from "../timeline/markers";
 import { noteTimeAt, videoAt } from "./clock";
 
 export interface NoteStyle {
   label: string;
-  icon: string;
-  /** A token, so a kind follows the theme. */
-  color: string;
+  icon: IconKey;
+  /**
+   * A ninja-design token by name. Every kind is neutral and the icon and label
+   * tell them apart, so a later change touches this one table.
+   */
+  tint: TintKey;
 }
 
 /** In the order the kind picker lists them: the neutral default first. */
 export const NOTE_KINDS: readonly NoteKind[] = ["note", "mistake", "good", "question", "takeaway"];
 
 const NOTE_STYLE: Record<NoteKind, NoteStyle> = {
-  note: { label: "Note", icon: "✎", color: "var(--text-muted)" },
-  mistake: { label: "Mistake", icon: "✗", color: "var(--loss-fg)" },
-  good: { label: "Good", icon: "✓", color: "var(--win-fg)" },
-  question: { label: "Question", icon: "?", color: "var(--warn-fg)" },
-  takeaway: { label: "Takeaway", icon: "★", color: "var(--accent)" },
+  note: { label: "Note", icon: "pencil", tint: "text-2" },
+  mistake: { label: "Mistake", icon: "x", tint: "text-2" },
+  good: { label: "Good", icon: "check", tint: "text-2" },
+  question: { label: "Question", icon: "circle-question-mark", tint: "text-2" },
+  takeaway: { label: "Takeaway", icon: "lightbulb", tint: "text-2" },
 };
 
 export function noteStyle(kind: NoteKind): NoteStyle {

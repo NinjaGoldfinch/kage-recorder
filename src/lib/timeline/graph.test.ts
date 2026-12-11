@@ -6,7 +6,9 @@ import {
   formatSignedGold,
   graphView,
   MAX_RULER_LABELS,
+  metricAt,
   metricValue,
+  ourSide,
   RULER_STEPS,
   rulerStep,
 } from "./graph";
@@ -197,23 +199,89 @@ describe("graphView", () => {
     expect(even.line).not.toContain("NaN");
   });
 
-  it("summarises the end and the peak", () => {
+  it("carries the metric's name, the end value and the side", () => {
     const v = view([
       sample({ gold_diff: 3000, video_time_s: 0 }),
       sample({ gold_diff: 500, video_time_s: 100 }),
     ]);
+    if (v.kind !== "curve") throw new Error("expected a curve");
     expect(v.summary).toContain("+500 at end");
-    expect(v.summary).toContain("peak +3.0k");
+    expect(v.label).toBe("Gold diff");
+    expect(v.end).toBe("+500");
+    expect(v.side).toBe("blue");
   });
 
-  it("reports the largest swing either way as the peak", () => {
-    // Max-abs, like the downsampling: the biggest thing that happened is the
-    // deficit, and reporting the positive would describe a different game.
-    const v = view([
-      sample({ gold_diff: 200, video_time_s: 0 }),
-      sample({ gold_diff: -4000, video_time_s: 50 }),
-      sample({ gold_diff: 100, video_time_s: 100 }),
-    ]);
-    expect(v.summary).toContain("peak -4.0k");
+  it("takes the end from the last value, not the last bucket's biggest swing", () => {
+    // 1000 points down to 500 buckets: the last bucket holds -4000 and then
+    // 100, and `downsample` keeps -4000.
+    const samples = Array.from({ length: 1000 }, (_, i) =>
+      sample({ gold_diff: i === 998 ? -4000 : i === 999 ? 100 : 0, video_time_s: i / 10 }),
+    );
+    const v = view(samples);
+    if (v.kind !== "curve") throw new Error("expected a curve");
+    expect(v.end).toBe("+100");
+  });
+
+  it("follows the map side the samples name", () => {
+    const two = (our_team: string | null) => [
+      sample({ our_team, gold_diff: 1, video_time_s: 0 }),
+      sample({ our_team, gold_diff: 2, video_time_s: 100 }),
+    ];
+    const chaos = view(two("CHAOS"));
+    if (chaos.kind !== "curve") throw new Error("expected a curve");
+    expect(chaos.side).toBe("red");
+  });
+});
+
+describe("ourSide", () => {
+  it("maps ORDER to blue and CHAOS to red", () => {
+    expect(ourSide([sample({ our_team: "ORDER" })])).toBe("blue");
+    expect(ourSide([sample({ our_team: "CHAOS" })])).toBe("red");
+  });
+
+  it("is null when no sample knows, or the name is not a side", () => {
+    expect(ourSide([])).toBeNull();
+    expect(ourSide([sample({ our_team: null })])).toBeNull();
+    expect(ourSide([sample({ our_team: "NEUTRAL" })])).toBeNull();
+  });
+
+  it("takes the first sample that has one", () => {
+    expect(
+      ourSide([
+        sample({ our_team: null }),
+        sample({ our_team: "CHAOS" }),
+        sample({ our_team: "ORDER" }),
+      ]),
+    ).toBe("red");
+  });
+});
+
+describe("metricAt", () => {
+  const samples = [
+    sample({ gold_diff: 100, video_time_s: 10 }),
+    sample({ gold_diff: null, video_time_s: 20 }),
+    sample({ gold_diff: 300, video_time_s: 30 }),
+  ];
+
+  it("is null before the first sample", () => {
+    expect(metricAt(samples, "gold_diff", 5)).toBeNull();
+  });
+
+  it("is the last sample at or before the playhead", () => {
+    expect(metricAt(samples, "gold_diff", 10)).toBe(100);
+    expect(metricAt(samples, "gold_diff", 29)).toBe(100);
+    expect(metricAt(samples, "gold_diff", 30)).toBe(300);
+  });
+
+  it("skips a null metric between two values", () => {
+    expect(metricAt(samples, "gold_diff", 25)).toBe(100);
+  });
+
+  it("holds the last value past the end", () => {
+    expect(metricAt(samples, "gold_diff", 999)).toBe(300);
+  });
+
+  it("is null for no metric", () => {
+    expect(metricAt(samples, "none", 25)).toBeNull();
   });
 });

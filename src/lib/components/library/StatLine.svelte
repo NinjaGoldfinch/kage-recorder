@@ -33,9 +33,9 @@ const perMinute = $derived(csPerMinute(cs, durationS));
     {#if kda === null}
       <span class="vod-missing text-muted">&mdash;</span>
     {:else}
-      {kills}<span class="vod-slash text-muted">/</span><span class="vod-deaths text-loss"
+      {kills}<span class="vod-slash text-muted">{" / "}</span><span class="vod-deaths text-loss"
         >{deaths}</span
-      ><span class="vod-slash text-muted">/</span>{assists}
+      ><span class="vod-slash text-muted">{" / "}</span>{assists}
     {/if}
   </span>
   <span class="vod-sub text-xs text-text-2 tabular-nums">{#if ratio}{ratio}{:else}&nbsp;{/if}</span>

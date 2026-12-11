@@ -13,6 +13,7 @@ import type { MarkerRow } from "../../../types";
 import type { Note } from "../../contract/types";
 import type { PlacedNote } from "../../review/notes";
 import { deleteNote, gameReview } from "../../stores/gameReview.svelte";
+import type { Side } from "../../timeline/graph";
 import ReviewForm from "../reviewform/ReviewForm.svelte";
 import MarkerList from "./MarkerList.svelte";
 
@@ -32,6 +33,8 @@ interface Props {
   onnoteedit: (note: Note) => void;
   /** The game's timed notes, placed in the recording, for the Events tab. */
   notes: readonly PlacedNote[];
+  /** The map side we played, which tints the Events tab's dots. */
+  side: Side | null;
 }
 
 const {
@@ -44,6 +47,7 @@ const {
   onstamp,
   onnoteedit,
   notes,
+  side,
 }: Props = $props();
 
 type Tab = "review" | "events";
@@ -57,12 +61,21 @@ const STATUS_COPY = {
 } as const;
 </script>
 
-<aside class="review-rail" aria-label="Review" hidden={!open}>
-  <div class="rail-tabs" role="tablist">
+<aside
+  class="review-rail card flex flex-col overflow-hidden"
+  aria-label="Review"
+  hidden={!open}
+>
+  <!-- DESIGN.md's Tabs: the current one has `text` underlining it and the rest
+       are `muted`. -->
+  <div class="rail-tabs flex gap-1 border-b border-border px-3" role="tablist">
     <button
       type="button"
       role="tab"
       id="rail-tab-review"
+      class="btn -mb-px h-auto rounded-none border-b-2 px-3 py-2 text-sm font-normal {tab === 'review'
+        ? 'border-text text-text'
+        : 'border-transparent text-muted hover:text-text'}"
       aria-controls="rail-panel-review"
       aria-selected={tab === "review"}
       onclick={() => (tab = "review")}>Review</button
@@ -71,20 +84,30 @@ const STATUS_COPY = {
       type="button"
       role="tab"
       id="rail-tab-events"
+      class="btn -mb-px h-auto rounded-none border-b-2 px-3 py-2 text-sm font-normal {tab === 'events'
+        ? 'border-text text-text'
+        : 'border-transparent text-muted hover:text-text'}"
       aria-controls="rail-panel-events"
       aria-selected={tab === "events"}
       onclick={() => (tab = "events")}
-      >Events <span class="rail-count">{markers.length}</span></button
+      >Events <span class="rail-count text-muted tabular-nums">{markers.length}</span></button
     >
     {#if gameReview.current}
-      <span class="save-status" data-status={gameReview.status} role="status" aria-live="polite"
-        >{STATUS_COPY[gameReview.status]}</span
+      <span
+        class="save-status ml-auto self-center text-xs {gameReview.status === 'error'
+          ? 'font-medium text-loss'
+          : gameReview.status === 'unsaved' || gameReview.status === 'saving'
+            ? 'text-warn'
+            : 'text-muted'}"
+        data-status={gameReview.status}
+        role="status"
+        aria-live="polite">{STATUS_COPY[gameReview.status]}</span
       >
     {/if}
   </div>
 
   <div
-    class="rail-panel"
+    class="rail-panel flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3"
     role="tabpanel"
     id="rail-panel-review"
     aria-labelledby="rail-tab-review"
@@ -94,7 +117,7 @@ const STATUS_COPY = {
   </div>
 
   <div
-    class="rail-panel rail-events"
+    class="rail-panel rail-events flex min-h-0 flex-1 flex-col overflow-y-auto p-0"
     role="tabpanel"
     id="rail-panel-events"
     aria-labelledby="rail-tab-events"
@@ -108,6 +131,7 @@ const STATUS_COPY = {
       {notes}
       {onnoteedit}
       {onstamp}
+      {side}
       onnotedelete={(id) => void deleteNote(id)}
     />
   </div>

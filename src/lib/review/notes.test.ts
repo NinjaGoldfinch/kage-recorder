@@ -44,6 +44,13 @@ describe("noteStyle", () => {
     expect(NOTE_KINDS[0]).toBe("note");
     for (const kind of NOTE_KINDS) expect(noteStyle(kind).label).not.toBe("");
   });
+
+  it("tells the kinds apart by icon and label, in one neutral tint", () => {
+    const styles = NOTE_KINDS.map((k) => noteStyle(k));
+    expect(new Set(styles.map((s) => s.icon)).size).toBe(NOTE_KINDS.length);
+    expect(new Set(styles.map((s) => s.label)).size).toBe(NOTE_KINDS.length);
+    for (const s of styles) expect(s.tint).toBe("text-2");
+  });
 });
 
 describe("noteStampMs", () => {

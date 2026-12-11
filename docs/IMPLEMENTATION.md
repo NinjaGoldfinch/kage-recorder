@@ -307,14 +307,14 @@ Read: `DESIGN.md` ("Charts", "Tooltip", "Not decided"), the "Review view",
 "In-player controls", "VOD timeline" and "Timed notes" sections of `app.css`,
 `src/lib/components/review/`. After: R1-03, R1-05. Checked by: the gate.
 
-- [ ] The player controls, the timeline, the marker list, the rail and the timed
+- [x] The player controls, the timeline, the marker list, the rail and the timed
       notes are restyled.
-- [ ] `DESIGN.md` has no player and no timeline. The plan proposes both, as
+- [x] `DESIGN.md` has no player and no timeline. The plan proposes both, as
       patterns the site's VOD page can take unchanged later.
-- [ ] On the timeline the two sides are `team-blue` and `team-red`, never `win`
+- [x] On the timeline the two sides are `team-blue` and `team-red`, never `win`
       and `loss`.
-- [ ] `Review.layout.test.ts` passes at every window shape it checks.
-- [ ] Their sections are deleted from `app.css`.
+- [x] `Review.layout.test.ts` passes at every window shape it checks.
+- [x] Their sections are deleted from `app.css`.
 
 ## R1-07 Restyle settings, updates and the review form
 

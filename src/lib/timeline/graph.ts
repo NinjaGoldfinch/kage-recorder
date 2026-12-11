@@ -125,7 +125,53 @@ export type GraphView =
   | { kind: "noSide"; summary: string; picker: "disabled" }
   | { kind: "noMetric"; summary: string; picker: "enabled" }
   | { kind: "tooSparse"; summary: string; picker: "enabled" }
-  | { kind: "curve"; summary: string; picker: "enabled"; line: string; area: string };
+  | {
+      kind: "curve";
+      /** The metric's name, for the heading. */
+      label: string;
+      summary: string;
+      picker: "enabled";
+      line: string;
+      area: string;
+      /** The map side we played, which decides the fill and the legend. */
+      side: Side;
+      /** The last value of the metric, in the form the heading prints it. */
+      end: string;
+    };
+
+/** A side of the map. ORDER is Blue and CHAOS is Red. */
+export type Side = "blue" | "red";
+
+/**
+ * The map side we were on, from the first sample that knows it.
+ *
+ * Null when no sample does: the diffs are ours minus theirs, so without a side
+ * nothing says which half of the graph is whose.
+ */
+export function ourSide(samples: readonly SampleRow[]): Side | null {
+  const team = samples.find((s) => s.our_team)?.our_team;
+  if (team === "ORDER") return "blue";
+  if (team === "CHAOS") return "red";
+  return null;
+}
+
+/**
+ * The metric at the playhead: the last sample at or before it whose metric is
+ * not null, or null before the first one. Samples are in time order.
+ */
+export function metricAt(
+  samples: readonly SampleRow[],
+  metric: MetricKey,
+  videoTimeS: number,
+): number | null {
+  let found: number | null = null;
+  for (const s of samples) {
+    if (s.video_time_s > videoTimeS) break;
+    const v = metricValue(s, metric);
+    if (v !== null) found = v;
+  }
+  return found;
+}
 
 /** The SVG viewBox this draws into, which the component must match. */
 export const GRAPH_WIDTH = 1000;
@@ -141,7 +187,7 @@ export function graphView(
     return { kind: "noSamples", summary: "No metric data for this recording", picker: "hidden" };
   }
 
-  const side = samples.find((s) => s.our_team)?.our_team ?? null;
+  const side = ourSide(samples);
   if (!side) {
     return {
       kind: "noSide",
@@ -179,14 +225,18 @@ export function graphView(
     reduced[reduced.length - 1].t,
   ).toFixed(2)} ${mid} Z`;
 
-  const last = reduced[reduced.length - 1].v;
-  const peak = reduced.reduce((a, p) => (Math.abs(p.v) > Math.abs(a) ? p.v : a), 0);
+  // From the full points: `downsample` keeps the biggest swing in a bucket,
+  // so the last reduced value is not always the last value.
+  const last = points[points.length - 1].v;
 
   return {
     kind: "curve",
-    summary: `${meta.label} \u00b7 ${meta.format(last)} at end \u00b7 peak ${meta.format(peak)}`,
+    label: meta.label,
+    summary: `${meta.label} \u00b7 ${meta.format(last)} at end`,
     picker: "enabled",
     line,
     area,
+    side,
+    end: meta.format(last),
   };
 }

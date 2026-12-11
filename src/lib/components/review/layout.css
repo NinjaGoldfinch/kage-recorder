@@ -1,0 +1,267 @@
+/* The review page's fitted layout: what decides how tall and how wide each
+ * box is. Colour, type and spacing are classes in the components; this holds
+ * only the sizes that depend on each other.
+ *
+ * Plain CSS and unlayered, because `@property` and the `:has()` and container
+ * query rules do not belong in a component's `<style>`. Sizes are in `rem`,
+ * not theme variables, so the file needs nothing from the Tailwind build.
+ * Review.svelte imports it, so the app, the screenshot suite and the layout
+ * harness all get it. */
+
+.review-view {
+  /* The rail's width. It never gets narrower than the form needs, and on a
+   * window wider than the player can use it takes the spare room, up to a
+   * width past which a longer line only reads worse. */
+  --rail-min: 22rem;
+  --rail-max: 30rem;
+  /* What sits under the player in its column: the 1rem gap, the timeline card
+   * at its smallest (its padding, heading, legend and a 5.5rem track) and the
+   * key hint. It only has to be close, because the player's own height comes
+   * from layout (see `.player-area`); this is what the column's width and the
+   * timeline's growth are estimated from. */
+  --below-player: 12.1rem;
+  /* Only for the stacked layout, where the page scrolls anyway: everything
+   * above and below the player that should stay on screen with it. */
+  --player-chrome: 21.25rem;
+}
+
+/* The review view gets the wider column, and nothing follows its last line, so
+ * the page's usual bottom margin would only be a strip for the window to
+ * scroll into. `:has` rather than a class set from the router: the `hidden`
+ * attribute is already the one statement of which view is showing, and a
+ * second mechanism is one that can disagree with it. */
+.container:has(> .review-view:not([hidden])) {
+  max-width: 100rem;
+  padding-bottom: 1rem;
+}
+
+/* The player and the timeline on the left, the review rail on the right. The
+ * left column takes whatever the rail leaves, and `minmax(0, …)` lets it
+ * shrink below the timeline's content width rather than pushing the rail off
+ * the side. */
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--rail-min);
+  gap: 1rem;
+  align-items: start;
+}
+
+/* Theatre mode: the rail is folded away and the player column takes the
+ * width. The player's own height cap still binds, so the ruler stays above
+ * the fold and the video centres in the extra room. */
+.review-layout.rail-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A `display: flex` class on these would otherwise beat the attribute. */
+.review-rail[hidden],
+.rail-panel[hidden] {
+  display: none;
+}
+
+.review-main {
+  min-width: 0;
+}
+
+/* Registered so it is worked out once, where it is declared, against
+ * `.review-body`. Unregistered, it would be substituted as text into
+ * `.timeline-body` and its `cqw` resolved against `.review-main`, the
+ * nearest container there, which is the wrong width. */
+@property --spare-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* The fitted layout: the review is exactly as tall as the window leaves it,
+ * and nothing in it is sized by a guess at how tall everything else is.
+ *
+ * A 16/9 player beside a rail fits one window shape exactly. Every other
+ * shape has space left over in one direction, and this decides where it
+ * goes rather than leaving it as a gap:
+ *
+ * - wider than that shape: the player is as big as the height allows, the
+ *   rail widens up to `--rail-max`, and only then does the player's column
+ *   grow (the video centres in it; the timeline takes the full width);
+ * - taller than that shape: the player is as wide as the column, and the
+ *   timeline grows, up to twice its usual height, so the height goes to a
+ *   bigger graph and less crowded markers instead of a strip of nothing.
+ *
+ * `.review-body` is a size container, so `cqw`/`cqh` below are the room the
+ * layout actually has: the app bar, the strips and the header are measured
+ * by layout and never summed by hand. The window never goes below 960×640,
+ * so the stacked layout underneath is for a browser, not the app. */
+@media (min-width: 900px) and (min-height: 480px) {
+  body:has(.review-view:not([hidden])) {
+    height: 100vh;
+  }
+
+  .container:has(> .review-view:not([hidden])) {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .review-view:not([hidden]) {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .review-body {
+    flex: 1 1 0;
+    min-height: 0;
+    container-type: size;
+  }
+
+  .review-layout {
+    /* The room left for the player once the rail has its narrowest and the
+     * gap is taken. Theatre mode has neither. */
+    --rail-reserve: calc(var(--rail-min) + 1rem);
+    /* The widest the player can be for the height it has. */
+    --player-fit: calc((100cqh - var(--below-player)) * var(--player-ratio, 1.7778));
+    /* How much taller than the player's column needs the window is, when
+     * the player is held to the column's width. Zero when height is what
+     * limits it, which is every window wider than the one shape. */
+    --spare-height: calc(
+      100cqh -
+      var(--below-player) -
+      (100cqw - var(--rail-reserve)) /
+      var(--player-ratio, 1.7778)
+    );
+
+    height: 100%;
+    align-items: stretch;
+    /* The player's column starts at the player's fitted width; the rail
+     * grows to its max before a `fr` gets anything, so extra width goes to
+     * the rail first and the player's column second. */
+    grid-template-columns:
+      minmax(min(var(--player-fit), calc(100cqw - var(--rail-reserve))), 1fr)
+      minmax(var(--rail-min), var(--rail-max));
+  }
+
+  .review-layout.rail-closed {
+    --rail-reserve: 0rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    container-type: inline-size;
+  }
+
+  /* The player's box, measured by layout: whatever height the column has
+   * left after the timeline and the hint, but no taller than the video at
+   * the column's full width (`cqw` here is `.review-main`'s), so height the
+   * player cannot use goes to the timeline and then under the hint, never
+   * between the two. The player is the largest box of its own shape that
+   * fits, so it is never letterboxed. */
+  .player-area {
+    flex: 0 1 calc(100cqw / var(--player-ratio, 1.7778));
+    min-height: 0;
+    container-type: size;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  /* Through the area, so it outranks the base rule further down; the
+   * `:fullscreen` rule still outranks this by coming after it. */
+  .player-area > .player-wrap {
+    flex: none;
+    width: min(100cqw, 100cqh * var(--player-ratio, 1.7778));
+    max-width: none;
+    margin-inline: 0;
+  }
+
+  .review-body .timeline-body {
+    height: calc(5.5rem + clamp(0rem, var(--spare-height), 5.5rem));
+  }
+
+  .review-rail {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+/* Too narrow for the two side by side: the rail goes under the player and
+ * the page scrolls to it, which is the one layout where that is acceptable,
+ * because there is no room to show both anyway. */
+@media (max-width: 899.98px), (max-height: 479.98px) {
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-rail {
+    height: auto;
+    max-height: none;
+  }
+
+  .rail-panel {
+    overflow-y: visible;
+  }
+}
+
+.player-wrap {
+  /* The player is capped by *height*, expressed as a width.
+   *
+   * A `max-height` on the video is the obvious way to do this and is the
+   * one thing that must not be used: the element keeps its full width,
+   * `object-fit: contain` letterboxes inside it, and the window grows and
+   * shrinks bars as it is resized.
+   *
+   * Capping the wrapper's width instead makes the video narrower rather
+   * than shorter, so it keeps its own aspect ratio and there is nothing to
+   * letterbox. `--player-ratio` is the recording's real ratio, published
+   * once metadata lands; the fallback matches the 16/9 placeholder the
+   * video carries until then, so the two never disagree.
+   *
+   * `max()` is the floor: on a window too short for the arithmetic to
+   * leave anything, the player stops shrinking and the page scrolls the
+   * way it always did, rather than collapsing to nothing. */
+  max-width: max(28rem, calc((100vh - var(--player-chrome)) * var(--player-ratio, 1.7778)));
+  margin-inline: auto;
+}
+
+#review-video {
+  display: block;
+  width: 100%;
+  /* Height follows the recording's own aspect ratio, so the element is
+   * exactly the shape of the video inside it and `object-fit` never has
+   * anything to letterbox.
+   *
+   * `auto 16 / 9` is a placeholder, not an override: the intrinsic ratio
+   * wins the moment metadata lands, and 16/9 only stands in before that
+   * (and for a file that never loads) so the player doesn't visibly jump
+   * from Chromium's default 2:1 box. */
+  height: auto;
+  aspect-ratio: auto 16 / 9;
+  /* Letterbox rather than stretch: in fullscreen the box is the screen's
+   * shape, not the video's, and `height: 100%` would otherwise distort a
+   * recording that isn't the display's aspect ratio. */
+  object-fit: contain;
+}
+
+/* Fullscreen sizing. Without these the video keeps its width cap and renders
+ * as a small rectangle floating in the middle of the screen. Unprefixed
+ * `:fullscreen` is fine; the only shipping target is WebView2, which is modern
+ * Chromium. */
+.player-wrap:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  /* The cap above is about clearing the fold on a page that scrolls.
+   * Fullscreen has no fold and no timeline under it, and leaving the cap
+   * on would clamp the width to a fraction of the screen. */
+  max-width: none;
+  /* The card's corner and ring are for a box inside a page. */
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.player-wrap:fullscreen #review-video {
+  height: 100%;
+}

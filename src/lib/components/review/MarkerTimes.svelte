@@ -21,7 +21,7 @@ import type { MarkerRow } from "../../../types";
 const { marker }: { marker: MarkerRow } = $props();
 </script>
 
-<span class="marker-times">
-  <span class="marker-game-time" title="Game clock">{formatTime(marker.game_time_s)}</span>
-  <span class="hint" title="Position in the recording">{formatTime(marker.video_time_s)}</span>
+<span class="marker-times ml-auto flex shrink-0 gap-3 tabular-nums">
+  <span class="marker-game-time text-text-2" title="Game clock">{formatTime(marker.game_time_s)}</span>
+  <span class="text-muted" title="Position in the recording">{formatTime(marker.video_time_s)}</span>
 </span>

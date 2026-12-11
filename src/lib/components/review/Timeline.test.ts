@@ -66,7 +66,10 @@ function render(over: Record<string, unknown> = {}) {
   return host;
 }
 
-const picker = (el: HTMLElement) => el.querySelector<HTMLSelectElement>(".timeline-metric-select");
+const picker = (el: HTMLElement) => el.querySelector<HTMLElement>(".timeline-metric");
+const items = (el: HTMLElement) => [
+  ...(picker(el)?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+];
 
 afterEach(async () => {
   if (instance) await unmount(instance, { outro: false });
@@ -90,7 +93,8 @@ describe("the graph's states", () => {
     const el = render({ samples: [sample({ our_team: null, gold_diff: 500 })] });
     expect(el.textContent).toContain("Team side unknown");
     expect(picker(el)?.hidden).toBe(false);
-    expect(picker(el)?.disabled).toBe(true);
+    expect(items(el)).toHaveLength(4);
+    expect(items(el).every((b) => b.disabled)).toBe(true);
   });
 
   it("leaves the picker usable when the user turned the graph off", () => {
@@ -103,7 +107,10 @@ describe("the graph's states", () => {
       ],
     });
     expect(el.querySelector(".timeline-graph")).toBeNull();
-    expect(picker(el)?.disabled).toBe(false);
+    expect(items(el).some((b) => b.disabled)).toBe(false);
+    expect(items(el).find((b) => b.getAttribute("aria-checked") === "true")?.textContent).toBe(
+      "Off",
+    );
   });
 
   it("gives gold its own message", () => {
@@ -125,7 +132,7 @@ describe("the graph's states", () => {
     expect(svg?.querySelectorAll(".tl-area")).toHaveLength(2);
     expect(svg?.querySelector(".tl-baseline")).not.toBeNull();
     expect(svg?.querySelector(".tl-line")?.getAttribute("d")).toContain("M");
-    expect(el.textContent).toContain("peak +2.0k");
+    expect(el.textContent).toContain("+2.0k at end");
   });
 
   it("reports a metric change rather than applying it itself", () => {
@@ -139,12 +146,44 @@ describe("the graph's states", () => {
       ],
       onmetric,
     });
-    const select = picker(el);
-    if (!select) throw new Error("no picker");
-    select.value = "cs_diff";
-    // Bubbling, because Svelte delegates these to the mount root.
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    items(el)
+      .find((b) => b.textContent === "CS")
+      ?.click();
     expect(onmetric).toHaveBeenCalledWith("cs_diff");
+  });
+
+  const twoSamples = (our_team: string | null) => [
+    sample({ our_team, gold_diff: -1000, video_time_s: 0 }),
+    sample({ our_team, gold_diff: 2000, video_time_s: 600 }),
+  ];
+  const oursOf = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-ours");
+
+  it("fills our side's half with team-blue when we are ORDER", () => {
+    const el = render({ samples: twoSamples("ORDER") });
+    expect(oursOf(el)).toBe("var(--color-team-blue)");
+    expect(el.querySelector(".tl-area-ahead")?.getAttribute("fill")).toBe("url(#tl-fill-ahead)");
+    expect(el.querySelector(".timeline-legend")?.textContent).toMatch(/Blue, your side\s*Red/);
+  });
+
+  it("fills our side's half with team-red when we are CHAOS", () => {
+    const el = render({ samples: twoSamples("CHAOS") });
+    expect(oursOf(el)).toBe("var(--color-team-red)");
+    expect(el.querySelector(".timeline-legend")?.textContent).toMatch(/Red, your side\s*Blue/);
+  });
+
+  it("draws no legend when the side is unknown", () => {
+    const el = render({ samples: twoSamples(null) });
+    expect(el.querySelector(".timeline-legend")).toBeNull();
+    expect(el.querySelector(".timeline-graph")).toBeNull();
+  });
+
+  it("shows the figure at the playhead and at the end", () => {
+    const el = render({ samples: twoSamples("ORDER"), currentTimeS: 300 });
+    const figures = el.querySelector(".timeline-figures")?.textContent ?? "";
+    expect(figures).toContain("Gold diff");
+    expect(figures).toContain("-1.0k at 5:00");
+    expect(figures).toContain("+2.0k at end");
   });
 });
 
