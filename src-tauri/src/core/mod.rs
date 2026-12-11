@@ -477,23 +477,40 @@ pub fn start_recording(ctx: &Ctx) -> Result<(), String> {
 const CHECK_FILE_PREFIX: &str = "check-";
 
 /// Removes what a killed daemon left in the capture check's folder: files of
-/// the check's own name and then the folder, which stays if anything else is in
-/// it. Called once when the daemon starts.
+/// the check's own name, the per-check folders that held them, and then the
+/// folder itself, which stays if anything else is in it. Called once when the
+/// daemon starts.
 pub fn clear_check_dir(dir: &Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(CHECK_FILE_PREFIX) && name.ends_with(".mp4") {
-                let _ = std::fs::remove_file(entry.path());
+            if !name.starts_with(CHECK_FILE_PREFIX) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                if let Ok(inner) = std::fs::read_dir(&path) {
+                    for file in inner.flatten() {
+                        if file.file_name().to_string_lossy().ends_with(".mp4") {
+                            let _ = std::fs::remove_file(file.path());
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir(&path);
+            } else if name.ends_with(".mp4") {
+                let _ = std::fs::remove_file(&path);
             }
         }
     }
     let _ = std::fs::remove_dir(dir);
 }
 
-/// Removes the check's file and then its folder when it goes out of scope, on
-/// every path out of the check, a panic included.
+/// Removes the check's file and then its own folder when it goes out of scope,
+/// on every path out of the check, a panic included. Each check has a folder
+/// of its own inside the shared one, and only this guard removes it: the guard
+/// runs after the recorder is released, when a second check may already be
+/// using the shared folder.
 struct CheckFile<'a> {
     path: &'a Path,
     dir: &'a Path,
@@ -570,7 +587,8 @@ fn run_capture_check(
     let ran_at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    let path = dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}.mp4"));
+    let own_dir = dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}"));
+    let path = own_dir.join(format!("{CHECK_FILE_PREFIX}{ran_at_ms}.mp4"));
     let config = crate::recorder::CheckConfig {
         path: path.clone(),
         audio: audio.clone(),
@@ -578,10 +596,10 @@ fn run_capture_check(
         seconds: check::CHECK_SECONDS,
     };
 
-    let _file = CheckFile { path: &path, dir };
+    let _file = CheckFile { path: &path, dir: &own_dir };
     let ran = supervisor.with_recorder_and_state(|recorder, state| {
         check::admit(&state(), recorder.is_recording())?;
-        if let Err(e) = std::fs::create_dir_all(dir) {
+        if let Err(e) = std::fs::create_dir_all(&own_dir) {
             return Ok(Err(format!("could not make the capture check's folder: {e}")));
         }
         let ran = recorder.capture_check(config).map_err(|e| e.to_string());

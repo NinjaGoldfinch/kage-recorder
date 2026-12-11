@@ -10,6 +10,9 @@ const PRESET_NAMES: Record<string, string> = {
   game: "Game",
   game_mic: "Game + microphone",
   game_mic_discord: "Game + microphone + Discord",
+  desktop: "Everything, game on track 1",
+  custom: "Custom",
+  unknown: "Game",
 };
 
 /** The word beside each state, so colour is never the only signal. */

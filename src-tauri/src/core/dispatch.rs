@@ -665,6 +665,8 @@ mod tests {
             fn capture_check(&mut self, config: CheckConfig) -> Result<CheckRun, RecorderError> {
                 self.asked.fetch_add(1, Ordering::SeqCst);
                 if self.mode == Mode::Writes {
+                    // Long enough for a second check to queue behind this one.
+                    std::thread::sleep(std::time::Duration::from_millis(60));
                     std::fs::write(&config.path, b"not an mp4").unwrap();
                     return Ok(CheckRun {
                         status: Status::Software { encoder: "MS".into(), reason: "forced".into() },
@@ -704,13 +706,38 @@ mod tests {
             Rig { ctx, dir, asked, released }
         }
 
+        /// Every path under the shared folder; empty when it has nothing in it.
+        fn left_over(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+            let mut out = Vec::new();
+            let mut todo = vec![dir.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    out.push(e.path());
+                    if e.path().is_dir() {
+                        todo.push(e.path());
+                    }
+                }
+            }
+            out
+        }
+
+        #[tokio::test]
+        async fn two_overlapping_checks_both_run_and_leave_nothing() {
+            let rig = rig(Mode::Writes, "overlap");
+            let (a, b) = tokio::join!(capture_check(&rig.ctx), capture_check(&rig.ctx));
+            assert!(matches!(a.unwrap(), CaptureCheckOutcome::Ran { .. }));
+            assert!(matches!(b.unwrap(), CaptureCheckOutcome::Ran { .. }));
+            assert_eq!(rig.asked.load(Ordering::SeqCst), 2);
+            assert!(left_over(&rig.dir).is_empty());
+        }
+
         #[tokio::test]
         async fn a_check_deletes_its_file_keeps_the_report_and_adds_no_row() {
             let rig = rig(Mode::Writes, "writes");
             let CaptureCheckOutcome::Ran { report } = capture_check(&rig.ctx).await.unwrap() else {
                 panic!("refused");
             };
-            assert!(!rig.dir.exists(), "the file and its folder are gone");
+            assert!(left_over(&rig.dir).is_empty(), "the file and its folder are gone");
             assert_eq!(rig.ctx.db.get_capture_check().unwrap(), Some(report.clone()));
             assert!(rig.ctx.db.list_recordings().unwrap().is_empty());
             assert_eq!(report.level, "standard");
@@ -728,7 +755,7 @@ mod tests {
             let CaptureCheckOutcome::Ran { report } = capture_check(&rig.ctx).await.unwrap() else {
                 panic!("refused");
             };
-            assert!(!rig.dir.exists());
+            assert!(left_over(&rig.dir).is_empty());
             assert_eq!(report.parts[0].state, PartState::Problem);
             assert!(report.parts[0].detail.contains("no window"));
         }
@@ -740,7 +767,7 @@ mod tests {
             assert!(matches!(out, CaptureCheckOutcome::Refused { .. }), "{out:?}");
             assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
             assert_eq!(rig.ctx.db.get_capture_check().unwrap(), None);
-            assert!(!rig.dir.exists());
+            assert!(left_over(&rig.dir).is_empty());
         }
 
         #[tokio::test]

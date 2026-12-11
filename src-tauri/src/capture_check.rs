@@ -311,7 +311,13 @@ pub fn verdict(parts: &[CheckPart]) -> String {
                 "the encoder fell back to software".to_string()
             }
             PartKind::Encoder => "no encoder".to_string(),
-            PartKind::Audio { source } => format!("{source} audio failed"),
+            PartKind::Audio { source } => {
+                // The part's own label, as the report names it, with a lower-case start.
+                let label = label_of(source);
+                let mut chars = label.chars();
+                let lowered = chars.next().map(|c| c.to_lowercase().chain(chars).collect::<String>());
+                format!("{} failed", lowered.unwrap_or(label))
+            }
             PartKind::File => "the written file is not good".to_string(),
         })
         .collect();
