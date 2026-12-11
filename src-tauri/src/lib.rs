@@ -494,15 +494,15 @@ fn wire_updates(app: &tauri::AppHandle, ctx: &mut core::Ctx) {
     }));
 }
 
-// The six-hourly check moved to `daemon::update` (WS3.6). It used to run here
-// and record what it found in this process's `Ctx`, which stopped being read
-// the moment WS3.4 forwarded every command to the daemon: the About block asks
-// `get_update_status`, that goes over the pipe, and the daemon answered from a
-// cell nothing had ever filled. So the status was "Checking" forever while a
-// perfectly good check ran in the wrong process.
+// The six-hourly check and the install both run in `daemon::update`, in the
+// process that owns the `Ctx` the About block reads: `get_update_status` goes
+// over the pipe to the daemon.
 //
-// The *install* half is still here and still unreachable for the same reason.
-// It is the rest of WS3.6, and `daemon::update`'s header says what it becomes.
+// `run_update_check` and `run_update_install` above are wired onto this
+// process's own `Ctx` by `wire_updates`, and nothing calls them: the only
+// callers of the requester are `core::check_for_update` and
+// `core::install_update`, which run only from `core`'s dispatch table, and the
+// window's `rpc` forwards every command to the daemon instead of dispatching.
 
 /// The main window's label. Matches `capabilities/default.json`'s
 /// `"windows": ["main"]`, which is what Tauri would have used implicitly when
@@ -570,7 +570,7 @@ pub fn run() {
     // leaves no trace anywhere.
     //
     // The UI never got it, and it is the process with the most that can fail
-    // before `setup` runs — four plugin initialisations, the context, the
+    // before `setup` runs — three plugin initialisations, the context, the
     // whole of `build()` — every one of them reporting through a stderr that a
     // `windows_subsystem = "windows"` build sends nowhere. The symptom is an
     // app that flashes and closes with `app_data_dir()` not existing at all,

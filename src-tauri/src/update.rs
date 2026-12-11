@@ -1,9 +1,9 @@
 //! In-app updates: the decision half.
 //!
-//! Windows builds install from an NSIS installer that CI publishes for every
-//! commit on `main` ([docs/ci-and-releases.md](../../docs/ci-and-releases.md)),
-//! and `tauri-plugin-updater` can fetch and run a newer one. The awkward part
-//! is *when*.
+//! Windows builds install from an NSIS installer that CI publishes for a pushed
+//! stable tag, and for an alpha that a person starts with a manual run on
+//! `main` ([docs/ci-and-releases.md](../../docs/ci-and-releases.md)). The
+//! awkward part of installing one is *when*.
 //!
 //! **The NSIS updater exits the app and runs the installer.** Doing that while
 //! a game is being captured destroys the recording in flight — the one thing
@@ -14,8 +14,9 @@
 //! auto-update.
 //!
 //! This module is pure. `decide` reads no clock, opens no socket and touches
-//! no `AppHandle`; the network half lives in `lib.rs`, which owns the plugin
-//! and hands its result back through `core::Ctx`. That split is what makes the
+//! no `AppHandle`; the network half lives in `daemon::update`, which fetches
+//! the manifest and the installer and hands its result back through
+//! `core::Ctx`. That split is what makes the
 //! gate — the part that can lose a VOD if it is wrong — directly unit-tested.
 
 use crate::state_machine::GameState;

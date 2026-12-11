@@ -198,13 +198,13 @@ about the fork in a file #51 rewrote.
 league_record rather than from the fork and uses none of the fork's names. It
 is its own checklist item below.
 
-**The word `libobs` itself survives in code in two places, on purpose.** #51
+**The word `libobs` itself survives in code in two files, on purpose.** #51
 deleted the `capture_backend` setting with the switch, so nothing parses the
 value any more, and a stored `capture_backend = libobs` row is simply never
-read. `git grep -n -i libobs -- src-tauri/src src` finds only the two tests
-that pin what is left of it: `db`'s, that a library carrying that row opens and
-reads like any other, and `daemon`'s, that the installer hooks still remove
-the `libobs\` folder an earlier release installed.
+read. `git grep -n -i libobs -- src-tauri/src src` finds only two files:
+`src-tauri/src/db/tests.rs`, where a library carrying a `capture_backend =
+libobs` row opens and reads like any other, and `src-tauri/src/db/adopt.rs`,
+where an adopted library keeps that row.
 
 ### Code the own backend keeps
 

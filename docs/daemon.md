@@ -16,8 +16,8 @@ cannot reuse `#[tauri::command]` functions at all.
 
 So the logic moved into `src-tauri/src/core/`, as free functions over a plain
 `Ctx { recorder, supervisor, db, recordings_dir, ffmpeg }`, and `lib.rs` keeps
-only thin wrappers. Three commands used to take an `AppHandle` purely to
-re-derive `recordings_dir` / `ffmpeg_path` on every call; both are now resolved
+only thin wrappers. No command takes an `AppHandle` to
+re-derive `recordings_dir` / `ffmpeg_path` on every call; both are resolved
 once at startup into `Ctx`.
 
 **`core` must never name a `tauri` type.** Same rule, and the same reason, as
@@ -54,9 +54,9 @@ because `devportal.ts` detects whether the portal exists by watching that call
 reject in a shipped build. Routing it through `rpc` would make it reject in
 *every* build and permanently hide the button.
 
-**The cost, stated plainly.** `#[tauri::command]` used to generate argument
+**The cost, stated plainly.** `#[tauri::command]` would generate argument
 deserialization, camelCase→snake_case mapping included. The passthrough owns
-that now, and a wrong name or type is a runtime failure rather than a compile
+that, and a wrong name or type is a runtime failure rather than a compile
 error. Two things hold it down: the table is the only place it's written, and
 `every_command_round_trips` exercises every entry with the payload the frontend
 really sends. Note the rename applies to *argument names* only; types nested
@@ -589,7 +589,7 @@ Levels include and tags exclude, which looks inconsistent and is not. Levels are
 
 ## Updates
 
-CI publishes an NSIS installer for every commit that lands on `main` ([ci-and-releases.md](ci-and-releases.md)), and the daemon fetches the manifest itself and tells an installed build about them. The obvious configuration, an updater that installs on its own, is wrong for this app, and each choice below is a decision.
+CI publishes an NSIS installer for a stable release (a pushed tag) and for an alpha (a manual run on `main`) ([ci-and-releases.md](ci-and-releases.md)), and the daemon fetches the manifest itself and tells an installed build about them. The obvious configuration, an updater that installs on its own, is wrong for this app, and each choice below is a decision.
 
 ### It notifies; it does not auto-install
 
@@ -650,8 +650,9 @@ Three things about the order are deliberate. **The manifest is re-read rather th
 
 These are two different questions, and they get different answers.
 
-**Interrupting: as little as possible.** Every commit on `main` publishes an
-alpha, so on that channel "a newer version exists" is true most days. A toast,
+**Interrupting: as little as possible.** An alpha is published whenever a person
+starts a run, which can be often, so on that channel "a newer version exists"
+can be true most days. A toast,
 a system notification or a modal on each of them is a thing the user learns to
 dismiss without reading, and the one time it matters, they dismiss that too.
 So the entire announcement is a dot on the settings button.
@@ -719,7 +720,7 @@ bundle target and a second signing path, not a line in the matrix.
 
 ### The capture worker and the installer
 
-An installer cannot overwrite a file another process holds open, and the capture worker is another process. It runs the main executable, so the installer's own by-name kill ends it and the hooks stop nothing else. An install is refused while a game is recorded in any case (above).
+An installer cannot overwrite a file another process holds open, and the capture worker is another process. It runs the main executable, so the installer's own by-name kill ends it. An install is refused while a game is recorded in any case (above).
 
 ### The devtools bundle must never update itself
 
@@ -987,8 +988,7 @@ each build has its own folder, as its logs and its pipe already do.
   is for, and it would make recording depend on another process's state.
 
 **The cost, accepted.** The portal no longer sees the release build's library.
-A devtools install starts empty, including one upgraded from a build that
-shared the folder; its data comes from the Seed panel, games it records itself,
+A devtools install starts empty; its data comes from the Seed panel, games it records itself,
 or recordings copied into its own folder and picked up by the startup
 reconcile ([docs/dev-portal.md](dev-portal.md#it-has-its-own-library)).
 Inspecting a release library now means copying it, which is also the safer way
@@ -998,8 +998,8 @@ to point a tool with raw SQL and a DB wipe at it.
 it: the WebView2 profile (`%LOCALAPPDATA%\<identifier>`), the AppUserModelID the
 installer gives the shortcut and `daemon::notify` attributes toasts to, and the
 uninstaller's "delete application data" option. All of those are better split:
-uninstalling the devtools build with that box ticked used to delete the release
-build's library. The install directory, uninstall entry and Run value were
+uninstalling the devtools build with that box ticked leaves the release
+build's library alone. The install directory, uninstall entry and Run value were
 already keyed off `productName` and do not move. Updates do not apply, since a
 devtools build never updates itself ([Updates](#updates)).
 

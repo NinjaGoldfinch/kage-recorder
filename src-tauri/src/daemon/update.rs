@@ -1,21 +1,18 @@
-//! Checking for updates, from the process that can refuse one. WS3 task 3.6.
+//! Checking for updates and installing them, from the process that can refuse one.
 //!
 //! `tauri-plugin-updater` did this in the UI, and it needs an `AppHandle`, so
 //! the daemon cannot use it. It also should not: the question "may this install
 //! run now" is answered by whether a game is being recorded, and the daemon is
 //! the process that knows.
 //!
-//! ## The check half only
+//! ## Both halves are here
 //!
-//! This fetches the manifest, decides what it means, records it and publishes
-//! it. It does not download or install anything. The install half is the rest
-//! of WS3.6: `reqwest` to fetch the installer, `minisign-verify` against the
-//! baked public key, then run it with `/S` once nothing is recording.
-//!
-//! Until that lands, `install_update` refuses. It refused before this too, and
-//! for a worse reason: since WS3.4 every command runs in the daemon, whose
-//! update seam nothing had ever filled in, so an install attempt reached a
-//! `None` and said "not available in this build" on a build where it was.
+//! The check (`spawn_checks`, `check`) fetches the manifest, decides what it
+//! means, records it and publishes it. The install (`install`) fetches the
+//! manifest again, downloads the installer with `reqwest`, verifies it with
+//! `update::verify` against the baked public key, writes it under the temp
+//! directory, runs it with `/S /UPDATE /R` and exits. `core::install_update`
+//! has already refused while a game is being recorded.
 //!
 //! ## What the frontend sees
 //!
@@ -42,9 +39,8 @@ const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
 
 /// And how often after that.
 ///
-/// Deliberately slack: CI publishes a release for every commit that lands on
-/// `main`, so "something newer exists" is true most days, and a tighter loop
-/// would only rediscover the same answer.
+/// Deliberately slack: a release is a person's act, so a tighter loop would
+/// mostly rediscover the same answer.
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// How long to wait on the endpoint before giving up.
@@ -248,8 +244,9 @@ pub async fn install(ctx: &Arc<Ctx>, events: &Stream) {
     // killing it after three seconds if it has not. It is a no-op while
     // recording, which is why it comes after the finalize. If the installer
     // then fails to start, nothing is lost: `start` brings the backend back up
-    // on its own. The installer's pre-install hook stops the worker too; this
-    // is the orderly half, and the hook is the backstop for whatever it misses.
+    // on its own. The installer kills `kage.exe` by name as well (the NSIS
+    // template's own step); this is the orderly half, and that is the backstop
+    // for whatever it misses.
     //
     // The own backend's capture worker (#241) goes the same way: `release`
     // sends it `Release` and waits for it to exit. It is also in a kill-on-close

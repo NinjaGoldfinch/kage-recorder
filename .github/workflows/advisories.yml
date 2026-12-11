@@ -12,7 +12,7 @@
 # notices.
 #
 # Deliberately separate from `ci.yml` rather than a scheduled trigger on it:
-# `ci.yml`'s `push` trigger mints versions and publishes releases, and a cron
+# `ci.yml` is the workflow that publishes releases, and a cron
 # arriving in that workflow would have to be excluded from every one of those
 # paths. A 20-line file is cheaper than that.
 name: Advisories
