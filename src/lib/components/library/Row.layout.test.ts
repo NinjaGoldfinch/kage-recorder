@@ -9,8 +9,8 @@ import "../../styles/app.css";
 import Row from "./Row.svelte";
 
 /**
- * The layout gate (#345): library rows, in Chromium, at every window width the
- * app allows.
+ * The layout gate: library rows, in Chromium, at every window width the app
+ * allows.
  *
  * **Why this exists.** Rows drew past their card at both ends of the window
  * range (#342) with every other gate green, because every other frontend test
@@ -20,12 +20,14 @@ import Row from "./Row.svelte";
  *
  * 1. any element is drawn outside its row's box. Every descendant is checked,
  *    not a list of selectors, so a block added later is covered without
- *    touching this file;
+ *    touching this file. The one exception is the row's open menu, which
+ *    floats out of the row by design; it is checked against the window
+ *    instead;
  * 2. the page scrolls sideways;
- * 3. a number is cut short. Names may ellipsize; K/D/A, CS, rank and size
- *    may not;
+ * 3. a number is cut short. Names may ellipsize; K/D/A, CS, rank and the
+ *    length, size and age line may not;
  * 4. a column starts at a different x on different rows. The list is one grid
- *    and every row a subgrid of it (#341), and this is the property that buys.
+ *    and every row a subgrid of it, and this is the property that buys.
  *
  * **Fonts.** Text width decides most of this, so the font stack is pinned;
  * see `src/layout-fonts.ts`.
@@ -153,7 +155,7 @@ const ROWS: { name: string; row: RecordingRow; inspect?: boolean; armed?: boolea
     }),
   },
   {
-    name: "the widest numbers, with the dev inspector and a delete armed",
+    name: "the widest numbers, with the dev inspector and a delete armed in the menu",
     inspect: true,
     armed: true,
     row: row(3, {
@@ -244,13 +246,21 @@ function problemsAt(list: HTMLElement): string[] {
     const name = ROWS.find((x) => String(x.row.id) === r.dataset.id)?.name ?? r.dataset.id;
     const box = r.getBoundingClientRect();
     for (const el of r.querySelectorAll("*")) {
+      // The menu floats out of the row on purpose.
+      if (el.closest('[role="menu"]')) continue;
       if (!inside(el, box)) out.push(`${name}: ${describeEl(el)} is drawn outside the row`);
     }
     for (const el of r.querySelectorAll<HTMLElement>(
-      ".vod-kda, .vod-stats .vod-sub, .vod-rank, .vod-size",
+      ".vod-kda, .vod-stats .vod-sub, .vod-rank, .vod-when, .vod-versus-kda",
     )) {
       if (el.scrollWidth > el.clientWidth + 1) {
         out.push(`${name}: "${el.textContent?.trim()}" is cut short`);
+      }
+    }
+    for (const menu of r.querySelectorAll('[role="menu"]')) {
+      const m = menu.getBoundingClientRect();
+      if (m.left < -0.5 || m.right > document.documentElement.clientWidth + 0.5) {
+        out.push(`${name}: the open menu is outside the window's width`);
       }
     }
   }
@@ -303,10 +313,11 @@ describe("library rows at every window width", () => {
   beforeAll(async () => {
     await useLayoutFonts();
 
-    // The same nesting the app renders, so the library's column cap applies.
+    // The same nesting the app renders, so the standard column cap applies,
+    // and the list's grid as `Library.svelte` gives it.
     host = document.createElement("main");
     host.className = "container";
-    host.innerHTML = `<section id="library-view"><div class="vod-list" role="list"></div></section>`;
+    host.innerHTML = `<section id="library-view"><div role="list" class="vod-list grid grid-cols-[minmax(--spacing(28),max-content)_auto_--spacing(28)_auto_minmax(0,max-content)_minmax(0,1fr)_auto] gap-x-3 gap-y-2"></div></section>`;
     document.body.append(host);
     list = host.querySelector(".vod-list") as HTMLElement;
 
@@ -329,15 +340,18 @@ describe("library rows at every window width", () => {
 
   afterAll(() => host.remove());
 
-  /** The delete button's armed state is the widest the actions get. It
+  /** The open menu with the delete armed is the widest the actions get. It
    *  disarms after four seconds, so it is re-armed before each width. */
   function arm() {
     for (const { row: r, armed } of ROWS) {
       if (!armed) continue;
-      const button = list.querySelector<HTMLButtonElement>(
-        `.vod-row[data-id="${r.id}"] [aria-label="Delete recording"]`,
-      );
-      if (button && button.textContent !== "Delete?") button.click();
+      const rowEl = list.querySelector(`.vod-row[data-id="${r.id}"]`);
+      if (!rowEl?.querySelector('[role="menu"]')) {
+        rowEl?.querySelector<HTMLButtonElement>('[aria-label="Recording actions"]')?.click();
+        flushSync();
+      }
+      const button = rowEl?.querySelector<HTMLButtonElement>('[aria-label="Delete recording"]');
+      if (button && button.textContent?.trim() !== "Delete?") button.click();
     }
     flushSync();
   }
@@ -363,8 +377,11 @@ describe("library rows at every window width", () => {
   it("renders every row it was given", () => {
     // A row that failed to mount would pass every check above by absence.
     expect(list.querySelectorAll(".vod-row")).toHaveLength(ROWS.length);
+    arm();
     expect(
-      list.querySelector('.vod-row[data-id="3"] [aria-label="Delete recording"]')?.textContent,
+      list
+        .querySelector('.vod-row[data-id="3"] [role="menu"] [aria-label="Delete recording"]')
+        ?.textContent?.trim(),
     ).toBe("Delete?");
   });
 });

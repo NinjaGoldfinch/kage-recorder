@@ -12,9 +12,16 @@
   read as a different shape per recording**, which is exactly what makes a list
   scannable or not. An em dash keeps the lines where they are and says so out
   loud. `frontend.md`'s fallback table is the specification for this.
+
+  The row is DESIGN.md's match row: a card with a 3px result stripe at its left
+  edge, the result word, the game's queue, patch and rank, our champion with
+  its level and lane, our K/D/A and build, the lane opponent as text, and one
+  menu. It is a row of the list's grid (see `Library.svelte`): each part below
+  is one column, so the columns line up down the list.
 -->
 
 <script lang="ts">
+import Pin from "@lucide/svelte/icons/pin";
 import {
   formatBytes,
   formatClock,
@@ -67,26 +74,26 @@ const ourRunes = $derived(runesOf(parseScoreboard(row.scoreboard_json), us));
 // predates positions. It decides whether our build has a boots box.
 const ourPosition = $derived(us?.position ?? row.role);
 
-// Said once, in the left block, and shown once as the leading accent. The
-// word is what makes the row readable without colour, since green and red
-// are exactly the pair a red-green deficiency cannot separate, and it costs
-// no column because that block is already a run of lines.
+// Said once, in the first block, beside the stripe. The word is what makes the
+// row readable without colour, since green and red are exactly the pair a
+// red-green deficiency cannot separate.
 //
 // Absent when the result is unknown, which is unambiguous rather than a gap:
-// a word is on every decided row, so no word means undecided.
-const outcomeWord = $derived(row.win === null ? null : row.win ? "Win" : "Loss");
+// a word is on every decided row, so no word means undecided. Nothing in the
+// data tells a remake from an unknown result, so there is no "Remake".
+const outcomeWord = $derived(row.win === null ? null : row.win ? "Victory" : "Defeat");
+const stripe = $derived(row.win === null ? "bg-muted" : row.win ? "bg-win" : "bg-loss");
+const wordColour = $derived(row.win ? "text-win" : "text-loss");
 
 // What a capture failure cost this recording (#10), from its diagnostics:
-// short in the row, every reason in the tooltip. In the slack column, which is
-// otherwise only the file size, so a row that says it is still the same shape
-// as one that does not.
+// short in the row, every reason in the tooltip. It has the slack column to
+// itself, so a row that says it is still the same shape as one that does not.
 const without = $derived(recordedWithout(row.diagnostics_json));
 
 function onCardKey(e: KeyboardEvent) {
   if (e.key !== "Enter" && e.key !== " ") return;
-  // The actions are real buttons and are reachable by Tab; `:focus-within`
-  // is what makes them visible there. Enter on a focused button has to stay
-  // the button's, so this must not swallow it.
+  // The menu's buttons are reachable by Tab. Enter on a focused button has to
+  // stay the button's, so this must not swallow it.
   if ((e.target as HTMLElement).closest("button")) return;
   e.preventDefault();
   onopen(row);
@@ -107,7 +114,7 @@ function onCardKey(e: KeyboardEvent) {
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
-  class="vod-row"
+  class="vod-row card relative col-span-full grid cursor-pointer grid-cols-subgrid items-center py-3 pr-3 pl-5 transition-colors *:min-w-0 hover:border-border-strong hover:bg-raised"
   role="listitem"
   tabindex="0"
   data-id={row.id}
@@ -116,43 +123,63 @@ function onCardKey(e: KeyboardEvent) {
   onclick={() => onopen(row)}
   onkeydown={onCardKey}
 >
+  <span
+    class="vod-stripe absolute top-3 bottom-3 left-0 w-0.75 rounded-r-full {stripe}"
+    aria-hidden="true"
+  ></span>
+
   <!--
-    What the game was and how it went, in three short lines rather than three
+    What the game was and how it went, in a few short lines rather than
     columns: none of them is a number worth comparing down the list. They
-    answer "is this the game I mean", which is read once per row. The rank
-    sits here, beside the queue it belongs to (#341).
+    answer "is this the game I mean", which is read once per row.
   -->
-  <span class="vod-meta">
-    <span class="vod-line">
+  <span class="vod-meta flex flex-col gap-0.5">
+    {#if outcomeWord !== null || row.pinned}
+      <span class="flex items-center gap-1.5">
+        {#if outcomeWord !== null}
+          <span class="vod-outcome font-medium {wordColour}">{outcomeWord}</span>
+        {/if}
+        {#if row.pinned}
+          <span class="vod-pinned inline-flex text-muted" title="Pinned">
+            <Pin size={12} strokeWidth={1.5} aria-hidden="true" />
+            <span class="sr-only">Pinned</span>
+          </span>
+        {/if}
+      </span>
+    {/if}
+    <span class="vod-line text-sm text-text-2">
       {#if queue === null}
-        <span class="vod-queue vod-missing">&mdash;</span>
+        <span class="vod-queue vod-missing text-muted">&mdash;</span>
       {:else}
         <span class="vod-queue">{queue}</span>
       {/if}{#if patch !== null}<span class="vod-sub">&nbsp;&middot; {patch}</span>{/if}
     </span>
-    <span class="vod-rank">
+    <span class="vod-rank text-xs text-text-2">
       {#if rank === null}
-        <span class="vod-missing">&mdash;</span>
+        <span class="vod-missing text-muted">&mdash;</span>
       {:else}
         <span title="The rank this game was played at">{rank}</span>{#if lp !== null}&nbsp;&middot;
-          {lp}{/if}
+          <span class="font-mono text-accent">{lp}</span>{/if}
       {/if}
     </span>
     <!--
       The champion is the portrait and the role its badge, so a row that has
       one says neither in words. A recording with no champion gets its title
       instead, which for a file `reconcile` imported is the filename: the one
-      thing that identifies it, and drawn nowhere else.
+      thing that identifies it, and drawn nowhere else. It is kept out of the
+      column's width, so a long filename truncates instead of widening it.
     -->
     {#if row.champion === null}
-      <span class="vod-sub"><span class="vod-champ" {title}>{title}</span></span>
+      <span class="vod-sub text-xs text-muted">
+        <span class="vod-champ block w-0 min-w-full truncate" {title}>{title}</span>
+      </span>
     {/if}
-    <span class="vod-sub">
+    <span class="vod-when text-xs whitespace-nowrap text-muted tabular-nums">
       {#if length === null}
         <span class="vod-missing">&mdash;</span>
-      {:else}{length}{/if}{#if outcomeWord}&nbsp;&middot;
-        <span class="vod-outcome">{outcomeWord}</span>
-      {/if}
+      {:else}{length}{/if}
+      &middot;
+      <span class="vod-size">{formatBytes(row.size_bytes)}</span>
       &middot;
       <time datetime={new Date(row.started_at).toISOString()} title={formatDateTime(row.started_at)}
         >{formatRelative(row.started_at)}</time
@@ -161,13 +188,25 @@ function onCardKey(e: KeyboardEvent) {
   </span>
 
   <!--
-    Our role on our portrait and not the opponent's: the opponent is the one
-    who played it too, so a second badge would say the same thing twice.
+    Our level and role on our portrait, and nothing of the opponent's: the
+    opponent is the one who played the same lane, so a second badge would say
+    the same thing twice.
   -->
-  <span class="vod-champion">
-    <span class="vod-portrait-wrap">
-      <Slot kind="champion" key={row.champion ?? ""} title={row.champion ?? ""} extra="vod-portrait" />
+  <span class="vod-champion flex items-center gap-3">
+    <span class="vod-portrait-wrap relative">
+      <Slot
+        kind="champion"
+        key={row.champion ?? ""}
+        title={row.champion ?? ""}
+        extra="vod-portrait size-14 rounded-md"
+      />
       <RoleIcon role={row.role} />
+      {#if us?.level}
+        <span
+          class="vod-level absolute -right-2 -bottom-2 flex h-5 min-w-5 items-center justify-center rounded-sm bg-bg px-1 font-mono text-xs font-medium ring-1 ring-border-strong ring-inset"
+          title={`Level ${us.level}`}>{us.level}</span
+        >
+      {/if}
     </span>
     <Perks player={us} runes={ourRunes} />
   </span>
@@ -178,11 +217,10 @@ function onCardKey(e: KeyboardEvent) {
 
   <Matchup {row} />
 
-  <span class="vod-slack">
+  <span class="vod-slack flex justify-end">
     {#if without}
-      <span class="vod-without" title={without.full}>{without.short}</span>
+      <span class="vod-without truncate text-xs text-warn" title={without.full}>{without.short}</span>
     {/if}
-    <span class="vod-sub vod-size">{formatBytes(row.size_bytes)}</span>
   </span>
 
   <RowActions {row} {onpin} {ondelete} {oninspect} {showInspect} />

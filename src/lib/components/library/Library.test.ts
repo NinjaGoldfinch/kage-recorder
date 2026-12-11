@@ -146,3 +146,29 @@ describe("the grid", () => {
     expect(store.library.rows).toHaveLength(0);
   });
 });
+
+describe("the page", () => {
+  it("heads the page with Library and the four figures", async () => {
+    await load([recording({ id: 1, win: true })]);
+    const el = render();
+    expect(el.querySelector("h1")?.textContent).toBe("Library");
+    const labels = [...el.querySelectorAll(".stats-bar dt")].map((dt) => dt.textContent);
+    expect(labels).toEqual(["Games", "Win rate", "Recorded", "On disk"]);
+  });
+
+  it("filters by result with the segmented control", async () => {
+    await load([recording({ id: 1, win: true }), recording({ id: 2, win: false })]);
+    const el = render();
+    const group = el.querySelector('[role="group"][aria-label="Filter by result"]');
+    const button = (name: string) =>
+      [...(group?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === name);
+    expect(button("All")?.getAttribute("aria-pressed")).toBe("true");
+
+    button("Wins")?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(button("Wins")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("All")?.getAttribute("aria-pressed")).toBe("false");
+    expect(el.querySelectorAll(".vod-row")).toHaveLength(1);
+  });
+});

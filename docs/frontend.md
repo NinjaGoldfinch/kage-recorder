@@ -309,44 +309,60 @@ when, and a card grid answers that in two dimensions when one would do. Rows
 also left somewhere for the scoreboard, items and team compositions to go
 without a second redesign (#85), which is where all three now are.
 
-**A stacked block on the left says what the game was**, in three short lines:
-the queue and patch, the rank and LP it was played at, and the length, result
-and when. The champion and role are not written out: the portrait is the
-champion, and a lane badge on its bottom-left corner is the role
-(`RoleIcon`). The opponent's portrait carries none, since they played the same
-role. A recording with no champion gets a fourth line with its title
-(`vodTitle`), which for a file `reconcile` imported is the filename, and
-nothing else on the row identifies it. Lines rather than columns, because none of
-them is a number worth comparing down the list; together they answer "is this
-the game I mean", which is read once per row. The rank sits beside the queue it
-belongs to (#341).
+**The page.** An `h1` "Library" with four figures beside it: Games, Win rate,
+Recorded and On disk. Each is a small label, the value and a small line, with no
+tile, card or bar. The win rate's small line is only the wins and losses
+(`7W 3L`), never a caption naming the filter. On disk stays because the status
+bar that would carry it is in no task.
 
-What *is* worth comparing is the line: K/D/A, the ratio, and CS with CS per
-minute, the same three lines for us and for the opponent (`StatLine`). Deaths
-are coloured and the slashes are not, so the eye lands on the middle number
-without having to read the other two.
+**A row is `DESIGN.md`'s match row**: a card with a 3px stripe at its left
+edge, in `win`, `loss` or the muted neutral for a game with no result. In
+order:
 
-**The data columns take the width they need, and no more.** The text columns
-are `minmax(0, max-content)` and the art columns `auto`, so the group stays
-tight at the left. The leftover width collects in one column before the size
-and the actions. Sharing it out in `fr` units left gaps either side of the
-builds, and one `1fr` column once stretched the champion cell across half the
-window. The game block is the exception: it is capped at thirteen times the
-row's font size, so an imported file's long name cannot widen it for every row.
+- **The game.** The result word, "Victory" or "Defeat", in `win` or `loss`;
+  a pin icon follows it when the recording is pinned. Under it the queue and
+  patch, the rank with its LP in the accent colour, and one small muted line of
+  length, file size and age. A recording with no champion gets its title
+  (`vodTitle`) on a line of its own, which for a file `reconcile` imported is
+  the filename, and nothing else on the row identifies it; it truncates instead
+  of widening the column.
+- **Our champion.** A 56px portrait with the level on its bottom-right corner
+  and the lane on its bottom-left (`RoleIcon`), then a 2×2 block of 28px
+  summoner spells and runes (`Perks`). The opponent has no badge, since they
+  played the same role.
+- **Our score.** K/D/A, the ratio, and CS with CS per minute (`StatLine`). Our
+  deaths are in `loss`, as `DESIGN.md` draws them, and the slashes are muted, so
+  the eye lands on the middle number.
+- **Our build**, 34px slots (below).
+- **The opponent**, as text: "vs" and the champion's name, then their K/D/A.
+  Their portrait, spells, runes, CS and build are not on the row; the review
+  page still shows their build.
+- **The capture note** (#10). A recording whose `diagnostics_json` lists
+  capture problems says "Recorded without game audio", right-aligned,
+  ellipsized, with every reason in its tooltip.
+- **The menu**, behind a "…" button at the right end (below).
 
-**The slack holds the file size, and what a capture failure cost** (#10). A
-recording whose `diagnostics_json` lists capture problems says "Recorded
-without game audio" above its size, right-aligned, ellipsized, with every
-reason in its tooltip.
+**An undecided row has the muted stripe and no word.** Nothing in the data
+tells a remake from an unknown result, and `win === null` also covers an
+imported file, so the row does not say "Remake". Undecided rows are left out of
+the win rate, so an unknown never reads as a loss.
+
+**The menu is not in `DESIGN.md`.** Pin or Unpin, Delete and, in a devtools
+build, "Inspect in dev portal" are in one menu behind an ellipsis button
+(`RowActions`). It is a card with a tooltip's floating shadow, opening below the
+button and to its left. Enter, Space or ArrowDown on the button opens it on the
+first item, ArrowUp on the last; the arrows move with wrap-around, Home and End
+jump; Escape closes it and returns focus to the button; Tab, focus leaving it
+or a click outside closes it. Delete keeps its two steps: the first press arms
+it ("Delete?") and keeps the menu open, the second deletes, and it disarms after
+four seconds or when the menu closes. Nothing in the menu opens the review.
 
 **The lane matchup, not the lobby.** The row shows the one opponent who
-played your position, drawn in our shape: portrait, spells and runes, the same
-three-line stat block and the same build grid, so the pair reads as a
-comparison box for box. It used to show all ten portraits. Ten champions told you who was in the game;
-one tells you who you actually played against, which is what a person is
-reconstructing when they scan a library. "The Darius game" is a matchup, not a
-lobby. The other nine are still in `scoreboard_json` for anything that wants
-them.
+played your position. It used to show all ten portraits. Ten champions told you
+who was in the game; one tells you who you actually played against, which is
+what a person is reconstructing when they scan a library. "The Darius game" is a
+matchup, not a lobby. The other nine are still in `scoreboard_json` for anything
+that wants them.
 
 **The opponent is looked up, never guessed.** Every player on the board carries
 a `position`, so the enemy in our lane is a filter rather than an index into a
@@ -354,8 +370,8 @@ list whose order nothing promises. Where the position is missing, which covers
 every recording made before the field existed and any mode with no positions to
 assign, there is no matchup, and the block **says so in words**. Seven blank
 boxes beside a "vs" read as art that failed to load, which is a bug report
-waiting to happen; "No matchup recorded" reads as what it is. It spans the same
-four columns either way, so the columns after it stay put.
+waiting to happen; "No matchup recorded" reads as what it is. It is one cell
+either way, so the columns after it stay put.
 
 **The position has to survive the LCU rebuild.** The deferred patch replaces the
 live scoreboard with the LCU's (#127), which is better at almost everything:
@@ -375,40 +391,30 @@ the matchup then picks the enemy in the wrong lane, and the row shows a
 plausible opponent who is not the one you played. An empty matchup announces
 itself; a wrong one does not.
 
-**Every row is drawn whole at every window size, and scales instead of
-shedding** (#341). The row used to drop the opponent's build below a 1440px
-window and the whole matchup below 1200px. Those were *window* widths, while
-the row lives in a capped column, so the thresholds were answering the wrong
-question and rows drew past their card at both ends of the range (#342). Now
-every size on the row, the art squares, the text and the gaps, is set in `cqi`
-(1% of the list's own width) and clamped:
+**Every row is drawn whole at every window size.** The sizes are fixed, not
+scaled with the window: portrait 56px, spells and runes 28px, items 34px, the
+score column 112px, gaps 12px across and 8px between rows. The library takes
+the same column as the other views (`--content-max`). At the 960px minimum the
+columns fit; where the opponent's name is long it truncates, which is the only
+thing that gives. Nothing is hidden at any width. The game column is at least
+112px and grows to its widest line, and a long imported filename is kept out of
+that width.
 
-| Size | Rule | At a 960px window | At 1340px (default) | Ceiling |
-|---|---|---|---|---|
-| Item, spell and rune square (`--slot`) | `clamp(15px, 2.15cqi, 30px)` | 19px | 27px | 30px |
-| Text (`--row-fs`) | `clamp(11px, 1.15cqi, 15px)` | 11px | 14.7px | 15px |
-| Gaps (`--row-gap`) | `clamp(4px, 0.9cqi, 14px)` | 8px | 11.5px | 14px |
-
-The portrait is two squares plus the gap, so it is exactly as tall as the
-two-row build beside it. The library's column is wider than the other views'
-(`--library-max`, 1400px), so a wide window buys bigger art rather than empty
-margins.
-
-**One grid for the whole list.** `.vod-list` owns the columns and every row is
+**One grid for the whole list.** `.vod-list` owns the columns (result,
+champion, score, build, opponent, slack, menu) and every row is
 `grid-template-columns: subgrid`, so a column is the same width on every row by
-construction; the matchup is a subgrid of the row in turn, spanning its four.
-Rows used to be a grid each, which is why their art tracks had to be stated in
-pixels: an `auto` track sized to *that* row's content drifted from the row above
-it. With one grid, `auto` is safe, and a row with no scoreboard lines up with
-one that has everything.
+construction, and a row with no scoreboard lines up with one that has
+everything.
 
-**Nothing is drawn outside the card.** Every row child is `min-width: 0` and the
-row is `overflow: clip`, but the clip is the safety net, not the mechanism: the
-layout gate (#345) checks box positions across every width from 960 to 2560,
-which a clip does not hide.
+**Nothing is drawn outside the card, except the open menu.** Every row child is
+`min-width: 0`. The row has no clip, so the menu can float out of it. The layout
+gate checks box positions across every width from 960 to 2560, with a menu open
+and a delete armed, and checks that the menu lies inside the window's width.
 
-**The build is a 4×2 grid, and the trinket is always the fourth box** (top
-right), so it is in the same place on every row whatever was bought.
+**The build is a 4×2 grid of 34px slots, and the trinket is always the fourth
+box** (top right), so it is in the same place on every row whatever was bought.
+The fourth column is a little wider and its slots sit against its right edge, so
+the trinket and the boots stand clear of the items.
 `library/build.ts` decides which item goes where:
 
 ```
@@ -444,7 +450,7 @@ scattering `??` through the row template:
 | Trinket (`buildBoxes`) | the scoreboard's `trinket` → the last item, if it is a known trinket → an empty box four | Every board written before #346 lacks the field, so the fallback is most of a library on the day the row shipped. A real item is never taken for the trinket: a player with no trinket gets an empty box four, not a shuffled build |
 | Runes (`runesOf`) | the player's own page → `our_runes`, for us only → no rune column | Older boards carry only our page. The opponent's is never borrowed from ours; with no page, the rune column is left out, as for a game with no rune page at all (#281) |
 | Role | Live Client Data's position → the LCU's inference → no badge | The live value is what the game assigned; the LCU's `timeline.lane`/`role` is Riot working it out afterwards and confuses top with jungle, so it fills a gap rather than correcting one. The badge sits on the portrait rather than in a slot of its own, so a row without one is still the same shape. The icon is the client's own, from Community Dragon, used as a CSS mask so the theme picks its colour; until it is cached there is no badge rather than a stand-in (see the art table below) |
-| Outcome | the leading accent, plus the word on the left block's last line | Undecided rows are excluded from the win-rate tile too, so an unknown never reads as a loss; it gets the neutral edge, no wash and no word. A Win/Loss badge used to sit in its own column and was dropped as redundant with the edge; the word moved into the sub-line rather than being dropped with it, because the accent alone is colour only |
+| Outcome | the stripe, plus "Victory" or "Defeat" at the top of the game block | Undecided rows are excluded from the win rate too, so an unknown never reads as a loss; it gets the muted stripe and no word. There is no "Remake": nothing in the data tells one from an unknown result. The word is there because the stripe alone is colour only |
 | Rank (`rankLabel`, `lpLabel`) | `tier` + `division` → the missing-value placeholder, on the game block's second line | The ladder a game was played at. That placeholder covers three different things the column cannot tell apart (a queue with no ladder, a player unranked in it, and a patch that landed too late for the reading to still describe the game) so the row does not pretend to. LP is shown only beside a tier, since a number with no scale is not a standing. Master and above have no division and are labelled with none |
 | When (`formatRelative`) | relative inside a week → absolute date | "6 weeks ago" is worse than a date at that distance: nobody counts weeks, and the date is what a person searches their memory by. The absolute form is on the `title` either way |
 
@@ -488,7 +494,7 @@ not a miss.
 
 ### The filter bar
 
-Five filters and a sort, all of them (with the stats bar above them) operating
+Five filters and a sort, all of them (with the figures above them) operating
 client-side over the already-fetched row set. That is fine at solo-user
 library sizes and would need real pagination if that stops being true.
 Champion (a search box), result and pinned-only were there first; queue, role
@@ -500,9 +506,9 @@ column that already exists.
 | Champion | `vodTitle(row)` | free text |
 | Queue | `queueOrModeLabel(row)` | the rows in the library |
 | Role | `role` | the rows in the library |
-| Result | `win` | fixed: all / wins / losses |
+| Result | `win` | fixed: all / wins / losses, as a segmented control of buttons with `aria-pressed` |
 | Patch | `patchLabel(row.patch)` | the rows in the library |
-| Pinned only | `pinned` | a checkbox |
+| Pinned only | `pinned` | a toggle button with a pin icon |
 
 **The three derived lists come from the data, not from a vocabulary.** Patch
 is open-ended and could not be enumerated ahead of time at all. Queue ids are
@@ -1128,7 +1134,7 @@ a shipped build.
 | `get_disk_usage` | `DiskUsage` | library stats bar |
 | `get_retention_policy` / `set_retention_policy` | policy / `EnforcementReport` | settings → storage |
 | `preview_retention_policy` | dry-run deletion list | settings, while editing |
-| `set_pinned` | nothing | library 📌 |
+| `set_pinned` | nothing | the row menu's Pin |
 | `delete_recording` | nothing | library card |
 | `get_recordings_dir` / `open_recordings_folder` | path / nothing | settings |
 | `get_ui_prefs` / `set_ui_pref` | `HashMap<String,String>` / nothing | `prefs.ts` |
@@ -1607,7 +1613,7 @@ empty and with rows, the review page with markers and with notes, each settings
 section (the About one with the update notice), the objectives, the client card
 closed, in champion select and recording, and an info and an error toast. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
-desktop resolution and is well past the library's 1400px column cap, so it shows
+desktop resolution and is well past the 1120px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner
 size. There is one theme, so each state is recorded once.
 
