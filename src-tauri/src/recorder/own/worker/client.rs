@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(exit_code(-1_073_741_819), "exited with code 0xc0000005");
     }
 
-    const HELLO: &str = r#"{"type":"hello","protocol":1,"pid":1,"version":"x"}"#;
+    const HELLO: &str = r#"{"type":"hello","protocol":2,"pid":1,"version":"x"}"#;
 
     fn fake(script: &str) -> Command {
         let mut command = Command::new("sh");

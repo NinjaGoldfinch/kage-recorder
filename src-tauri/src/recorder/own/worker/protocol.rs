@@ -11,7 +11,7 @@
 //!
 //! The messages are the session thread's `Command`s (`own/win/session.rs`)
 //! and their answers, one for one. `Start` is the one that takes two lines
-//! from the daemon: the path, and then, once the worker has said the capture
+//! from the daemon: the path, the audio plan and the video parameters, and then, once the worker has said the capture
 //! is up, the `Origin`, which is the QPC instant the file's t = 0 is. QPC is
 //! one clock for the whole machine, so the daemon reads it and the worker's
 //! session uses it unchanged.
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::recorder::CaptureProblem;
 use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::own::status::Status;
+use crate::recorder::video::VideoParams;
 
 /// Bumped on any change to the messages below that one side could not read
 /// from the other. The worker refuses a daemon that says another number, and
@@ -37,7 +38,10 @@ use crate::recorder::own::status::Status;
 /// the `problems` since #10) is not such a change: each side reads the other's
 /// messages with or without it, and `optional_fields_read_both_ways` pins
 /// that.
-pub const PROTOCOL_VERSION: u32 = 1;
+///
+/// Version 2: `Start` carries the video parameters. A worker that ignored them
+/// would record at its own bitrate and the diagnostics would name another.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Daemon to worker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +58,10 @@ pub enum Request {
     /// The capture plan (`own::plan::CapturePlan`) travels as the layout it
     /// describes: its sources and the tracks that sum them, which is all a
     /// plan is (`CapturePlan::layout` and its inverse).
-    Start { path: PathBuf, plan: AudioLayout },
+    ///
+    /// `video` is what the encoder is asked for, read by the daemon from the
+    /// setting at this recording's start (`recorder::video`).
+    Start { path: PathBuf, plan: AudioLayout, video: VideoParams },
     /// The file's t = 0, in QPC 100 ns units, read by the daemon as the last
     /// thing its `start` does. No answer.
     Origin { qpc_hns: i64 },
@@ -192,6 +199,8 @@ mod tests {
         }
     }
 
+    use crate::recorder::video::{VideoQuality, params};
+
     fn discord() -> AudioLayout {
         crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1}".into()), mic_name: None, mic_container_id: None }
             .layout()
@@ -205,10 +214,12 @@ mod tests {
             Request::Start {
                 path: PathBuf::from(r"C:\Users\a b\recordings\x.mp4"),
                 plan: discord(),
+                video: params(VideoQuality::Smaller),
             },
             Request::Start {
                 path: "y.mp4".into(),
                 plan: AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+                video: params(VideoQuality::Sharper),
             },
             Request::Origin { qpc_hns: i64::MAX - 1 },
             Request::Origin { qpc_hns: -5 },
@@ -284,8 +295,8 @@ mod tests {
     /// capture by hand speak it as text.
     #[test]
     fn the_wire_shape_is_tagged_snake_case() {
-        let hello = serde_json::to_string(&Request::Hello { protocol: 1 }).unwrap();
-        assert_eq!(hello, r#"{"type":"hello","protocol":1}"#);
+        let hello = serde_json::to_string(&Request::Hello { protocol: 2 }).unwrap();
+        assert_eq!(hello, r#"{"type":"hello","protocol":2}"#);
         assert_eq!(serde_json::to_string(&Request::Release).unwrap(), r#"{"type":"release"}"#);
         let stopped = serde_json::to_string(&Reply::Stopped {
             result: Ok(None),

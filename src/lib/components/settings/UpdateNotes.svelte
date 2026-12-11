@@ -21,7 +21,7 @@ const blocks = $derived(parseNotes(notes));
 
 {#if blocks.length > 0}
   <div
-    class="update-notes mt-2 max-h-44 overflow-y-auto rounded-md bg-bg px-3 py-2 text-13 text-text-2 ring-1 ring-inset ring-border"
+    class="update-notes mt-2 select-text max-h-44 overflow-y-auto rounded-md bg-bg px-3 py-2 text-13 text-text-2 ring-1 ring-inset ring-border"
   >
     {#each blocks as block, i (i)}
       {#if block.kind === "list"}

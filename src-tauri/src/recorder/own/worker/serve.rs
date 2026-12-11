@@ -24,14 +24,21 @@ use super::protocol::{self, Line, PROTOCOL_VERSION, Reply, Request, Started};
 use crate::recorder::CaptureProblem;
 use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::status::Status;
+use crate::recorder::video::VideoParams;
 
 /// What the loop asks of the session. Each method is one `Command`.
 pub trait Host {
     fn prepare(&mut self) -> Result<Status, String>;
     /// Brings the capture up for `path`, opening the sources `plan` names.
     /// On `Ok` the host waits for [`Host::origin`]; anything else first
-    /// abandons the start.
-    fn start(&mut self, path: PathBuf, plan: AudioLayout) -> Result<Started, String>;
+    /// abandons the start. `video` is the encoder's parameters for this
+    /// recording alone.
+    fn start(
+        &mut self,
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+    ) -> Result<Started, String>;
     /// The origin for the start that was just answered.
     fn origin(&mut self, qpc_hns: i64);
     /// How the stop went, the stop summary line if a recording was
@@ -138,8 +145,8 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
         let reply = match request {
             Request::Hello { .. } => Reply::Refused { reason: "hello twice".to_string() },
             Request::Prepare => Reply::Prepared { result: host.prepare() },
-            Request::Start { path, plan } => {
-                let result = host.start(path, plan);
+            Request::Start { path, plan, video } => {
+                let result = host.start(path, plan, video);
                 origin_due = result.is_ok();
                 Reply::Started { result }
             }
@@ -173,7 +180,12 @@ impl Host for Refusing {
         Err("the own capture backend records on Windows only".to_string())
     }
 
-    fn start(&mut self, _path: PathBuf, _plan: AudioLayout) -> Result<Started, String> {
+    fn start(
+        &mut self,
+        _path: PathBuf,
+        _plan: AudioLayout,
+        _video: VideoParams,
+    ) -> Result<Started, String> {
         Err("the own capture backend records on Windows only".to_string())
     }
 
@@ -194,6 +206,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         calls: Vec<String>,
+        videos: Vec<VideoParams>,
         recording: bool,
     }
 
@@ -203,8 +216,14 @@ mod tests {
             Ok(Status::Ready { encoder: "fake".into() })
         }
 
-        fn start(&mut self, path: PathBuf, plan: AudioLayout) -> Result<Started, String> {
+        fn start(
+            &mut self,
+            path: PathBuf,
+            plan: AudioLayout,
+            video: VideoParams,
+        ) -> Result<Started, String> {
             self.calls.push(format!("start {}", path.display()));
+            self.videos.push(video);
             if path.as_os_str() == "refuse" {
                 return Err("no window".into());
             }
@@ -272,11 +291,26 @@ mod tests {
     }
 
     #[test]
+    fn the_video_parameters_of_a_start_reach_the_host_unchanged() {
+        use crate::recorder::video::{VideoQuality, params};
+        let sharper = params(VideoQuality::Sharper);
+        let input = lines(&[
+            hello(),
+            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: sharper },
+            Request::Release,
+        ]);
+        let mut output = Vec::new();
+        let mut host = Fake::default();
+        serve(&input[..], &mut output, &mut host);
+        assert_eq!(host.videos, vec![sharper]);
+    }
+
+    #[test]
     fn a_whole_recording_then_release() {
         let input = lines(&[
             hello(),
             Request::Prepare,
-            Request::Start { path: "x.mp4".into(), plan: no_audio() },
+            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: VideoParams::default() },
             Request::Origin { qpc_hns: 1234 },
             Request::Stop,
             Request::Release,
@@ -310,7 +344,7 @@ mod tests {
     fn eof_mid_recording_finalizes_and_exits_cleanly() {
         let input = lines(&[
             hello(),
-            Request::Start { path: "x.mp4".into(), plan: no_audio() },
+            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: VideoParams::default() },
             Request::Origin { qpc_hns: 1 },
         ]);
         let mut host = Fake::default();
@@ -380,7 +414,7 @@ mod tests {
         let input = lines(&[
             hello(),
             Request::Origin { qpc_hns: 5 },
-            Request::Start { path: "refuse".into(), plan: no_audio() },
+            Request::Start { path: "refuse".into(), plan: no_audio(), video: VideoParams::default() },
             Request::Origin { qpc_hns: 6 },
             Request::Release,
         ]);

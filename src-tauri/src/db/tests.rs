@@ -744,6 +744,31 @@ fn an_unparseable_audio_preset_falls_back_to_the_default() {
     assert_eq!(db.get_audio_preset().unwrap(), AudioPreset::Game);
 }
 
+#[test]
+fn video_quality_is_standard_when_unset_and_reads_each_level() {
+    use crate::recorder::video::VideoQuality;
+    let db = Db::open_temporary().unwrap();
+    assert_eq!(db.get_video_quality().unwrap(), VideoQuality::Standard);
+    for (word, level) in [
+        ("smaller", VideoQuality::Smaller),
+        ("standard", VideoQuality::Standard),
+        ("sharper", VideoQuality::Sharper),
+    ] {
+        db.set_ui_pref("videoQuality", word).unwrap();
+        assert_eq!(db.get_video_quality().unwrap(), level);
+    }
+}
+
+#[test]
+fn an_unrecognised_or_empty_video_quality_is_standard() {
+    use crate::recorder::video::VideoQuality;
+    let db = Db::open_temporary().unwrap();
+    for value in ["", "high", "Sharper"] {
+        db.set_ui_pref("videoQuality", value).unwrap();
+        assert_eq!(db.get_video_quality().unwrap(), VideoQuality::Standard, "{value:?}");
+    }
+}
+
 /// Earlier releases let a person choose between two capture backends and
 /// stored the choice under `capture_backend`. One backend is left, and
 /// nothing reads the key, so a library that still carries `libobs` there

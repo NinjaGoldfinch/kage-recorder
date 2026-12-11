@@ -305,6 +305,15 @@ pub struct RecordingDiagnostics {
     /// that never polled at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreadable_at_end: Option<bool>,
+
+    /// The video bitrate the encoder was asked for, in bits per second: the
+    /// daemon's figure, sent in `Start`. Not a measurement of the file, and an
+    /// encoder can refuse the `ICodecAPI` property, which the worker's start
+    /// line in `worker.log` then names. `None` is unknown, never 8 Mbps: a
+    /// row from before this existed, or a backend that wrote no video. Left
+    /// out when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_bitrate_bps: Option<u32>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1469,6 +1478,12 @@ impl Supervisor {
                 warn!("state_machine", "could not read the audio preset ({e}), using the default");
                 Default::default()
             }),
+            // Per recording too: a level chosen during a game is the next
+            // game's, never this one's.
+            video: crate::recorder::video::params(self.db.get_video_quality().unwrap_or_else(|e| {
+                warn!("state_machine", "could not read the video quality ({e}), using the default");
+                Default::default()
+            })),
         };
         // What the recording starts with, for saving a microphone it finds
         // again: `start` consumes the config.
@@ -2708,6 +2723,7 @@ mod tests {
                 problems: vec![refused_game_audio()],
                 duration_s: None,
                 remux: crate::settle::StepState::NotNeeded,
+                video_bitrate_bps: None,
             })
         }
 
@@ -2815,6 +2831,50 @@ mod tests {
         };
         sup.save_found_microphone(&mic_preset("old"), &found);
         assert_eq!(sup.db.get_audio_preset().unwrap().mic_device_id(), Some("chosen-since"));
+    }
+
+    /// A recorder that keeps the `video` of every `start`.
+    struct VideoKeeper {
+        seen: Arc<Mutex<Vec<crate::recorder::video::VideoParams>>>,
+        started: bool,
+    }
+
+    impl Recorder for VideoKeeper {
+        fn start(&mut self, config: crate::recorder::RecordConfig) -> Result<(), RecorderError> {
+            self.seen.lock().unwrap().push(config.video);
+            self.started = true;
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, RecorderError> {
+            self.started = false;
+            Err(RecorderError::NotRecording)
+        }
+
+        fn is_recording(&self) -> bool {
+            self.started
+        }
+
+        fn backend_name(&self) -> String {
+            "video-keeper".to_string()
+        }
+    }
+
+    /// The level is read at each recording's start, not once: one chosen
+    /// while a recording runs is the next recording's.
+    #[test]
+    fn the_video_quality_is_read_at_each_recordings_start() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (sup, _, _) = supervisor_recording_with(Box::new(VideoKeeper {
+            seen: Arc::clone(&seen),
+            started: false,
+        }));
+        sup.start_recording();
+        sup.db.set_ui_pref("videoQuality", "sharper").unwrap();
+        sup.stop_recording();
+        sup.start_recording();
+        let bitrates: Vec<u32> = seen.lock().unwrap().iter().map(|v| v.bitrate_bps).collect();
+        assert_eq!(bitrates, vec![8_000_000, 12_000_000]);
     }
 
     fn capture_problems(seen: &Arc<Mutex<Vec<ContractEvent>>>) -> Vec<ContractEvent> {
@@ -2933,6 +2993,7 @@ mod tests {
                 problems: if lost { vec![worker_died()] } else { vec![] },
                 duration_s: lost.then_some(FILE_LENGTH_S),
                 remux: crate::settle::StepState::NotNeeded,
+                video_bitrate_bps: None,
             })
         }
 
@@ -3287,6 +3348,7 @@ mod tests {
                 problems: vec![],
                 duration_s: None,
                 remux: crate::settle::StepState::NotNeeded,
+                video_bitrate_bps: None,
             })
         }
 

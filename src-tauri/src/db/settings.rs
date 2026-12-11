@@ -2,6 +2,7 @@
 
 use super::{Db, DbError};
 use crate::recorder::audio::AudioPreset;
+use crate::recorder::video::{VideoQuality, VIDEO_QUALITY_KEY};
 use crate::warn;
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
@@ -69,6 +70,30 @@ impl Db {
                 AudioPreset::default()
             }),
         })
+    }
+
+    /// The video quality, read when a recording starts. Standard when the key
+    /// is absent or empty (unset); Standard with a warning when a value is
+    /// there and is not one of the three words.
+    pub fn get_video_quality(&self) -> Result<VideoQuality, DbError> {
+        let conn = self.pool.read();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings_kv WHERE key = ?1",
+                [VIDEO_QUALITY_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(value) = raw.filter(|v| !v.is_empty()) else {
+            return Ok(VideoQuality::default());
+        };
+        Ok(VideoQuality::parse(&value).unwrap_or_else(|| {
+            warn!(
+                "db",
+                "unrecognised {VIDEO_QUALITY_KEY} preference, recording at the standard quality: {value}"
+            );
+            VideoQuality::default()
+        }))
     }
 
     pub fn set_audio_preset(&self, preset: &AudioPreset) -> Result<(), DbError> {

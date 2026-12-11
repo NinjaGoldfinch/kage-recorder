@@ -66,7 +66,7 @@ function chooseChannel(value: UpdateChannelPref) {
 <div class="flex flex-wrap justify-between gap-x-4 py-3">
   <dt class="text-sm font-medium">Updates</dt>
   <dd class="m-0 text-right text-sm text-text-2">
-    <span>{text}</span>
+    <span class="select-text">{text}</span>
     <span class="ml-2 inline-flex gap-2 align-middle">
       <button
         type="button"

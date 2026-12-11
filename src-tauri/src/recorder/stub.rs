@@ -64,6 +64,7 @@ impl Recorder for StubRecorder {
             problems: Vec::new(),
             duration_s: None,
             remux: crate::settle::StepState::NotNeeded,
+            video_bitrate_bps: None,
         })
     }
 

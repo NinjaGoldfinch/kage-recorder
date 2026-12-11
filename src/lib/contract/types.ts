@@ -665,7 +665,16 @@ unreadable_polls?: number,
  * `Some(true)`. `None` is a row from before this existed, or a recording
  * that never polled at all.
  */
-unreadable_at_end?: boolean | null, };
+unreadable_at_end?: boolean | null, 
+/**
+ * The video bitrate the encoder was asked for, in bits per second: the
+ * daemon's figure, sent in `Start`. Not a measurement of the file, and an
+ * encoder can refuse the `ICodecAPI` property, which the worker's start
+ * line in `worker.log` then names. `None` is unknown, never 8 Mbps: a
+ * row from before this existed, or a backend that wrote no video. Left
+ * out when unknown.
+ */
+video_bitrate_bps?: number | null, };
 
 export type SessionMarker = { video_time_s: number, kind: MarkerKind, game_time_s: number, 
 /**

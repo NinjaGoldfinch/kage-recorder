@@ -16,11 +16,11 @@
 //!   the session's device through `MFT_MESSAGE_SET_D3D_MANAGER`, and each
 //!   frame as the NV12 texture itself, wrapped by `MFCreateDXGISurfaceBuffer`.
 //!   Anything else gets NV12 in system memory (`own/win/convert.rs`).
-//! - **`ICodecAPI`**: CBR at 8 Mbps, a GOP of 120 (two seconds), low-latency
+//! - **`ICodecAPI`**: CBR at the chosen bitrate (`recorder::video`), a GOP of 120 (two seconds), low-latency
 //!   mode, and **no B-frames**, so output order is presentation order and
 //!   the mux needs no composition offsets. A property the encoder refuses is
 //!   logged, not fatal; the file says what it got.
-//! - **Types**: the output H.264 High at the frame size, 60 fps, 8 Mbps, and
+//! - **Types**: the output H.264 High at the frame size, 60 fps, at the chosen bitrate, and
 //!   the input NV12, both tagged BT.709 studio range so the stream's VUI
 //!   says what the conversion did.
 //! - **Keyframes** are read from `MFSampleExtension_CleanPoint`. The SPS and
@@ -56,12 +56,13 @@ use windows::Win32::System::Variant::{
 use windows::core::{GUID, Interface};
 
 use super::encode::{
-    self, Encoded, OutputAlloc, VIDEO_BITRATE, GOP_FRAMES, blob_attribute, new_media_type, pack,
+    self, Encoded, OutputAlloc, blob_attribute, new_media_type, pack,
     set_guid, set_u32, set_u64, u32_attribute,
 };
 use crate::mp4::write::extract_parameter_sets;
 use crate::recorder::own::mft::{AsyncPump, Event};
 use crate::recorder::own::select;
+use crate::recorder::video::VideoParams;
 use crate::recorder::own::status::Loaded;
 
 /// Frames an asynchronous encoder may leave waiting for a `NeedInput` before
@@ -158,9 +159,15 @@ fn video_type(subtype: &GUID, width: u32, height: u32, fps: u32) -> Result<IMFMe
     Ok(media_type)
 }
 
-fn output_type(width: u32, height: u32, fps: u32, high: bool) -> Result<IMFMediaType, String> {
+fn output_type(
+    width: u32,
+    height: u32,
+    fps: u32,
+    high: bool,
+    video: VideoParams,
+) -> Result<IMFMediaType, String> {
     let media_type = video_type(&MFVideoFormat_H264, width, height, fps)?;
-    set_u32(&media_type, &MF_MT_AVG_BITRATE, VIDEO_BITRATE, "the bitrate")?;
+    set_u32(&media_type, &MF_MT_AVG_BITRATE, video.bitrate_bps, "the bitrate")?;
     if high {
         set_u32(&media_type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32, "the profile")?;
     }
@@ -187,6 +194,7 @@ fn message(
 
 impl VideoEncoder {
     /// Activates `wanted` and sets it up for `width` x `height` at `fps`.
+    /// `video` is the bitrate and GOP asked for.
     /// `texture` asks for texture input on `device`, which is only honoured
     /// if the transform is D3D11-aware and takes the device.
     pub fn create(
@@ -196,6 +204,7 @@ impl VideoEncoder {
         height: u32,
         fps: u32,
         texture: bool,
+        video: VideoParams,
     ) -> Result<VideoEncoder, String> {
         let activate = encode::find_h264(wanted)?;
         // SAFETY: `activate` is live; the transform is ours until shut down.
@@ -214,7 +223,7 @@ impl VideoEncoder {
             ended: false,
         };
         // From here a failure drops `encoder`, which shuts the transform down.
-        encoder.set_up(device, width, height, fps, texture)?;
+        encoder.set_up(device, width, height, fps, texture, video)?;
         Ok(encoder)
     }
 
@@ -225,6 +234,7 @@ impl VideoEncoder {
         height: u32,
         fps: u32,
         texture: bool,
+        video: VideoParams,
     ) -> Result<(), String> {
         // SAFETY: `transform` is live.
         let attributes = unsafe { self.transform.GetAttributes() }.ok();
@@ -275,14 +285,14 @@ impl VideoEncoder {
             );
         }
 
-        self.codec_api();
+        self.codec_api(video);
 
         // Output first, High profile; without the profile if the encoder
         // will not take it that way.
         let input = input_type(width, height, fps)?;
-        let high = output_type(width, height, fps, true)?;
+        let high = output_type(width, height, fps, true, video)?;
         if let Err(first) = encode::set_types(&self.transform, &input, &high, true) {
-            let plain = output_type(width, height, fps, false)?;
+            let plain = output_type(width, height, fps, false, video)?;
             encode::set_types(&self.transform, &input, &plain, true).map_err(|second| {
                 format!(
                     "the H.264 encoder takes neither type pair: High profile ({first}); \
@@ -308,7 +318,7 @@ impl VideoEncoder {
     /// The rate control, the GOP, low latency and no B-frames. Each property
     /// the encoder refuses is noted in `refused` rather than failing: an
     /// encoder that will not do low-latency mode still records.
-    fn codec_api(&mut self) {
+    fn codec_api(&mut self, video: VideoParams) {
         let api: ICodecAPI = match self.transform.cast() {
             Ok(api) => api,
             Err(e) => {
@@ -317,11 +327,15 @@ impl VideoEncoder {
             }
         };
         let properties = [
-            (CODECAPI_AVEncCommonRateControlMode, variant_u32(eAVEncCommonRateControlMode_CBR.0 as u32), "CBR"),
-            (CODECAPI_AVEncCommonMeanBitRate, variant_u32(VIDEO_BITRATE), "8 Mbps"),
-            (CODECAPI_AVEncMPVGOPSize, variant_u32(GOP_FRAMES), "GOP 120"),
-            (CODECAPI_AVLowLatencyMode, variant_true(), "low latency"),
-            (CODECAPI_AVEncMPVDefaultBPictureCount, variant_u32(0), "no B-frames"),
+            (CODECAPI_AVEncCommonRateControlMode, variant_u32(eAVEncCommonRateControlMode_CBR.0 as u32), "CBR".to_string()),
+            (
+                CODECAPI_AVEncCommonMeanBitRate,
+                variant_u32(video.bitrate_bps),
+                format!("{} Mbps", video.bitrate_bps / 1_000_000),
+            ),
+            (CODECAPI_AVEncMPVGOPSize, variant_u32(video.gop_frames), format!("GOP {}", video.gop_frames)),
+            (CODECAPI_AVLowLatencyMode, variant_true(), "low latency".to_string()),
+            (CODECAPI_AVEncMPVDefaultBPictureCount, variant_u32(0), "no B-frames".to_string()),
         ];
         for (key, value, what) in properties {
             // SAFETY: `api` is live; `key` and `value` outlive the call, and

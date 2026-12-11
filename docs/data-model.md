@@ -496,6 +496,7 @@ So a finalize records:
 | `windows_build` | The Windows build the recording was made on, without which a capture problem is not a bug report. Left out when it could not be read, and off Windows |
 | `unreadable_polls` | Polls the Live Client endpoint answered but that could not be read as a snapshot (#305), not counted in `polls`. Left out when zero |
 | `unreadable_at_end` | Whether an unreadable poll came **after the last sample**, which is whether the stretch from the last sample to the end of the file was still game (#305). **Read by two things**: the trim cuts a post-game tail only when this is `false` (`trim::TailEvidence`), and the review player does not clip the tail when it is `true`. Absent on a row from before it existed, which the trim reads as "not known" and cuts no tail from |
+| `video_bitrate_bps` | The video bitrate the encoder was asked for, in bits per second: the daemon's figure, sent in `Start`. Not a measurement of the file, and an encoder can refuse the `ICodecAPI` property, which the worker's start line in `worker.log` then names. Left out when unknown (a row from before it existed, or a backend that wrote no video), which is never to be read as 8 Mbps |
 
 **Deliberately not a copy of the row.** Everything here is something the
 columns cannot say. Duration, size, path and the audio layout are already
@@ -662,6 +663,7 @@ agree**, because either can be the one reading a key the other never wrote.
 |---|---|---|---|
 | `defaultSort` | `newest` / `oldest` / `longest` / `champion` | `newest` | `src/prefs.ts` |
 | `audio_preset` | JSON `AudioPreset` | `Game` | `db::get_audio_preset` |
+| `videoQuality` | `smaller` / `standard` / `sharper` | `standard` | `db::get_video_quality`, at each recording's start. Missing, empty or unrecognised is `standard` (5, 8 and 12 Mbps) |
 | `capture_backend` | whatever an earlier release stored | none | nothing. Earlier releases chose between two capture backends with it; one is left, and a row still there is ignored |
 | `closeAction` | `close-window` / `hide` / `quit` | `close-window` | `core::CloseAction` |
 | `notifications` | `on` / `off` | `on` | `core::NotificationPrefs` |

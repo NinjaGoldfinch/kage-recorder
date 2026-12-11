@@ -344,8 +344,8 @@ where an adopted library keeps that row.
       name `recorder/libobs/window.rs`). They describe the fork. They were not
       taken from it, and after #51 they point at a deleted file. Reword them to
       name `recorder/window.rs`.
-- [x] **Not derived: `own/win/encode.rs`'s bitrates** (8 Mbps video, 160 kbps
-      AAC). Both are [capture.md](capture.md#encoders-and-defaults)'s figures, chosen by this project. The
+- [x] **Not derived: `own/win/encode.rs`'s AAC bitrate and `recorder/video.rs`'s
+      video levels** (160 kbps AAC; 5, 8 and 12 Mbps video). Both are [capture.md](capture.md#encoders-and-defaults)'s figures, chosen by this project. The
       comments that say "the libobs backend's `RateControl::CBR(8000)`, for
       parity" should cite §2.4 alone.
 - [x] **Not derived: `mp4/`.** The fragmented-MP4 writer and reader are written
