@@ -6,6 +6,7 @@ import { useLayoutFonts } from "../../../layout-fonts";
 import type { RecordingRow, Scoreboard, ScoreboardPlayer } from "../../../types";
 import "../../styles/main.css";
 import "../../styles/app.css";
+import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 
 /**
@@ -314,10 +315,10 @@ describe("library rows at every window width", () => {
     await useLayoutFonts();
 
     // The same nesting the app renders, so the standard column cap applies,
-    // and the list's grid as `Library.svelte` gives it.
+    // and the list's grid, shared with `Library.svelte`.
     host = document.createElement("main");
     host.className = "container";
-    host.innerHTML = `<section id="library-view"><div role="list" class="vod-list grid grid-cols-[minmax(--spacing(28),max-content)_auto_--spacing(28)_auto_minmax(0,max-content)_minmax(0,1fr)_auto] gap-x-3 gap-y-2"></div></section>`;
+    host.innerHTML = `<section id="library-view"><div role="list" class="${LIST_CLASS}"></div></section>`;
     document.body.append(host);
     list = host.querySelector(".vod-list") as HTMLElement;
 

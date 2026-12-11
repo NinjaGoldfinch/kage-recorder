@@ -27,6 +27,7 @@ import {
   togglePin,
 } from "../../stores/library.svelte";
 import { openRecording } from "../../stores/review.svelte";
+import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 import StatsBar from "./StatsBar.svelte";
 import Toolbar from "./Toolbar.svelte";
@@ -100,10 +101,7 @@ $effect(() => {
     line up down the list: result, champion with spells and runes, score, items,
     versus, slack and menu.
   -->
-  <div
-    class="vod-list grid grid-cols-[minmax(--spacing(28),max-content)_auto_--spacing(28)_auto_minmax(0,max-content)_minmax(0,1fr)_auto] gap-x-3 gap-y-2"
-    role="list"
-  >
+  <div class={LIST_CLASS} role="list">
     {#each rows as row (row.id)}
       <Row
         {row}

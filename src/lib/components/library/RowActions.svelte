@@ -200,7 +200,7 @@ $effect(() => () => clearTimeout(armTimer));
         {row.pinned ? "Unpin" : "Pin"}
       </button>
       <button
-        class="{ITEM} hover:text-loss"
+        class={ITEM}
         class:btn-armed={armed}
         type="button"
         role="menuitem"

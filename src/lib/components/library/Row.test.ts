@@ -248,6 +248,14 @@ describe("the actions", () => {
   });
 });
 
+describe("a row with no spells", () => {
+  it("still draws two empty spell frames, sized", () => {
+    const frames = render(row()).querySelectorAll(".vod-perks .vod-slot-empty");
+    expect(frames).toHaveLength(2);
+    for (const f of frames) expect(f.classList.contains("size-7")).toBe(true);
+  });
+});
+
 describe("the level badge and the line under the row", () => {
   it("shows our level on the portrait, and nothing when it is unknown", () => {
     const board = JSON.stringify({

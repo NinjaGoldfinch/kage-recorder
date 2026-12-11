@@ -53,7 +53,7 @@ const spells = $derived.by((): SlotSpec[] => {
             title: `Spell ${id}`,
             extra: "vod-spell size-7 rounded",
           }));
-  const empty: SlotSpec = { kind: null, key: "", title: "", extra: "vod-spell" };
+  const empty: SlotSpec = { kind: null, key: "", title: "", extra: "vod-spell size-7 rounded" };
   return [...named.slice(0, 2), ...Array(Math.max(0, 2 - named.length)).fill(empty)];
 });
 
