@@ -637,6 +637,40 @@ describe("notes while watching", () => {
     expect(editor.querySelector<HTMLSelectElement>('[aria-label="Kind"]')?.value).toBe("note");
   });
 
+  /** Opens the editor on the first recording and types into it, leaves by
+   *  `leave`, opens a second recording and finds no editor. */
+  async function leftBehind(leave: (el: HTMLElement) => void) {
+    const el = render();
+    await open();
+    await notesBox(el);
+    key("n");
+    const editor = await composer(el);
+    const field = editor.querySelector<HTMLTextAreaElement>('[aria-label="Note"]')!;
+    field.value = "half a thought";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(el.querySelector(".note-composer")).not.toBeNull();
+
+    leave(el);
+    await Promise.resolve();
+
+    call.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await store.openRecording({ ...row, id: 2, path: "C:/vods/2.mp4" } as never);
+    store.setDuration(600);
+    await notesBox(el);
+    expect(el.querySelector(".note-composer")).toBeNull();
+    expect(client.add_note).not.toHaveBeenCalled();
+  }
+
+  it("Back closes the note editor, discarding what was typed", async () => {
+    await leftBehind((el) => el.querySelector<HTMLButtonElement>(".back-btn")?.click());
+  });
+
+  it("a view change closes the note editor too", async () => {
+    await leftBehind(() => {
+      for (const cb of viewListeners) cb("objectives");
+    });
+  });
+
   it("Enter saves it in game time, with the kind picked from the dropdown", async () => {
     client.add_note.mockResolvedValue(savedNote({ id: 9, ts_ms: 125_000, kind: "mistake" }));
     const el = render();

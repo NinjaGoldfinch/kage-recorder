@@ -306,10 +306,12 @@ export class Player {
     this.audio.apply(video);
   };
 
-  /** The player half of closing a session: the file and the stem. */
+  /** The player half of closing a session: the file, the stem and the note
+   *  editor. A note not yet saved is discarded, as Cancel discards it. */
   reset = () => {
     this.stopLoop();
     this.menuOpen = false;
+    this.composer.cancel();
     this.audio.reset(this.video);
     this.videoError = null;
     this.playhead = 0;
