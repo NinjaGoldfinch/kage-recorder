@@ -3,8 +3,10 @@
 //! frames, and closed when the guard goes.
 //!
 //! Its class is `KageCaptureCheck`, not the game's `RiotWindowClass`, so
-//! nothing takes it for a game. It is a tool window that is never activated, so
-//! it does not take the keyboard from what was in front. Everything about it
+//! nothing takes it for a game. It has the style the window test proved
+//! Windows.Graphics.Capture accepts (an overlapped window, no extended style)
+//! and is shown without activating it, so it does not take the keyboard from
+//! what was in front. Everything about it
 //! lives on one pump thread, which creates it, paints it and destroys it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +20,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow,
-    TranslateMessage, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+    TranslateMessage, WNDCLASSW, WS_EX_LEFT, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -138,13 +140,13 @@ fn create() -> Result<HWND, String> {
             &mut outer,
             WS_OVERLAPPEDWINDOW,
             false,
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LEFT,
         )
     };
     // SAFETY: the class was registered above; no parent, menu or param.
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LEFT,
             w!("KageCaptureCheck"),
             w!("Kage capture check"),
             WS_OVERLAPPEDWINDOW,

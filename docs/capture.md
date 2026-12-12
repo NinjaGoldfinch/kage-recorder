@@ -461,7 +461,7 @@ release checklist's first step runs ([windows-verification.md](windows-verificat
 the daemon: the daemon owns capture, the window never links it. `Request::Check`
 (protocol 3) gives the worker the file's path, the audio plan, the video
 parameters and the seconds; `win/host.rs::check` opens the window
-(`win/check_window.rs`, class `KageCaptureCheck`, a 640 x 360 tool window shown
+(`win/check_window.rs`, class `KageCaptureCheck`, a 640 x 360 overlapped window shown
 without activation, repainted at about 30 Hz so WGC keeps sending frames),
 starts a recording with `Target::Check(hwnd)`, reads the performance counter for
 the origin itself, sleeps, stops, and answers `Reply::Checked` with what it
