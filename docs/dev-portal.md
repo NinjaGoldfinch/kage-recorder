@@ -222,9 +222,10 @@ What keeps the shared path from being reckless:
   actually removed is up to a GOP less than the amount asked for, and that
   real figure is what markers and samples shift by.
 - It **refuses** when the measured removal is not close to the requested one.
-  More coming off than asked is impossible for a keyframe cut, and far less
-  means something other than a stream copy happened; either way it stops rather
-  than rebasing every marker onto a wrong number.
+  More coming off than asked by over 0.1 s is wrong for a keyframe cut (up to
+  0.1 s is accepted as rounding in the two probes; the bound is proposed, not
+  measured), and far less means something other than a stream copy happened;
+  either way it stops rather than rebasing every marker onto a wrong number.
 - It **moves the original aside** rather than overwriting it, and only deletes
   it once both the file and the database agree. A database write that failed
   after the file was replaced would otherwise leave every seek target out by a

@@ -91,6 +91,16 @@ const MAX_TAIL_CLIP_S: f64 = 60.0;
 /// the operation instead of silently rebasing every marker onto a lie.
 const MAX_DRIFT_S: f64 = 5.0;
 
+/// How much longer than asked a removal may read and still be accepted.
+///
+/// A keyframe cut never removes more than was asked, but the removal is the
+/// difference of two probed durations, each rounded to a frame or packet, so
+/// an exact cut can read a few hundredths of a second over. 0.1 s is a
+/// proposed bound, not a measured one: about six video frames at 60 fps or
+/// four to five AAC frames, far below a GOP and far below `MAX_DRIFT_S`, so
+/// a cut that landed on a later keyframe is still refused.
+const MAX_EXCESS_S: f64 = 0.1;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TrimReport {
     /// What the loading screen was measured at, from the samples.
@@ -222,10 +232,13 @@ pub fn head_removed_s(stop_at_s: f64, after_s: f64) -> f64 {
 /// on.
 ///
 /// Pure so the judgement is testable without a video file. A cut that
-/// removed *more* than asked is always wrong — a keyframe is at or before
-/// the point, never after — and is rejected however small the excess.
+/// removed *more* than asked is wrong — a keyframe is at or before the
+/// point, never after — but an excess up to `MAX_EXCESS_S` is rounding in
+/// the two probed durations and is accepted. Anything past that is refused.
 pub fn removal_is_plausible(requested_s: f64, removed_s: f64) -> bool {
-    removed_s > 0.0 && removed_s <= requested_s && requested_s - removed_s <= MAX_DRIFT_S
+    removed_s > 0.0
+        && removed_s - requested_s <= MAX_EXCESS_S
+        && requested_s - removed_s <= MAX_DRIFT_S
 }
 
 /// Audio tracks in a recording's stored layout, for the disposition flags.
@@ -469,7 +482,7 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     if head.is_some() && !removal_is_plausible(requested, head_removed) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!(
-            "refusing to rebase: asked ffmpeg to skip {requested:.1}s but {head_removed:.1}s \
+            "refusing to rebase: asked ffmpeg to skip {requested:.3}s but {head_removed:.3}s \
              came off the front ({before:.1}s → {after:.1}s, stopping at {stop_at:.1}s)"
         ));
     }
@@ -792,16 +805,30 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_may_remove_less_than_asked_but_never_more() {
+    fn a_cut_may_remove_less_than_asked_but_not_more_than_rounding() {
         assert!(removal_is_plausible(18.0, 18.0));
+        assert!(
+            removal_is_plausible(16.7, 16.703),
+            "a few milliseconds over is probe rounding"
+        );
+        assert!(removal_is_plausible(18.0, 18.05), "within the tolerance");
+        assert!(
+            !removal_is_plausible(18.0, 18.2),
+            "past the tolerance is refused"
+        );
         assert!(removal_is_plausible(18.0, 16.0), "one GOP short is normal");
         assert!(
             !removal_is_plausible(18.0, 18.5),
-            "cannot exceed the request"
+            "well past the request is refused"
         );
         assert!(!removal_is_plausible(18.0, 12.0), "too far short to trust");
         assert!(!removal_is_plausible(18.0, 0.0), "nothing came off");
         assert!(!removal_is_plausible(18.0, -3.0), "the file got longer");
+    }
+
+    #[test]
+    fn the_excess_tolerance_stays_far_below_the_drift_bound() {
+        assert!(MAX_EXCESS_S * 10.0 <= MAX_DRIFT_S);
     }
 
     #[test]
