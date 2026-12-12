@@ -1,5 +1,5 @@
 <!--
-  The row's menu: Pin, Delete and (behind devtools) Inspect, behind one
+  The row's menu: Upload (for a recording with no upload), Pin, Delete and (behind devtools) Inspect, behind one
   "more" button at the row's right end.
 
   Delete is a **two-step on the item itself** rather than a modal: the first
@@ -23,6 +23,7 @@ import Ellipsis from "@lucide/svelte/icons/ellipsis";
 import Pin from "@lucide/svelte/icons/pin";
 import ScanSearch from "@lucide/svelte/icons/scan-search";
 import Trash2 from "@lucide/svelte/icons/trash-2";
+import Upload from "@lucide/svelte/icons/upload";
 import { tick } from "svelte";
 import type { RecordingRow } from "../../../types";
 
@@ -32,9 +33,20 @@ interface Props {
   ondelete: (row: RecordingRow) => void;
   oninspect: (row: RecordingRow) => void;
   showInspect: boolean;
+  /** The recording has no upload: the menu offers one. */
+  canUpload?: boolean;
+  onupload?: (row: RecordingRow) => void;
 }
 
-const { row, onpin, ondelete, oninspect, showInspect }: Props = $props();
+const {
+  row,
+  onpin,
+  ondelete,
+  oninspect,
+  showInspect,
+  canUpload = false,
+  onupload = () => {},
+}: Props = $props();
 
 const uid = $props.id();
 const triggerId = `${uid}-trigger`;
@@ -187,6 +199,19 @@ $effect(() => () => clearTimeout(armTimer));
       class="vod-menu absolute top-full right-0 z-30 mt-1 min-w-44 card py-1 shadow-lg"
       onkeydown={onMenuKey}
     >
+      {#if canUpload}
+        <button
+          class="upload-btn {ITEM}"
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          title="Upload to the cloud"
+          onclick={() => choose(onupload)}
+        >
+          <Upload size={16} strokeWidth={1.5} aria-hidden="true" />
+          Upload
+        </button>
+      {/if}
       <button
         class="pin-btn {ITEM}"
         type="button"

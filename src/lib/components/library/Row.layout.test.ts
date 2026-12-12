@@ -4,6 +4,7 @@ import { page } from "vitest/browser";
 import live from "../../../../fixtures/live-client/allgamedata-paired.json";
 import { useLayoutFonts } from "../../../layout-fonts";
 import type { RecordingRow, Scoreboard, ScoreboardPlayer } from "../../../types";
+import { badgeFor } from "../../cloud/words";
 import "../../styles/main.css";
 import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
@@ -120,7 +121,30 @@ function row(id: number, over: Partial<RecordingRow> = {}): RecordingRow {
  * Every shape a row can take, and the widest version of each thing in it.
  * Adding a new kind of row here is how a new edge case joins the gate.
  */
-const ROWS: { name: string; row: RecordingRow; inspect?: boolean; armed?: boolean }[] = [
+const GAVE_UP = badgeFor(
+  {
+    recordingId: 6,
+    state: "failed",
+    reason: "manual",
+    queuedAt: 0,
+    sourceBytes: 1,
+    bytesSent: 0,
+    attempts: 10,
+    nextAttemptAt: null,
+    lastError: "gave up after 10 failed attempts: the store answered 503",
+    waiting: null,
+  },
+  null,
+  null,
+);
+
+const ROWS: {
+  name: string;
+  row: RecordingRow;
+  inspect?: boolean;
+  armed?: boolean;
+  extra?: Record<string, unknown>;
+}[] = [
   {
     name: "a full ranked game",
     row: row(1, {
@@ -216,6 +240,26 @@ const ROWS: { name: string; row: RecordingRow; inspect?: boolean; armed?: boolea
       game_mode: null,
       patch: null,
       size_bytes: 21_000_000,
+    }),
+  },
+  {
+    name: "the longest upload badge, beside the widest names",
+    extra: { badge: GAVE_UP },
+    row: row(6, {
+      champion: "Nunu & Willump",
+      role: "Support",
+      win: true,
+      scoreboard_json: JSON.stringify(board("Viego")),
+    }),
+  },
+  {
+    name: "a recording with no upload, offering the Upload button",
+    extra: { canUpload: true },
+    row: row(7, {
+      champion: "Nunu & Willump",
+      role: "Support",
+      win: false,
+      scoreboard_json: JSON.stringify(board("Viego")),
     }),
   },
 ];
@@ -322,7 +366,7 @@ describe("library rows at every window width", () => {
     list = host.querySelector(".vod-list") as HTMLElement;
 
     const noop = () => {};
-    for (const { row: r, inspect } of ROWS) {
+    for (const { row: r, inspect, extra } of ROWS) {
       mount(Row, {
         target: list,
         props: {
@@ -332,6 +376,7 @@ describe("library rows at every window width", () => {
           ondelete: noop,
           oninspect: noop,
           showInspect: !!inspect,
+          ...extra,
         },
       });
     }

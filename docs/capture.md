@@ -502,12 +502,12 @@ that is not there (the application is not running, no microphone is connected)
 and a chosen microphone that is waited for are **Absent**, not a problem. A
 microphone that another device stood in for is a note.
 
-**The file.** `%TEMP%/<identifier>-capture-check/check-<ms>.mp4`, this build's own
-folder (`kage` and `kage-dev` differ), never under the recordings folder, so
+**The file.** `%TEMP%/<identifier>-capture-check/check-<ms>-<n>/check-<ms>-<n>.mp4`, a
+folder of each check's own inside this build's own folder (`kage` and `kage-dev` differ), never under the recordings folder, so
 reconcile, adoption, retention and uploads never see it. A guard removes the
 file and then the folder on every path, a panic included, after the recorder's
 call has returned (a worker killed on a timeout is reaped by then). The daemon
-also clears the folder's `check-*.mp4` files once at start, which covers a
+also clears the folder's `check-*` files and folders (their `.mp4` files only) once at start, which covers a
 daemon killed mid-check. The summary of the file is read with `mp4::read`, then
 the file is deleted, then `judge` reports it. A check adds no recording row, no
 upload row and no retention entry, and changes no setting: a microphone found

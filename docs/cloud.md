@@ -122,6 +122,8 @@ stateDiagram-v2
     completing --> failed: 422 NOT_A_RECORDING, or 422 UPLOAD_MISMATCH twice
     over_quota --> queued: quota changed, or the user retries
     failed --> queued: the user retries
+    failed --> cancelled: the user removes it
+    over_quota --> cancelled: the user removes it
     queued --> cancelled: the user cancels
     preparing --> cancelled: the user cancels
     uploading --> cancelled: the user cancels, server upload aborted
@@ -1000,17 +1002,67 @@ file is uploaded as recorded, with every track it has.
 
 ## What the window shows
 
-- **Library row:** a cloud badge with three states: uploaded; uploading, with a
-  percentage; failed, with the reason.
-- **Recording:** an Upload action.
-- **Uploads view:** the queue, with pause, retry and cancel.
-- **Settings → Cloud:** link by pasted token, unlink, the plan and a usage bar.
+**The library row's badge** is one word with an icon, in the slack column
+beside "Recorded without…": Uploading with the percentage, Queued, Paused,
+Retrying, Upload failed with a short reason under it ("Gave up after 10
+tries", "Too large for your plan", "Storage full", "Refused"), and In the
+cloud, which carries no date. A row's wait is read before its state, because
+the daemon leaves a failed attempt's state alone: a wait of `backoff` is
+Retrying whatever the state, `pausedByUser` or the `paused` state is Paused,
+`uploading` or `completing` with no wait is Uploading, and every other live
+row is Queued. Colours: done and uploading `text-2`, queued, paused and
+retrying `muted`, failed `loss`, storage full `warn`; nothing is in the accent.
+A cancelled row has no badge.
+
+**The Upload action** is a ghost button in the same slot for a recording with
+no upload row (or a cancelled one, which `upload_enqueue` requeues). It shows
+when the row is hovered or holds focus, with no transition, and "Upload" is in
+the row's ⋯ menu too.
+
+**The Uploads view** is the second tab, after Library. A heading with "Pause
+all" / "Resume all"; one muted line, "One recording at a time, oldest first.
+Nothing is sent from champion select until the end-of-game screen."; a card
+with the plan's name and a usage bar (used, held for the upload in progress,
+free); "In the queue", a table of recording (the matchup, and a muted line of
+queue, result and when), state (an icon and one word), progress (a bar and a
+percentage, then the sentence that says why a row waits, or a failure's plain
+words with the server's text under it), size and actions; and "Finished", the
+newest five uploaded rows, each with "Delete cloud copy", which asks twice.
+Below 1024px the Size column is left out and the size joins the recording's
+line. The row in flight reads "893 MB of 1.9 GB · 4.3 MB/s · about 4 min
+left". Actions follow what the daemon accepts: Cancel on every live row;
+Retry now (and Cancel) on a row waiting `backoff` or `readOnly`; Retry and
+Remove on `failed` and `over_quota`, where Remove is `upload_cancel`. A Retry
+on a file the recorder's own check refused is refused by the daemon with its
+reason, which is toasted. A cloud copy the daemon has been told to delete
+stays `done` until the next sync drops it, and its button is disabled
+meanwhile. "Resume all" is read off the rows that wait `pausedByUser`, because
+no command reports the queue's pause flag; a paused queue with no such row
+reads "Pause all".
+
+**Settings → Cloud** is a section after Storage. Linked: a card "Account"
+("Linked as <display name>", an Unlink button that asks twice, the server
+address read-only), and a card "Plan and storage" (plan, storage, largest VOD,
+devices and the usage bar); when the server could not be asked there is no plan
+and no usage, and the rows say "Not known yet" in place of the bar. Not linked:
+a card "Link this PC" with a password field, so the pasted token is not drawn
+on screen, and a Link button; a value that does not start with `kgd_` is
+refused in the window with an inline error and no call, and the daemon's own
+refusal shows in the same place. The field is cleared on every press of Link,
+whatever the outcome, and the token is held nowhere else. The usage bar and
+the progress bar are the window's own: DESIGN.md's Bars draw a share of a
+maximum, and these are proposed extensions of it (a `text-2` fill, a two-part
+usage bar, `warn` when full).
+
 - **Notifications, from the daemon:** one when the first upload finishes, one
   for "storage is full", one for "this PC was unlinked". Not one per upload.
 - *Later*: the verification state on a row, the trigger policy, the audio
   choice and the bandwidth cap in settings, and linking by code.
 
-Each new view and state is in the screenshot suite.
+Each new view and state is in the screenshot suite. `UploadEntry` has no
+`vod_id` and no finished time, so "Finished" is ordered by when the row was
+queued and "Delete cloud copy" is offered on every done row, the daemon
+refusing one it cannot find.
 
 ## Testing without a server
 

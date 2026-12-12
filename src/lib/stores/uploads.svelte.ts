@@ -1,0 +1,275 @@
+/**
+ * The upload queue and the cloud account, as the window holds them.
+ *
+ * The daemon owns both; this is a cache of what it last said, kept current by
+ * the three `cloud` events and re-read when they cannot carry the answer. It
+ * reads two commands, `upload_list` and `cloud_status`, and nothing here ever
+ * holds a device token: `linkCloud` hands the one it is given straight to the
+ * daemon and keeps nothing of it.
+ *
+ * ## Before the first answer, and when the daemon is gone
+ *
+ * `entries` and `status` are null until the first answer, and the views say
+ * so. When the daemon goes away the last answer stays on screen, as the
+ * library's rows do, and the views disable their actions while the daemon's
+ * health is known and is not `connected`.
+ */
+
+import { client } from "../../bridge";
+import type { Progress } from "../cloud/words";
+import type { CloudStatus, Event, UploadEntry } from "../contract/types";
+import { IN_TAURI } from "../transport/invoke";
+import { subscribe } from "../transport/pipe";
+import { daemon } from "./daemon.svelte";
+import { toast } from "./toast.svelte";
+
+let entries = $state<UploadEntry[] | null>(null);
+let status = $state<CloudStatus | null>(null);
+let progress = $state<Record<number, Progress>>({});
+let listError = $state<string | null>(null);
+let statusError = $state<string | null>(null);
+let linkError = $state<string | null>(null);
+let linking = $state(false);
+/** Rows whose cloud copy the daemon has been told to delete and that are still shown. */
+let deleting = $state<Record<number, true>>({});
+
+const FINISHED_SHOWN = 5;
+
+const queue = $derived(
+  (entries ?? [])
+    .filter((e) => e.state !== "done" && e.state !== "cancelled")
+    .sort((a, b) => a.queuedAt - b.queuedAt),
+);
+// `UploadEntry` has no finished time, so the time it was queued stands in.
+const finished = $derived(
+  (entries ?? [])
+    .filter((e) => e.state === "done")
+    .sort((a, b) => b.queuedAt - a.queuedAt)
+    .slice(0, FINISHED_SHOWN),
+);
+const byRecording = $derived(new Map((entries ?? []).map((e) => [e.recordingId, e])));
+// No command reports the queue's pause flag, so it is read off the rows.
+const pausedAll = $derived(queue.some((e) => e.waiting?.kind === "pausedByUser"));
+
+export const uploads = {
+  /** Null before the first answer. */
+  get entries() {
+    return entries;
+  },
+  get status() {
+    return status;
+  },
+  get progress() {
+    return progress;
+  },
+  get listError() {
+    return listError;
+  },
+  get statusError() {
+    return statusError;
+  },
+  get linkError() {
+    return linkError;
+  },
+  get linking() {
+    return linking;
+  },
+  get deleting() {
+    return deleting;
+  },
+  /** Every live or failed row, oldest first. */
+  get queue() {
+    return queue;
+  },
+  /** The newest few done rows. */
+  get finished() {
+    return finished;
+  },
+  get byRecording() {
+    return byRecording;
+  },
+  get pausedAll() {
+    return pausedAll;
+  },
+  get hasActive() {
+    return queue.some((e) => e.state !== "failed" && e.state !== "over_quota");
+  },
+  /** The daemon is known to be away. An unknown health is not away. */
+  get offline() {
+    return daemon.health !== undefined && daemon.health.state !== "connected";
+  },
+};
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+let reading = false;
+let dirty = false;
+
+/**
+ * Reads the queue. A call made while one is out is folded into one more read
+ * after it, so a burst of events asks the daemon once more, not once each.
+ */
+export async function refreshUploads(): Promise<void> {
+  if (reading) {
+    dirty = true;
+    return;
+  }
+  reading = true;
+  try {
+    do {
+      dirty = false;
+      try {
+        entries = await client.upload_list();
+        listError = null;
+        // A copy that is no longer listed as done has gone.
+        for (const id of Object.keys(deleting)) {
+          if (entries.find((e) => e.recordingId === Number(id))?.state !== "done") {
+            delete deleting[Number(id)];
+          }
+        }
+      } catch (err) {
+        listError = message(err);
+      }
+    } while (dirty);
+  } finally {
+    reading = false;
+  }
+}
+
+export async function refreshCloudStatus(): Promise<void> {
+  try {
+    status = await client.cloud_status();
+    statusError = null;
+  } catch (err) {
+    statusError = message(err);
+  }
+}
+
+/** On connect and on every reconnect. */
+export function loadCloud() {
+  deleting = {};
+  void refreshUploads();
+  void refreshCloudStatus();
+}
+
+/** Applies one `cloud` event. Anything else is ignored. */
+export function applyCloudEvent(event: Event) {
+  switch (event.type) {
+    case "uploadStateChanged": {
+      const id = event.recordingId;
+      if (event.state === null) {
+        entries = entries?.filter((e) => e.recordingId !== id) ?? null;
+        delete progress[id];
+        delete deleting[id];
+        return;
+      }
+      const state = event.state;
+      entries =
+        entries?.map((e) =>
+          e.recordingId === id
+            ? { ...e, state, bytesSent: event.bytesSent, sourceBytes: event.sourceBytes }
+            : e,
+        ) ?? null;
+      if (state !== "uploading") delete progress[id];
+      // The wait is not in the payload, and a new row needs every field.
+      void refreshUploads();
+      return;
+    }
+    case "uploadProgress":
+      progress[event.recordingId] = {
+        bytesSent: event.bytesSent,
+        sourceBytes: event.sourceBytes,
+        bytesPerSecond: event.bytesPerSecond,
+        secondsRemaining: event.secondsRemaining,
+      };
+      entries =
+        entries?.map((e) =>
+          e.recordingId === event.recordingId
+            ? { ...e, bytesSent: event.bytesSent, sourceBytes: event.sourceBytes }
+            : e,
+        ) ?? null;
+      return;
+    case "cloudAccountChanged":
+      status = event.status;
+      statusError = null;
+      return;
+    case "lagged":
+      void refreshUploads();
+      void refreshCloudStatus();
+      return;
+  }
+}
+
+/** Outside Tauri there is no daemon to raise an event, and the mock pushes none. */
+export function initUploads() {
+  if (!IN_TAURI) return;
+  subscribe({ onEvent: applyCloudEvent });
+}
+
+/**
+ * Runs one command and re-reads the queue, because the mock pushes no events
+ * and a missed one must not leave a button's effect unseen. A failure says
+ * what failed.
+ */
+async function act(what: string, run: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (err) {
+    toast(`Couldn't ${what}: ${message(err)}`, "error");
+    return false;
+  } finally {
+    await refreshUploads();
+  }
+}
+
+export const enqueueUpload = (recordingId: number) =>
+  act("queue the upload", () => client.upload_enqueue(recordingId));
+export const cancelUpload = (recordingId: number) =>
+  act("cancel the upload", () => client.upload_cancel(recordingId));
+export const retryUpload = (recordingId: number) =>
+  act("retry the upload", () => client.upload_retry(recordingId));
+export const pauseAll = () => act("pause the uploads", () => client.upload_pause_all());
+export const resumeAll = () => act("resume the uploads", () => client.upload_resume_all());
+
+/** The daemon accepts it and the row stays done until the next sync drops it. */
+export async function deleteCloudCopy(recordingId: number): Promise<void> {
+  const ok = await act("delete the cloud copy", () => client.cloud_delete_vod(recordingId));
+  if (ok) deleting[recordingId] = true;
+}
+
+export async function unlinkCloud(): Promise<void> {
+  try {
+    status = await client.cloud_unlink();
+    statusError = null;
+  } catch (err) {
+    toast(`Couldn't unlink this PC: ${message(err)}`, "error");
+  }
+  await refreshUploads();
+}
+
+export function clearLinkError() {
+  linkError = null;
+}
+
+/**
+ * Hands a device token to the daemon, once. It is not stored, logged or
+ * returned here; the daemon's refusal, in its own words, goes to `linkError`.
+ */
+export async function linkCloud(token: string): Promise<boolean> {
+  linking = true;
+  linkError = null;
+  try {
+    status = await client.cloud_link_with_token(token);
+    statusError = null;
+    void refreshUploads();
+    return true;
+  } catch (err) {
+    linkError = message(err);
+    return false;
+  } finally {
+    linking = false;
+  }
+}

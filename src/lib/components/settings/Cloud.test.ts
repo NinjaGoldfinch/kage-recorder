@@ -1,0 +1,212 @@
+import { mount, unmount } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CloudStatus } from "../../contract/types";
+import { refreshCloudStatus } from "../../stores/uploads.svelte";
+import { mockTransport } from "../../transport/mock";
+import Cloud from "./Cloud.svelte";
+
+/**
+ * Settings → Cloud: linking by a pasted token, unlinking, and the plan. The
+ * token is the one secret the window ever handles, so most of this is about
+ * where it does not go: the field is empty after every press of Link, whether
+ * it linked, was refused, or was never sent.
+ */
+
+const UNLINKED: CloudStatus = {
+  linked: false,
+  api_base: "https://api.kagerec.gg",
+  display_name: null,
+  plan: null,
+  usage: null,
+  error: null,
+};
+const LINKED: CloudStatus = {
+  linked: true,
+  api_base: "https://api.kagerec.gg",
+  display_name: "Ada",
+  plan: {
+    id: "free",
+    status: "active",
+    quota_bytes: 5 * 1024 ** 3,
+    max_vod_bytes: 2 * 1024 ** 3,
+    retention_days: null,
+    max_devices: 2,
+  },
+  usage: { used_bytes: 1024 ** 3, reserved_bytes: 0, vod_count: 2 },
+  error: null,
+};
+
+let host: HTMLElement;
+let instance: Record<string, unknown>;
+const sent: { command: string; args?: Record<string, unknown> }[] = [];
+const overrides = new Map<string, () => unknown>();
+const realInvoke = mockTransport.invoke.bind(mockTransport);
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const calls = (command: string) => sent.filter((s) => s.command === command);
+
+beforeEach(() => {
+  sent.length = 0;
+  overrides.clear();
+  vi.spyOn(mockTransport, "invoke").mockImplementation((command, args) => {
+    sent.push({ command, args });
+    const override = overrides.get(command);
+    if (override) return Promise.resolve(override()) as never;
+    return realInvoke(command, args);
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+});
+
+afterEach(async () => {
+  await unmount(instance, { outro: false });
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+async function render(status: CloudStatus | null) {
+  if (status) {
+    overrides.set("cloud_status", () => status);
+    await refreshCloudStatus();
+  }
+  instance = mount(Cloud, { target: host });
+  await settle();
+  return host;
+}
+
+const field = () => host.querySelector<HTMLInputElement>("#cloud-token") as HTMLInputElement;
+const linkButton = () =>
+  [...host.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "Link",
+  ) as HTMLButtonElement;
+
+async function typeAndLink(value: string) {
+  field().value = value;
+  field().dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
+  linkButton().click();
+  await settle();
+}
+
+// First: the store holds the last answer for the rest of the file.
+describe("before the first answer", () => {
+  it("says it is reading", async () => {
+    await render(null);
+    expect(host.textContent).toContain("Reading the account…");
+  });
+});
+
+describe("when the account cannot be read", () => {
+  it("says so instead of reading for ever", async () => {
+    overrides.set("cloud_status", () => {
+      throw new Error("could not load the stored token");
+    });
+    await refreshCloudStatus();
+    instance = mount(Cloud, { target: host });
+    await settle();
+    expect(host.textContent).toContain(
+      "Couldn't read the account: could not load the stored token",
+    );
+    expect(host.textContent).not.toContain("Reading the account…");
+  });
+});
+
+describe("not linked", () => {
+  it("has the link card with the owner's words, and a plan card that waits", async () => {
+    await render(UNLINKED);
+    expect(host.textContent).toContain("Link this PC");
+    expect(host.textContent?.replace(/\s+/g, " ")).toContain(
+      "Uploading needs this PC linked to your Kage account. Make a device token on kagerec.gg under Account → Devices, and paste it here. Recording works the same whether or not this PC is linked.",
+    );
+    expect(field().placeholder).toBe("kgd_…");
+    expect(field().type).toBe("password");
+    expect(field().autocomplete).toBe("off");
+    expect(host.textContent).toContain("Shows once this PC is linked.");
+  });
+
+  it("refuses a value that is not a device token without asking the daemon, and clears the field", async () => {
+    await render(UNLINKED);
+    await typeAndLink("not-a-token");
+    expect(calls("cloud_link_with_token")).toHaveLength(0);
+    expect(host.querySelector(".cloud-token-error")?.textContent).toBe(
+      "That is not a device token. A device token starts with kgd_.",
+    );
+    expect(field().getAttribute("aria-describedby")).toBe("cloud-token-error");
+    expect(field().value).toBe("");
+  });
+
+  it("takes the shape error away once the person types again", async () => {
+    await render(UNLINKED);
+    await typeAndLink("nope");
+    expect(host.querySelector(".cloud-token-error")).not.toBeNull();
+    field().value = "k";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    expect(host.querySelector(".cloud-token-error")).toBeNull();
+  });
+
+  it("clears the field after a link, and sends the token once", async () => {
+    overrides.set("cloud_link_with_token", () => LINKED);
+    await render(UNLINKED);
+    await typeAndLink("  kgd_a_real_looking_token ");
+    expect(calls("cloud_link_with_token")).toEqual([
+      { command: "cloud_link_with_token", args: { token: "kgd_a_real_looking_token" } },
+    ]);
+    expect(host.textContent).toContain("Linked as Ada");
+    expect(host.textContent).not.toContain("kgd_a_real_looking_token");
+    expect(host.querySelector("#cloud-token")).toBeNull();
+  });
+
+  it("clears the field after the daemon refuses, and says its words", async () => {
+    overrides.set("cloud_link_with_token", () => {
+      throw new Error("the server did not accept that token");
+    });
+    await render(UNLINKED);
+    await typeAndLink("kgd_refused");
+    expect(field().value).toBe("");
+    expect(host.querySelector(".cloud-token-error")?.textContent).toBe(
+      "the server did not accept that token",
+    );
+    expect(host.textContent).not.toContain("kgd_refused");
+  });
+});
+
+describe("linked", () => {
+  it("shows the account, the server, and the plan with its bar", async () => {
+    await render(LINKED);
+    expect(host.textContent).toContain("Linked as Ada");
+    expect(host.textContent).toContain(
+      "This PC uploads to that account. The token is kept by Kage and never shown again.",
+    );
+    expect(host.querySelector(".cloud-server")?.textContent).toBe("https://api.kagerec.gg");
+    expect(host.textContent).toContain("Plan and storage");
+    expect(host.textContent?.replace(/\s+/g, " ")).toContain("1.0 GB of 5.0 GB used");
+    expect(host.textContent).toContain("2.0 GB");
+    expect(host.textContent).toContain("Up to 2");
+    expect(host.querySelector(".usage-line")).not.toBeNull();
+  });
+
+  it("says Not known yet, with no bar, when the server could not be asked", async () => {
+    await render({ ...LINKED, plan: null, usage: null, error: "the server did not answer" });
+    expect(host.textContent).toContain("Not known yet");
+    expect(host.textContent).toContain("The server could not be asked: the server did not answer");
+    expect(host.querySelector(".usage-line")).toBeNull();
+  });
+
+  it("unlinks in two steps", async () => {
+    await render(LINKED);
+    const unlink = () =>
+      [...host.querySelectorAll("button")].find((b) =>
+        /^Unlink/.test(b.textContent?.trim() ?? ""),
+      ) as HTMLButtonElement;
+    expect(unlink().textContent?.trim()).toBe("Unlink");
+    unlink().click();
+    await settle();
+    expect(unlink().textContent?.trim()).toBe("Unlink?");
+    expect(calls("cloud_unlink")).toHaveLength(0);
+    overrides.set("cloud_unlink", () => UNLINKED);
+    unlink().click();
+    await settle();
+    expect(calls("cloud_unlink")).toHaveLength(1);
+    expect(host.textContent).toContain("Link this PC");
+  });
+});

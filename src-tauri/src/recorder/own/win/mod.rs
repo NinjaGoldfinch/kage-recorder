@@ -388,8 +388,10 @@ impl Recorder for OwnRecorder {
     /// its next game. The only way this ends a worker is `ask`'s own failure
     /// path, which buries one that did not answer.
     ///
-    /// `status` and `software` are not touched, so the backend line in
-    /// Advanced says what a game would use, not what the last check did.
+    /// `status` and `software` are not touched by the run itself, so the
+    /// backend line in Advanced says what a game would use, not what the last
+    /// check did. A worker that cannot be started at all sets `Unavailable`
+    /// (`spawn_for`), as it would for a game.
     fn capture_check(&mut self, config: CheckConfig) -> Result<CheckRun, RecorderError> {
         if self.active.is_some() {
             return Err(RecorderError::AlreadyRecording);

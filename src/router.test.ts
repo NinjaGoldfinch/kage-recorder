@@ -194,6 +194,12 @@ describe("initRouting", () => {
     expect(router.currentView()).toBe("objectives");
   });
 
+  it("opens on the uploads view", () => {
+    window.location.hash = "#uploads";
+    router.initRouting();
+    expect(router.currentView()).toBe("uploads");
+  });
+
   it("ignores a fragment that is not a view", () => {
     window.location.hash = "#not-a-view";
     router.initRouting();

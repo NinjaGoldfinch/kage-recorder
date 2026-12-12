@@ -27,7 +27,8 @@ import "./styles/main.css";
  * ids (the window draws none, and the mock's counter starts afresh with the
  * file); the art (`resolve_icons`, which the mock lacks, is answered with flat
  * placeholder tiles); and the pointer (nothing is clicked except through the
- * DOM, so no hover state carries over).
+ * DOM, and only `library-row-upload-hover` moves it, then moves it away, so no
+ * hover state carries over).
  *
  * **Two states the task names have no counterpart.** "A library row with a
  * missing file": `db::reconcile` removes a row whose file is gone and no row

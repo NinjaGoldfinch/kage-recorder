@@ -23,6 +23,7 @@ import Appearance from "./Appearance.svelte";
 import AudioSettings from "./AudioSettings.svelte";
 import BackgroundTray from "./BackgroundTray.svelte";
 import Capture from "./Capture.svelte";
+import Cloud from "./Cloud.svelte";
 import Notifications from "./Notifications.svelte";
 import Storage from "./Storage.svelte";
 
@@ -33,6 +34,7 @@ const SECTIONS = [
   { id: "background", label: "Background & tray" },
   { id: "notifications", label: "Notifications" },
   { id: "storage", label: "Storage" },
+  { id: "cloud", label: "Cloud" },
   { id: "advanced", label: "Advanced" },
   { id: "about", label: "About" },
 ] as const;
@@ -102,6 +104,7 @@ $effect(() => {
     <div hidden={current !== "background"}><BackgroundTray /></div>
     <div hidden={current !== "notifications"}><Notifications /></div>
     <div hidden={current !== "storage"}><Storage /></div>
+    <div hidden={current !== "cloud"}><Cloud /></div>
     <div hidden={current !== "advanced"}><Advanced /></div>
     <div hidden={current !== "about"}><About /></div>
   </div>

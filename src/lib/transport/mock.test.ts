@@ -128,12 +128,19 @@ describe("the cloud over the mock transport", () => {
   it("lists the fixture rows and enqueues a new one", async () => {
     const before = await client.upload_list();
     const states = before.map((u) => u.state);
-    for (const state of ["uploading", "done", "failed", "queued"] as const) {
+    for (const state of [
+      "uploading",
+      "done",
+      "failed",
+      "queued",
+      "paused",
+      "over_quota",
+    ] as const) {
       expect(states).toContain(state);
     }
     expect(before.find((u) => u.state === "queued")?.waiting).toEqual({
       kind: "behind",
-      recordingId: 1,
+      recordingId: 14,
     });
 
     expect(await client.upload_enqueue(900)).toBe("new");
@@ -143,33 +150,44 @@ describe("the cloud over the mock transport", () => {
   });
 
   it("retries a failed row, cancels a live one and leaves a done one", async () => {
-    expect(await client.upload_retry(3)).toBe(true);
-    expect((await client.upload_list()).find((u) => u.recordingId === 3)?.state).toBe("queued");
-    expect(await client.upload_retry(3)).toBe(false);
+    expect(await client.upload_retry(10)).toBe(true);
+    expect((await client.upload_list()).find((u) => u.recordingId === 10)?.state).toBe("queued");
+    expect(await client.upload_retry(10)).toBe(false);
 
-    await client.upload_cancel(3);
-    expect((await client.upload_list()).find((u) => u.recordingId === 3)?.state).toBe("cancelled");
-    expect(await client.upload_enqueue(3)).toBe("requeued");
+    await client.upload_cancel(10);
+    expect((await client.upload_list()).find((u) => u.recordingId === 10)?.state).toBe("cancelled");
+    expect(await client.upload_enqueue(10)).toBe("requeued");
 
-    await client.upload_cancel(2);
-    expect((await client.upload_list()).find((u) => u.recordingId === 2)?.state).toBe("done");
+    await client.upload_cancel(7);
+    expect((await client.upload_list()).find((u) => u.recordingId === 7)?.state).toBe("done");
     await expect(client.upload_cancel(12345)).rejects.toThrow();
   });
 
-  it("pauses and resumes every live row", async () => {
+  it("retries a row that is backing off now", async () => {
+    const row = () => client.upload_list().then((l) => l.find((u) => u.recordingId === 11));
+    expect((await row())?.waiting?.kind).toBe("backoff");
+    expect(await client.upload_retry(11)).toBe(true);
+    expect((await row())?.waiting).toBeNull();
+    expect((await row())?.nextAttemptAt).toBeNull();
+  });
+
+  it("pauses and resumes every live row, and restores what each waited for", async () => {
+    const wait = (id: number) =>
+      client.upload_list().then((l) => l.find((u) => u.recordingId === id)?.waiting);
+    const before = await wait(12);
     await client.upload_pause_all();
-    const paused = await client.upload_list();
-    expect(paused.find((u) => u.recordingId === 1)?.waiting).toEqual({ kind: "pausedByUser" });
-    expect(paused.find((u) => u.recordingId === 2)?.waiting).toBeNull();
+    expect(await wait(14)).toEqual({ kind: "pausedByUser" });
+    expect(await wait(7)).toBeNull();
     await client.upload_resume_all();
-    expect((await client.upload_list()).find((u) => u.recordingId === 1)?.waiting).toBeNull();
+    expect(await wait(14)).toBeNull();
+    expect(await wait(12)).toEqual(before);
   });
 
   it("deletes the cloud copy of a done row only", async () => {
-    await expect(client.cloud_delete_vod(1)).rejects.toThrow("has not finished");
+    await expect(client.cloud_delete_vod(14)).rejects.toThrow("has not finished");
     await expect(client.cloud_delete_vod(12345)).rejects.toThrow();
-    await client.cloud_delete_vod(2);
-    expect((await client.upload_list()).some((u) => u.recordingId === 2)).toBe(false);
+    await client.cloud_delete_vod(7);
+    expect((await client.upload_list()).some((u) => u.recordingId === 7)).toBe(false);
   });
 });
 

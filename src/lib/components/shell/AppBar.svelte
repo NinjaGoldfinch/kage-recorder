@@ -2,7 +2,7 @@
   The title bar. The window has no native one (`lib.rs::create_main_window`),
   so this is where it is dragged from, double-clicked to maximise, and closed.
 
-  Left to right: who we are, the two top-level views as tabs, empty bar to
+  Left to right: who we are, the top-level views as tabs (Library, Uploads, Objectives), empty bar to
   drag by, the League client pill, the settings and dev-portal buttons, and the
   window controls.
 
@@ -13,6 +13,7 @@
 -->
 
 <script lang="ts">
+import CloudUpload from "@lucide/svelte/icons/cloud-upload";
 import FlaskConical from "@lucide/svelte/icons/flask-conical";
 import ListChecks from "@lucide/svelte/icons/list-checks";
 import Settings from "@lucide/svelte/icons/settings";
@@ -79,6 +80,15 @@ function openDevPortal() {
       >
         <SquarePlay class="max-sm:hidden" size={16} strokeWidth={1.5} aria-hidden="true" />
         Library
+      </button>
+      <button
+        type="button"
+        class="app-tab chip inline-flex h-8 items-center gap-2 px-3 text-sm aria-[current=page]:raised-ring"
+        aria-current={tab === "uploads" ? "page" : undefined}
+        onclick={() => showView("uploads")}
+      >
+        <CloudUpload class="max-sm:hidden" size={16} strokeWidth={1.5} aria-hidden="true" />
+        Uploads
       </button>
       <button
         type="button"
