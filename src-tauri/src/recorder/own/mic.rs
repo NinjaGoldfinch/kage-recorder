@@ -52,7 +52,11 @@ pub enum Choice {
     /// The saved endpoint, which is active.
     Saved,
     /// Another endpoint that is the same device.
-    Found { id: String, name: Option<String>, by: By },
+    Found {
+        id: String,
+        name: Option<String>,
+        by: By,
+    },
     /// "Windows default" stands in for it.
     Default,
     /// Nothing to use: the source waits for the microphone to appear.
@@ -73,7 +77,12 @@ fn only(active: &[ActiveInput], matches: impl Fn(&ActiveInput) -> bool) -> Optio
 /// Decides which endpoint a chosen microphone is. `active` is every active
 /// capture endpoint; `has_default` is whether Windows has a default
 /// communications capture device.
-pub fn choose(saved: &Saved, saved_active: bool, active: &[ActiveInput], has_default: bool) -> Choice {
+pub fn choose(
+    saved: &Saved,
+    saved_active: bool,
+    active: &[ActiveInput],
+    has_default: bool,
+) -> Choice {
     if saved_active {
         return Choice::Saved;
     }
@@ -83,7 +92,11 @@ pub fn choose(saved: &Saved, saved_active: bool, active: &[ActiveInput], has_def
         by,
     };
     if let Some(container) = saved.container_id.filter(|c| !same(c, COMPUTER_CONTAINER)) {
-        let hit = only(active, |i| i.container_id.as_deref().is_some_and(|c| same(c, container)));
+        let hit = only(active, |i| {
+            i.container_id
+                .as_deref()
+                .is_some_and(|c| same(c, container))
+        });
         if let Some(input) = hit {
             return found(input, By::Container);
         }
@@ -93,7 +106,11 @@ pub fn choose(saved: &Saved, saved_active: bool, active: &[ActiveInput], has_def
     {
         return found(input, By::Name);
     }
-    if has_default { Choice::Default } else { Choice::Wait }
+    if has_default {
+        Choice::Default
+    } else {
+        Choice::Wait
+    }
 }
 
 /// Whether a source that Windows default stands in for (`opened` is the
@@ -166,7 +183,11 @@ mod tests {
         }
     }
 
-    const SAVED: Saved = Saved { id: "old", name: Some("Blue Yeti"), container_id: Some("{c1}") };
+    const SAVED: Saved = Saved {
+        id: "old",
+        name: Some("Blue Yeti"),
+        container_id: Some("{c1}"),
+    };
 
     #[test]
     fn the_saved_endpoint_wins_when_it_is_active() {
@@ -182,42 +203,75 @@ mod tests {
         let both = [by_container.clone(), by_name.clone()];
         assert_eq!(
             choose(&SAVED, false, &both, true),
-            Choice::Found { id: "a".into(), name: Some("Renamed".into()), by: By::Container }
+            Choice::Found {
+                id: "a".into(),
+                name: Some("Renamed".into()),
+                by: By::Container
+            }
         );
         assert_eq!(
             choose(&SAVED, false, &[by_name], true),
-            Choice::Found { id: "b".into(), name: Some("Blue Yeti".into()), by: By::Name }
+            Choice::Found {
+                id: "b".into(),
+                name: Some("Blue Yeti".into()),
+                by: By::Name
+            }
         );
-        assert_eq!(choose(&SAVED, false, &[input("c", "Other", "{x}")], true), Choice::Default);
+        assert_eq!(
+            choose(&SAVED, false, &[input("c", "Other", "{x}")], true),
+            Choice::Default
+        );
         assert_eq!(choose(&SAVED, false, &[], false), Choice::Wait);
     }
 
     #[test]
     fn an_ambiguous_container_falls_to_the_name() {
-        let active = [input("a", "Headset", "{c1}"), input("b", "Blue Yeti", "{c1}")];
+        let active = [
+            input("a", "Headset", "{c1}"),
+            input("b", "Blue Yeti", "{c1}"),
+        ];
         assert_eq!(
             choose(&SAVED, false, &active, true),
-            Choice::Found { id: "b".into(), name: Some("Blue Yeti".into()), by: By::Name }
+            Choice::Found {
+                id: "b".into(),
+                name: Some("Blue Yeti".into()),
+                by: By::Name
+            }
         );
     }
 
     #[test]
     fn an_ambiguous_name_falls_to_the_default() {
-        let active = [input("a", "Blue Yeti", "{x}"), input("b", "Blue Yeti", "{y}")];
+        let active = [
+            input("a", "Blue Yeti", "{x}"),
+            input("b", "Blue Yeti", "{y}"),
+        ];
         assert_eq!(choose(&SAVED, false, &active, true), Choice::Default);
         assert_eq!(choose(&SAVED, false, &active, false), Choice::Wait);
     }
 
     #[test]
     fn the_computers_shared_container_is_never_a_match() {
-        let saved = Saved { id: "line", name: Some("Line In"), container_id: Some(COMPUTER_CONTAINER) };
-        let active = [input("mic", "Microphone", "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}")];
+        let saved = Saved {
+            id: "line",
+            name: Some("Line In"),
+            container_id: Some(COMPUTER_CONTAINER),
+        };
+        let active = [input(
+            "mic",
+            "Microphone",
+            "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}",
+        )];
         assert_eq!(choose(&saved, false, &active, true), Choice::Default);
     }
 
     #[test]
     fn an_old_setting_with_an_id_only_goes_to_the_default() {
-        let saved = Saved { id: "old", name: None, container_id: None };
+        let saved = Saved {
+            id: "old",
+            name: None,
+            container_id: None,
+        };
         let active = [input("a", "Blue Yeti", "{c1}")];
         assert_eq!(choose(&saved, false, &active, true), Choice::Default);
         assert_eq!(choose(&saved, false, &active, false), Choice::Wait);
@@ -231,7 +285,11 @@ mod tests {
 
     #[test]
     fn a_stand_in_moves_to_the_microphone_or_a_new_default_only() {
-        let found = Choice::Found { id: "n".into(), name: None, by: By::Name };
+        let found = Choice::Found {
+            id: "n".into(),
+            name: None,
+            by: By::Name,
+        };
         assert!(leaves_stand_in("d", &Choice::Saved, Some("d")));
         assert!(leaves_stand_in("d", &found, Some("d")));
         assert!(!leaves_stand_in("d", &Choice::Default, Some("d")));
@@ -253,7 +311,10 @@ mod tests {
     fn descriptions_name_the_device() {
         assert_eq!(label(Some("Yeti"), "id1"), "Yeti (id1)");
         assert_eq!(label(None, "id1"), "id1");
-        assert_eq!(configured("Yeti", "id1"), "the configured microphone, Yeti (id1)");
+        assert_eq!(
+            configured("Yeti", "id1"),
+            "the configured microphone, Yeti (id1)"
+        );
         assert_eq!(
             stand_in("Yeti (id1)", "Realtek", "id2"),
             "Windows default, Realtek (id2), in place of the configured Yeti (id1)"

@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · cargo fmt --check · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / tag push / manual run"]
@@ -49,7 +49,7 @@ smoke scripts need everything already compiled.
 |---|---|---|
 | `just setup` | `npm ci`, `npx playwright install chromium`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
 | Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
-| `just check`, with the staged ffmpeg on `PATH` | Biome, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints; and every stream of each encoder test's file decodes with no error |
+| `just check`, with the staged ffmpeg on `PATH` | Biome, `cargo fmt --check`, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints; and every stream of each encoder test's file decodes with no error |
 | `cargo deny check` | | licences + advisories |
 | `scripts/window-capture-runs.ps1 -Runs 1`, with the staged ffmpeg on `PATH` and `KAGE_FORCE_SOFTWARE_ENCODER=1` | one `cargo test --ignored` process of `own_backend_records_a_window`, in a devtools build, with a 10-minute step timeout | a real window is recorded through a capture worker and passes the test's assertions |
 | Build the binary to smoke test | `cargo build --bin kage --features devtools`, then prints whether `target/debug/ffmpeg/ffmpeg.exe` exists | none |
@@ -258,17 +258,11 @@ Clippy is **not** passed `--all-targets`, so the test targets are never
 compiled and anything only the tests call is dead code under `-D warnings`.
 A local run that adds `--all-targets` will not reproduce that failure.
 
-**There is no `cargo fmt` step, and adding one is not a one-line change.**
-`src-tauri/src` has never been run through rustfmt. It is hand-formatted, and a
-tree-wide `cargo fmt` rewrites 63 of its 76 files. No rustfmt configuration is
-close to what is committed: the default wants 502 hunks changed, a 100-column
-`use_small_heuristics = "Max"` wants 493, and widening to 110 or 120 columns
-only trades one set for another. Adopting rustfmt means a reformatting commit
-of its own, listed in `.git-blame-ignore-revs` exactly as the Biome one is, and
-then the gate. The Rust toolchain file still installs the component, so
-`cargo fmt` on a file someone is already rewriting works; see CLAUDE.md, "The
-Rust tree is not rustfmt-formatted", for why the tree-wide run is the one to
-avoid.
+The Rust tree is formatted with rustfmt's defaults and the edition stated, in
+`src-tauri/rustfmt.toml`. `cargo fmt --check` is the `fmt` step of `just check`,
+and the reformatting commit is listed in `.git-blame-ignore-revs`. Run
+`cargo fmt` from `src-tauri/` to fix a failure; the toolchain file pins
+rustfmt's output with the compiler.
 
 ### The compiler is pinned
 

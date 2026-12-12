@@ -128,7 +128,13 @@ pub struct Watch {
 impl Watch {
     /// Watching `window`, attached at `now`.
     pub fn new(window: Window, now: Instant) -> Watch {
-        Watch { window, lost: None, next: now + CHECK_EVERY, failed: None, reattached: 0 }
+        Watch {
+            window,
+            lost: None,
+            next: now + CHECK_EVERY,
+            failed: None,
+            reattached: 0,
+        }
     }
 
     /// The window last attached, gone or not.
@@ -224,8 +230,14 @@ impl Watch {
 mod tests {
     use super::*;
 
-    const GAME: Window = Window { handle: 0x1234, owner: Some(100) };
-    const NEW_GAME: Window = Window { handle: 0x5678, owner: Some(200) };
+    const GAME: Window = Window {
+        handle: 0x1234,
+        owner: Some(100),
+    };
+    const NEW_GAME: Window = Window {
+        handle: 0x5678,
+        owner: Some(200),
+    };
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -282,7 +294,10 @@ mod tests {
     fn once_lost_it_searches_every_second_instead_of_checking() {
         let t0 = Instant::now();
         let mut watch = Watch::new(GAME, t0);
-        assert_eq!(watch.lose(Lost::Destroyed, t0 + ms(300)), Some(Lost::Destroyed));
+        assert_eq!(
+            watch.lose(Lost::Destroyed, t0 + ms(300)),
+            Some(Lost::Destroyed)
+        );
         assert!(watch.is_lost());
         assert_eq!(watch.due(t0 + ms(550)), Due::Nothing);
         assert_eq!(watch.due(t0 + ms(1299)), Due::Nothing);
@@ -311,7 +326,11 @@ mod tests {
     fn a_new_game_window_is_attached() {
         let mut watch = Watch::new(GAME, Instant::now());
         watch.lose(Lost::Destroyed, Instant::now());
-        let found = Candidate { window: NEW_GAME, sized: true, game: true };
+        let found = Candidate {
+            window: NEW_GAME,
+            sized: true,
+            game: true,
+        };
         assert_eq!(watch.consider(Some(found)), Verdict::Attach(NEW_GAME));
     }
 
@@ -320,7 +339,11 @@ mod tests {
         // Still coming up, or minimised: WGC would send nothing.
         let mut watch = Watch::new(GAME, Instant::now());
         watch.lose(Lost::Destroyed, Instant::now());
-        let found = Candidate { window: NEW_GAME, sized: false, game: true };
+        let found = Candidate {
+            window: NEW_GAME,
+            sized: false,
+            game: true,
+        };
         assert_eq!(watch.consider(Some(found)), Verdict::Wait);
     }
 
@@ -328,14 +351,22 @@ mod tests {
     fn a_window_of_the_class_that_is_not_the_game_waits() {
         let mut watch = Watch::new(GAME, Instant::now());
         watch.lose(Lost::Destroyed, Instant::now());
-        let found = Candidate { window: NEW_GAME, sized: true, game: false };
+        let found = Candidate {
+            window: NEW_GAME,
+            sized: true,
+            game: false,
+        };
         assert_eq!(watch.consider(Some(found)), Verdict::Wait);
     }
 
     #[test]
     fn nothing_is_attached_while_the_window_is_still_there() {
         let watch = Watch::new(GAME, Instant::now());
-        let found = Candidate { window: NEW_GAME, sized: true, game: true };
+        let found = Candidate {
+            window: NEW_GAME,
+            sized: true,
+            game: true,
+        };
         assert_eq!(watch.consider(Some(found)), Verdict::Wait);
     }
 
@@ -344,7 +375,11 @@ mod tests {
         // `Closed` fired and the window lived on: WGC ended the capture.
         let mut watch = Watch::new(GAME, Instant::now());
         watch.lose(Lost::Closed, Instant::now());
-        let found = Candidate { window: GAME, sized: true, game: true };
+        let found = Candidate {
+            window: GAME,
+            sized: true,
+            game: true,
+        };
         assert_eq!(watch.consider(Some(found)), Verdict::Attach(GAME));
     }
 
@@ -360,7 +395,10 @@ mod tests {
         assert_eq!(watch.due(t0 + ms(5100)), Due::Nothing);
         assert_eq!(watch.due(t0 + ms(5250)), Due::Check);
         // And the new window can be lost in turn, and reported again.
-        assert_eq!(watch.lose(Lost::Destroyed, t0 + ms(6000)), Some(Lost::Destroyed));
+        assert_eq!(
+            watch.lose(Lost::Destroyed, t0 + ms(6000)),
+            Some(Lost::Destroyed)
+        );
     }
 
     #[test]
@@ -386,7 +424,10 @@ mod tests {
         assert!(watch.attach_failed(NEW_GAME));
         assert!(!watch.attach_failed(NEW_GAME));
         assert!(!watch.attach_failed(NEW_GAME));
-        let other = Window { handle: 0x9abc, owner: Some(200) };
+        let other = Window {
+            handle: 0x9abc,
+            owner: Some(200),
+        };
         assert!(watch.attach_failed(other));
         assert!(watch.attach_failed(NEW_GAME));
     }

@@ -9,10 +9,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mp4::read::Summary;
+use crate::recorder::CaptureProblem;
 use crate::recorder::own::problem::NOT_CONNECTED_FIX;
 use crate::recorder::own::status::Status;
 use crate::recorder::own::worker::protocol::{CheckRun, SourceCheck, SourceOutcome};
-use crate::recorder::CaptureProblem;
 use crate::state_machine::GameState;
 
 /// The `settings_kv` key the daemon keeps the last report under. Written by
@@ -98,7 +98,9 @@ pub enum CaptureCheckOutcome {
 /// capture.
 pub fn admit(state: &GameState, recording: bool) -> Result<(), String> {
     match state {
-        GameState::WaitingForGame => Err("A game is starting. Try again once it is running.".into()),
+        GameState::WaitingForGame => {
+            Err("A game is starting. Try again once it is running.".into())
+        }
         GameState::Recording | GameState::Finalizing => {
             Err("A game is being recorded. Try again once it has been saved.".into())
         }
@@ -110,7 +112,12 @@ pub fn admit(state: &GameState, recording: bool) -> Result<(), String> {
 }
 
 fn part(kind: PartKind, label: &str, state: PartState, detail: impl Into<String>) -> CheckPart {
-    CheckPart { part: kind, label: label.to_string(), state, detail: detail.into() }
+    CheckPart {
+        part: kind,
+        label: label.to_string(),
+        state,
+        detail: detail.into(),
+    }
 }
 
 /// Each part's verdict, from what the worker saw, what the file reads back as
@@ -126,8 +133,18 @@ pub fn judge(
         Err(reason) => {
             return vec![
                 part(PartKind::Video, "Video capture", PartState::Problem, reason),
-                part(PartKind::Encoder, "Encoder", PartState::NotReached, "Not reached."),
-                part(PartKind::File, "Written file", PartState::NotReached, "Not reached."),
+                part(
+                    PartKind::Encoder,
+                    "Encoder",
+                    PartState::NotReached,
+                    "Not reached.",
+                ),
+                part(
+                    PartKind::File,
+                    "Written file",
+                    PartState::NotReached,
+                    "Not reached.",
+                ),
             ];
         }
     };
@@ -144,7 +161,10 @@ fn video(run: &CheckRun) -> CheckPart {
             PartKind::Video,
             "Video capture",
             PartState::Ok,
-            format!("{} new frames in {seconds} s, {}x{}", run.frames, run.width, run.height),
+            format!(
+                "{} new frames in {seconds} s, {}x{}",
+                run.frames, run.width, run.height
+            ),
         )
     } else {
         part(
@@ -162,31 +182,54 @@ fn video(run: &CheckRun) -> CheckPart {
 fn encoder(status: &Status) -> CheckPart {
     let kind = PartKind::Encoder;
     match status {
-        Status::Ready { encoder } => {
-            part(kind, "Encoder", PartState::Ok, format!("Hardware: {encoder}"))
-        }
+        Status::Ready { encoder } => part(
+            kind,
+            "Encoder",
+            PartState::Ok,
+            format!("Hardware: {encoder}"),
+        ),
         Status::Software { encoder, reason } => part(
             kind,
             "Encoder",
             PartState::Problem,
             format!("{encoder}: fell back to software because {reason}"),
         ),
-        Status::Unavailable { reason } => {
-            part(kind, "Encoder", PartState::Problem, format!("No encoder: {reason}"))
-        }
-        Status::Idle => part(kind, "Encoder", PartState::Problem, "No encoder was brought up"),
+        Status::Unavailable { reason } => part(
+            kind,
+            "Encoder",
+            PartState::Problem,
+            format!("No encoder: {reason}"),
+        ),
+        Status::Idle => part(
+            kind,
+            "Encoder",
+            PartState::Problem,
+            "No encoder was brought up",
+        ),
     }
 }
 
 /// The words for a source's problem, from the worker's own list.
 fn told(run: &CheckRun, name: &str, ended: bool) -> Option<String> {
     run.problems.iter().find_map(|p| match p {
-        CaptureProblem::SourceFailed { source, reason, explained } if source == name && !ended => {
-            Some(explained.as_ref().map_or_else(|| reason.clone(), |e| e.text.clone()))
-        }
-        CaptureProblem::SourceEnded { source, reason, explained } if source == name && ended => {
-            Some(explained.as_ref().map_or_else(|| reason.clone(), |e| e.text.clone()))
-        }
+        CaptureProblem::SourceFailed {
+            source,
+            reason,
+            explained,
+        } if source == name && !ended => Some(
+            explained
+                .as_ref()
+                .map_or_else(|| reason.clone(), |e| e.text.clone()),
+        ),
+        CaptureProblem::SourceEnded {
+            source,
+            reason,
+            explained,
+        } if source == name && ended => Some(
+            explained
+                .as_ref()
+                .map_or_else(|| reason.clone(), |e| e.text.clone()),
+        ),
         _ => None,
     })
 }
@@ -194,9 +237,15 @@ fn told(run: &CheckRun, name: &str, ended: bool) -> Option<String> {
 /// A microphone that another device stood in for, as a note.
 fn stood_in(run: &CheckRun, name: &str) -> Option<String> {
     run.problems.iter().find_map(|p| match p {
-        CaptureProblem::SourceSubstituted { source, reason, explained } if source == name => {
-            Some(explained.as_ref().map_or_else(|| reason.clone(), |e| e.text.clone()))
-        }
+        CaptureProblem::SourceSubstituted {
+            source,
+            reason,
+            explained,
+        } if source == name => Some(
+            explained
+                .as_ref()
+                .map_or_else(|| reason.clone(), |e| e.text.clone()),
+        ),
         _ => None,
     })
 }
@@ -211,7 +260,9 @@ fn label_of(name: &str) -> String {
 }
 
 fn audio(source: &SourceCheck, run: &CheckRun) -> CheckPart {
-    let kind = PartKind::Audio { source: source.name.clone() };
+    let kind = PartKind::Audio {
+        source: source.name.clone(),
+    };
     let label = label_of(&source.name);
     match &source.outcome {
         SourceOutcome::Absent(reason) => part(kind, &label, PartState::Absent, reason.clone()),
@@ -223,14 +274,26 @@ fn audio(source: &SourceCheck, run: &CheckRun) -> CheckPart {
         ),
         SourceOutcome::Failed(reason) => {
             let text = told(run, &source.name, false).unwrap_or_else(|| reason.clone());
-            part(kind, &label, PartState::Problem, format!("Did not open: {text}"))
+            part(
+                kind,
+                &label,
+                PartState::Problem,
+                format!("Did not open: {text}"),
+            )
         }
         SourceOutcome::Opened(_) if source.ended_early => {
             let text = told(run, &source.name, true).unwrap_or_else(|| "it stopped".to_string());
-            part(kind, &label, PartState::Problem, format!("Stopped before the end: {text}"))
+            part(
+                kind,
+                &label,
+                PartState::Problem,
+                format!("Stopped before the end: {text}"),
+            )
         }
         SourceOutcome::Opened(what) => {
-            let note = stood_in(run, &source.name).map(|n| format!(" Note: {n}.")).unwrap_or_default();
+            let note = stood_in(run, &source.name)
+                .map(|n| format!(" Note: {n}."))
+                .unwrap_or_default();
             if source.process {
                 // Nothing in a check plays sound, so a process source is judged
                 // on activation alone.
@@ -238,7 +301,9 @@ fn audio(source: &SourceCheck, run: &CheckRun) -> CheckPart {
                     kind,
                     &label,
                     PartState::Ok,
-                    format!("Activated ({what}); nothing plays during a check, so no signal is expected.{note}"),
+                    format!(
+                        "Activated ({what}); nothing plays during a check, so no signal is expected.{note}"
+                    ),
                 );
             }
             if source.packets == 0 {
@@ -246,10 +311,18 @@ fn audio(source: &SourceCheck, run: &CheckRun) -> CheckPart {
                     kind,
                     &label,
                     PartState::Problem,
-                    format!("Opened, but no audio arrived in the {} s.{note}", run.ticks / 60),
+                    format!(
+                        "Opened, but no audio arrived in the {} s.{note}",
+                        run.ticks / 60
+                    ),
                 )
             } else if source.peak_millionths >= SIGNAL_MILLIONTHS {
-                part(kind, &label, PartState::Ok, format!("Signal present ({what}).{note}"))
+                part(
+                    kind,
+                    &label,
+                    PartState::Ok,
+                    format!("Signal present ({what}).{note}"),
+                )
             } else {
                 part(
                     kind,
@@ -264,15 +337,31 @@ fn audio(source: &SourceCheck, run: &CheckRun) -> CheckPart {
     }
 }
 
-fn written_file(run: &CheckRun, file: Result<Summary, String>, deleted: Result<(), String>) -> CheckPart {
+fn written_file(
+    run: &CheckRun,
+    file: Result<Summary, String>,
+    deleted: Result<(), String>,
+) -> CheckPart {
     let kind = PartKind::File;
     let label = "Written file";
     if let Err(e) = run.finalized.as_ref() {
-        return part(kind, label, PartState::Problem, format!("The file could not be finished: {e}"));
+        return part(
+            kind,
+            label,
+            PartState::Problem,
+            format!("The file could not be finished: {e}"),
+        );
     }
     let summary = match file {
         Ok(summary) => summary,
-        Err(e) => return part(kind, label, PartState::Problem, format!("The file could not be read back: {e}")),
+        Err(e) => {
+            return part(
+                kind,
+                label,
+                PartState::Problem,
+                format!("The file could not be read back: {e}"),
+            );
+        }
     };
     let expected = 1 + run.audio.tracks.len() as u32;
     let mut faults = Vec::new();
@@ -280,7 +369,10 @@ fn written_file(run: &CheckRun, file: Result<Summary, String>, deleted: Result<(
         faults.push("not playable (no whole fragment after the header)".to_string());
     }
     if summary.tracks != expected {
-        faults.push(format!("{} track(s) where {expected} were expected", summary.tracks));
+        faults.push(format!(
+            "{} track(s) where {expected} were expected",
+            summary.tracks
+        ));
     }
     if let Err(e) = deleted {
         faults.push(format!("it could not be deleted: {e}"));
@@ -315,7 +407,9 @@ pub fn verdict(parts: &[CheckPart]) -> String {
                 // The part's own label, as the report names it, with a lower-case start.
                 let label = label_of(source);
                 let mut chars = label.chars();
-                let lowered = chars.next().map(|c| c.to_lowercase().chain(chars).collect::<String>());
+                let lowered = chars
+                    .next()
+                    .map(|c| c.to_lowercase().chain(chars).collect::<String>());
                 format!("{} failed", lowered.unwrap_or(label))
             }
             PartKind::File => "the written file is not good".to_string(),
@@ -335,19 +429,33 @@ mod tests {
 
     fn run(sources: Vec<SourceCheck>) -> CheckRun {
         CheckRun {
-            status: Status::Ready { encoder: "NVENC".into() },
+            status: Status::Ready {
+                encoder: "NVENC".into(),
+            },
             width: 640,
             height: 360,
             ticks: 600,
             frames: 300,
             sources,
-            audio: AudioLayout { sources: Vec::new(), tracks: vec![AudioTrackSpec { label: "Mix".into(), sources: Vec::new() }] },
+            audio: AudioLayout {
+                sources: Vec::new(),
+                tracks: vec![AudioTrackSpec {
+                    label: "Mix".into(),
+                    sources: Vec::new(),
+                }],
+            },
             problems: Vec::new(),
             finalized: Ok(None),
         }
     }
 
-    fn source(name: &str, process: bool, outcome: SourceOutcome, packets: u64, peak: u32) -> SourceCheck {
+    fn source(
+        name: &str,
+        process: bool,
+        outcome: SourceOutcome,
+        packets: u64,
+        peak: u32,
+    ) -> SourceCheck {
         SourceCheck {
             name: name.into(),
             process,
@@ -374,19 +482,31 @@ mod tests {
     }
 
     fn state_of(parts: &[CheckPart], label: &str) -> PartState {
-        parts.iter().find(|p| p.label == label).unwrap_or_else(|| panic!("{label}")).state
+        parts
+            .iter()
+            .find(|p| p.label == label)
+            .unwrap_or_else(|| panic!("{label}"))
+            .state
     }
 
     #[test]
     fn a_check_is_admitted_only_with_nothing_starting_or_recording() {
         assert_eq!(admit(&GameState::Idle, false), Ok(()));
         assert_eq!(admit(&GameState::ClientRunning, false), Ok(()));
-        assert!(admit(&GameState::WaitingForGame, false).unwrap_err().contains("starting"));
+        assert!(
+            admit(&GameState::WaitingForGame, false)
+                .unwrap_err()
+                .contains("starting")
+        );
         for state in [GameState::Recording, GameState::Finalizing] {
             assert!(admit(&state, false).unwrap_err().contains("being recorded"));
         }
         // A recorder that is busy while the machine says otherwise.
-        assert!(admit(&GameState::ClientRunning, true).unwrap_err().contains("being recorded"));
+        assert!(
+            admit(&GameState::ClientRunning, true)
+                .unwrap_err()
+                .contains("being recorded")
+        );
         assert!(admit(&GameState::Idle, true).is_err());
     }
 
@@ -394,7 +514,13 @@ mod tests {
     fn a_healthy_run_has_no_problems() {
         let sources = vec![
             source("game", true, SourceOutcome::Opened("PID 1".into()), 0, 0),
-            source("microphone", false, SourceOutcome::Opened("Yeti".into()), 900, 40_000),
+            source(
+                "microphone",
+                false,
+                SourceOutcome::Opened("Yeti".into()),
+                900,
+                40_000,
+            ),
         ];
         let parts = judge(Ok(run(sources)), Ok(playable(2)), Ok(()));
         assert_eq!(verdict(&parts), "No problems");
@@ -405,12 +531,18 @@ mod tests {
     #[test]
     fn software_fallback_is_a_problem_with_its_reason() {
         let mut r = run(Vec::new());
-        r.status = Status::Software { encoder: "MS".into(), reason: "forced by the environment".into() };
+        r.status = Status::Software {
+            encoder: "MS".into(),
+            reason: "forced by the environment".into(),
+        };
         r.audio.tracks.clear();
         let parts = judge(Ok(r), Ok(playable(1)), Ok(()));
         assert_eq!(state_of(&parts, "Encoder"), PartState::Problem);
         assert!(parts[1].detail.contains("forced by the environment"));
-        assert_eq!(verdict(&parts), "1 problem: the encoder fell back to software");
+        assert_eq!(
+            verdict(&parts),
+            "1 problem: the encoder fell back to software"
+        );
     }
 
     #[test]
@@ -434,7 +566,13 @@ mod tests {
 
     #[test]
     fn a_quiet_room_is_quiet_and_not_broken() {
-        let sources = vec![source("microphone", false, SourceOutcome::Opened("Yeti".into()), 900, 12)];
+        let sources = vec![source(
+            "microphone",
+            false,
+            SourceOutcome::Opened("Yeti".into()),
+            900,
+            12,
+        )];
         let parts = judge(Ok(run(sources)), Ok(playable(2)), Ok(()));
         assert_eq!(state_of(&parts, "Microphone"), PartState::Quiet);
         assert_eq!(verdict(&parts), "No problems");
@@ -443,7 +581,13 @@ mod tests {
 
     #[test]
     fn an_endpoint_that_delivered_nothing_is_a_problem() {
-        let sources = vec![source("desktop", false, SourceOutcome::Opened("speakers".into()), 0, 0)];
+        let sources = vec![source(
+            "desktop",
+            false,
+            SourceOutcome::Opened("speakers".into()),
+            0,
+            0,
+        )];
         let parts = judge(Ok(run(sources)), Ok(playable(2)), Ok(()));
         assert_eq!(state_of(&parts, "Desktop audio"), PartState::Problem);
     }
@@ -451,8 +595,20 @@ mod tests {
     #[test]
     fn what_is_not_there_is_absent_and_a_waiting_microphone_says_so() {
         let sources = vec![
-            source("Discord", true, SourceOutcome::Absent("Discord is not running".into()), 0, 0),
-            source("microphone", false, SourceOutcome::Waiting("Yeti ({1})".into()), 0, 0),
+            source(
+                "Discord",
+                true,
+                SourceOutcome::Absent("Discord is not running".into()),
+                0,
+                0,
+            ),
+            source(
+                "microphone",
+                false,
+                SourceOutcome::Waiting("Yeti ({1})".into()),
+                0,
+                0,
+            ),
         ];
         let parts = judge(Ok(run(sources)), Ok(playable(2)), Ok(()));
         assert_eq!(state_of(&parts, "Discord audio"), PartState::Absent);
@@ -464,7 +620,13 @@ mod tests {
 
     #[test]
     fn a_failed_or_ended_source_is_a_problem_in_the_problems_words() {
-        let mut failed = run(vec![source("game", true, SourceOutcome::Failed("0x80070005".into()), 0, 0)]);
+        let mut failed = run(vec![source(
+            "game",
+            true,
+            SourceOutcome::Failed("0x80070005".into()),
+            0,
+            0,
+        )]);
         failed.problems.push(CaptureProblem::SourceFailed {
             source: "game".into(),
             reason: "0x80070005".into(),
@@ -478,7 +640,13 @@ mod tests {
         assert_eq!(state_of(&parts, "Game audio"), PartState::Problem);
         assert!(parts[2].detail.contains("Windows refused"));
 
-        let mut ended = source("microphone", false, SourceOutcome::Opened("Yeti".into()), 100, 5000);
+        let mut ended = source(
+            "microphone",
+            false,
+            SourceOutcome::Opened("Yeti".into()),
+            100,
+            5000,
+        );
         ended.ended_early = true;
         let parts = judge(Ok(run(vec![ended])), Ok(playable(2)), Ok(()));
         assert_eq!(state_of(&parts, "Microphone"), PartState::Problem);
@@ -486,7 +654,13 @@ mod tests {
 
     #[test]
     fn a_stand_in_microphone_is_a_note_not_a_problem() {
-        let mut r = run(vec![source("microphone", false, SourceOutcome::Opened("Headset".into()), 900, 9000)]);
+        let mut r = run(vec![source(
+            "microphone",
+            false,
+            SourceOutcome::Opened("Headset".into()),
+            900,
+            9000,
+        )]);
         r.problems.push(CaptureProblem::SourceSubstituted {
             source: "microphone".into(),
             reason: "x".into(),
@@ -509,7 +683,14 @@ mod tests {
         assert_eq!(state_of(&good, "Written file"), PartState::Ok);
         let wrong_tracks = judge(Ok(one(r())), Ok(playable(3)), Ok(()));
         assert_eq!(state_of(&wrong_tracks, "Written file"), PartState::Problem);
-        let torn = judge(Ok(one(r())), Ok(Summary { tracks: 1, ..Summary::default() }), Ok(()));
+        let torn = judge(
+            Ok(one(r())),
+            Ok(Summary {
+                tracks: 1,
+                ..Summary::default()
+            }),
+            Ok(()),
+        );
         assert_eq!(state_of(&torn, "Written file"), PartState::Problem);
         let kept = judge(Ok(one(r())), Ok(playable(1)), Err("access denied".into()));
         assert!(kept.last().unwrap().detail.contains("access denied"));
@@ -530,7 +711,18 @@ mod tests {
             detail: detail.into(),
         };
         assert_eq!(verdict(&[]), "No problems");
-        let two = [bad(PartKind::Video, ""), bad(PartKind::Audio { source: "game".into() }, "")];
-        assert_eq!(verdict(&two), "2 problems: video capture failed, game audio failed");
+        let two = [
+            bad(PartKind::Video, ""),
+            bad(
+                PartKind::Audio {
+                    source: "game".into(),
+                },
+                "",
+            ),
+        ];
+        assert_eq!(
+            verdict(&two),
+            "2 problems: video capture failed, game audio failed"
+        );
     }
 }

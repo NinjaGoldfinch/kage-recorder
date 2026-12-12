@@ -108,9 +108,21 @@ impl Lifetime {
 mod tests {
     use super::*;
 
-    const IDLE: Lifetime = Lifetime { worker: false, recording: false, release_pending: false };
-    const WARM: Lifetime = Lifetime { worker: true, recording: false, release_pending: false };
-    const RECORDING: Lifetime = Lifetime { worker: true, recording: true, release_pending: false };
+    const IDLE: Lifetime = Lifetime {
+        worker: false,
+        recording: false,
+        release_pending: false,
+    };
+    const WARM: Lifetime = Lifetime {
+        worker: true,
+        recording: false,
+        release_pending: false,
+    };
+    const RECORDING: Lifetime = Lifetime {
+        worker: true,
+        recording: true,
+        release_pending: false,
+    };
 
     fn decide(mut state: Lifetime, call: Call) -> Action {
         state.decide(call)
@@ -175,7 +187,10 @@ mod tests {
     /// nothing is respawned for the stop.
     #[test]
     fn a_stop_after_the_worker_died_recovers_the_file() {
-        let mut state = Lifetime { worker: false, ..RECORDING };
+        let mut state = Lifetime {
+            worker: false,
+            ..RECORDING
+        };
         assert_eq!(state.decide(Call::Stop), Action::Recover);
         state.release_pending = true;
         assert_eq!(state.decide(Call::Stop), Action::Recover);
@@ -184,7 +199,11 @@ mod tests {
     /// And the next prepare after that spawns a fresh one.
     #[test]
     fn the_next_prepare_after_a_crash_spawns_a_fresh_worker() {
-        let mut state = Lifetime { worker: false, recording: false, release_pending: false };
+        let mut state = Lifetime {
+            worker: false,
+            recording: false,
+            release_pending: false,
+        };
         assert_eq!(state.decide(Call::Prepare), Action::SpawnAndSend);
     }
 

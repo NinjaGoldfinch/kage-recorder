@@ -23,7 +23,7 @@
 //! that is never retried. Read-only, address changed, unlinked and client too
 //! old leave the row alone and record no attempt.
 
-use super::account::{check_store_url, Account, ApiError};
+use super::account::{Account, ApiError, check_store_url};
 use super::plan;
 use super::report::Report;
 use crate::db::{Db, DbError, UploadPart, UploadRow, UploadState};
@@ -73,7 +73,10 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { part_timeout: Duration::from_secs(30 * 60), url_margin_ms: 5 * 60 * 1000 }
+        Self {
+            part_timeout: Duration::from_secs(30 * 60),
+            url_margin_ms: 5 * 60 * 1000,
+        }
     }
 }
 
@@ -176,7 +179,10 @@ enum Fail {
     /// An outcome that writes nothing.
     Stop(Outcome),
     /// Try again later: recorded as an attempt.
-    Retry { why: String, retry_after_s: Option<u64> },
+    Retry {
+        why: String,
+        retry_after_s: Option<u64>,
+    },
     /// Never retried: `failed` or `over_quota` is written.
     Refuse { state: UploadState, why: String },
     /// `complete` said the store refused the part list. The row goes back to
@@ -185,11 +191,17 @@ enum Fail {
 }
 
 fn retry(why: impl Into<String>) -> Fail {
-    Fail::Retry { why: why.into(), retry_after_s: None }
+    Fail::Retry {
+        why: why.into(),
+        retry_after_s: None,
+    }
 }
 
 fn refuse_failed(why: impl Into<String>) -> Fail {
-    Fail::Refuse { state: UploadState::Failed, why: why.into() }
+    Fail::Refuse {
+        state: UploadState::Failed,
+        why: why.into(),
+    }
 }
 
 fn db_fail(e: DbError) -> Fail {
@@ -228,14 +240,21 @@ fn classify(error: ApiError, call: Call, run: Run) -> Fail {
                 retry(why)
             }
         }
-        ApiError::Status { status, code, message, retry_after_s, .. } => match status {
+        ApiError::Status {
+            status,
+            code,
+            message,
+            retry_after_s,
+            ..
+        } => match status {
             426 => Fail::Stop(Outcome::ClientTooOld),
             410 if call != Call::Create => Fail::Stop(Outcome::Expired),
             404 if call != Call::Create && run == Run::Resume => Fail::Stop(Outcome::Expired),
             404 => refuse_failed(why),
-            409 | 413 if call == Call::Create => {
-                Fail::Refuse { state: UploadState::OverQuota, why }
-            }
+            409 | 413 if call == Call::Create => Fail::Refuse {
+                state: UploadState::OverQuota,
+                why,
+            },
             400 if call == Call::Complete && message.starts_with("parts:") => {
                 Fail::PartsRefused(why)
             }
@@ -257,7 +276,11 @@ fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
         Ok(outcome) | Err(Fail::Stop(outcome)) => outcome,
         Err(Fail::Refuse { state, why }) => {
             if let Err(e) = ctx.db.upload_refused(id, state, &why) {
-                warn!("cloud", "upload {id}: could not write {}: {e}", state.as_str());
+                warn!(
+                    "cloud",
+                    "upload {id}: could not write {}: {e}",
+                    state.as_str()
+                );
             }
             ctx.report.state(ctx.db, id, ctx.now);
             match state {
@@ -286,10 +309,13 @@ fn record_retry(ctx: &Ctx<'_>, id: i64, why: &str, retry_after_s: Option<u64>) -
         Ok(Some(row)) => row.attempts.saturating_add(1),
         _ => 1,
     };
-    let retry_after_ms = retry_after_s
-        .map(|s| i64::try_from(s).unwrap_or(i64::MAX).saturating_mul(1000));
+    let retry_after_ms =
+        retry_after_s.map(|s| i64::try_from(s).unwrap_or(i64::MAX).saturating_mul(1000));
     let at = plan::retry_at((ctx.now)(), attempts, retry_after_ms);
-    warn!("cloud", "upload {id}: attempt {attempts} failed, will retry: {why}");
+    warn!(
+        "cloud",
+        "upload {id}: attempt {attempts} failed, will retry: {why}"
+    );
     if let Err(e) = ctx.db.upload_record_failure(id, attempts, at, why) {
         warn!("cloud", "upload {id}: could not record the failure: {e}");
     }
@@ -329,12 +355,19 @@ pub async fn abort(ctx: &Ctx<'_>, id: i64) -> AbortResult {
         Ok(Some(row)) => row,
         Ok(None) => return AbortResult::Aborted,
         Err(e) => {
-            warn!("cloud", "upload {id}: could not read the row to abort it: {e}");
+            warn!(
+                "cloud",
+                "upload {id}: could not read the row to abort it: {e}"
+            );
             return AbortResult::TryAgain;
         }
     };
-    let Some(upload_id) = row.upload_id.as_deref() else { return AbortResult::Aborted };
-    let Ok(path) = upload_path(upload_id, "") else { return AbortResult::TryAgain };
+    let Some(upload_id) = row.upload_id.as_deref() else {
+        return AbortResult::Aborted;
+    };
+    let Ok(path) = upload_path(upload_id, "") else {
+        return AbortResult::TryAgain;
+    };
     let link = match ctx.account.link() {
         Ok(Some(link)) => link,
         Ok(None) => return AbortResult::NotLinked,
@@ -343,7 +376,11 @@ pub async fn abort(ctx: &Ctx<'_>, id: i64) -> AbortResult {
             return AbortResult::TryAgain;
         }
     };
-    let result = match ctx.account.send(ctx.db, Method::DELETE, &path, &link, None).await {
+    let result = match ctx
+        .account
+        .send(ctx.db, Method::DELETE, &path, &link, None)
+        .await
+    {
         Ok(_) => AbortResult::Aborted,
         Err(ApiError::Unauthorized { .. }) => AbortResult::NotLinked,
         Err(ApiError::Forbidden { .. }) => AbortResult::AlreadyFinished,
@@ -380,7 +417,9 @@ async fn run_prepare(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Result<Ou
         return Ok(Outcome::Finished);
     }
     if answer.status != "uploading" {
-        return Err(retry("the server gave an upload status this build does not know"));
+        return Err(retry(
+            "the server gave an upload status this build does not know",
+        ));
     }
     let geometry = Geometry::new(answer.part_size, answer.part_count, row.source_bytes)
         .map_err(refuse_failed)?;
@@ -405,17 +444,28 @@ async fn run_prepare(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Result<Ou
         }
         reconcile_parts(ctx, id, geometry, &row.source_path, &held.parts).await?;
     }
-    let work = Work { ctx, id, link: &link, upload_id: &answer.upload_id, geometry, path: &row.source_path };
+    let work = Work {
+        ctx,
+        id,
+        link: &link,
+        upload_id: &answer.upload_id,
+        geometry,
+        path: &row.source_path,
+    };
     work.send_and_complete(concurrency, Run::Prepare).await
 }
 
 async fn run_resume(ctx: &Ctx<'_>, id: i64) -> Result<Outcome, Fail> {
     let row = load_row(ctx, id)?;
-    let Some(upload_id) = row.upload_id.clone() else { return Ok(Outcome::Expired) };
+    let Some(upload_id) = row.upload_id.clone() else {
+        return Ok(Outcome::Expired);
+    };
     upload_path(&upload_id, "")?;
     let link = need_link(ctx)?;
     check_file(&row).await?;
-    ctx.db.upload_set_state(id, UploadState::Uploading).map_err(db_fail)?;
+    ctx.db
+        .upload_set_state(id, UploadState::Uploading)
+        .map_err(db_fail)?;
     ctx.report.state(ctx.db, id, ctx.now);
 
     let held = get_upload(ctx, &link, &upload_id, Run::Resume).await?;
@@ -423,7 +473,9 @@ async fn run_resume(ctx: &Ctx<'_>, id: i64) -> Result<Outcome, Fail> {
         return Ok(Outcome::Finished);
     }
     if held.status != "uploading" {
-        return Err(retry("the server gave an upload status this build does not know"));
+        return Err(retry(
+            "the server gave an upload status this build does not know",
+        ));
     }
     let geometry =
         Geometry::new(held.part_size, held.part_count, row.source_bytes).map_err(refuse_failed)?;
@@ -432,8 +484,16 @@ async fn run_resume(ctx: &Ctx<'_>, id: i64) -> Result<Outcome, Fail> {
         return Ok(Outcome::Expired);
     }
     reconcile_parts(ctx, id, geometry, &row.source_path, &held.parts).await?;
-    let work = Work { ctx, id, link: &link, upload_id: &upload_id, geometry, path: &row.source_path };
-    work.send_and_complete(MAX_CONCURRENT_PARTS, Run::Resume).await
+    let work = Work {
+        ctx,
+        id,
+        link: &link,
+        upload_id: &upload_id,
+        geometry,
+        path: &row.source_path,
+    };
+    work.send_and_complete(MAX_CONCURRENT_PARTS, Run::Resume)
+        .await
 }
 
 fn load_row(ctx: &Ctx<'_>, id: i64) -> Result<UploadRow, Fail> {
@@ -461,7 +521,9 @@ async fn check_file(row: &UploadRow) -> Result<(), Fail> {
         .map_err(|_| retry("reading the file was interrupted"))?
         .map_err(|e| retry(format!("could not read the recording: {}", e.kind())))?;
     if i64::try_from(length).ok() != Some(row.source_bytes) {
-        return Err(refuse_failed("the recording is no longer the size it was queued at"));
+        return Err(refuse_failed(
+            "the recording is no longer the size it was queued at",
+        ));
     }
     Ok(())
 }
@@ -475,7 +537,9 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Fail> {
 fn upload_path(upload_id: &str, suffix: &str) -> Result<String, Fail> {
     let usable = !upload_id.is_empty()
         && upload_id.len() <= 128
-        && upload_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        && upload_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     if !usable {
         return Err(retry("the server gave an upload id this build cannot use"));
     }
@@ -592,7 +656,11 @@ impl Geometry {
         if total.div_ceil(size) != part_count as u64 {
             return Err("the server's part count does not fit the recording's size".into());
         }
-        Ok(Self { part_size: size, part_count: part_count as u32, total })
+        Ok(Self {
+            part_size: size,
+            part_count: part_count as u32,
+            total,
+        })
     }
 
     fn offset(&self, part: u32) -> u64 {
@@ -641,7 +709,10 @@ async fn load_part(path: &str, offset: u64, len: u64) -> Result<PartData, Fail> 
 /// quotes an MD5. Returns the digits.
 fn md5_of_etag(etag: &str) -> Option<&str> {
     let digits = etag.strip_prefix('"')?.strip_suffix('"')?;
-    let shaped = digits.len() == 32 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let shaped = digits.len() == 32
+        && digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     shaped.then_some(digits)
 }
 
@@ -660,14 +731,18 @@ async fn reconcile_parts(
     let mut seen = HashSet::new();
     let mut kept = Vec::new();
     for part in ordered {
-        let Ok(number) = u32::try_from(part.part_number) else { continue };
+        let Ok(number) = u32::try_from(part.part_number) else {
+            continue;
+        };
         if number == 0 || number > geometry.part_count || !seen.insert(number) {
             continue;
         }
         if i64::try_from(geometry.len(number)).ok() != Some(part.size_bytes) {
             continue;
         }
-        let Some(claimed) = md5_of_etag(&part.etag) else { continue };
+        let Some(claimed) = md5_of_etag(&part.etag) else {
+            continue;
+        };
         let actual = load_part(path, geometry.offset(number), geometry.len(number)).await?;
         if actual.md5_hex == claimed {
             kept.push(UploadPart {
@@ -702,8 +777,9 @@ impl<'a, 'c> Work<'a, 'c> {
     async fn send_and_complete(&self, concurrency: usize, run: Run) -> Result<Outcome, Fail> {
         let held = self.ctx.db.upload_parts(self.id).map_err(db_fail)?;
         let have: HashSet<u32> = held.iter().map(|p| p.part_number).collect();
-        let missing: Vec<u32> =
-            (1..=self.geometry.part_count).filter(|n| !have.contains(n)).collect();
+        let missing: Vec<u32> = (1..=self.geometry.part_count)
+            .filter(|n| !have.contains(n))
+            .collect();
         if !missing.is_empty() {
             self.send_parts(&missing, concurrency, run).await?;
         }
@@ -756,16 +832,29 @@ impl<'a, 'c> Work<'a, 'c> {
         run: Run,
     ) -> Result<(), Fail> {
         let url = self.url_for(number, missing, urls, run).await?;
-        let data = load_part(self.path, self.geometry.offset(number), self.geometry.len(number)).await?;
+        let data = load_part(
+            self.path,
+            self.geometry.offset(number),
+            self.geometry.len(number),
+        )
+        .await?;
         let expected = format!("\"{}\"", data.md5_hex);
         let answer = self
             .ctx
             .account
-            .put_part(&url, data.bytes, &data.md5_b64, self.ctx.timing.part_timeout)
+            .put_part(
+                &url,
+                data.bytes,
+                &data.md5_b64,
+                self.ctx.timing.part_timeout,
+            )
             .await
             .map_err(|e| retry(format!("part {number}: {e}")))?;
         if !(200..300).contains(&answer.status) {
-            return Err(retry(format!("part {number}: the store answered {}", answer.status)));
+            return Err(retry(format!(
+                "part {number}: the store answered {}",
+                answer.status
+            )));
         }
         match answer.etag {
             Some(etag) if etag == expected => {
@@ -773,10 +862,14 @@ impl<'a, 'c> Work<'a, 'c> {
                     .db
                     .upload_store_part(self.id, number, &etag, &data.md5_hex)
                     .map_err(db_fail)?;
-                self.ctx.report.part_stored(self.ctx.db, self.id, self.ctx.now);
+                self.ctx
+                    .report
+                    .part_stored(self.ctx.db, self.id, self.ctx.now);
                 Ok(())
             }
-            _ => Err(retry(format!("part {number}: the store's ETag is not the part's MD5"))),
+            _ => Err(retry(format!(
+                "part {number}: the store's ETag is not the part's MD5"
+            ))),
         }
     }
 
@@ -809,8 +902,10 @@ impl<'a, 'c> Work<'a, 'c> {
             .take(URL_BATCH)
             .collect();
         let path = upload_path(self.upload_id, "/parts")?;
-        let body = serde_json::to_vec(&PartsRequest { part_numbers: &batch })
-            .map_err(|_| retry("could not encode the parts request"))?;
+        let body = serde_json::to_vec(&PartsRequest {
+            part_numbers: &batch,
+        })
+        .map_err(|_| retry("could not encode the parts request"))?;
         let reply = match self
             .ctx
             .account
@@ -835,7 +930,9 @@ impl<'a, 'c> Work<'a, 'c> {
             };
             // Never put in an error: it holds the store's credentials.
             if check_store_url(url).is_err() {
-                return Err(refuse_failed("the server gave a part address this build will not use"));
+                return Err(refuse_failed(
+                    "the server gave a part address this build will not use",
+                ));
             }
         }
         for n in batch {
@@ -859,18 +956,26 @@ impl<'a, 'c> Work<'a, 'c> {
     }
 
     async fn complete(&self, run: Run) -> Result<Outcome, Fail> {
-        self.ctx.db.upload_set_state(self.id, UploadState::Completing).map_err(db_fail)?;
+        self.ctx
+            .db
+            .upload_set_state(self.id, UploadState::Completing)
+            .map_err(db_fail)?;
         self.ctx.report.state(self.ctx.db, self.id, self.ctx.now);
         let held = self.ctx.db.upload_parts(self.id).map_err(db_fail)?;
         let in_order = held.len() == self.geometry.part_count as usize
             && held.iter().zip(1u32..).all(|(p, n)| p.part_number == n);
         if !in_order {
-            return Err(Fail::PartsRefused("a part is missing from the local list".into()));
+            return Err(Fail::PartsRefused(
+                "a part is missing from the local list".into(),
+            ));
         }
         let body = serde_json::to_vec(&CompleteRequest {
             parts: held
                 .iter()
-                .map(|p| CompletePart { part_number: p.part_number, etag: &p.etag })
+                .map(|p| CompletePart {
+                    part_number: p.part_number,
+                    etag: &p.etag,
+                })
                 .collect(),
         })
         .map_err(|_| retry("could not encode the complete request"))?;

@@ -2,7 +2,7 @@
 
 use super::settle_states::set_settle_states_in;
 use super::{Db, DbError};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Default)]
@@ -889,7 +889,11 @@ pub(super) fn insert_recording_in(conn: &Connection, new: &NewRecording) -> Resu
 /// Nothing here COALESCEs. The caller is the finalize, which knows more than
 /// any other writer about every column it sets, so `None` means "not known"
 /// and lands as NULL.
-pub(super) fn finish_recording_in(conn: &Connection, id: i64, new: &NewRecording) -> Result<(), DbError> {
+pub(super) fn finish_recording_in(
+    conn: &Connection,
+    id: i64,
+    new: &NewRecording,
+) -> Result<(), DbError> {
     conn.execute(
         "DELETE FROM recordings WHERE path = ?1 AND id != ?2",
         params![new.path, id],

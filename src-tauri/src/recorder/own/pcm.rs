@@ -209,21 +209,36 @@ mod tests {
         );
         // -0x400000 and 0x200000, little-endian in three bytes each.
         let data = [0x00, 0x00, 0xC0, 0x00, 0x00, 0x20];
-        assert_eq!(to_stereo_f32(&data, SampleFormat::I24, 2, 1), vec![-0.5, 0.25]);
-        let data: Vec<u8> = [i32::MIN, 1 << 29].iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(to_stereo_f32(&data, SampleFormat::I32, 2, 1), vec![-1.0, 0.25]);
+        assert_eq!(
+            to_stereo_f32(&data, SampleFormat::I24, 2, 1),
+            vec![-0.5, 0.25]
+        );
+        let data: Vec<u8> = [i32::MIN, 1 << 29]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        assert_eq!(
+            to_stereo_f32(&data, SampleFormat::I32, 2, 1),
+            vec![-1.0, 0.25]
+        );
     }
 
     #[test]
     fn the_f32_path_passes_float_through_unclamped() {
         let data = bytes_of_f32(&[0.25, 1.5]);
-        assert_eq!(to_stereo_f32(&data, SampleFormat::F32, 2, 1), vec![0.25, 1.5]);
+        assert_eq!(
+            to_stereo_f32(&data, SampleFormat::F32, 2, 1),
+            vec![0.25, 1.5]
+        );
     }
 
     #[test]
     fn the_f32_path_keeps_the_front_pair_doubles_mono_and_pads_short_input() {
         let data = bytes_of_i16(&[16_384, -16_384, 1, 1, 1, 1]);
-        assert_eq!(to_stereo_f32(&data, SampleFormat::I16, 6, 1), vec![0.5, -0.5]);
+        assert_eq!(
+            to_stereo_f32(&data, SampleFormat::I16, 6, 1),
+            vec![0.5, -0.5]
+        );
         assert_eq!(
             to_stereo_f32(&bytes_of_i16(&[16_384]), SampleFormat::I16, 1, 2),
             vec![0.5, 0.5, 0.0, 0.0]

@@ -19,8 +19,8 @@ use std::path::Path;
 use super::aac::AacEncoder;
 use super::audio::SAMPLE_RATE;
 use super::capture::Slot;
-use super::device::Device;
 use super::convert::Frames;
+use super::device::Device;
 use super::encode::Encoded;
 use super::h264::{InputMode, VideoEncoder};
 use crate::recorder::own::fit::Size;
@@ -78,7 +78,13 @@ impl Output {
             .collect::<Result<Vec<_>, _>>()?;
         let mux = Mux::new(path, audio_tracks, SAMPLE_RATE)
             .map_err(|e| format!("the file cannot hold {audio_tracks} AAC track(s): {e}"))?;
-        Ok(Output { video, frames, audio, mux, encoded: Vec::new() })
+        Ok(Output {
+            video,
+            frames,
+            audio,
+            mux,
+            encoded: Vec::new(),
+        })
     }
 
     /// What was activated as the video encoder, for `status::check_loaded`.
@@ -100,7 +106,10 @@ impl Output {
         };
         let mut line = format!("{driving}, {input}, {}", self.frames.describe());
         if !self.video.refused.is_empty() {
-            line.push_str(&format!("; the encoder refused: {}", self.video.refused.join("; ")));
+            line.push_str(&format!(
+                "; the encoder refused: {}",
+                self.video.refused.join("; ")
+            ));
         }
         line
     }
@@ -130,7 +139,10 @@ impl Output {
     /// Encodes `pcm` (stereo i16) for audio track `track`, starting at sample
     /// `position` of that track.
     pub fn write_audio(&mut self, track: usize, pcm: &[i16], position: u64) -> Result<(), String> {
-        let encoder = self.audio.get_mut(track).ok_or_else(|| format!("no audio track {track}"))?;
+        let encoder = self
+            .audio
+            .get_mut(track)
+            .ok_or_else(|| format!("no audio track {track}"))?;
         encoder.encode(pcm, position, &mut self.encoded)?;
         self.mux_audio(track)
     }
@@ -159,7 +171,10 @@ impl Output {
             )),
             Err(e) => {
                 problems.push(format!("the file: {e}"));
-                Err(format!("{} (encoder queue at most {deepest})", problems.join("; ")))
+                Err(format!(
+                    "{} (encoder queue at most {deepest})",
+                    problems.join("; ")
+                ))
             }
         }
     }

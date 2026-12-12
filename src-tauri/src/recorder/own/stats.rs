@@ -23,7 +23,10 @@ use crate::recorder::audio::AudioLayout;
 
 /// The file a line names: its file name, or the whole path if it has none.
 fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into())
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
 }
 
 /// One source the plan named, and what became of it at start.
@@ -232,8 +235,11 @@ pub fn render_stop(
                     };
                     // Only when there were any: a clean source's line is
                     // unchanged, and one that ran short says so.
-                    let jumps =
-                        if s.jumps > 0 { format!(" jumps={}", s.jumps) } else { String::new() };
+                    let jumps = if s.jumps > 0 {
+                        format!(" jumps={}", s.jumps)
+                    } else {
+                        String::new()
+                    };
                     format!(
                         "{} clock={}{raw} slips={} gaps={}{jumps} holds={}{}",
                         s.name,
@@ -245,12 +251,18 @@ pub fn render_stop(
                     )
                 })
                 .collect();
-            let each = if each.is_empty() { "none".to_string() } else { each.join(", ") };
+            let each = if each.is_empty() {
+                "none".to_string()
+            } else {
+                each.join(", ")
+            };
             format!("per source: {each}; mix clipped {}", audio.clipped)
         }
     };
     let size = bytes.map_or_else(String::new, |b| format!("; {:.1} MB", b as f64 / 1e6));
-    let fragments = stop.fragments.map_or_else(String::new, |f| format!("; {f} fragments"));
+    let fragments = stop
+        .fragments
+        .map_or_else(String::new, |f| format!("; {f} fragments"));
     let finalize = match finalized {
         Ok(()) => "ok",
         Err(_) => "failed",
@@ -302,7 +314,10 @@ mod tests {
             sources: vec![AudioSourceKind::Game],
             tracks: labels
                 .iter()
-                .map(|l| AudioTrackSpec { label: l.to_string(), sources: vec![0] })
+                .map(|l| AudioTrackSpec {
+                    label: l.to_string(),
+                    sources: vec![0],
+                })
                 .collect(),
         }
     }
@@ -312,21 +327,32 @@ mod tests {
         let sources = vec![
             Opened {
                 name: "game".into(),
-                outcome: Outcome::Opened("PID 4242 (the game window's owner, named League of Legends.exe)"
-                    .into()),
+                outcome: Outcome::Opened(
+                    "PID 4242 (the game window's owner, named League of Legends.exe)".into(),
+                ),
             },
-            Opened { name: "microphone".into(), outcome: Outcome::Opened("default".into()) },
-            Opened { name: "desktop".into(), outcome: Outcome::Opened("default output".into()) },
+            Opened {
+                name: "microphone".into(),
+                outcome: Outcome::Opened("default".into()),
+            },
+            Opened {
+                name: "desktop".into(),
+                outcome: Outcome::Opened("default output".into()),
+            },
             Opened {
                 name: "Discord.exe".into(),
-                outcome: Outcome::Opened("PID 77 (the top of Discord.exe's tree (6 processes))".into()),
+                outcome: Outcome::Opened(
+                    "PID 77 (the top of Discord.exe's tree (6 processes))".into(),
+                ),
             },
         ];
         let line = render_start(
             path(),
             (1920, 1080),
             "NVIDIA GeForce RTX 3070",
-            &Status::Ready { encoder: "NVIDIA H.264 Encoder MFT [VEN_10DE]".into() },
+            &Status::Ready {
+                encoder: "NVIDIA H.264 Encoder MFT [VEN_10DE]".into(),
+            },
             &sources,
             &layout(&["Mix"]),
         );
@@ -350,7 +376,10 @@ mod tests {
                 encoder: "the software H.264 MFT".into(),
                 reason: "no hardware H.264 encoder matches a hardware adapter".into(),
             },
-            &[Opened { name: "game".into(), outcome: Outcome::Opened("PID 1".into()) }],
+            &[Opened {
+                name: "game".into(),
+                outcome: Outcome::Opened("PID 1".into()),
+            }],
             &layout(&["Game"]),
         );
         assert!(line.contains(
@@ -365,7 +394,9 @@ mod tests {
             path(),
             (1920, 1080),
             "AMD Radeon RX 6800",
-            &Status::Ready { encoder: "AMDh264Encoder".into() },
+            &Status::Ready {
+                encoder: "AMDh264Encoder".into(),
+            },
             &[
                 Opened {
                     name: "microphone".into(),
@@ -376,7 +407,10 @@ mod tests {
                     outcome: Outcome::Absent("no Discord.exe process is running".into()),
                 },
             ],
-            &AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+            &AudioLayout {
+                sources: Vec::new(),
+                tracks: Vec::new(),
+            },
         );
         assert!(line.ends_with(
             "sources: microphone=failed (Access is denied. (0x80070005)), Discord.exe=left out \
@@ -390,15 +424,23 @@ mod tests {
             path(),
             (2, 2),
             "a",
-            &Status::Ready { encoder: "e".into() },
+            &Status::Ready {
+                encoder: "e".into(),
+            },
             &[Opened {
                 name: "microphone".into(),
                 outcome: Outcome::Waiting("Blue Yeti ({0.0.1}.{abc})".into()),
             }],
             &layout(&["Everything", "Game", "Mic"]),
         );
-        assert!(line.contains("microphone=waiting for Blue Yeti ({0.0.1}.{abc});"), "{line}");
-        assert!(!line.contains("failed") && !line.contains("left out"), "{line}");
+        assert!(
+            line.contains("microphone=waiting for Blue Yeti ({0.0.1}.{abc});"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("failed") && !line.contains("left out"),
+            "{line}"
+        );
     }
 
     /// #296: Discord not running is the preset meeting a machine without
@@ -409,14 +451,22 @@ mod tests {
             path(),
             (2, 2),
             "a",
-            &Status::Ready { encoder: "e".into() },
+            &Status::Ready {
+                encoder: "e".into(),
+            },
             &[Opened {
                 name: "Discord.exe".into(),
                 outcome: Outcome::Absent("no Discord.exe process is running".into()),
             }],
-            &AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+            &AudioLayout {
+                sources: Vec::new(),
+                tracks: Vec::new(),
+            },
         );
-        assert!(line.contains("Discord.exe=left out (no Discord.exe process is running)"), "{line}");
+        assert!(
+            line.contains("Discord.exe=left out (no Discord.exe process is running)"),
+            "{line}"
+        );
         assert!(!line.contains("failed"), "{line}");
     }
 
@@ -426,9 +476,14 @@ mod tests {
             path(),
             (2, 2),
             "a",
-            &Status::Ready { encoder: "e".into() },
+            &Status::Ready {
+                encoder: "e".into(),
+            },
             &[],
-            &AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+            &AudioLayout {
+                sources: Vec::new(),
+                tracks: Vec::new(),
+            },
         );
         assert!(line.contains("sources: none planned; tracks: none (video only)"));
     }
@@ -464,7 +519,12 @@ mod tests {
     #[test]
     fn stop_sums_up_the_video_and_each_source() {
         let stop = Stop {
-            cadence: Cadence { ticks: 6000, repeated: 60, worst_late: 83_333, stale: true },
+            cadence: Cadence {
+                ticks: 6000,
+                repeated: 60,
+                worst_late: 83_333,
+                stale: true,
+            },
             audio: Some(AudioStop {
                 sources: vec![
                     qpc("game"),
@@ -498,7 +558,13 @@ mod tests {
 
     #[test]
     fn stop_with_zero_ticks_no_audio_and_a_failed_finalize() {
-        let line = render_stop(path(), 60, &Stop::default(), &Err("drain failed".into()), None);
+        let line = render_stop(
+            path(),
+            60,
+            &Stop::default(),
+            &Err("drain failed".into()),
+            None,
+        );
         assert_eq!(
             line,
             "own: stopped 2026-09-26_12-00-00.mp4: 0.000 s, no ticks written; no audio; \
@@ -511,12 +577,21 @@ mod tests {
         let mut source = qpc("game");
         source.raw_ppm = None;
         let stop = Stop {
-            cadence: Cadence { ticks: 1, ..Cadence::default() },
-            audio: Some(AudioStop { sources: vec![source], clipped: 0 }),
+            cadence: Cadence {
+                ticks: 1,
+                ..Cadence::default()
+            },
+            audio: Some(AudioStop {
+                sources: vec![source],
+                clipped: 0,
+            }),
             fragments: None,
         };
         let line = render_stop(path(), 60, &stop, &Ok(()), Some(0));
-        assert!(line.contains("game clock=qpc raw=unmeasured slips=7"), "{line}");
+        assert!(
+            line.contains("game clock=qpc raw=unmeasured slips=7"),
+            "{line}"
+        );
         assert!(!line.contains("jumps"), "{line}");
     }
 
@@ -525,8 +600,14 @@ mod tests {
         let mut source = qpc("game");
         source.jumps = 2;
         let stop = Stop {
-            cadence: Cadence { ticks: 1, ..Cadence::default() },
-            audio: Some(AudioStop { sources: vec![source], clipped: 0 }),
+            cadence: Cadence {
+                ticks: 1,
+                ..Cadence::default()
+            },
+            audio: Some(AudioStop {
+                sources: vec![source],
+                clipped: 0,
+            }),
             fragments: None,
         };
         let line = render_stop(path(), 60, &stop, &Ok(()), None);
@@ -545,7 +626,10 @@ mod tests {
             render_remux(path(), None, Some(&(Err("ffmpeg exited 1".into()), took))),
             "own: remux 2026-09-26_12-00-00.mp4: failed in 812 ms, kept unseekable"
         );
-        assert_eq!(render_remux(path(), None, None), "own: remux 2026-09-26_12-00-00.mp4: skipped");
+        assert_eq!(
+            render_remux(path(), None, None),
+            "own: remux 2026-09-26_12-00-00.mp4: skipped"
+        );
     }
 
     /// A worker that died left a file with no `mfra`: the line says what the
@@ -566,7 +650,11 @@ mod tests {
              torn bytes cut), then ok in 40 ms"
         );
         assert_eq!(
-            render_remux(path(), Some(&Err("not a file this writer made".into())), None),
+            render_remux(
+                path(),
+                Some(&Err("not a file this writer made".into())),
+                None
+            ),
             "own: remux 2026-09-26_12-00-00.mp4: not repaired (not a file this writer made), \
              then skipped"
         );
@@ -581,6 +669,9 @@ mod tests {
         aligner.stats.jumps = 1;
         aligner.stats.holds = 4;
         let s = SourceStop::from_aligner("game", &aligner, false);
-        assert_eq!((s.slips, s.gaps, s.jumps, s.holds, s.raw_ppm), (5, 1, 1, 4, None));
+        assert_eq!(
+            (s.slips, s.gaps, s.jumps, s.holds, s.raw_ppm),
+            (5, 1, 1, 4, None)
+        );
     }
 }

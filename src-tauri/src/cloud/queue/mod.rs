@@ -96,9 +96,9 @@ mod describe;
 #[cfg(test)]
 mod tests;
 
-pub use describe::{Describe, OwnReader, Refusal};
 #[cfg(test)]
 pub(crate) use describe::fixed::Fixed;
+pub use describe::{Describe, OwnReader, Refusal};
 
 use super::account::{Account, CloudPlan, CloudUsage};
 use super::plan::{self, Action, Answer, WaitReason};
@@ -165,10 +165,14 @@ pub enum UploadWait {
     NotSettled,
     NoDiskSpace,
     /// Backing off after a failed attempt, until this time (unix milliseconds).
-    Backoff { until: i64 },
+    Backoff {
+        until: i64,
+    },
     /// Queued behind the upload of another recording.
     #[serde(rename_all = "camelCase")]
-    Behind { recording_id: i64 },
+    Behind {
+        recording_id: i64,
+    },
     /// The server said the account is read-only. Held until the user asks again.
     ReadOnly,
     /// `cloud.api_base` is not where the token was issued.
@@ -185,7 +189,9 @@ impl UploadWait {
             WaitReason::NotSettled => Self::NotSettled,
             WaitReason::NoDiskSpace => Self::NoDiskSpace,
             WaitReason::Backoff { until } => Self::Backoff { until: *until },
-            WaitReason::Behind(other) => Self::Behind { recording_id: *other },
+            WaitReason::Behind(other) => Self::Behind {
+                recording_id: *other,
+            },
         }
     }
 }
@@ -313,8 +319,13 @@ impl Handle {
     /// on are passed on; nothing else is cloned or queued.
     pub fn on_event(&self, event: &Event) {
         let msg = match event {
-            Event::LcuPhase { phase: Some(phase), .. } => Msg::Phase(phase.clone()),
-            Event::StateChanged { state: GameState::Idle, .. } => Msg::Idle,
+            Event::LcuPhase {
+                phase: Some(phase), ..
+            } => Msg::Phase(phase.clone()),
+            Event::StateChanged {
+                state: GameState::Idle,
+                ..
+            } => Msg::Idle,
             Event::RecordingSettled { .. } => Msg::Settled,
             _ => return,
         };
@@ -657,7 +668,9 @@ impl Queue {
         // makes it `done`), and a new create would clear the upload it is
         // aborting.
         if self.aborting.contains(&id) {
-            return Err("the cancel is still being sent to the server; try again in a moment".to_string());
+            return Err(
+                "the cancel is still being sent to the server; try again in a moment".to_string(),
+            );
         }
         let source = self
             .db
@@ -674,7 +687,14 @@ impl Queue {
         refused_file_unchanged(&self.db, id)?;
         let result = self
             .db
-            .upload_enqueue(id, &uuid::Uuid::new_v4().to_string(), &source.0, bytes, UploadReason::Manual, (self.now)())
+            .upload_enqueue(
+                id,
+                &uuid::Uuid::new_v4().to_string(),
+                &source.0,
+                bytes,
+                UploadReason::Manual,
+                (self.now)(),
+            )
             .map_err(|e| e.to_string())?;
         if result != Enqueued::AlreadyQueued {
             self.forget(id);
@@ -720,7 +740,9 @@ impl Queue {
                 let id = row.upload.recording_id;
                 let waiting = self.waits.get(&id).map(|why| match (why, self.hold) {
                     (WaitReason::Unlinked, Some(Hold::ReadOnly)) => UploadWait::ReadOnly,
-                    (WaitReason::Unlinked, Some(Hold::AddressChanged)) => UploadWait::AddressChanged,
+                    (WaitReason::Unlinked, Some(Hold::AddressChanged)) => {
+                        UploadWait::AddressChanged
+                    }
                     (why, _) => UploadWait::from_plan(why),
                 });
                 UploadEntry {
@@ -758,7 +780,10 @@ impl Queue {
             .filter(|r| {
                 !matches!(
                     r.upload.state,
-                    UploadState::Done | UploadState::Failed | UploadState::OverQuota | UploadState::Cancelled
+                    UploadState::Done
+                        | UploadState::Failed
+                        | UploadState::OverQuota
+                        | UploadState::Cancelled
                 )
             })
             .map(|r| r.upload.recording_id)
@@ -784,7 +809,10 @@ impl Queue {
         if let Some(run) = &self.run
             && !live.contains(&run.id)
         {
-            warn!("cloud", "upload {}: the row is gone, the run is dropped", run.id);
+            warn!(
+                "cloud",
+                "upload {}: the row is gone, the run is dropped", run.id
+            );
             self.run = None;
             self.stop_at = None;
         }
@@ -798,8 +826,14 @@ impl Queue {
         let actions = plan::next(&plan::Inputs {
             rows: &plan_rows,
             phase: self.phase.as_ref(),
-            settings: plan::Settings { paused: self.paused },
-            account: if linked { plan::AccountState::Linked } else { plan::AccountState::Unlinked },
+            settings: plan::Settings {
+                paused: self.paused,
+            },
+            account: if linked {
+                plan::AccountState::Linked
+            } else {
+                plan::AccountState::Unlinked
+            },
             client_too_old: self.client_too_old,
             free_disk_bytes: retention::free_space_bytes(&self.recordings_dir).unwrap_or(u64::MAX),
             in_flight: self.run.as_ref().map(|r| r.id),
@@ -837,7 +871,9 @@ impl Queue {
             copy_bytes: None,
             answer: self.server.get(&id).map(|s| match s {
                 Server::Finished => Answer::Finished,
-                Server::Expired => Answer::Expired { after_start_over: self.started_over.contains(&id) },
+                Server::Expired => Answer::Expired {
+                    after_start_over: self.started_over.contains(&id),
+                },
             }),
         }
     }
@@ -861,7 +897,10 @@ impl Queue {
                     if in_flight == Some(id) {
                         wants_stop = true;
                     } else {
-                        let was = rows.iter().find(|r| r.upload.recording_id == id).map(|r| r.upload.state);
+                        let was = rows
+                            .iter()
+                            .find(|r| r.upload.recording_id == id)
+                            .map(|r| r.upload.state);
                         match self.db.upload_mark_paused(id) {
                             Ok(()) => {
                                 if was != Some(UploadState::Paused) {
@@ -886,7 +925,10 @@ impl Queue {
                     info!("cloud", "upload {id}: failed: {why}");
                     self.forget(id);
                 }
-                Action::Cancel { recording_id, abort_server_upload } => {
+                Action::Cancel {
+                    recording_id,
+                    abort_server_upload,
+                } => {
                     self.drop_run_if(recording_id);
                     self.begin_cancel(recording_id, abort_server_upload);
                 }
@@ -926,7 +968,12 @@ impl Queue {
                 changed.push(*id);
             }
         }
-        changed.extend(self.waits.keys().filter(|id| !waits.contains_key(id)).copied());
+        changed.extend(
+            self.waits
+                .keys()
+                .filter(|id| !waits.contains_key(id))
+                .copied(),
+        );
         self.waits = waits;
         for id in changed {
             self.report.waiting(&self.db, id);
@@ -993,7 +1040,10 @@ impl Queue {
 
     fn start_review(&mut self, id: i64) {
         if self.review.is_some() {
-            warn!("cloud", "review data of recording {id}: the plan asked for a second send; ignored");
+            warn!(
+                "cloud",
+                "review data of recording {id}: the plan asked for a second send; ignored"
+            );
             self.push_due_front(id);
             return;
         }
@@ -1005,10 +1055,19 @@ impl Queue {
             Arc::clone(&self.report),
         );
         let future = async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
+            let ctx = Ctx {
+                account: &account,
+                db: &db,
+                now: &*now,
+                timing,
+                report: &report,
+            };
             review::send(&ctx, id).await
         };
-        self.review = Some(ReviewRun { id, future: Box::pin(future) });
+        self.review = Some(ReviewRun {
+            id,
+            future: Box::pin(future),
+        });
     }
 
     /// A hold keeps the recording due; a failure drops it, and so does
@@ -1068,7 +1127,10 @@ impl Queue {
         match what {
             sync::When::Start => self.start_sync(),
             sync::When::Stop => {
-                info!("cloud", "sync: stopped, a game is on or the account cannot be asked");
+                info!(
+                    "cloud",
+                    "sync: stopped, a game is on or the account cannot be asked"
+                );
                 self.sync = None;
                 // Still due.
                 self.sync_requested = true;
@@ -1089,7 +1151,13 @@ impl Queue {
             Arc::clone(&self.report),
         );
         self.sync = Some(Box::pin(async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
+            let ctx = Ctx {
+                account: &account,
+                db: &db,
+                now: &*now,
+                timing,
+                report: &report,
+            };
             sync::fetch(&ctx).await
         }));
     }
@@ -1110,13 +1178,22 @@ impl Queue {
                         .min(plan::backoff_ms(plan::MAX_ATTEMPTS));
                     self.sync_not_before = now.saturating_add(wait);
                 }
-                info!("cloud", "sync: the server asked for a wait; nothing changed");
+                info!(
+                    "cloud",
+                    "sync: the server asked for a wait; nothing changed"
+                );
             }
             Fetched::ClientTooOld => {
                 self.client_too_old = true;
-                info!("cloud", "sync: the server refused this build's version; nothing changed");
+                info!(
+                    "cloud",
+                    "sync: the server refused this build's version; nothing changed"
+                );
             }
-            Fetched::Incomplete(why) => info!("cloud", "sync: the listing is incomplete, nothing changed: {why}"),
+            Fetched::Incomplete(why) => info!(
+                "cloud",
+                "sync: the listing is incomplete, nothing changed: {why}"
+            ),
         }
         self.pass();
     }
@@ -1173,16 +1250,21 @@ impl Queue {
                         due += self.review_changed(&[id]);
                     }
                 }
-                sync::Change::Remove(id) => match self.db.upload_remove_done(id, listing.started_at) {
-                    Ok(true) => {
-                        self.reviews_due.retain(|due| *due != id);
-                        self.forget(id);
-                        self.row_written(id);
-                        removed.push(describe_ids(id, vod_of(id)));
+                sync::Change::Remove(id) => {
+                    match self.db.upload_remove_done(id, listing.started_at) {
+                        Ok(true) => {
+                            self.reviews_due.retain(|due| *due != id);
+                            self.forget(id);
+                            self.row_written(id);
+                            removed.push(describe_ids(id, vod_of(id)));
+                        }
+                        Ok(false) => {}
+                        Err(e) => warn!(
+                            "cloud",
+                            "sync: recording {id}: could not remove the row: {e}"
+                        ),
                     }
-                    Ok(false) => {}
-                    Err(e) => warn!("cloud", "sync: recording {id}: could not remove the row: {e}"),
-                },
+                }
                 sync::Change::Requeue(id) => match self.db.upload_retry(id) {
                     Ok(true) => {
                         self.forget(id);
@@ -1190,12 +1272,26 @@ impl Queue {
                         requeued += 1;
                     }
                     Ok(false) => {}
-                    Err(e) => warn!("cloud", "sync: recording {id}: could not queue it again: {e}"),
+                    Err(e) => warn!(
+                        "cloud",
+                        "sync: recording {id}: could not queue it again: {e}"
+                    ),
                 },
-                sync::Change::Mismatch { recording_id, listed } => {
-                    let own = vod_of(recording_id).map_or(String::new(), |v| format!(" holds {v} and"));
-                    let listed = if review::usable(&listed) { format!(" the cloud lists {listed}") } else { String::new() };
-                    info!("cloud", "sync: recording {recording_id}{own}{listed}: not the same VOD; left alone");
+                sync::Change::Mismatch {
+                    recording_id,
+                    listed,
+                } => {
+                    let own =
+                        vod_of(recording_id).map_or(String::new(), |v| format!(" holds {v} and"));
+                    let listed = if review::usable(&listed) {
+                        format!(" the cloud lists {listed}")
+                    } else {
+                        String::new()
+                    };
+                    info!(
+                        "cloud",
+                        "sync: recording {recording_id}{own}{listed}: not the same VOD; left alone"
+                    );
                 }
             }
         }
@@ -1212,7 +1308,10 @@ impl Queue {
 
     fn start_run(&mut self, id: i64, kind: RunKind) {
         if self.run.is_some() {
-            warn!("cloud", "upload {id}: the plan asked for a second send; ignored");
+            warn!(
+                "cloud",
+                "upload {id}: the plan asked for a second send; ignored"
+            );
             return;
         }
         let (db, account, describe, now, timing, report) = (
@@ -1224,7 +1323,13 @@ impl Queue {
             Arc::clone(&self.report),
         );
         let future = async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
+            let ctx = Ctx {
+                account: &account,
+                db: &db,
+                now: &*now,
+                timing,
+                report: &report,
+            };
             match kind {
                 RunKind::Resume => transfer::resume(&ctx, id).await,
                 RunKind::Prepare => {
@@ -1243,7 +1348,10 @@ impl Queue {
                 },
             }
         };
-        self.run = Some(Run { id, future: Box::pin(future) });
+        self.run = Some(Run {
+            id,
+            future: Box::pin(future),
+        });
     }
 
     fn run_ended(&mut self, id: i64, outcome: Outcome) {
@@ -1299,7 +1407,13 @@ impl Queue {
         );
         self.aborting.insert(id);
         self.aborts.push(Box::pin(async move {
-            let ctx = Ctx { account: &account, db: &db, now: &*now, timing, report: &report };
+            let ctx = Ctx {
+                account: &account,
+                db: &db,
+                now: &*now,
+                timing,
+                report: &report,
+            };
             (id, transfer::abort(&ctx, id).await)
         }));
     }
@@ -1313,7 +1427,10 @@ impl Queue {
                 self.sync_requested = true;
             }
             AbortResult::TryAgain | AbortResult::NotLinked => {
-                info!("cloud", "upload {id}: cancelled here; the server's upload is left to expire");
+                info!(
+                    "cloud",
+                    "upload {id}: cancelled here; the server's upload is left to expire"
+                );
             }
         }
         self.forget(id);
@@ -1327,7 +1444,10 @@ impl Queue {
 
     /// `cloudAccountChanged`, from what is stored and what is cached: no call.
     fn publish_account(&self) {
-        match self.account.status_without_asking(&self.db, self.cloud_cache.clone()) {
+        match self
+            .account
+            .status_without_asking(&self.db, self.cloud_cache.clone())
+        {
             Ok(status) => self.report.account(status),
             Err(e) => warn!("cloud", "could not read the account to publish it: {e}"),
         }
@@ -1354,14 +1474,18 @@ async fn begin_prepare(db: &Db, id: i64) -> Result<(), String> {
         .ok()
         .and_then(|m| i64::try_from(m.len()).ok())
         .unwrap_or(row.source_bytes);
-    db.upload_begin_prepare(id, measured).map_err(|e| format!("could not write the upload row: {e}"))
+    db.upload_begin_prepare(id, measured)
+        .map_err(|e| format!("could not write the upload row: {e}"))
 }
 
 /// Why a row has no create request.
 enum NotDescribed {
     /// The file failed the shape check. `stamp` is the file as the check saw
     /// it, when it did not change while being read.
-    Shape { why: String, stamp: Option<(i64, i64)> },
+    Shape {
+        why: String,
+        stamp: Option<(i64, i64)>,
+    },
     /// Anything else: the row, the recording or the file could not be read.
     Other(String),
 }
@@ -1370,13 +1494,24 @@ enum NotDescribed {
 /// refusal remembers. `None` when the file cannot be read.
 fn file_stamp(path: &Path) -> Option<(i64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some((i64::try_from(meta.len()).ok()?, i64::try_from(modified.as_millis()).ok()?))
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((
+        i64::try_from(meta.len()).ok()?,
+        i64::try_from(modified.as_millis()).ok()?,
+    ))
 }
 
 /// The create request for a row: what the recording says, and what the file
 /// says through the describer.
-async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<CreateUpload, NotDescribed> {
+async fn describe_row(
+    db: &Db,
+    describe: &Arc<dyn Describe>,
+    id: i64,
+) -> Result<CreateUpload, NotDescribed> {
     let other = |why: &str| NotDescribed::Other(why.to_string());
     let upload = db
         .upload_row(id)
@@ -1399,7 +1534,9 @@ async fn describe_row(db: &Db, describe: &Arc<dyn Describe>, id: i64) -> Result<
     .await
     .map_err(|_| other("reading the recording was interrupted"))?;
     match read {
-        Ok((video, audio)) => describe::create_upload(&recording, video, audio).map_err(NotDescribed::Other),
+        Ok((video, audio)) => {
+            describe::create_upload(&recording, video, audio).map_err(NotDescribed::Other)
+        }
         Err(Refusal::Shape(why)) => Err(NotDescribed::Shape { why, stamp }),
         Err(Refusal::Unreadable(why)) => Err(NotDescribed::Other(why)),
     }
@@ -1417,9 +1554,10 @@ fn refused_file_unchanged(db: &Db, id: i64) -> Result<(), String> {
         return Ok(());
     };
     match file_stamp(Path::new(&row.source_path)) {
-        Some(now) if now == (refused.bytes, refused.mtime_ms) => {
-            Err(format!("the file has not changed since it was refused: {}", refused.why))
-        }
+        Some(now) if now == (refused.bytes, refused.mtime_ms) => Err(format!(
+            "the file has not changed since it was refused: {}",
+            refused.why
+        )),
         _ => Ok(()),
     }
 }

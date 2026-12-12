@@ -17,9 +17,9 @@
 //! - Takeaways are deduplicated by exact text per game, or per block.
 //! - Rows sharing a spreadsheet `block` label end up in one block.
 
-use super::review::{assign_block, ensure_game_in, GameResult, LaneRating, MentalRating};
+use super::review::{GameResult, LaneRating, MentalRating, assign_block, ensure_game_in};
 use super::{Db, DbError};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -67,7 +67,11 @@ pub fn normalise(text: &str) -> String {
         .trim()
         .trim_end_matches(['.', '!', ';', ','])
         .trim();
-    trimmed.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    trimmed
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// The game a row is: the nearest start within the window, earlier on a tie.
@@ -94,7 +98,9 @@ fn clean(texts: &[String]) -> Vec<String> {
 fn find_or_create_game(tx: &Transaction, row: &ImportRow) -> Result<(i64, bool), DbError> {
     let candidates = tx
         .prepare("SELECT id, started_at FROM games WHERE started_at BETWEEN ?1 - ?2 AND ?1 + ?2")?
-        .query_map(params![row.started_at, MATCH_WINDOW_MS], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![row.started_at, MATCH_WINDOW_MS], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
         .collect::<Result<Vec<(i64, i64)>, _>>()?;
     let matched = match nearest_game(&candidates, row.started_at) {
         Some(id) => Some(id),
@@ -109,7 +115,9 @@ fn find_or_create_game(tx: &Transaction, row: &ImportRow) -> Result<(i64, bool),
                        AND r.started_at BETWEEN ?1 - ?2 AND ?1 + ?2
                        AND NOT EXISTS (SELECT 1 FROM games g WHERE g.recording_id = r.id)",
                 )?
-                .query_map(params![row.started_at, MATCH_WINDOW_MS], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map(params![row.started_at, MATCH_WINDOW_MS], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
                 .collect::<Result<Vec<(i64, i64)>, _>>()?;
             match nearest_game(&recordings, row.started_at) {
                 Some(recording_id) => Some(ensure_game_in(tx, recording_id)?),
@@ -136,7 +144,10 @@ fn find_or_create_game(tx: &Transaction, row: &ImportRow) -> Result<(i64, bool),
 }
 
 fn fill_review(tx: &Transaction, game_id: i64, row: &ImportRow) -> Result<(), DbError> {
-    tx.execute("INSERT OR IGNORE INTO game_reviews (game_id) VALUES (?1)", [game_id])?;
+    tx.execute(
+        "INSERT OR IGNORE INTO game_reviews (game_id) VALUES (?1)",
+        [game_id],
+    )?;
     tx.execute(
         "UPDATE game_reviews SET
             game_rating = COALESCE(game_rating, ?2),
@@ -146,7 +157,15 @@ fn fill_review(tx: &Transaction, game_id: i64, row: &ImportRow) -> Result<(), Db
             smites_at_clear = COALESCE(smites_at_clear, ?6),
             deaths = COALESCE(deaths, ?7)
          WHERE game_id = ?1",
-        params![game_id, row.game, row.lane, row.mental, row.clear_ms, row.smites, row.deaths],
+        params![
+            game_id,
+            row.game,
+            row.lane,
+            row.mental,
+            row.clear_ms,
+            row.smites,
+            row.deaths
+        ],
     )?;
     Ok(())
 }
@@ -179,7 +198,10 @@ impl Db {
     /// Imports spreadsheet rows in one transaction. See the module docs for
     /// what each row becomes and why a second run is a no-op.
     pub fn import_review_rows(&self, rows: &[ImportRow]) -> Result<ImportReport, DbError> {
-        let mut report = ImportReport { rows: rows.len() as i64, ..Default::default() };
+        let mut report = ImportReport {
+            rows: rows.len() as i64,
+            ..Default::default()
+        };
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
 
@@ -242,7 +264,12 @@ impl Db {
                 }
             }
 
-            if let Some(label) = row.block.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+            if let Some(label) = row
+                .block
+                .as_deref()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+            {
                 by_label.entry(label.to_string()).or_default().push(game_id);
                 let entry = block_takeaways
                     .entry(label.to_string())
@@ -274,7 +301,9 @@ impl Db {
                 let mut seen: Vec<i64> = Vec::new();
                 for g in games {
                     let block: Option<i64> = tx
-                        .query_row("SELECT block_id FROM games WHERE id = ?1", [g], |r| r.get(0))
+                        .query_row("SELECT block_id FROM games WHERE id = ?1", [g], |r| {
+                            r.get(0)
+                        })
                         .optional()?
                         .flatten();
                     if let Some(b) = block
@@ -285,7 +314,9 @@ impl Db {
                 }
                 seen
             };
-            let Some((&into, rest)) = blocks.split_first() else { continue };
+            let Some((&into, rest)) = blocks.split_first() else {
+                continue;
+            };
             for &from in rest {
                 super::review::merge_blocks_in(&tx, into, from)?;
                 report.blocks_merged += 1;
@@ -306,8 +337,8 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
-    use super::super::review::{GameFacts, ObjectiveStatus, ReviewInput};
     use super::super::NewRecording;
+    use super::super::review::{GameFacts, ObjectiveStatus, ReviewInput};
     use super::*;
 
     const MIN: i64 = 60 * 1000;
@@ -326,7 +357,10 @@ mod tests {
             clear_ms: Some(178_000),
             smites: Some(1),
             deaths: Some(7),
-            objectives: vec!["Ward river at 2:45".into(), "Track the enemy jungler".into()],
+            objectives: vec![
+                "Ward river at 2:45".into(),
+                "Track the enemy jungler".into(),
+            ],
             takeaways: vec![format!("takeaway from line {line}")],
             block_takeaways: vec!["Stop after two losses".into()],
         }
@@ -337,7 +371,10 @@ mod tests {
     fn sheet() -> Vec<ImportRow> {
         let day2 = 24 * HOUR;
         let mut rows = vec![row(2, 0, "1"), row(3, 40 * MIN, "1"), row(4, day2, "2")];
-        rows[2].objectives = vec!["  • ward RIVER at 2:45. ".into(), "Hold wave before recall".into()];
+        rows[2].objectives = vec![
+            "  • ward RIVER at 2:45. ".into(),
+            "Hold wave before recall".into(),
+        ];
         rows[2].block_takeaways = vec![];
         rows
     }
@@ -348,8 +385,14 @@ mod tests {
 
     #[test]
     fn objectives_compare_by_normalised_text() {
-        assert_eq!(normalise("  • Ward RIVER   at 2:45. "), "ward river at 2:45");
-        assert_eq!(normalise("- Track the jungler"), normalise("track the jungler"));
+        assert_eq!(
+            normalise("  • Ward RIVER   at 2:45. "),
+            "ward river at 2:45"
+        );
+        assert_eq!(
+            normalise("- Track the jungler"),
+            normalise("track the jungler")
+        );
         assert_ne!(normalise("ward river"), normalise("ward tri"));
     }
 
@@ -357,7 +400,11 @@ mod tests {
     fn a_row_matches_the_nearest_game_within_five_minutes() {
         let games = [(1, 0), (2, 4 * MIN), (3, 20 * MIN)];
         assert_eq!(nearest_game(&games, 3 * MIN), Some(2));
-        assert_eq!(nearest_game(&games, 2 * MIN), Some(1), "a tie goes to the earlier");
+        assert_eq!(
+            nearest_game(&games, 2 * MIN),
+            Some(1),
+            "a tie goes to the earlier"
+        );
         assert_eq!(nearest_game(&games, 26 * MIN), None);
     }
 
@@ -368,13 +415,29 @@ mod tests {
 
         assert_eq!(report.rows, 3);
         assert_eq!(report.games_created, 3);
-        assert_eq!(report.objectives_created, 3, "the reworded ward objective is not a new one");
-        assert_eq!(report.takeaways_created, 3 + 1, "three game takeaways, one block takeaway");
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM game_reviews WHERE deaths = 7 AND lane_rating = 'neutral'"), 3);
+        assert_eq!(
+            report.objectives_created, 3,
+            "the reworded ward objective is not a new one"
+        );
+        assert_eq!(
+            report.takeaways_created,
+            3 + 1,
+            "three game takeaways, one block takeaway"
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM game_reviews WHERE deaths = 7 AND lane_rating = 'neutral'"
+            ),
+            3
+        );
         assert_eq!(count(&db, "SELECT COUNT(*) FROM game_objectives"), 6);
         assert_eq!(count(&db, "SELECT COUNT(DISTINCT block_id) FROM games"), 2);
         assert_eq!(
-            count(&db, "SELECT COUNT(*) FROM takeaways WHERE block_id IS NOT NULL AND body = 'Stop after two losses'"),
+            count(
+                &db,
+                "SELECT COUNT(*) FROM takeaways WHERE block_id IS NOT NULL AND body = 'Stop after two losses'"
+            ),
             1,
             "a block takeaway repeated on each row of the block is one takeaway"
         );
@@ -396,22 +459,45 @@ mod tests {
         let retired = db.list_objectives(Some(ObjectiveStatus::Retired)).unwrap();
         assert_eq!(retired.len(), 1);
         assert_eq!(retired[0].body, "Track the enemy jungler");
-        assert_eq!(retired[0].retired_at, Some(40 * MIN), "retired as of the last game that listed it");
+        assert_eq!(
+            retired[0].retired_at,
+            Some(40 * MIN),
+            "retired as of the last game that listed it"
+        );
     }
 
     #[test]
     fn importing_the_same_sheet_twice_changes_nothing() {
         let db = Db::open_temporary().unwrap();
         db.import_review_rows(&sheet()).unwrap();
-        let tables = ["games", "blocks", "game_reviews", "objectives", "game_objectives", "takeaways"];
-        let before: Vec<i64> = tables.iter().map(|t| count(&db, &format!("SELECT COUNT(*) FROM {t}"))).collect();
+        let tables = [
+            "games",
+            "blocks",
+            "game_reviews",
+            "objectives",
+            "game_objectives",
+            "takeaways",
+        ];
+        let before: Vec<i64> = tables
+            .iter()
+            .map(|t| count(&db, &format!("SELECT COUNT(*) FROM {t}")))
+            .collect();
 
         let again = db.import_review_rows(&sheet()).unwrap();
 
-        let after: Vec<i64> = tables.iter().map(|t| count(&db, &format!("SELECT COUNT(*) FROM {t}"))).collect();
+        let after: Vec<i64> = tables
+            .iter()
+            .map(|t| count(&db, &format!("SELECT COUNT(*) FROM {t}")))
+            .collect();
         assert_eq!(before, after);
         assert_eq!(
-            (again.games_created, again.games_matched, again.objectives_created, again.takeaways_created, again.blocks_merged),
+            (
+                again.games_created,
+                again.games_matched,
+                again.objectives_created,
+                again.takeaways_created,
+                again.blocks_merged
+            ),
             (0, 3, 0, 0, 0)
         );
     }
@@ -424,15 +510,21 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let recording = db.begin_recording("C:/vods/a.mp4", 3 * MIN, None).unwrap();
         let game = db.start_game(Some(recording), 3 * MIN).unwrap();
-        db.finish_game(game, &GameFacts {
-            champion: Some("Viego".into()),
-            ..Default::default()
-        })
+        db.finish_game(
+            game,
+            &GameFacts {
+                champion: Some("Viego".into()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-        db.upsert_review(game, &ReviewInput {
-            mental_rating: Some(MentalRating::Bad),
-            ..Default::default()
-        })
+        db.upsert_review(
+            game,
+            &ReviewInput {
+                mental_rating: Some(MentalRating::Bad),
+                ..Default::default()
+            },
+        )
         .unwrap();
 
         let report = db.import_review_rows(&[row(2, 0, "1")]).unwrap();
@@ -441,9 +533,16 @@ mod tests {
         let review = db.get_game_review(game).unwrap().unwrap();
         assert_eq!(review.game.recording_id, Some(recording));
         let saved = review.review.unwrap();
-        assert_eq!(saved.mental_rating, Some(MentalRating::Bad), "the app's answer wins");
+        assert_eq!(
+            saved.mental_rating,
+            Some(MentalRating::Bad),
+            "the app's answer wins"
+        );
         assert_eq!(saved.deaths, Some(7), "an empty field is filled");
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM games WHERE champion = 'Viego'"), 1);
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM games WHERE champion = 'Viego'"),
+            1
+        );
     }
 
     /// A recording from before WS9 has no game. The row makes its game,
@@ -467,7 +566,11 @@ mod tests {
         assert_eq!(count(&db, "SELECT COUNT(*) FROM games"), 1);
         let game = db.ensure_game_for_recording(recording).unwrap();
         let review = db.get_game_review(game).unwrap().unwrap();
-        assert_eq!(review.game.champion.as_deref(), Some("Ahri"), "the recording's own facts win");
+        assert_eq!(
+            review.game.champion.as_deref(),
+            Some("Ahri"),
+            "the recording's own facts win"
+        );
         assert_eq!(review.review.unwrap().deaths, Some(7));
     }
 
@@ -476,7 +579,9 @@ mod tests {
     #[test]
     fn rows_sharing_a_block_label_share_a_block() {
         let db = Db::open_temporary().unwrap();
-        let report = db.import_review_rows(&[row(2, 0, "7"), row(3, 3 * HOUR, "7")]).unwrap();
+        let report = db
+            .import_review_rows(&[row(2, 0, "7"), row(3, 3 * HOUR, "7")])
+            .unwrap();
         assert_eq!(report.blocks_merged, 1);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM blocks"), 1);
         assert_eq!(count(&db, "SELECT COUNT(DISTINCT block_id) FROM games"), 1);

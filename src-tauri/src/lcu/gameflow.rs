@@ -7,15 +7,15 @@
 //! connection yet — no League client is installed on the machine this was
 //! written on (DEVELOPMENT.md §9).
 
-use crate::{info, warn};
-use super::client::{basic_auth_header, LcuClientError, LcuHttpClient};
+use super::client::{LcuClientError, LcuHttpClient, basic_auth_header};
 use super::lockfile::LockfileInfo;
+use crate::{info, warn};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::tungstenite::Message;
 
 /// League's gameflow phases. `Unknown` is a deliberate catch-all so an
 /// unrecognized value from a client update never breaks parsing — we'd
@@ -180,7 +180,10 @@ pub async fn watch<F>(
 {
     loop {
         if let Err(e) = watch_via_websocket(lockfile, http, &mut on_update).await {
-            warn!("lcu", "websocket unavailable ({e}), falling back to polling");
+            warn!(
+                "lcu",
+                "websocket unavailable ({e}), falling back to polling"
+            );
             watch_via_polling(http, poll_interval, &mut on_update).await;
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -234,10 +237,7 @@ async fn watch_via_websocket<F>(
 where
     F: FnMut(GameflowUpdate) + Send,
 {
-    let mut request = lockfile
-        .ws_url()
-        .into_client_request()
-        .map_err(Box::new)?;
+    let mut request = lockfile.ws_url().into_client_request().map_err(Box::new)?;
     request.headers_mut().insert(
         AUTHORIZATION,
         basic_auth_header(&lockfile.password).parse()?,
@@ -281,7 +281,10 @@ where
     // *subscribed* to it are two different claims, and a client that accepts
     // the connection and then refuses the subscribe would otherwise look
     // identical to one that works.
-    info!("lcu", "subscribed to gameflow events; phases arrive on the socket");
+    info!(
+        "lcu",
+        "subscribed to gameflow events; phases arrive on the socket"
+    );
 
     // Read the current phase *after* subscribing, never before: a change
     // landing between the two would then be delivered by the socket rather
@@ -477,8 +480,8 @@ fn parse_gameflow_event(text: &str) -> Option<GameflowUpdate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
     use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
     // --- What one socket's life looked like (#146) ------------------------
 
@@ -540,7 +543,11 @@ mod tests {
         assert_eq!(tally.ping, 1);
         assert_eq!(tally.pong, 1);
         assert_eq!(tally.binary, 1);
-        assert!(tally.to_string().starts_with("2 text, 1 binary, 1 ping, 1 pong;"));
+        assert!(
+            tally
+                .to_string()
+                .starts_with("2 text, 1 binary, 1 ping, 1 pong;")
+        );
     }
 
     /// The close frame is the last thing a well-behaved peer sends, so the
@@ -562,7 +569,6 @@ mod tests {
             "0 text, 0 binary, 30 ping, 0 pong; peer closed (code 1001, \"\")"
         );
     }
-
 
     fn session(json: &str) -> SessionDto {
         serde_json::from_str(json).unwrap()

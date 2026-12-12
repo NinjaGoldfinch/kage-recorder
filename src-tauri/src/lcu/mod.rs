@@ -11,16 +11,16 @@ pub mod champions;
 pub mod client;
 pub mod gameflow;
 pub mod lockfile;
+pub mod match_data;
 /// Only the dev portal reaches this so far — the row columns it feeds land
 /// with migration 10 (#149). Clippy runs without `--all-targets`, so its
 /// own tests do not count as use (CLAUDE.md).
 #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
 pub mod ranked;
-pub mod match_data;
 pub mod timeline;
 
 pub use client::LcuHttpClient;
-pub use gameflow::{fetch_session, GameflowPhase, GameIdentity};
+pub use gameflow::{GameIdentity, GameflowPhase, fetch_session};
 
 #[allow(unused_imports)]
 pub use client::LcuClientError;
@@ -33,13 +33,13 @@ pub use gameflow::{GameflowSource, GameflowUpdate};
 pub use lockfile::{LockfileError, LockfileInfo, LockfileState};
 #[allow(unused_imports)]
 pub use match_data::{
-    fetch_match_summary, fetch_recent_games, fetch_participants, fetch_sides, MatchDataError, MatchSummary,
-    ParticipantSummary, PlayedGame, Sides, participants_from_documents,
+    MatchDataError, MatchSummary, ParticipantSummary, PlayedGame, Sides, fetch_match_summary,
+    fetch_participants, fetch_recent_games, fetch_sides, participants_from_documents,
     platform_from_match_document,
 };
 // `GoldPoint` is deliberately not re-exported: the one caller never names
 // it, and `-D warnings` fails on a re-export nothing uses — this line has no
 // `allow` above it, unlike the group of external re-exports. It stays public
 // on `timeline` for whoever does name it.
-pub use timeline::fetch_gold_series;
 pub use champions::{champion_name, champion_names};
+pub use timeline::fetch_gold_series;

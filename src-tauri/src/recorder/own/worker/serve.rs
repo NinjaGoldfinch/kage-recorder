@@ -69,7 +69,11 @@ pub struct Stopped {
 impl Stopped {
     /// A stop with nothing to stop, or none to ask.
     pub fn failed(why: impl Into<String>) -> Stopped {
-        Stopped { result: Err(why.into()), summary: None, problems: Vec::new() }
+        Stopped {
+            result: Err(why.into()),
+            summary: None,
+            problems: Vec::new(),
+        }
     }
 }
 
@@ -120,14 +124,19 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
         }
         other => {
             let reason = match other {
-                Line::Message(Request::Hello { protocol }) => format!(
-                    "the daemon speaks protocol {protocol}, this worker {PROTOCOL_VERSION}"
-                ),
+                Line::Message(Request::Hello { protocol }) => {
+                    format!("the daemon speaks protocol {protocol}, this worker {PROTOCOL_VERSION}")
+                }
                 Line::Message(request) => format!("{request:?} before hello"),
                 Line::Garbled(line) => format!("not a request: {line}"),
                 Line::Eof => unreachable!("matched above"),
             };
-            let _ = protocol::write_line(writer, &Reply::Refused { reason: reason.clone() });
+            let _ = protocol::write_line(
+                writer,
+                &Reply::Refused {
+                    reason: reason.clone(),
+                },
+            );
             return Exit::Refused(reason);
         }
     }
@@ -138,7 +147,9 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
         let request = match protocol::read_line::<Request>(reader) {
             Line::Eof => return Exit::Disconnected,
             Line::Garbled(line) => {
-                let refused = Reply::Refused { reason: format!("not a request: {line}") };
+                let refused = Reply::Refused {
+                    reason: format!("not a request: {line}"),
+                };
                 if protocol::write_line(writer, &refused).is_err() {
                     return Exit::Disconnected;
                 }
@@ -152,8 +163,12 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
             origin_due = false;
         }
         let reply = match request {
-            Request::Hello { .. } => Reply::Refused { reason: "hello twice".to_string() },
-            Request::Prepare => Reply::Prepared { result: host.prepare() },
+            Request::Hello { .. } => Reply::Refused {
+                reason: "hello twice".to_string(),
+            },
+            Request::Prepare => Reply::Prepared {
+                result: host.prepare(),
+            },
             Request::Start { path, plan, video } => {
                 let result = host.start(path, plan, video);
                 origin_due = result.is_ok();
@@ -164,15 +179,30 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
                     host.origin(qpc_hns);
                     continue;
                 }
-                Reply::Refused { reason: "an origin with no start waiting for it".to_string() }
+                Reply::Refused {
+                    reason: "an origin with no start waiting for it".to_string(),
+                }
             }
             Request::Stop => {
-                let Stopped { result, summary, problems } = host.stop();
-                Reply::Stopped { result, summary, problems }
+                let Stopped {
+                    result,
+                    summary,
+                    problems,
+                } = host.stop();
+                Reply::Stopped {
+                    result,
+                    summary,
+                    problems,
+                }
             }
-            Request::Check { path, plan, video, seconds } => {
-                Reply::Checked { result: host.check(path, plan, video, seconds) }
-            }
+            Request::Check {
+                path,
+                plan,
+                video,
+                seconds,
+            } => Reply::Checked {
+                result: host.check(path, plan, video, seconds),
+            },
             Request::Release => return Exit::Released,
         };
         if protocol::write_line(writer, &reply).is_err() {
@@ -235,7 +265,9 @@ mod tests {
     impl Host for Fake {
         fn prepare(&mut self) -> Result<Status, String> {
             self.calls.push("prepare".into());
-            Ok(Status::Ready { encoder: "fake".into() })
+            Ok(Status::Ready {
+                encoder: "fake".into(),
+            })
         }
 
         fn start(
@@ -250,8 +282,16 @@ mod tests {
                 return Err("no window".into());
             }
             self.recording = true;
-            let status = Status::Ready { encoder: "fake".into() };
-            Ok(Started { status, audio: plan, summary: None, problems: Vec::new(), found_microphone: None })
+            let status = Status::Ready {
+                encoder: "fake".into(),
+            };
+            Ok(Started {
+                status,
+                audio: plan,
+                summary: None,
+                problems: Vec::new(),
+                found_microphone: None,
+            })
         }
 
         fn origin(&mut self, qpc_hns: i64) {
@@ -262,7 +302,11 @@ mod tests {
             self.calls.push("stop".into());
             if std::mem::take(&mut self.recording) {
                 let summary = Some("own: stopped x.mp4".into());
-                Stopped { result: Ok(None), summary, problems: vec![unplugged()] }
+                Stopped {
+                    result: Ok(None),
+                    summary,
+                    problems: vec![unplugged()],
+                }
             } else {
                 Stopped::failed("not recording")
             }
@@ -275,18 +319,24 @@ mod tests {
             _video: VideoParams,
             seconds: u32,
         ) -> Result<CheckRun, String> {
-            self.calls.push(format!("check {} {seconds}", path.display()));
+            self.calls
+                .push(format!("check {} {seconds}", path.display()));
             if path.as_os_str() == "refuse" {
                 return Err("no window".into());
             }
             Ok(CheckRun {
-                status: Status::Ready { encoder: "fake".into() },
+                status: Status::Ready {
+                    encoder: "fake".into(),
+                },
                 width: 640,
                 height: 360,
                 ticks: 60,
                 frames: 30,
                 sources: Vec::new(),
-                audio: AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+                audio: AudioLayout {
+                    sources: Vec::new(),
+                    tracks: Vec::new(),
+                },
                 problems: Vec::new(),
                 finalized: Ok(None),
             })
@@ -295,7 +345,11 @@ mod tests {
         fn release(&mut self) {
             // A recording in flight is finalized here, which is what EOF
             // has to reach.
-            let finalized = if std::mem::take(&mut self.recording) { " (finalized)" } else { "" };
+            let finalized = if std::mem::take(&mut self.recording) {
+                " (finalized)"
+            } else {
+                ""
+            };
             self.calls.push(format!("release{finalized}"));
         }
     }
@@ -329,11 +383,16 @@ mod tests {
     }
 
     fn no_audio() -> AudioLayout {
-        AudioLayout { sources: Vec::new(), tracks: Vec::new() }
+        AudioLayout {
+            sources: Vec::new(),
+            tracks: Vec::new(),
+        }
     }
 
     fn hello() -> Request {
-        Request::Hello { protocol: PROTOCOL_VERSION }
+        Request::Hello {
+            protocol: PROTOCOL_VERSION,
+        }
     }
 
     #[test]
@@ -342,7 +401,11 @@ mod tests {
         let sharper = params(VideoQuality::Sharper);
         let input = lines(&[
             hello(),
-            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: sharper },
+            Request::Start {
+                path: "x.mp4".into(),
+                plan: no_audio(),
+                video: sharper,
+            },
             Request::Release,
         ]);
         let mut output = Vec::new();
@@ -372,10 +435,18 @@ mod tests {
         let mut output = Vec::new();
         let mut host = Fake::default();
         assert_eq!(serve(&input[..], &mut output, &mut host), Exit::Released);
-        assert_eq!(host.calls, ["check c.mp4 2", "check refuse 2", "release"].map(String::from));
+        assert_eq!(
+            host.calls,
+            ["check c.mp4 2", "check refuse 2", "release"].map(String::from)
+        );
         let replies = replies(&output);
         assert!(matches!(&replies[1], Reply::Checked { result: Ok(run) } if run.frames == 30));
-        assert_eq!(replies[2], Reply::Checked { result: Err("no window".into()) });
+        assert_eq!(
+            replies[2],
+            Reply::Checked {
+                result: Err("no window".into())
+            }
+        );
     }
 
     #[test]
@@ -383,7 +454,11 @@ mod tests {
         let input = lines(&[
             hello(),
             Request::Prepare,
-            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: VideoParams::default() },
+            Request::Start {
+                path: "x.mp4".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+            },
             Request::Origin { qpc_hns: 1234 },
             Request::Stop,
             Request::Release,
@@ -396,7 +471,13 @@ mod tests {
             ["prepare", "start x.mp4", "origin 1234", "stop", "release"].map(String::from)
         );
         let replies = replies(&output);
-        assert!(matches!(replies[0], Reply::Hello { protocol: PROTOCOL_VERSION, .. }));
+        assert!(matches!(
+            replies[0],
+            Reply::Hello {
+                protocol: PROTOCOL_VERSION,
+                ..
+            }
+        ));
         assert!(matches!(replies[1], Reply::Prepared { result: Ok(_) }));
         assert!(matches!(replies[2], Reply::Started { result: Ok(_) }));
         // What the host reports as lost reaches the daemon with the stop.
@@ -408,7 +489,11 @@ mod tests {
                 problems: vec![unplugged()],
             }
         );
-        assert_eq!(replies.len(), 4, "the origin and the release are not answered");
+        assert_eq!(
+            replies.len(),
+            4,
+            "the origin and the release are not answered"
+        );
     }
 
     /// EOF mid-recording: the recording is finalized and the loop returns;
@@ -417,7 +502,11 @@ mod tests {
     fn eof_mid_recording_finalizes_and_exits_cleanly() {
         let input = lines(&[
             hello(),
-            Request::Start { path: "x.mp4".into(), plan: no_audio(), video: VideoParams::default() },
+            Request::Start {
+                path: "x.mp4".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+            },
             Request::Origin { qpc_hns: 1 },
         ]);
         let mut host = Fake::default();
@@ -444,27 +533,42 @@ mod tests {
         input.extend_from_slice(br#"{"type":"sto"#);
         let mut output = Vec::new();
         let mut host = Fake::default();
-        assert_eq!(serve(&input[..], &mut output, &mut host), Exit::Disconnected);
+        assert_eq!(
+            serve(&input[..], &mut output, &mut host),
+            Exit::Disconnected
+        );
         assert!(matches!(replies(&output)[1], Reply::Refused { .. }));
     }
 
     #[test]
     fn a_wrong_version_is_refused_and_exits_non_zero() {
-        let input = lines(&[Request::Hello { protocol: PROTOCOL_VERSION + 1 }, Request::Prepare]);
+        let input = lines(&[
+            Request::Hello {
+                protocol: PROTOCOL_VERSION + 1,
+            },
+            Request::Prepare,
+        ]);
         let mut output = Vec::new();
         let mut host = Fake::default();
         let exit = serve(&input[..], &mut output, &mut host);
         assert!(matches!(exit, Exit::Refused(_)));
         assert_eq!(exit.code(), 2);
         assert!(matches!(replies(&output)[..], [Reply::Refused { .. }]));
-        assert_eq!(host.calls, ["release"], "nothing but the release reached the host");
+        assert_eq!(
+            host.calls,
+            ["release"],
+            "nothing but the release reached the host"
+        );
     }
 
     #[test]
     fn a_request_before_hello_is_refused() {
         let input = lines(&[Request::Prepare]);
         let mut host = Fake::default();
-        assert!(matches!(serve(&input[..], Vec::new(), &mut host), Exit::Refused(_)));
+        assert!(matches!(
+            serve(&input[..], Vec::new(), &mut host),
+            Exit::Refused(_)
+        ));
     }
 
     /// A garbled line is answered, and the loop carries on.
@@ -487,14 +591,22 @@ mod tests {
         let input = lines(&[
             hello(),
             Request::Origin { qpc_hns: 5 },
-            Request::Start { path: "refuse".into(), plan: no_audio(), video: VideoParams::default() },
+            Request::Start {
+                path: "refuse".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+            },
             Request::Origin { qpc_hns: 6 },
             Request::Release,
         ]);
         let mut output = Vec::new();
         let mut host = Fake::default();
         serve(&input[..], &mut output, &mut host);
-        assert!(!host.calls.iter().any(|c| c.starts_with("origin")), "{:?}", host.calls);
+        assert!(
+            !host.calls.iter().any(|c| c.starts_with("origin")),
+            "{:?}",
+            host.calls
+        );
         let replies = replies(&output);
         assert!(matches!(replies[1], Reply::Refused { .. }));
         assert!(matches!(replies[2], Reply::Started { result: Err(_) }));

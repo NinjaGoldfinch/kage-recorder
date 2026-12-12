@@ -100,7 +100,10 @@ impl Choice {
 /// a fallback with the reason.
 pub fn rank(adapters: &[Adapter], encoders: &[Encoder]) -> Choice {
     for vendor in PREFERENCE {
-        let Some(adapter) = adapters.iter().position(|a| !a.software && a.vendor == vendor) else {
+        let Some(adapter) = adapters
+            .iter()
+            .position(|a| !a.software && a.vendor == vendor)
+        else {
             continue;
         };
         let encoder = encoders
@@ -129,7 +132,10 @@ fn no_hardware_reason(adapters: &[Adapter], encoders: &[Encoder]) -> String {
     }
     if hardware.is_empty() {
         let names: Vec<&str> = gpus.iter().map(|a| a.name.as_str()).collect();
-        return format!("no hardware H.264 encoder is installed for {}", names.join(", "));
+        return format!(
+            "no hardware H.264 encoder is installed for {}",
+            names.join(", ")
+        );
     }
     let offered: Vec<String> = hardware
         .iter()
@@ -244,9 +250,14 @@ pub fn choose(adapters: &[Adapter], encoders: &[Encoder], force_software: bool) 
         return rank(adapters, encoders);
     }
     match encoders.iter().position(|e| !e.hardware) {
-        Some(encoder) => Choice::SoftwareFallback { encoder, reason: FORCED_SOFTWARE_REASON.to_string() },
+        Some(encoder) => Choice::SoftwareFallback {
+            encoder,
+            reason: FORCED_SOFTWARE_REASON.to_string(),
+        },
         None => Choice::Unavailable {
-            reason: format!("{FORCED_SOFTWARE_REASON}, but Media Foundation offers no software H.264 encoder"),
+            reason: format!(
+                "{FORCED_SOFTWARE_REASON}, but Media Foundation offers no software H.264 encoder"
+            ),
         },
     }
 }
@@ -325,13 +336,18 @@ pub fn describe_device(adapter: &str, got: DeviceAsk, refused: &[(DeviceAsk, Str
     if refused.is_empty() {
         return label;
     }
-    format!("{label}, made without asking for video support (refused: {})", join_refusals(refused))
+    format!(
+        "{label}, made without asking for video support (refused: {})",
+        join_refusals(refused)
+    )
 }
 
 /// Every refusal as one string, for the error when no request was accepted.
 pub fn join_refusals(refused: &[(DeviceAsk, String)]) -> String {
-    let parts: Vec<String> =
-        refused.iter().map(|(ask, error)| format!("{}: {error}", ask_text(*ask))).collect();
+    let parts: Vec<String> = refused
+        .iter()
+        .map(|(ask, error)| format!("{}: {error}", ask_text(*ask)))
+        .collect();
     parts.join("; ")
 }
 
@@ -347,7 +363,9 @@ pub fn join_refusals(refused: &[(DeviceAsk, String)]) -> String {
 /// be.
 pub fn audio_layout(preset: &AudioPreset) -> Result<AudioLayout, String> {
     let layout = preset.layout();
-    layout.validate().map_err(|e| format!("the audio preset cannot be recorded: {e}"))?;
+    layout
+        .validate()
+        .map_err(|e| format!("the audio preset cannot be recorded: {e}"))?;
     Ok(layout)
 }
 
@@ -361,12 +379,18 @@ mod tests {
     }
 
     fn software_choice() -> Choice {
-        Choice::SoftwareFallback { encoder: 0, reason: "r".to_string() }
+        Choice::SoftwareFallback {
+            encoder: 0,
+            reason: "r".to_string(),
+        }
     }
 
     #[test]
     fn the_hardware_path_asks_once_with_video_support() {
-        let choice = Choice::Hardware { encoder: 0, adapter: 0 };
+        let choice = Choice::Hardware {
+            encoder: 0,
+            adapter: 0,
+        };
         let first = ask(DeviceSource::ChosenAdapter, true);
         assert_eq!(next_device(&choice, &[]), Some(first));
         assert_eq!(next_device(&choice, &[first]), None);
@@ -389,15 +413,23 @@ mod tests {
         let choice = software_choice();
         let a = ask(DeviceSource::ChosenAdapter, true);
         let b = ask(DeviceSource::ChosenAdapter, false);
-        assert_eq!(next_device(&choice, &[b, a]), Some(ask(DeviceSource::Warp, false)));
+        assert_eq!(
+            next_device(&choice, &[b, a]),
+            Some(ask(DeviceSource::Warp, false))
+        );
         assert_eq!(next_device(&choice, &[b]), Some(a));
         // A request that is not in the sequence changes nothing.
-        assert_eq!(next_device(&choice, &[ask(DeviceSource::Warp, true)]), Some(a));
+        assert_eq!(
+            next_device(&choice, &[ask(DeviceSource::Warp, true)]),
+            Some(a)
+        );
     }
 
     #[test]
     fn an_unavailable_backend_asks_for_no_device() {
-        let choice = Choice::Unavailable { reason: "none".to_string() };
+        let choice = Choice::Unavailable {
+            reason: "none".to_string(),
+        };
         assert_eq!(next_device(&choice, &[]), None);
     }
 
@@ -405,7 +437,10 @@ mod tests {
     fn a_device_that_came_first_time_is_named_as_it_always_was() {
         let first = ask(DeviceSource::ChosenAdapter, true);
         assert_eq!(device_label("NVIDIA GeForce", first), "NVIDIA GeForce");
-        assert_eq!(describe_device("NVIDIA GeForce", first, &[]), "NVIDIA GeForce");
+        assert_eq!(
+            describe_device("NVIDIA GeForce", first, &[]),
+            "NVIDIA GeForce"
+        );
     }
 
     #[test]
@@ -417,7 +452,10 @@ mod tests {
             device_label("Microsoft Basic Render Driver", b),
             "Microsoft Basic Render Driver (video support not asked for)"
         );
-        assert_eq!(device_label("Microsoft Basic Render Driver", w), "WARP (video support not asked for)");
+        assert_eq!(
+            device_label("Microsoft Basic Render Driver", w),
+            "WARP (video support not asked for)"
+        );
         let line = describe_device(
             "Microsoft Basic Render Driver",
             b,
@@ -430,8 +468,16 @@ mod tests {
              failed: (0x887A0004))"
         );
         let line = describe_device("X", w, &[(a, "e1".to_string()), (b, "e2".to_string())]);
-        assert!(line.starts_with("WARP (video support not asked for)"), "{line}");
-        assert!(line.contains("the adapter, with video support: e1; the adapter, without video support: e2"), "{line}");
+        assert!(
+            line.starts_with("WARP (video support not asked for)"),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "the adapter, with video support: e1; the adapter, without video support: e2"
+            ),
+            "{line}"
+        );
         assert_eq!(
             join_refusals(&[(a, "e1".to_string()), (w, "e3".to_string())]),
             "the adapter, with video support: e1; WARP, without video support: e3"
@@ -439,19 +485,35 @@ mod tests {
     }
 
     fn gpu(name: &str, vendor: u32) -> Adapter {
-        Adapter { name: name.to_string(), vendor, software: false }
+        Adapter {
+            name: name.to_string(),
+            vendor,
+            software: false,
+        }
     }
 
     fn basic_render() -> Adapter {
-        Adapter { name: "Microsoft Basic Render Driver".to_string(), vendor: 0x1414, software: true }
+        Adapter {
+            name: "Microsoft Basic Render Driver".to_string(),
+            vendor: 0x1414,
+            software: true,
+        }
     }
 
     fn hw(name: &str, vendor: &str) -> Encoder {
-        Encoder { name: name.to_string(), vendor: Some(vendor.to_string()), hardware: true }
+        Encoder {
+            name: name.to_string(),
+            vendor: Some(vendor.to_string()),
+            hardware: true,
+        }
     }
 
     fn software() -> Encoder {
-        Encoder { name: "H264 Encoder MFT".to_string(), vendor: None, hardware: false }
+        Encoder {
+            name: "H264 Encoder MFT".to_string(),
+            vendor: None,
+            hardware: false,
+        }
     }
 
     #[test]
@@ -466,8 +528,17 @@ mod tests {
 
     #[test]
     fn nvidia_only() {
-        let choice = rank(&[gpu("RTX", VENDOR_NVIDIA)], &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")]);
-        assert_eq!(choice, Choice::Hardware { encoder: 0, adapter: 0 });
+        let choice = rank(
+            &[gpu("RTX", VENDOR_NVIDIA)],
+            &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")],
+        );
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 0,
+                adapter: 0
+            }
+        );
         assert!(!choice.is_fallback());
     }
 
@@ -477,7 +548,13 @@ mod tests {
             &[gpu("RTX", VENDOR_NVIDIA), basic_render()],
             &[software(), hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")],
         );
-        assert_eq!(choice, Choice::Hardware { encoder: 1, adapter: 0 });
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 1,
+                adapter: 0
+            }
+        );
     }
 
     #[test]
@@ -487,7 +564,10 @@ mod tests {
             panic!("{choice:?}");
         };
         assert_eq!(*encoder, 0);
-        assert!(reason.contains("no hardware H.264 encoder is installed"), "{reason}");
+        assert!(
+            reason.contains("no hardware H.264 encoder is installed"),
+            "{reason}"
+        );
         assert!(choice.is_fallback());
     }
 
@@ -496,7 +576,10 @@ mod tests {
         let choice = rank(&[basic_render()], &[software()]);
         assert_eq!(
             choice,
-            Choice::SoftwareFallback { encoder: 0, reason: "no hardware GPU was found".to_string() }
+            Choice::SoftwareFallback {
+                encoder: 0,
+                reason: "no hardware GPU was found".to_string()
+            }
         );
     }
 
@@ -511,29 +594,62 @@ mod tests {
     fn a_hybrid_laptop_with_its_igpu_first_uses_the_discrete_gpu() {
         let choice = rank(
             &[gpu("Intel UHD", VENDOR_INTEL), gpu("RTX", VENDOR_NVIDIA)],
-            &[hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086"), hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")],
+            &[
+                hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086"),
+                hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"),
+            ],
         );
-        assert_eq!(choice, Choice::Hardware { encoder: 1, adapter: 1 });
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 1,
+                adapter: 1
+            }
+        );
     }
 
     #[test]
     fn amd_is_preferred_over_intel() {
         let choice = rank(
             &[gpu("Intel UHD", VENDOR_INTEL), gpu("Radeon", VENDOR_AMD)],
-            &[hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086"), hw("AMDh264Encoder", "VEN_1002")],
+            &[
+                hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086"),
+                hw("AMDh264Encoder", "VEN_1002"),
+            ],
         );
-        assert_eq!(choice, Choice::Hardware { encoder: 1, adapter: 1 });
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 1,
+                adapter: 1
+            }
+        );
     }
 
     #[test]
     fn intel_alone_is_used() {
-        let choice = rank(&[gpu("Intel UHD", VENDOR_INTEL)], &[software(), hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086")]);
-        assert_eq!(choice, Choice::Hardware { encoder: 1, adapter: 0 });
+        let choice = rank(
+            &[gpu("Intel UHD", VENDOR_INTEL)],
+            &[
+                software(),
+                hw("Intel Quick Sync H.264 Encoder MFT", "VEN_8086"),
+            ],
+        );
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 1,
+                adapter: 0
+            }
+        );
     }
 
     #[test]
     fn an_unparseable_vendor_string_is_not_usable() {
-        let choice = rank(&[gpu("RTX", VENDOR_NVIDIA)], &[hw("Mystery MFT", "NVIDIA"), software()]);
+        let choice = rank(
+            &[gpu("RTX", VENDOR_NVIDIA)],
+            &[hw("Mystery MFT", "NVIDIA"), software()],
+        );
         let Choice::SoftwareFallback { encoder, reason } = &choice else {
             panic!("{choice:?}");
         };
@@ -545,15 +661,24 @@ mod tests {
     fn an_encoder_for_a_gpu_that_is_not_there_is_not_usable() {
         // #224's shape: the encoder's vendor matches no adapter. That degrades
         // to software rather than refusing to record.
-        let choice = rank(&[gpu("Radeon", VENDOR_AMD)], &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"), software()]);
+        let choice = rank(
+            &[gpu("Radeon", VENDOR_AMD)],
+            &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"), software()],
+        );
         assert!(choice.is_fallback(), "{choice:?}");
     }
 
     #[test]
     fn a_software_adapter_does_not_count_as_a_gpu() {
         // The Basic Render Driver with a spoofed vendor must not pair.
-        let adapter = Adapter { software: true, ..gpu("Basic", VENDOR_NVIDIA) };
-        let choice = rank(&[adapter], &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"), software()]);
+        let adapter = Adapter {
+            software: true,
+            ..gpu("Basic", VENDOR_NVIDIA)
+        };
+        let choice = rank(
+            &[adapter],
+            &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"), software()],
+        );
         assert!(choice.is_fallback(), "{choice:?}");
     }
 
@@ -561,9 +686,18 @@ mod tests {
     fn the_first_matching_encoder_in_media_foundations_order_wins() {
         let choice = rank(
             &[gpu("RTX", VENDOR_NVIDIA)],
-            &[hw("NVIDIA first", "VEN_10DE"), hw("NVIDIA second", "VEN_10DE")],
+            &[
+                hw("NVIDIA first", "VEN_10DE"),
+                hw("NVIDIA second", "VEN_10DE"),
+            ],
         );
-        assert_eq!(choice, Choice::Hardware { encoder: 0, adapter: 0 });
+        assert_eq!(
+            choice,
+            Choice::Hardware {
+                encoder: 0,
+                adapter: 0
+            }
+        );
     }
 
     /// Pins the floor. Changing it is a decision with a source behind it
@@ -576,17 +710,23 @@ mod tests {
             (18_362, false), // 1903: WGC window capture, no process loopback
             (18_363, false), // 1909
             (19_040, false),
-            (19_041, true),  // 2004: where OBS enables process loopback
-            (19_045, true),  // Windows 10 22H2, the last Windows 10
-            (20_348, true),  // Server 2022, Microsoft's documented floor
-            (22_000, true),  // Windows 11 21H2
-            (26_200, true),  // the verification box (DEVELOPMENT.md §16)
+            (19_041, true), // 2004: where OBS enables process loopback
+            (19_045, true), // Windows 10 22H2, the last Windows 10
+            (20_348, true), // Server 2022, Microsoft's documented floor
+            (22_000, true), // Windows 11 21H2
+            (26_200, true), // the verification box (DEVELOPMENT.md §16)
         ] {
             assert_eq!(availability(build).is_none(), runs, "build {build}");
         }
         let reason = availability(18_363).unwrap();
-        assert!(reason.contains("19041") && reason.contains("18363"), "{reason}");
-        assert!(!reason.contains("Windows 11"), "Windows 10 2004 is enough: {reason}");
+        assert!(
+            reason.contains("19041") && reason.contains("18363"),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains("Windows 11"),
+            "Windows 10 2004 is enough: {reason}"
+        );
     }
 
     #[test]
@@ -596,17 +736,30 @@ mod tests {
         for value in [None, Some(""), Some("0"), Some("true"), Some("yes")] {
             assert!(!floor_ignored(true, value), "{value:?}");
         }
-        assert!(!floor_ignored(false, Some("1")), "a release build never honours it");
+        assert!(
+            !floor_ignored(false, Some("1")),
+            "a release build never honours it"
+        );
     }
 
     #[test]
     fn the_software_override_is_devtools_only_and_needs_exactly_1() {
         assert_eq!(FORCE_SOFTWARE_ENV, "KAGE_FORCE_SOFTWARE_ENCODER");
         assert!(software_forced(true, Some("1")));
-        for value in [None, Some(""), Some("0"), Some("true"), Some("yes"), Some(" 1")] {
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some("yes"),
+            Some(" 1"),
+        ] {
             assert!(!software_forced(true, value), "{value:?}");
         }
-        assert!(!software_forced(false, Some("1")), "a release build never honours it");
+        assert!(
+            !software_forced(false, Some("1")),
+            "a release build never honours it"
+        );
     }
 
     /// In this build, the override is honoured exactly when `devtools` is on:
@@ -615,7 +768,10 @@ mod tests {
     #[test]
     fn this_build_honours_the_software_override_only_with_devtools() {
         let set = |name: &str| (name == FORCE_SOFTWARE_ENV).then(|| "1".to_string());
-        assert_eq!(software_forced_in_this_build(set), cfg!(feature = "devtools"));
+        assert_eq!(
+            software_forced_in_this_build(set),
+            cfg!(feature = "devtools")
+        );
         assert!(!software_forced_in_this_build(|_| None));
         assert!(!software_forced_in_this_build(|_| Some("0".to_string())));
     }
@@ -631,8 +787,17 @@ mod tests {
     fn forcing_software_takes_the_software_mft_over_hardware_as_a_fallback() {
         let adapters = [gpu("RTX", VENDOR_NVIDIA), basic_render()];
         let encoders = [hw("NVIDIA H.264 Encoder MFT", "VEN_10DE"), software()];
-        assert_eq!(choose(&adapters, &encoders, false), rank(&adapters, &encoders));
-        assert_eq!(choose(&adapters, &encoders, false), Choice::Hardware { encoder: 0, adapter: 0 });
+        assert_eq!(
+            choose(&adapters, &encoders, false),
+            rank(&adapters, &encoders)
+        );
+        assert_eq!(
+            choose(&adapters, &encoders, false),
+            Choice::Hardware {
+                encoder: 0,
+                adapter: 0
+            }
+        );
 
         let forced = choose(&adapters, &encoders, true);
         assert_eq!(
@@ -647,27 +812,54 @@ mod tests {
 
     #[test]
     fn forcing_software_with_no_software_mft_is_unavailable_not_hardware() {
-        let choice = choose(&[gpu("RTX", VENDOR_NVIDIA)], &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")], true);
-        let Choice::Unavailable { reason } = &choice else { panic!("{choice:?}") };
-        assert!(reason.contains(FORCED_SOFTWARE_REASON) && reason.contains("no software"), "{reason}");
+        let choice = choose(
+            &[gpu("RTX", VENDOR_NVIDIA)],
+            &[hw("NVIDIA H.264 Encoder MFT", "VEN_10DE")],
+            true,
+        );
+        let Choice::Unavailable { reason } = &choice else {
+            panic!("{choice:?}")
+        };
+        assert!(
+            reason.contains(FORCED_SOFTWARE_REASON) && reason.contains("no software"),
+            "{reason}"
+        );
     }
 
     #[test]
     fn every_preset_is_recorded_since_238() {
         for preset in [
             AudioPreset::Game,
-            AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
-            AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1.00000000}.{abc}".into()), mic_name: None, mic_container_id: None },
+            AudioPreset::GameMic {
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
+            },
+            AudioPreset::GameMicDiscord {
+                mic_device_id: Some("{0.0.1.00000000}.{abc}".into()),
+                mic_name: None,
+                mic_container_id: None,
+            },
             AudioPreset::Desktop,
             AudioPreset::Unknown,
         ] {
-            assert_eq!(audio_layout(&preset).unwrap(), preset.layout(), "{preset:?}");
+            assert_eq!(
+                audio_layout(&preset).unwrap(),
+                preset.layout(),
+                "{preset:?}"
+            );
         }
         let desktop_only = AudioPreset::Custom {
             sources: vec![AudioSourceKind::Desktop],
-            tracks: vec![AudioTrackSpec { label: "Desktop".into(), sources: vec![0] }],
+            tracks: vec![AudioTrackSpec {
+                label: "Desktop".into(),
+                sources: vec![0],
+            }],
         };
-        assert_eq!(audio_layout(&desktop_only).unwrap().tracks[0].label, "Desktop");
+        assert_eq!(
+            audio_layout(&desktop_only).unwrap().tracks[0].label,
+            "Desktop"
+        );
     }
 
     /// A hand-edited `Custom` row that points at a source it does not define
@@ -676,11 +868,20 @@ mod tests {
     fn a_custom_layout_that_is_not_one_is_refused() {
         let broken = AudioPreset::Custom {
             sources: vec![AudioSourceKind::Game],
-            tracks: vec![AudioTrackSpec { label: "Nope".into(), sources: vec![3] }],
+            tracks: vec![AudioTrackSpec {
+                label: "Nope".into(),
+                sources: vec![3],
+            }],
         };
         let reason = audio_layout(&broken).unwrap_err();
-        assert!(reason.contains("cannot be recorded") && reason.contains("source 3"), "{reason}");
-        let empty = AudioPreset::Custom { sources: vec![], tracks: vec![] };
+        assert!(
+            reason.contains("cannot be recorded") && reason.contains("source 3"),
+            "{reason}"
+        );
+        let empty = AudioPreset::Custom {
+            sources: vec![],
+            tracks: vec![],
+        };
         assert!(audio_layout(&empty).is_err());
     }
 }

@@ -11,9 +11,8 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
-    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
-    ID3D11DeviceContext, ID3D11Multithread,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_HUNG,
@@ -78,7 +77,8 @@ pub fn media_foundation() -> Result<(), String> {
     // SAFETY: a static, NUL-terminated name; System32 only, so nothing on the
     // search path can stand in for it. The module stays loaded for the
     // process's life, which is what the delay-load helper would do.
-    if let Err(e) = unsafe { LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
+    if let Err(e) = unsafe { LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+    {
         return Err(format!(
             "Media Foundation is not installed (mfplat.dll: {e}); a Windows N edition needs the \
              Media Feature Pack"
@@ -109,7 +109,11 @@ pub fn adapters() -> Result<Vec<Adapter>, String> {
         };
         // SAFETY: `adapter` is live.
         let desc = unsafe { adapter.GetDesc1() }.map_err(|e| format!("GetDesc1 failed: {e}"))?;
-        let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+        let len = desc
+            .Description
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(desc.Description.len());
         out.push(Adapter {
             adapter,
             info: select::Adapter {
@@ -160,8 +164,9 @@ pub fn removed(device: &Device) -> Option<String> {
 /// does not promise it: the video processor is looked for on the device when
 /// scaling or conversion needs one (`scale.rs`, `convert.rs`).
 pub fn create_device(adapter: &IDXGIAdapter1) -> Result<Device, String> {
-    let adapter: IDXGIAdapter =
-        adapter.cast().map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
+    let adapter: IDXGIAdapter = adapter
+        .cast()
+        .map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
     create(
         Some(&adapter),
         D3D_DRIVER_TYPE_UNKNOWN,
@@ -176,9 +181,14 @@ pub fn create_device(adapter: &IDXGIAdapter1) -> Result<Device, String> {
 /// encoder only, after the adapter refused [`create_device`]: that encoder
 /// reads system memory, and `convert.rs` converts on the CPU.
 pub fn create_device_without_video(adapter: &IDXGIAdapter1) -> Result<Device, String> {
-    let adapter: IDXGIAdapter =
-        adapter.cast().map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
-    create(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+    let adapter: IDXGIAdapter = adapter
+        .cast()
+        .map_err(|e| format!("the adapter is not an IDXGIAdapter: {e}"))?;
+    create(
+        Some(&adapter),
+        D3D_DRIVER_TYPE_UNKNOWN,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    )
 }
 
 /// A WARP device with video support not asked for: the last request for the
@@ -230,18 +240,24 @@ fn create(
     // The immediate context is shared between this thread's copies and the
     // encoder's own threads, through the DXGI device manager. Without this
     // the two race on it, and the symptom is corruption rather than an error.
-    let multithread: ID3D11Multithread =
-        device.cast().map_err(|e| format!("the device has no ID3D11Multithread: {e}"))?;
+    let multithread: ID3D11Multithread = device
+        .cast()
+        .map_err(|e| format!("the device has no ID3D11Multithread: {e}"))?;
     // SAFETY: `multithread` is live; the call only sets a flag.
     let _ = unsafe { multithread.SetMultithreadProtected(true) };
 
-    let dxgi: IDXGIDevice =
-        device.cast().map_err(|e| format!("the D3D device is not a DXGI device: {e}"))?;
+    let dxgi: IDXGIDevice = device
+        .cast()
+        .map_err(|e| format!("the D3D device is not a DXGI device: {e}"))?;
     // SAFETY: `dxgi` is a live DXGI device.
     let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
         .map_err(|e| format!("CreateDirect3D11DeviceFromDXGIDevice failed: {e}"))?;
     let winrt = inspectable
         .cast()
         .map_err(|e| format!("the WinRT device is not an IDirect3DDevice: {e}"))?;
-    Ok(Device { device, context, winrt })
+    Ok(Device {
+        device,
+        context,
+        winrt,
+    })
 }

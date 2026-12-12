@@ -65,7 +65,11 @@ impl Feed {
     /// A feed for a source at `rate`, whose tick 0 is `origin` on the
     /// performance counter.
     pub fn new(rate: u32, origin: i64) -> Self {
-        Feed { aligner: Aligner::new(rate, AudioClock::Qpc), origin, pending: VecDeque::new() }
+        Feed {
+            aligner: Aligner::new(rate, AudioClock::Qpc),
+            origin,
+            pending: VecDeque::new(),
+        }
     }
 
     pub fn aligner(&self) -> &Aligner {
@@ -106,9 +110,10 @@ impl Feed {
     pub fn reaches(&self, end_rel: i64) -> bool {
         let rate = self.aligner.rate();
         let end = clock::samples_at(end_rel, rate);
-        let queued = self.pending.back().map(|p| {
-            clock::samples_at(p.hns - self.origin, rate) + i64::from(p.frames)
-        });
+        let queued = self
+            .pending
+            .back()
+            .map(|p| clock::samples_at(p.hns - self.origin, rate) + i64::from(p.frames));
         self.aligner.written() as i64 >= end || queued.is_some_and(|q| q >= end)
     }
 
@@ -160,8 +165,11 @@ impl Feed {
         W: FnMut(&[f32], u64) -> Result<(), String>,
     {
         let before = self.aligner.written();
-        let placement =
-            self.aligner.place(packet.frames, packet.hns - self.origin, packet.discontinuity);
+        let placement = self.aligner.place(
+            packet.frames,
+            packet.hns - self.origin,
+            packet.discontinuity,
+        );
         write_silence(before, placement.silence, write)?;
         let frames = packet.frames as usize;
         let skip = (placement.skip as usize).min(frames);
@@ -250,7 +258,8 @@ mod tests {
             feed.push(packet(i * 480, (1 + i) as f32, AudioClock::Qpc));
         }
         // Video written to 25 ms: two whole packets fit, the third waits.
-        feed.write_ready(hns_of(1_200), &mut track.writer()).unwrap();
+        feed.write_ready(hns_of(1_200), &mut track.writer())
+            .unwrap();
         assert_eq!(track.frames(), 960);
         assert!(feed.reaches(hns_of(4_800)), "queued to 100 ms");
         assert!(!feed.reaches(hns_of(4_801)));
@@ -275,7 +284,8 @@ mod tests {
         // The source resumes with a packet from just now: the gap between
         // the hold and it is silence, and it lands where it belongs.
         feed.push(packet(96_000, 9.0, AudioClock::Qpc));
-        feed.write_ready(hns_of(96_480), &mut track.writer()).unwrap();
+        feed.write_ready(hns_of(96_480), &mut track.writer())
+            .unwrap();
         assert_eq!(track.frames(), 96_480);
         assert_eq!(track.samples[2 * 96_000], 9.0);
         assert_eq!(track.samples[2 * 95_999], 0.0);
@@ -290,7 +300,8 @@ mod tests {
         let mut feed = Feed::new(RATE, ORIGIN);
         let mut track = Track::default();
         feed.push(packet(4_800, 3.0, AudioClock::Qpc));
-        feed.write_ready(hns_of(10_000), &mut track.writer()).unwrap();
+        feed.write_ready(hns_of(10_000), &mut track.writer())
+            .unwrap();
         let (pad, _) = feed.finish(hns_of(10_000), &mut track.writer()).unwrap();
         assert_eq!(track.frames(), 10_000);
         assert_eq!(pad, 10_000 - 5_280);
@@ -309,7 +320,8 @@ mod tests {
         late.pcm[0] = 5.0;
         late.pcm[1] = 6.0;
         feed.push(late);
-        feed.write_ready(hns_of(2_000), &mut track.writer()).unwrap();
+        feed.write_ready(hns_of(2_000), &mut track.writer())
+            .unwrap();
         assert_eq!(track.frames(), 961);
         assert_eq!(&track.samples[960..964], &[5.0, 6.0, 5.0, 6.0]);
         assert_eq!(feed.aligner().stats.slips_repeated, 1);
@@ -333,9 +345,11 @@ mod tests {
                 pcm: vec![1.0; PACKET as usize * 2],
                 clock: AudioClock::Device,
             });
-            feed.write_ready(hns_of(480 * (i + 1)), &mut track.writer()).unwrap();
+            feed.write_ready(hns_of(480 * (i + 1)), &mut track.writer())
+                .unwrap();
         }
-        feed.finish(10 * HNS_PER_SECOND, &mut track.writer()).unwrap();
+        feed.finish(10 * HNS_PER_SECOND, &mut track.writer())
+            .unwrap();
         assert_eq!(track.frames(), 480_000);
         assert!(track.samples.iter().all(|&s| s == 1.0));
         let stats = &feed.aligner().stats;

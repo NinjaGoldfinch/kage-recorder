@@ -60,7 +60,10 @@ impl StoreError {
 
     #[cfg(target_os = "windows")]
     pub fn with_code(what: &'static str, code: u32) -> Self {
-        Self { what, code: Some(code) }
+        Self {
+            what,
+            code: Some(code),
+        }
     }
 }
 
@@ -91,7 +94,9 @@ pub struct MemoryStore(Mutex<Option<StoredLink>>);
 
 impl MemoryStore {
     fn cell(&self) -> Result<std::sync::MutexGuard<'_, Option<StoredLink>>, StoreError> {
-        self.0.lock().map_err(|_| StoreError::new("the in-memory token store is poisoned"))
+        self.0
+            .lock()
+            .map_err(|_| StoreError::new("the in-memory token store is poisoned"))
     }
 }
 
@@ -116,7 +121,10 @@ mod tests {
     use super::*;
 
     fn link(token: &str) -> StoredLink {
-        StoredLink { api_base: "https://api.example".into(), token: DeviceToken::new(token.into()) }
+        StoredLink {
+            api_base: "https://api.example".into(),
+            token: DeviceToken::new(token.into()),
+        }
     }
 
     #[test]

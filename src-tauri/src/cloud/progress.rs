@@ -129,7 +129,12 @@ impl Meter {
             let left = (source_bytes - bytes).max(0);
             (left + rate - 1) / rate
         });
-        Progress { bytes_sent: bytes, source_bytes, bytes_per_second: rate, seconds_remaining: remaining }
+        Progress {
+            bytes_sent: bytes,
+            source_bytes,
+            bytes_per_second: rate,
+            seconds_remaining: remaining,
+        }
     }
 
     fn rate(&self) -> Option<i64> {
@@ -218,13 +223,22 @@ mod tests {
     #[test]
     fn no_rate_from_one_part_or_a_short_span() {
         let mut m = meter_at_zero();
-        assert_eq!(m.stored(5_000, 16 * MIB, 100 * MIB).unwrap().bytes_per_second, None);
+        assert_eq!(
+            m.stored(5_000, 16 * MIB, 100 * MIB)
+                .unwrap()
+                .bytes_per_second,
+            None
+        );
         // Two parts, but 900 ms apart: the span from the base is longer, the
         // base is still the seed.
         let mut m = Meter::default();
         m.seed(1_000, 0);
         m.stored(1_100, MIB, 100 * MIB);
-        assert_eq!(m.stored(1_900, 2 * MIB, 100 * MIB).and_then(|p| p.bytes_per_second), None);
+        assert_eq!(
+            m.stored(1_900, 2 * MIB, 100 * MIB)
+                .and_then(|p| p.bytes_per_second),
+            None
+        );
     }
 
     #[test]
@@ -271,7 +285,12 @@ mod tests {
     #[test]
     fn parts_stored_far_apart_still_give_a_rate() {
         let mut m = meter_at_zero();
-        assert_eq!(m.stored(90_000, 16 * MIB, 1000 * MIB).unwrap().bytes_per_second, None);
+        assert_eq!(
+            m.stored(90_000, 16 * MIB, 1000 * MIB)
+                .unwrap()
+                .bytes_per_second,
+            None
+        );
         let p = m.stored(180_000, 32 * MIB, 1000 * MIB).unwrap();
         assert_eq!(p.bytes_per_second, Some(16 * MIB / 90));
     }
@@ -283,7 +302,11 @@ mod tests {
         // A resume: the server held 8 parts, learnt a few seconds in.
         let p = m.restart(3_000, 128 * MIB, 500 * MIB).unwrap();
         assert_eq!(p.bytes_per_second, None);
-        assert_eq!(m.stored(4_000, 144 * MIB, 500 * MIB).and_then(|p| p.bytes_per_second), None);
+        assert_eq!(
+            m.stored(4_000, 144 * MIB, 500 * MIB)
+                .and_then(|p| p.bytes_per_second),
+            None
+        );
         let p = m.stored(5_000, 160 * MIB, 500 * MIB).unwrap();
         assert_eq!(p.bytes_per_second, Some(16 * MIB));
     }

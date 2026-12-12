@@ -34,11 +34,31 @@ const AAC_LC_L2: u32 = 0x29;
 /// `MFAudioFormat_AAC` what it writes.
 fn audio_type(subtype: &GUID, rate: u32) -> Result<IMFMediaType, String> {
     let media_type = new_media_type()?;
-    set_guid(&media_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio, "the major type")?;
+    set_guid(
+        &media_type,
+        &MF_MT_MAJOR_TYPE,
+        &MFMediaType_Audio,
+        "the major type",
+    )?;
     set_guid(&media_type, &MF_MT_SUBTYPE, subtype, "the subtype")?;
-    set_u32(&media_type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, rate, "the sample rate")?;
-    set_u32(&media_type, &MF_MT_AUDIO_NUM_CHANNELS, 2, "the channel count")?;
-    set_u32(&media_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16, "the sample size")?;
+    set_u32(
+        &media_type,
+        &MF_MT_AUDIO_SAMPLES_PER_SECOND,
+        rate,
+        "the sample rate",
+    )?;
+    set_u32(
+        &media_type,
+        &MF_MT_AUDIO_NUM_CHANNELS,
+        2,
+        "the channel count",
+    )?;
+    set_u32(
+        &media_type,
+        &MF_MT_AUDIO_BITS_PER_SAMPLE,
+        16,
+        "the sample size",
+    )?;
     if *subtype == MFAudioFormat_AAC {
         set_u32(
             &media_type,
@@ -47,7 +67,12 @@ fn audio_type(subtype: &GUID, rate: u32) -> Result<IMFMediaType, String> {
             "the AAC bitrate",
         )?;
         // Raw AAC, which is what MP4 carries: no ADTS header on each frame.
-        set_u32(&media_type, &MF_MT_AAC_PAYLOAD_TYPE, 0, "the AAC payload type")?;
+        set_u32(
+            &media_type,
+            &MF_MT_AAC_PAYLOAD_TYPE,
+            0,
+            "the AAC payload type",
+        )?;
         set_u32(
             &media_type,
             &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
@@ -55,8 +80,18 @@ fn audio_type(subtype: &GUID, rate: u32) -> Result<IMFMediaType, String> {
             "the AAC profile",
         )?;
     } else {
-        set_u32(&media_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, 4, "the block alignment")?;
-        set_u32(&media_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 4, "the byte rate")?;
+        set_u32(
+            &media_type,
+            &MF_MT_AUDIO_BLOCK_ALIGNMENT,
+            4,
+            "the block alignment",
+        )?;
+        set_u32(
+            &media_type,
+            &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+            rate * 4,
+            "the byte rate",
+        )?;
     }
     Ok(media_type)
 }
@@ -79,8 +114,14 @@ impl AacEncoder {
     /// The first AAC encoder Media Foundation offers, set up for 160 kbps
     /// stereo at `rate`.
     pub fn create(rate: u32) -> Result<AacEncoder, String> {
-        let pcm = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Audio, guidSubtype: MFAudioFormat_PCM };
-        let aac = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Audio, guidSubtype: MFAudioFormat_AAC };
+        let pcm = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Audio,
+            guidSubtype: MFAudioFormat_PCM,
+        };
+        let aac = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Audio,
+            guidSubtype: MFAudioFormat_AAC,
+        };
         let (activate, _) = encode::enumerate(
             MFT_CATEGORY_AUDIO_ENCODER,
             MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
@@ -93,8 +134,13 @@ impl AacEncoder {
         // SAFETY: `activate` is live; the transform is ours until shut down.
         let transform: IMFTransform = unsafe { activate.ActivateObject() }
             .map_err(|e| format!("activating the AAC encoder failed: {e}"))?;
-        let mut encoder =
-            AacEncoder { transform, activate, alloc: OutputAlloc::unset(), rate, ended: false };
+        let mut encoder = AacEncoder {
+            transform,
+            activate,
+            alloc: OutputAlloc::unset(),
+            rate,
+            ended: false,
+        };
         // Input first: the AAC encoder offers its outputs for the input it has.
         let input = audio_type(&MFAudioFormat_PCM, rate)?;
         let output = audio_type(&MFAudioFormat_AAC, rate)?;
@@ -103,8 +149,16 @@ impl AacEncoder {
         // An AAC frame is at most 768 bytes a channel; the encoder normally
         // says so itself.
         encoder.alloc = OutputAlloc::of(&encoder.transform, 8 * 1024)?;
-        message(&encoder.transform, "NOTIFY_BEGIN_STREAMING", MFT_MESSAGE_NOTIFY_BEGIN_STREAMING)?;
-        message(&encoder.transform, "NOTIFY_START_OF_STREAM", MFT_MESSAGE_NOTIFY_START_OF_STREAM)?;
+        message(
+            &encoder.transform,
+            "NOTIFY_BEGIN_STREAMING",
+            MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+        )?;
+        message(
+            &encoder.transform,
+            "NOTIFY_START_OF_STREAM",
+            MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+        )?;
         Ok(encoder)
     }
 
@@ -112,7 +166,12 @@ impl AacEncoder {
     /// `position` of the track, and hands every finished AAC frame to `out`.
     /// Positions are contiguous from 0 (`own::mix` guarantees it), so the
     /// sample times are too.
-    pub fn encode(&mut self, pcm: &[i16], position: u64, out: &mut Vec<Encoded>) -> Result<(), String> {
+    pub fn encode(
+        &mut self,
+        pcm: &[i16],
+        position: u64,
+        out: &mut Vec<Encoded>,
+    ) -> Result<(), String> {
         if pcm.is_empty() {
             return Ok(());
         }
@@ -147,10 +206,18 @@ impl AacEncoder {
             return Ok(());
         }
         self.ended = true;
-        message(&self.transform, "NOTIFY_END_OF_STREAM", MFT_MESSAGE_NOTIFY_END_OF_STREAM)?;
+        message(
+            &self.transform,
+            "NOTIFY_END_OF_STREAM",
+            MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+        )?;
         message(&self.transform, "COMMAND_DRAIN", MFT_MESSAGE_COMMAND_DRAIN)?;
         encode::drain_outputs(&self.transform, self.alloc, out)?;
-        message(&self.transform, "NOTIFY_END_STREAMING", MFT_MESSAGE_NOTIFY_END_STREAMING)
+        message(
+            &self.transform,
+            "NOTIFY_END_STREAMING",
+            MFT_MESSAGE_NOTIFY_END_STREAMING,
+        )
     }
 }
 

@@ -152,7 +152,8 @@ fn copy_old(old_db: &Path, temp: &Path) -> Result<(), String> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("cannot open the old library: {e}"))?;
-    conn.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
     conn.execute("VACUUM INTO ?1", [temp.to_string_lossy().as_ref()])
         .map_err(|e| format!("cannot copy the old library: {e}"))?;
     Ok(())
@@ -168,8 +169,12 @@ fn migrate(temp: &Path) -> Result<i64, String> {
         return Err(format!("the copy failed its integrity check: {check}"));
     }
     Db::init(&mut conn).map_err(|e: DbError| e.to_string())?;
-    conn.query_row("SELECT count(*) FROM recordings WHERE finished_at IS NOT NULL", [], |r| r.get(0))
-        .map_err(|e| e.to_string())
+    conn.query_row(
+        "SELECT count(*) FROM recordings WHERE finished_at IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Write the migrated copy into Kage's file in one transaction.
@@ -196,7 +201,9 @@ pub fn adopt_on_first_start(kage_db: &Path, old_db: Option<&Path>) -> Outcome {
 }
 
 fn adopt_with(kage_db: &Path, old_db: Option<&Path>, busy: Duration) -> Outcome {
-    let Some(old_db) = old_db else { return Outcome::Nothing };
+    let Some(old_db) = old_db else {
+        return Outcome::Nothing;
+    };
     if decide(old_library_exists(old_db), inspect_kage(kage_db)) != Decision::Adopt {
         return Outcome::Nothing;
     }
@@ -220,7 +227,7 @@ fn adopt_with(kage_db: &Path, old_db: Option<&Path>, busy: Duration) -> Outcome 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{NewMarker, NewRecording, RetentionPolicy, MIGRATIONS};
+    use crate::db::{MIGRATIONS, NewMarker, NewRecording, RetentionPolicy};
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -245,7 +252,10 @@ mod tests {
             .unwrap()
             .map(|e| {
                 let e = e.unwrap();
-                (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap(),
+                )
             })
             .collect()
     }
@@ -305,11 +315,17 @@ mod tests {
         assert_eq!(db.get_markers(rows[0].id).unwrap().len(), 1);
         assert_eq!(
             db.get_retention_policy().unwrap(),
-            RetentionPolicy { max_total_bytes: Some(123), max_age_days: Some(9) }
+            RetentionPolicy {
+                max_total_bytes: Some(123),
+                max_age_days: Some(9)
+            }
         );
         let prefs = db.get_ui_prefs().unwrap();
         assert_eq!(prefs.get("theme").map(String::as_str), Some("dark"));
-        assert_eq!(prefs.get("capture_backend").map(String::as_str), Some("libobs"));
+        assert_eq!(
+            prefs.get("capture_backend").map(String::as_str),
+            Some("libobs")
+        );
         drop(db);
         assert_eq!(user_version(kage_db), latest());
     }
@@ -333,7 +349,10 @@ mod tests {
     #[test]
     fn the_source_uri_is_escaped_and_picks_the_read_mode() {
         assert_eq!(
-            source_uri(r"C:\Users\Jo Bloggs\AppData\Roaming\com.x\library.sqlite3", SourceRead::Immutable),
+            source_uri(
+                r"C:\Users\Jo Bloggs\AppData\Roaming\com.x\library.sqlite3",
+                SourceRead::Immutable
+            ),
             "file:///C:/Users/Jo%20Bloggs/AppData/Roaming/com.x/library.sqlite3?immutable=1"
         );
         assert_eq!(
@@ -341,7 +360,10 @@ mod tests {
             "file:///C:/a%3Fb%23c%25d/%C3%A9.db?mode=ro"
         );
         assert_eq!(
-            source_uri("/home/jo/.local/share/x y/library.sqlite3", SourceRead::ReadOnlyShm),
+            source_uri(
+                "/home/jo/.local/share/x y/library.sqlite3",
+                SourceRead::ReadOnlyShm
+            ),
             "file:///home/jo/.local/share/x%20y/library.sqlite3?mode=ro&readonly_shm=1"
         );
         assert_eq!(
@@ -362,7 +384,11 @@ mod tests {
         assert_eq!(outcome, Outcome::Adopted { recordings: 1 });
 
         assert_eq!(snapshot(&old), before, "no file changed, none was created");
-        assert!(!before.keys().any(|n| n.ends_with("-wal") || n.ends_with("-shm")));
+        assert!(
+            !before
+                .keys()
+                .any(|n| n.ends_with("-wal") || n.ends_with("-shm"))
+        );
         assert!(!kage.join("library.sqlite3.adopting").exists());
         assert_adopted(&kage_db);
     }
@@ -374,11 +400,17 @@ mod tests {
         drop(old_library(&old));
         let old_db = old.join("library.sqlite3");
         let kage_db = kage.join("library.sqlite3");
-        assert!(matches!(adopt_on_first_start(&kage_db, Some(&old_db)), Outcome::Adopted { .. }));
+        assert!(matches!(
+            adopt_on_first_start(&kage_db, Some(&old_db)),
+            Outcome::Adopted { .. }
+        ));
         drop(Db::open(&kage_db).unwrap());
         let before = snapshot(&kage);
 
-        assert_eq!(adopt_on_first_start(&kage_db, Some(&old_db)), Outcome::Nothing);
+        assert_eq!(
+            adopt_on_first_start(&kage_db, Some(&old_db)),
+            Outcome::Nothing
+        );
         assert_eq!(snapshot(&kage), before);
     }
 
@@ -410,7 +442,11 @@ mod tests {
         let kage = scratch_dir("adopt-kage");
         let open = old_library(&live);
         fill(&open, "C:/old/recordings/b.mp4");
-        for name in ["library.sqlite3", "library.sqlite3-wal", "library.sqlite3-shm"] {
+        for name in [
+            "library.sqlite3",
+            "library.sqlite3-wal",
+            "library.sqlite3-shm",
+        ] {
             std::fs::copy(live.join(name), old.join(name)).unwrap();
         }
         let before = snapshot(&old);
@@ -435,10 +471,22 @@ mod tests {
             .unwrap();
 
         let kage_db = kage.join("library.sqlite3");
-        assert!(matches!(adopt_on_first_start(&kage_db, Some(&old_db)), Outcome::Failed(_)));
-        assert!(matches!(inspect_kage(&kage_db), KageLibrary::Absent | KageLibrary::Empty));
+        assert!(matches!(
+            adopt_on_first_start(&kage_db, Some(&old_db)),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            inspect_kage(&kage_db),
+            KageLibrary::Absent | KageLibrary::Empty
+        ));
         assert!(!kage.join("library.sqlite3.adopting").exists());
-        assert!(Db::open(&kage_db).unwrap().list_recordings().unwrap().is_empty());
+        assert!(
+            Db::open(&kage_db)
+                .unwrap()
+                .list_recordings()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -449,10 +497,22 @@ mod tests {
         std::fs::write(&old_db, vec![0x5Au8; 4096]).unwrap();
 
         let kage_db = kage.join("library.sqlite3");
-        assert!(matches!(adopt_on_first_start(&kage_db, Some(&old_db)), Outcome::Failed(_)));
-        assert!(matches!(inspect_kage(&kage_db), KageLibrary::Absent | KageLibrary::Empty));
+        assert!(matches!(
+            adopt_on_first_start(&kage_db, Some(&old_db)),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            inspect_kage(&kage_db),
+            KageLibrary::Absent | KageLibrary::Empty
+        ));
         assert!(!kage.join("library.sqlite3.adopting").exists());
-        assert!(Db::open(&kage_db).unwrap().list_recordings().unwrap().is_empty());
+        assert!(
+            Db::open(&kage_db)
+                .unwrap()
+                .list_recordings()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -475,7 +535,10 @@ mod tests {
         let missing = kage.join("nowhere").join("library.sqlite3");
         let kage_db = kage.join("library.sqlite3");
         assert_eq!(adopt_on_first_start(&kage_db, None), Outcome::Nothing);
-        assert_eq!(adopt_on_first_start(&kage_db, Some(&missing)), Outcome::Nothing);
+        assert_eq!(
+            adopt_on_first_start(&kage_db, Some(&missing)),
+            Outcome::Nothing
+        );
         assert!(!kage_db.exists());
     }
 
@@ -509,8 +572,11 @@ mod tests {
             .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
             .unwrap();
 
-        let outcome =
-            adopt_with(&kage_db, Some(&old.join("library.sqlite3")), Duration::from_millis(50));
+        let outcome = adopt_with(
+            &kage_db,
+            Some(&old.join("library.sqlite3")),
+            Duration::from_millis(50),
+        );
         assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
         drop(reader);
         assert_eq!(inspect_kage(&kage_db), KageLibrary::Empty);
@@ -529,14 +595,19 @@ mod tests {
 
         let work_db = work.join("library.sqlite3");
         let conn = Connection::open(&work_db).unwrap();
-        conn.execute_batch("PRAGMA cache_size = 1; BEGIN; CREATE TABLE t (x BLOB);").unwrap();
+        conn.execute_batch("PRAGMA cache_size = 1; BEGIN; CREATE TABLE t (x BLOB);")
+            .unwrap();
         for _ in 0..64 {
-            conn.execute("INSERT INTO t VALUES (zeroblob(8192))", []).unwrap();
+            conn.execute("INSERT INTO t VALUES (zeroblob(8192))", [])
+                .unwrap();
         }
         let kage_db = kage.join("library.sqlite3");
         std::fs::copy(&work_db, &kage_db).unwrap();
-        std::fs::copy(work.join("library.sqlite3-journal"), kage.join("library.sqlite3-journal"))
-            .unwrap();
+        std::fs::copy(
+            work.join("library.sqlite3-journal"),
+            kage.join("library.sqlite3-journal"),
+        )
+        .unwrap();
         drop(conn);
         assert!(std::fs::metadata(&kage_db).unwrap().len() > 0);
 

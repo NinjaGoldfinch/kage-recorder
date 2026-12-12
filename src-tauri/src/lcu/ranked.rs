@@ -32,14 +32,7 @@ pub const FLEX: &str = "RANKED_FLEX_SR";
 /// look like facts. They collapse to a single top rung: a lobby that reaches it
 /// is labelled `Master+` rather than averaged past it.
 pub const TIERS: &[&str] = &[
-    "IRON",
-    "BRONZE",
-    "SILVER",
-    "GOLD",
-    "PLATINUM",
-    "EMERALD",
-    "DIAMOND",
-    "MASTER",
+    "IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER",
 ];
 
 /// Tiers that collapse onto `MASTER` — see `TIERS`.
@@ -219,7 +212,11 @@ pub fn ladder_points(standing: &Standing) -> Option<i64> {
         DIVISIONS.iter().position(|d| *d == division)? as i64
     };
     let rung = standing.rung as i64;
-    Some(rung * DIVISIONS_PER_TIER * LP_PER_DIVISION + index * LP_PER_DIVISION + standing.league_points)
+    Some(
+        rung * DIVISIONS_PER_TIER * LP_PER_DIVISION
+            + index * LP_PER_DIVISION
+            + standing.league_points,
+    )
 }
 
 /// How much LP a game moved, from two standings taken either side of it.
@@ -341,7 +338,10 @@ mod tests {
     fn the_empty_sentinels_are_absence_not_values() {
         assert_eq!(at("", "NA", 0), None);
         assert_eq!(at("   ", "NA", 0), None);
-        assert!(at("GOLD", "NA", 12).is_some(), "an odd division must not lose the tier");
+        assert!(
+            at("GOLD", "NA", 12).is_some(),
+            "an odd division must not lose the tier"
+        );
         assert_eq!(at("GOLD", "NA", 12).unwrap().division, None);
     }
 
@@ -354,7 +354,10 @@ mod tests {
             assert_eq!(s.tier, "MASTER", "{tier} collapses");
             assert_eq!(s.division, None, "{tier} has no division");
         }
-        assert_eq!(at("CHALLENGER", "I", 1500).unwrap().rung, at("MASTER", "I", 0).unwrap().rung);
+        assert_eq!(
+            at("CHALLENGER", "I", 1500).unwrap().rung,
+            at("MASTER", "I", 0).unwrap().rung
+        );
     }
 
     /// An unfamiliar tier is not guessed at a position.
@@ -377,7 +380,14 @@ mod tests {
         all.sort_by_key(ladder_position);
         let names: Vec<String> = all
             .iter()
-            .map(|s| format!("{} {} {}", s.tier, s.division.as_deref().unwrap_or("-"), s.league_points))
+            .map(|s| {
+                format!(
+                    "{} {} {}",
+                    s.tier,
+                    s.division.as_deref().unwrap_or("-"),
+                    s.league_points
+                )
+            })
             .collect();
         assert_eq!(
             names,
@@ -442,7 +452,10 @@ mod tests {
             at("PLATINUM", "I", 0),
         ];
         let rank = lobby_rank(&lobby).unwrap();
-        assert_eq!((rank.tier.as_str(), rank.division.as_deref()), ("GOLD", Some("IV")));
+        assert_eq!(
+            (rank.tier.as_str(), rank.division.as_deref()),
+            ("GOLD", Some("IV"))
+        );
     }
 
     /// Only the two ranked queues have a ladder. Everything else — normals,
@@ -465,7 +478,11 @@ mod tests {
 
     fn flex(tier: &str, division: &str, lp: i64) -> Standing {
         standing_of(
-            &RankedEntry { tier: tier.into(), division: division.into(), league_points: lp },
+            &RankedEntry {
+                tier: tier.into(),
+                division: division.into(),
+                league_points: lp,
+            },
             FLEX,
         )
         .expect("a ranked standing")
@@ -474,29 +491,50 @@ mod tests {
     /// The ordinary case, and the one that needs no ladder at all.
     #[test]
     fn a_win_inside_one_division_is_the_lp_difference() {
-        assert_eq!(lp_delta(&solo("GOLD", "IV", 40), &solo("GOLD", "IV", 60)), Some(20));
-        assert_eq!(lp_delta(&solo("GOLD", "IV", 60), &solo("GOLD", "IV", 40)), Some(-20));
-        assert_eq!(lp_delta(&solo("GOLD", "IV", 40), &solo("GOLD", "IV", 40)), Some(0));
+        assert_eq!(
+            lp_delta(&solo("GOLD", "IV", 40), &solo("GOLD", "IV", 60)),
+            Some(20)
+        );
+        assert_eq!(
+            lp_delta(&solo("GOLD", "IV", 60), &solo("GOLD", "IV", 40)),
+            Some(-20)
+        );
+        assert_eq!(
+            lp_delta(&solo("GOLD", "IV", 40), &solo("GOLD", "IV", 40)),
+            Some(0)
+        );
     }
 
     /// **The case the raw subtraction gets backwards.** Gold IV 98 to Gold
     /// III 8 is a win worth ten LP; subtracting the two numbers says −90.
     #[test]
     fn a_promotion_across_a_division_is_a_gain_not_a_collapse() {
-        assert_eq!(lp_delta(&solo("GOLD", "IV", 98), &solo("GOLD", "III", 8)), Some(10));
+        assert_eq!(
+            lp_delta(&solo("GOLD", "IV", 98), &solo("GOLD", "III", 8)),
+            Some(10)
+        );
     }
 
     /// And the same in reverse, which the raw subtraction reads as a gain.
     #[test]
     fn a_demotion_across_a_division_is_a_loss_not_a_windfall() {
-        assert_eq!(lp_delta(&solo("GOLD", "III", 8), &solo("GOLD", "IV", 92)), Some(-16));
+        assert_eq!(
+            lp_delta(&solo("GOLD", "III", 8), &solo("GOLD", "IV", 92)),
+            Some(-16)
+        );
     }
 
     /// A whole tier is four divisions, so crossing one is no different.
     #[test]
     fn a_promotion_across_a_tier_is_measured_the_same_way() {
-        assert_eq!(lp_delta(&solo("GOLD", "I", 99), &solo("PLATINUM", "IV", 9)), Some(10));
-        assert_eq!(lp_delta(&solo("PLATINUM", "IV", 9), &solo("GOLD", "I", 99)), Some(-10));
+        assert_eq!(
+            lp_delta(&solo("GOLD", "I", 99), &solo("PLATINUM", "IV", 9)),
+            Some(10)
+        );
+        assert_eq!(
+            lp_delta(&solo("PLATINUM", "IV", 9), &solo("GOLD", "I", 99)),
+            Some(-10)
+        );
     }
 
     /// Distance across the whole ladder, so the tier and division weights
@@ -506,7 +544,10 @@ mod tests {
         assert_eq!(ladder_points(&solo("IRON", "IV", 0)), Some(0));
         assert_eq!(ladder_points(&solo("IRON", "I", 99)), Some(399));
         assert_eq!(ladder_points(&solo("BRONZE", "IV", 0)), Some(400));
-        assert_eq!(lp_delta(&solo("IRON", "IV", 0), &solo("BRONZE", "IV", 0)), Some(400));
+        assert_eq!(
+            lp_delta(&solo("IRON", "IV", 0), &solo("BRONZE", "IV", 0)),
+            Some(400)
+        );
     }
 
     /// **The scale runs straight into Master**, because promotion out of
@@ -518,9 +559,15 @@ mod tests {
         assert_eq!(ladder_points(&solo("DIAMOND", "I", 100)), Some(2800));
         assert_eq!(ladder_points(&solo("MASTER", "I", 0)), Some(2800));
         // The case that prompted this: Diamond I 98 to Master 10 is +12.
-        assert_eq!(lp_delta(&solo("DIAMOND", "I", 98), &solo("MASTER", "I", 10)), Some(12));
+        assert_eq!(
+            lp_delta(&solo("DIAMOND", "I", 98), &solo("MASTER", "I", 10)),
+            Some(12)
+        );
         // And back down, which measures the movement on the ladder.
-        assert_eq!(lp_delta(&solo("MASTER", "I", 10), &solo("DIAMOND", "I", 98)), Some(-12));
+        assert_eq!(
+            lp_delta(&solo("MASTER", "I", 10), &solo("DIAMOND", "I", 98)),
+            Some(-12)
+        );
     }
 
     /// **Grandmaster and Challenger change the label, not the number.** They
@@ -529,24 +576,48 @@ mod tests {
     /// makes a delta inside the apex meaningful.
     #[test]
     fn the_apex_tiers_share_one_lp_pool() {
-        assert_eq!(ladder_points(&solo("MASTER", "I", 900)), ladder_points(&solo("CHALLENGER", "I", 900)));
-        assert_eq!(ladder_points(&solo("GRANDMASTER", "I", 900)), ladder_points(&solo("MASTER", "I", 900)));
+        assert_eq!(
+            ladder_points(&solo("MASTER", "I", 900)),
+            ladder_points(&solo("CHALLENGER", "I", 900))
+        );
+        assert_eq!(
+            ladder_points(&solo("GRANDMASTER", "I", 900)),
+            ladder_points(&solo("MASTER", "I", 900))
+        );
 
         // A game played at Master that ends with a Challenger label moved the
         // LP it moved, and nothing else.
-        assert_eq!(lp_delta(&solo("MASTER", "I", 880), &solo("CHALLENGER", "I", 900)), Some(20));
-        assert_eq!(lp_delta(&solo("MASTER", "I", 0), &solo("MASTER", "I", 60)), Some(60));
+        assert_eq!(
+            lp_delta(&solo("MASTER", "I", 880), &solo("CHALLENGER", "I", 900)),
+            Some(20)
+        );
+        assert_eq!(
+            lp_delta(&solo("MASTER", "I", 0), &solo("MASTER", "I", 60)),
+            Some(60)
+        );
         // Unbounded, so a large standing is not a special case.
-        assert_eq!(lp_delta(&solo("CHALLENGER", "I", 1500), &solo("CHALLENGER", "I", 1480)), Some(-20));
+        assert_eq!(
+            lp_delta(
+                &solo("CHALLENGER", "I", 1500),
+                &solo("CHALLENGER", "I", 1480)
+            ),
+            Some(-20)
+        );
     }
 
     /// Solo and flex LP are unrelated numbers, and differencing them would
     /// produce a figure about nothing.
     #[test]
     fn two_different_ladders_do_not_make_a_delta() {
-        assert_eq!(lp_delta(&solo("GOLD", "IV", 40), &flex("GOLD", "IV", 60)), None);
+        assert_eq!(
+            lp_delta(&solo("GOLD", "IV", 40), &flex("GOLD", "IV", 60)),
+            None
+        );
         // Same ladder, still fine — the guard is the mismatch, not the field.
-        assert_eq!(lp_delta(&flex("GOLD", "IV", 40), &flex("GOLD", "IV", 60)), Some(20));
+        assert_eq!(
+            lp_delta(&flex("GOLD", "IV", 40), &flex("GOLD", "IV", 60)),
+            Some(20)
+        );
     }
 
     /// A tier whose division could not be read is four hundred LP of

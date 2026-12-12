@@ -83,9 +83,15 @@ macro_rules! invoke_dev_blocking {
 }
 
 macro_rules! is_async_dev {
-    (ctx_async_result) => { true };
-    (bare_async_result) => { true };
-    ($other:ident) => { false };
+    (ctx_async_result) => {
+        true
+    };
+    (bare_async_result) => {
+        true
+    };
+    ($other:ident) => {
+        false
+    };
 }
 
 macro_rules! dev_dispatch {
@@ -162,7 +168,11 @@ macro_rules! dev_dispatch {
 /// by others; both have to parse into an empty `Args`. Same helper, same
 /// reason, as `core::dispatch`'s.
 fn default_object(args: Value) -> Value {
-    if args.is_null() { Value::Object(serde_json::Map::new()) } else { args }
+    if args.is_null() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        args
+    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value, command: &str) -> Result<T, String> {
@@ -201,11 +211,17 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let dir = std::env::temp_dir()
-            .join(format!("kage-dev-dispatch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-dev-dispatch-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None)
+        Ctx::new(
+            recorder,
+            supervisor,
+            db,
+            dir.clone(),
+            dir.join("ddragon"),
+            None,
+        )
     }
 
     /// A payload for each command that takes arguments.
@@ -218,7 +234,9 @@ mod tests {
     /// command, which is not what this is for.
     fn sample_args(name: &str) -> Value {
         match name {
-            "dev_backfill_recording" | "dev_recording_report" | "dev_recording_vs_lcu"
+            "dev_backfill_recording"
+            | "dev_recording_report"
+            | "dev_recording_vs_lcu"
             | "dev_trim_lead_in" => json!({ "recordingId": 1 }),
             "dev_champion_name" => json!({ "championId": 1 }),
             "dev_fetch_match_summary" => json!({ "gameId": 1 }),
@@ -291,7 +309,12 @@ mod tests {
     #[tokio::test]
     async fn every_dev_command_round_trips() {
         let ctx = ctx();
-        let api_base_before = ctx.db.get_ui_prefs().unwrap().get("cloud.api_base").cloned();
+        let api_base_before = ctx
+            .db
+            .get_ui_prefs()
+            .unwrap()
+            .get("cloud.api_base")
+            .cloned();
         for name in dev_rpc_command_names() {
             let result = dispatch_dev(&ctx, name, sample_args(name)).await;
             if let Err(e) = &result {
@@ -299,16 +322,33 @@ mod tests {
                     !e.starts_with("bad arguments for"),
                     "{name}: argument mapping is wrong -- {e}"
                 );
-                assert!(!e.starts_with("unknown dev command"), "{name}: not reachable");
+                assert!(
+                    !e.starts_with("unknown dev command"),
+                    "{name}: not reachable"
+                );
             }
         }
         // The table starts a fake and links it, then stops it. Nothing may be
         // left behind: the process-wide slot, the address, or a link.
-        if super::super::dev_state().fake_server.lock().unwrap().is_some() {
-            dispatch_dev(&ctx, "dev_fake_server_stop", json!({})).await.unwrap();
+        if super::super::dev_state()
+            .fake_server
+            .lock()
+            .unwrap()
+            .is_some()
+        {
+            dispatch_dev(&ctx, "dev_fake_server_stop", json!({}))
+                .await
+                .unwrap();
             panic!("a fake server was left running by the table's rows");
         }
-        assert_eq!(ctx.db.get_ui_prefs().unwrap().get("cloud.api_base").cloned(), api_base_before);
+        assert_eq!(
+            ctx.db
+                .get_ui_prefs()
+                .unwrap()
+                .get("cloud.api_base")
+                .cloned(),
+            api_base_before
+        );
         assert!(ctx.cloud.link().unwrap().is_none());
     }
 
@@ -320,7 +360,10 @@ mod tests {
         for name in dev_rpc_command_names() {
             let result = dispatch_dev_blocking(&ctx, name, sample_args(name));
             if let Err(e) = &result {
-                assert!(!e.starts_with("unknown dev command"), "{name}: not reachable");
+                assert!(
+                    !e.starts_with("unknown dev command"),
+                    "{name}: not reachable"
+                );
                 if is_async_dev_command(name) {
                     assert!(
                         e.contains("is async and must go through dispatch()"),
@@ -347,9 +390,14 @@ mod tests {
         crate::core::start_recording(&ctx).unwrap();
         let busy = dispatch_dev(&ctx, "dev_health", json!({})).await.unwrap();
         assert_eq!(busy["is_recording"], json!(true));
-        let file = busy["recorder"]["current_file"].as_str().expect("a file while recording");
+        let file = busy["recorder"]["current_file"]
+            .as_str()
+            .expect("a file while recording");
         assert!(file.ends_with(".mp4"), "{file}");
-        assert!(file.starts_with(&ctx.recordings_dir.display().to_string()), "{file}");
+        assert!(
+            file.starts_with(&ctx.recordings_dir.display().to_string()),
+            "{file}"
+        );
 
         let saved = crate::core::stop_recording(&ctx).unwrap();
         assert_eq!(saved, file);
@@ -361,7 +409,10 @@ mod tests {
     #[test]
     fn every_dispatched_name_is_dev_prefixed() {
         for name in dev_rpc_command_names() {
-            assert!(name.starts_with("dev_"), "{name} would not route to this dispatcher");
+            assert!(
+                name.starts_with("dev_"),
+                "{name} would not route to this dispatcher"
+            );
         }
     }
 }

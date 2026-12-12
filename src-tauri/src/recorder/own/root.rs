@@ -56,7 +56,10 @@ fn find(procs: &[Proc], pid: u32) -> Option<&Proc> {
 }
 
 fn named<'a>(procs: &'a [Proc], exe: &str) -> Vec<&'a Proc> {
-    procs.iter().filter(|p| p.exe.eq_ignore_ascii_case(exe)).collect()
+    procs
+        .iter()
+        .filter(|p| p.exe.eq_ignore_ascii_case(exe))
+        .collect()
 }
 
 /// The live parent of `child`, or `None` if its recorded parent has exited.
@@ -124,26 +127,42 @@ pub fn game_root(procs: &[Proc], window_owner: Option<u32>) -> Result<Root, Stri
         && owner.exe.eq_ignore_ascii_case(GAME_EXE)
     {
         let how = if games.len() > 1 {
-            format!("the game window's owner, one of {} {GAME_EXE} processes", games.len())
+            format!(
+                "the game window's owner, one of {} {GAME_EXE} processes",
+                games.len()
+            )
         } else {
             format!("the game window's owner, named {GAME_EXE}")
         };
-        return Ok(Root { pid: owner.pid, how });
+        return Ok(Root {
+            pid: owner.pid,
+            how,
+        });
     }
 
     let disagreement = match (window_owner, owner) {
         (None, _) => "no game window owner".to_string(),
         (Some(pid), None) => format!("the game window's owner, PID {pid}, is not in the snapshot"),
         (Some(pid), Some(p)) => {
-            format!("the game window is owned by PID {pid} ({}), not {GAME_EXE}", p.exe)
+            format!(
+                "the game window is owned by PID {pid} ({}), not {GAME_EXE}",
+                p.exe
+            )
         }
     };
 
     match games.as_slice() {
         [] => Err(format!("no {GAME_EXE} process is running ({disagreement})")),
-        [only] => Ok(Root { pid: only.pid, how: format!("by name; {disagreement}") }),
+        [only] => Ok(Root {
+            pid: only.pid,
+            how: format!("by name; {disagreement}"),
+        }),
         many => {
-            let pids = many.iter().map(|p| p.pid.to_string()).collect::<Vec<_>>().join(", ");
+            let pids = many
+                .iter()
+                .map(|p| p.pid.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             if many.iter().any(|p| p.created.is_none()) {
                 return Err(format!(
                     "{} {GAME_EXE} processes ({pids}) and no way to choose: {disagreement}, and \
@@ -229,7 +248,12 @@ mod tests {
     use super::*;
 
     fn p(pid: u32, ppid: u32, exe: &str, created: u64) -> Proc {
-        Proc { pid, ppid, exe: exe.to_string(), created: Some(created) }
+        Proc {
+            pid,
+            ppid,
+            exe: exe.to_string(),
+            created: Some(created),
+        }
     }
 
     #[test]
@@ -277,12 +301,21 @@ mod tests {
         // Its ancestors are the client and the Riot client, which include
         // mode does not capture.
         let game = find(&procs, 4000).unwrap();
-        let chain: Vec<&str> = ancestors(&procs, game).iter().map(|p| p.exe.as_str()).collect();
-        assert_eq!(chain, ["LeagueClient.exe", "RiotClientServices.exe", "explorer.exe"]);
+        let chain: Vec<&str> = ancestors(&procs, game)
+            .iter()
+            .map(|p| p.exe.as_str())
+            .collect();
+        assert_eq!(
+            chain,
+            ["LeagueClient.exe", "RiotClientServices.exe", "explorer.exe"]
+        );
 
         // Nothing but the game is in its tree: no client, no Discord.
-        let captured: Vec<u32> =
-            procs.iter().filter(|c| in_tree(&procs, 4000, c)).map(|c| c.pid).collect();
+        let captured: Vec<u32> = procs
+            .iter()
+            .filter(|c| in_tree(&procs, 4000, c))
+            .map(|c| c.pid)
+            .collect();
         assert_eq!(captured, [4000]);
     }
 
@@ -290,7 +323,11 @@ mod tests {
     fn the_game_is_found_by_name_when_there_is_no_window() {
         let root = game_root(&measured(), None).unwrap();
         assert_eq!(root.pid, 4000);
-        assert!(root.how.contains("by name") && root.how.contains("no game window"), "{}", root.how);
+        assert!(
+            root.how.contains("by name") && root.how.contains("no game window"),
+            "{}",
+            root.how
+        );
     }
 
     #[test]
@@ -309,10 +346,15 @@ mod tests {
 
     #[test]
     fn no_game_process_is_an_error_naming_the_window() {
-        let procs: Vec<Proc> =
-            measured().into_iter().filter(|p| p.exe != GAME_EXE).collect();
+        let procs: Vec<Proc> = measured()
+            .into_iter()
+            .filter(|p| p.exe != GAME_EXE)
+            .collect();
         let err = game_root(&procs, Some(3000)).unwrap_err();
-        assert!(err.contains(GAME_EXE) && err.contains("LeagueClient.exe"), "{err}");
+        assert!(
+            err.contains(GAME_EXE) && err.contains("LeagueClient.exe"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -348,7 +390,10 @@ mod tests {
         let game = find(&procs, 4000).unwrap();
         assert!(parent_of(&procs, game).is_none());
         assert!(ancestors(&procs, game).is_empty());
-        assert!(!in_tree(&procs, 3000, game), "a reused PID does not own the game");
+        assert!(
+            !in_tree(&procs, 3000, game),
+            "a reused PID does not own the game"
+        );
         assert_eq!(game_root(&procs, Some(4000)).unwrap().pid, 4000);
 
         // The same link with no creation time on one side is taken at face
@@ -369,8 +414,18 @@ mod tests {
     #[test]
     fn a_cycle_in_the_recorded_links_ends_the_walk() {
         let procs = vec![
-            Proc { pid: 1, ppid: 2, exe: "a.exe".into(), created: None },
-            Proc { pid: 2, ppid: 1, exe: "b.exe".into(), created: None },
+            Proc {
+                pid: 1,
+                ppid: 2,
+                exe: "a.exe".into(),
+                created: None,
+            },
+            Proc {
+                pid: 2,
+                ppid: 1,
+                exe: "b.exe".into(),
+                created: None,
+            },
         ];
         let a = find(&procs, 1).unwrap();
         assert_eq!(ancestors(&procs, a).len(), 1);
@@ -389,7 +444,12 @@ mod tests {
         }
         assert!(!in_tree(&procs, 5000, find(&procs, 4000).unwrap()));
         // And no Discord process is inside the game's.
-        assert!(procs.iter().filter(|c| c.exe == "Discord.exe").all(|c| !in_tree(&procs, 4000, c)));
+        assert!(
+            procs
+                .iter()
+                .filter(|c| c.exe == "Discord.exe")
+                .all(|c| !in_tree(&procs, 4000, c))
+        );
     }
 
     #[test]
@@ -423,8 +483,18 @@ mod tests {
     #[test]
     fn an_application_whose_every_process_has_a_same_named_parent_falls_back_to_the_oldest() {
         let procs = vec![
-            Proc { pid: 1, ppid: 2, exe: "x.exe".into(), created: None },
-            Proc { pid: 2, ppid: 1, exe: "x.exe".into(), created: Some(5) },
+            Proc {
+                pid: 1,
+                ppid: 2,
+                exe: "x.exe".into(),
+                created: None,
+            },
+            Proc {
+                pid: 2,
+                ppid: 1,
+                exe: "x.exe".into(),
+                created: Some(5),
+            },
         ];
         assert_eq!(application_root(&procs, "x.exe").unwrap().pid, 2);
     }

@@ -40,8 +40,8 @@
 
 use super::{Db, DbError, NewRecording};
 use crate::mp4::Summary;
-use crate::settle::{remux_result, States, StepState};
 use crate::recorder::audio::{AudioLayout, AudioTrackSpec};
+use crate::settle::{States, StepState, remux_result};
 use crate::{info, warn};
 use serde::Serialize;
 use std::path::Path;
@@ -171,7 +171,11 @@ fn recover_unfinished_with(
         let settle = States {
             remux,
             trim: StepState::NotNeeded,
-            summary: if row.game_id.is_some() { StepState::Pending } else { StepState::NotNeeded },
+            summary: if row.game_id.is_some() {
+                StepState::Pending
+            } else {
+                StepState::NotNeeded
+            },
         };
         db.recover_recording(
             row.id,
@@ -214,14 +218,23 @@ pub fn recovered_layout(preset: &AudioLayout, audio_tracks: usize) -> Option<Aud
         preset.tracks.iter().map(|t| t.label.clone()).collect()
     } else {
         (0..audio_tracks)
-            .map(|i| if i == 0 { "Everything".to_string() } else { format!("Track {}", i + 1) })
+            .map(|i| {
+                if i == 0 {
+                    "Everything".to_string()
+                } else {
+                    format!("Track {}", i + 1)
+                }
+            })
             .collect()
     };
     Some(AudioLayout {
         sources: Vec::new(),
         tracks: labels
             .into_iter()
-            .map(|label| AudioTrackSpec { label, sources: Vec::new() })
+            .map(|label| AudioTrackSpec {
+                label,
+                sources: Vec::new(),
+            })
             .collect(),
     })
 }
@@ -304,9 +317,14 @@ fn repair(
             return (None, StepState::Failed);
         }
     };
-    let declared = summary.moov_complete.then_some(summary.audio_tracks as usize);
+    let declared = summary
+        .moov_complete
+        .then_some(summary.audio_tracks as usize);
     let (audio_tracks, truncate_to) = match recovery_action(&summary) {
-        RecoveryAction::Remux { audio_tracks, truncate_to } => (audio_tracks, truncate_to),
+        RecoveryAction::Remux {
+            audio_tracks,
+            truncate_to,
+        } => (audio_tracks, truncate_to),
         // Already faststart, so there is nothing to remux and nothing wrong.
         RecoveryAction::Leave => return (declared, StepState::Done),
         RecoveryAction::Unplayable => {
@@ -323,7 +341,10 @@ fn repair(
     // Whether or not there is an ffmpeg: the half box is what stops a player
     // opening the file, so cutting it helps even without the remux.
     if let Some(len) = truncate_to {
-        let cut = std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.set_len(len));
+        let cut = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_len(len));
         match cut {
             Ok(()) => info!(
                 "db",
@@ -375,10 +396,16 @@ fn repair(
 /// is written still dates the recording correctly next time.
 fn restore_mtime(path: &Path, metadata: &std::fs::Metadata) {
     if let Ok(modified) = metadata.modified() {
-        let restored =
-            std::fs::File::options().write(true).open(path).and_then(|f| f.set_modified(modified));
+        let restored = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(modified));
         if let Err(e) = restored {
-            warn!("db", "could not restore the mtime of {}: {e}", path.display());
+            warn!(
+                "db",
+                "could not restore the mtime of {}: {e}",
+                path.display()
+            );
         }
     }
 }
@@ -474,10 +501,12 @@ const LEGACY_REMUX_TMP_SUFFIX: &str = ".faststart.tmp.mp4";
 
 /// Whether `path` is a remux temp file, in either name.
 fn is_remux_tmp(path: &Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-        let name = name.to_lowercase();
-        name.ends_with(REMUX_TMP_SUFFIX) || name.ends_with(LEGACY_REMUX_TMP_SUFFIX)
-    })
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            let name = name.to_lowercase();
+            name.ends_with(REMUX_TMP_SUFFIX) || name.ends_with(LEGACY_REMUX_TMP_SUFFIX)
+        })
 }
 
 /// Deletes a remux temp file nothing is writing.
@@ -488,7 +517,11 @@ fn is_remux_tmp(path: &Path) -> bool {
 /// wait: a temp file in use now is the next scan's to sweep.
 fn sweep_remux_tmp(path: &Path) {
     if !super::in_use::is_free(path) {
-        info!("db", "left remux temp file {}: a remux is still writing it", path.display());
+        info!(
+            "db",
+            "left remux temp file {}: a remux is still writing it",
+            path.display()
+        );
         return;
     }
     match std::fs::remove_file(path) {
@@ -524,10 +557,8 @@ mod tests {
     use crate::db::Db;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kage-reconcile-test-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kage-reconcile-test-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -565,7 +596,10 @@ mod tests {
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].path.ends_with("untracked.mp4"));
-        assert!(rows[0].champion.is_none(), "imported rows carry no match metadata");
+        assert!(
+            rows[0].champion.is_none(),
+            "imported rows carry no match metadata"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -663,7 +697,10 @@ mod tests {
         )
         .unwrap();
 
-        assert!(db.list_recordings().unwrap().is_empty(), "hidden while unfinished");
+        assert!(
+            db.list_recordings().unwrap().is_empty(),
+            "hidden while unfinished"
+        );
 
         let report = recover_unfinished(&db, None).unwrap();
         assert_eq!(report.recovered, 1);
@@ -712,11 +749,24 @@ mod tests {
             }
             for frame in 0..10u64 {
                 let key = frame == 0;
-                let au = [0, 0, 0, 1, if key { 0x65 } else { 0x41 }, 0x88, frame as u8, 1];
-                writer.write_sample(0, (fragment * 10 + frame) * 1500, 1500, key, &au).unwrap();
+                let au = [
+                    0,
+                    0,
+                    0,
+                    1,
+                    if key { 0x65 } else { 0x41 },
+                    0x88,
+                    frame as u8,
+                    1,
+                ];
+                writer
+                    .write_sample(0, (fragment * 10 + frame) * 1500, 1500, key, &au)
+                    .unwrap();
                 for track in 1..4 {
                     let pts = (fragment * 10 + frame) * 1024;
-                    writer.write_sample(track, pts, 1024, true, &[0x21, track as u8]).unwrap();
+                    writer
+                        .write_sample(track, pts, 1024, true, &[0x21, track as u8])
+                        .unwrap();
                 }
             }
         }
@@ -724,24 +774,45 @@ mod tests {
         drop(writer);
         // The kill: half a `moof` header after the last whole fragment.
         let whole = std::fs::metadata(&file).unwrap().len();
-        let mut torn = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        let mut torn = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
         std::io::Write::write_all(&mut torn, &[0, 0, 1, 0, b'm', b'o', b'o', b'f', 0, 0]).unwrap();
         drop(torn);
         let killed_at = std::fs::metadata(&file).unwrap().modified().unwrap();
-        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        let id = db
+            .begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         let report = recover_unfinished(&db, None).unwrap();
         assert_eq!(report.recovered, 1);
 
         let summary = crate::mp4::summarize(&mut std::fs::File::open(&file).unwrap()).unwrap();
-        assert!(summary.mfra && summary.structurally_playable(), "{summary:?}");
+        assert!(
+            summary.mfra && summary.structurally_playable(),
+            "{summary:?}"
+        );
         assert_eq!(summary.truncated, None, "{summary:?}");
-        assert_eq!((summary.tracks, summary.audio_tracks, summary.complete_fragments), (4, 3, 2));
-        assert!(summary.file_len > whole, "the mfra is appended after the whole fragments");
+        assert_eq!(
+            (
+                summary.tracks,
+                summary.audio_tracks,
+                summary.complete_fragments
+            ),
+            (4, 3, 2)
+        );
+        assert!(
+            summary.file_len > whole,
+            "the mfra is appended after the whole fragments"
+        );
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows[0].id, id);
         assert_eq!(rows[0].size_bytes, summary.file_len as i64);
-        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), killed_at);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            killed_at
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -755,7 +826,8 @@ mod tests {
         let dir = temp_dir("recover-no-file");
         let missing = dir.join("never-written.mp4");
 
-        db.begin_recording(&missing.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&missing.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         let report = recover_unfinished(&db, None).unwrap();
         assert_eq!(report.abandoned_removed, 1);
@@ -785,7 +857,10 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(recover_unfinished(&db, None).unwrap(), RecoveryReport::default());
+        assert_eq!(
+            recover_unfinished(&db, None).unwrap(),
+            RecoveryReport::default()
+        );
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows[0].duration_s, Some(1234.5));
         assert_eq!(rows[0].champion.as_deref(), Some("Ahri"));
@@ -803,13 +878,21 @@ mod tests {
         let dir = temp_dir("in-progress");
         let file = dir.join("recording-2.mp4");
         std::fs::write(&file, b"still being written").unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         let report = reconcile(&db, &dir, None).unwrap();
         assert_eq!(report.imported, 0, "the file is ours and already tracked");
         assert_eq!(report.orphans_removed, 0);
-        assert_eq!(db.unfinished_recordings().unwrap().len(), 1, "still in flight");
-        assert!(db.list_recordings().unwrap().is_empty(), "and still not in the library");
+        assert_eq!(
+            db.unfinished_recordings().unwrap().len(),
+            1,
+            "still in flight"
+        );
+        assert!(
+            db.list_recordings().unwrap().is_empty(),
+            "and still not in the library"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -831,7 +914,10 @@ mod tests {
         file.extend(bx("mfra", &[0; 16]));
         assert_eq!(
             action_for(file),
-            RecoveryAction::Remux { audio_tracks: 2, truncate_to: None }
+            RecoveryAction::Remux {
+                audio_tracks: 2,
+                truncate_to: None
+            }
         );
     }
 
@@ -843,7 +929,10 @@ mod tests {
         file.truncate(file.len() - 400);
         assert_eq!(
             action_for(file),
-            RecoveryAction::Remux { audio_tracks: 4, truncate_to: None }
+            RecoveryAction::Remux {
+                audio_tracks: 4,
+                truncate_to: None
+            }
         );
     }
 
@@ -857,7 +946,10 @@ mod tests {
         file.truncate(whole as usize + 20);
         assert_eq!(
             action_for(file),
-            RecoveryAction::Remux { audio_tracks: 1, truncate_to: Some(whole) }
+            RecoveryAction::Remux {
+                audio_tracks: 1,
+                truncate_to: Some(whole)
+            }
         );
     }
 
@@ -876,7 +968,10 @@ mod tests {
     /// player can show.
     #[test]
     fn a_header_only_file_is_unplayable() {
-        assert_eq!(action_for(fragmented_with(1, 0)), RecoveryAction::Unplayable);
+        assert_eq!(
+            action_for(fragmented_with(1, 0)),
+            RecoveryAction::Unplayable
+        );
         let mut file = fragmented_with(1, 1);
         file.truncate(file.len() - 10);
         assert_eq!(action_for(file), RecoveryAction::Unplayable);
@@ -887,7 +982,10 @@ mod tests {
         let mut file = fragmented_with(1, 0);
         file.truncate(file.len() - 10);
         assert_eq!(action_for(file), RecoveryAction::Unplayable);
-        assert_eq!(action_for(b"partial but playable".to_vec()), RecoveryAction::Unplayable);
+        assert_eq!(
+            action_for(b"partial but playable".to_vec()),
+            RecoveryAction::Unplayable
+        );
     }
 
     /// The same four decisions against files a real ffmpeg wrote.
@@ -904,28 +1002,48 @@ mod tests {
         }
         let boxes = fixtures::boxes(&finished);
         let summary = fixtures::summary(&finished);
-        assert!(summary.mfra, "ffmpeg writes a fragment index on a clean finish");
+        assert!(
+            summary.mfra,
+            "ffmpeg writes a fragment index on a clean finish"
+        );
         assert_eq!(
             recovery_action(&summary),
-            RecoveryAction::Remux { audio_tracks: 2, truncate_to: None }
+            RecoveryAction::Remux {
+                audio_tracks: 2,
+                truncate_to: None
+            }
         );
 
-        let (_, offset, size) = boxes.iter().filter(|b| b.0 == "mdat").nth(2).unwrap().clone();
+        let (_, offset, size) = boxes
+            .iter()
+            .filter(|b| b.0 == "mdat")
+            .nth(2)
+            .unwrap()
+            .clone();
         let killed = dir.join("killed.mp4");
         fixtures::truncated_copy(&finished, &killed, offset + size / 2);
         assert_eq!(
             recovery_action(&fixtures::summary(&killed)),
-            RecoveryAction::Remux { audio_tracks: 2, truncate_to: None }
+            RecoveryAction::Remux {
+                audio_tracks: 2,
+                truncate_to: None
+            }
         );
 
         let header_only = dir.join("header-only.mp4");
         fixtures::truncated_copy(&finished, &header_only, summary.first_moof_offset.unwrap());
-        assert_eq!(recovery_action(&fixtures::summary(&header_only)), RecoveryAction::Unplayable);
+        assert_eq!(
+            recovery_action(&fixtures::summary(&header_only)),
+            RecoveryAction::Unplayable
+        );
 
         let faststarted = dir.join("faststarted.mp4");
         std::fs::copy(&finished, &faststarted).unwrap();
         crate::recorder::remux::remux_faststart(&ffmpeg, &faststarted, 2).unwrap();
-        assert_eq!(recovery_action(&fixtures::summary(&faststarted)), RecoveryAction::Leave);
+        assert_eq!(
+            recovery_action(&fixtures::summary(&faststarted)),
+            RecoveryAction::Leave
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -944,16 +1062,26 @@ mod tests {
         if fixtures::fragmented(&ffmpeg, &whole, 2).is_none() {
             return;
         }
-        let (_, offset, size) =
-            fixtures::boxes(&whole).into_iter().filter(|b| b.0 == "mdat").nth(3).unwrap();
+        let (_, offset, size) = fixtures::boxes(&whole)
+            .into_iter()
+            .filter(|b| b.0 == "mdat")
+            .nth(3)
+            .unwrap();
         let file = dir.join("recording-1.mp4");
         fixtures::truncated_copy(&whole, &file, offset + size / 2);
         // An old mtime, as a file left by a daemon that died last week has.
         let killed_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        std::fs::File::options().write(true).open(&file).unwrap().set_modified(killed_at).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(killed_at)
+            .unwrap();
 
         let db = Db::open_temporary().unwrap();
-        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        let id = db
+            .begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
         db.insert_markers(
             id,
             &[crate::db::NewMarker {
@@ -970,16 +1098,28 @@ mod tests {
 
         let after = fixtures::summary(&file);
         assert!(!after.mvex, "remuxed out of fragments");
-        assert!(after.moov_offset < after.first_mdat_offset, "the index is up front");
+        assert!(
+            after.moov_offset < after.first_mdat_offset,
+            "the index is up front"
+        );
         assert_eq!(after.audio_tracks, 2, "every stem survived");
         assert!(!crate::recorder::remux::tmp_path(&file).exists());
-        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), killed_at);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            killed_at
+        );
 
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].size_bytes, after.file_len as i64, "the size of the remuxed file");
+        assert_eq!(
+            rows[0].size_bytes, after.file_len as i64,
+            "the size of the remuxed file"
+        );
         let duration = rows[0].duration_s.expect("probed after the remux");
-        assert!(duration > 1.0 && duration < 3.0, "a partial recording: {duration}");
+        assert!(
+            duration > 1.0 && duration < 3.0,
+            "a partial recording: {duration}"
+        );
         assert_eq!(db.get_markers(id).unwrap().len(), 1);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -998,17 +1138,25 @@ mod tests {
         if fixtures::fragmented(&ffmpeg, &whole, 1).is_none() {
             return;
         }
-        let (_, offset, size) =
-            fixtures::boxes(&whole).into_iter().filter(|b| b.0 == "moof").nth(3).unwrap();
+        let (_, offset, size) = fixtures::boxes(&whole)
+            .into_iter()
+            .filter(|b| b.0 == "moof")
+            .nth(3)
+            .unwrap();
         let file = dir.join("recording-2.mp4");
         fixtures::truncated_copy(&whole, &file, offset + size * 2 / 3);
 
         let db = Db::open_temporary().unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
         assert_eq!(recover_unfinished(&db, Some(&ffmpeg)).unwrap().recovered, 1);
 
         let after = fixtures::summary(&file);
-        assert!(!after.mvex && after.truncated.is_none(), "remuxed: {}", after.layout);
+        assert!(
+            !after.mvex && after.truncated.is_none(),
+            "remuxed: {}",
+            after.layout
+        );
         assert!(db.list_recordings().unwrap()[0].duration_s.is_some());
 
         std::fs::remove_dir_all(&dir).ok();
@@ -1023,10 +1171,15 @@ mod tests {
         let mut bytes = fragmented_with(1, 2);
         bytes.truncate(bytes.len() - 100);
         std::fs::write(&file, &bytes).unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 1);
-        assert_eq!(std::fs::read(&file).unwrap(), bytes, "left as the kill left it");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            bytes,
+            "left as the kill left it"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1043,11 +1196,18 @@ mod tests {
         let dir = temp_dir("recover-settle");
         let with_game = killed_file(&dir, "with-game.mp4", 1);
         let without_game = killed_file(&dir, "without-game.mp4", 1);
-        let a = db.begin_recording(&with_game.to_string_lossy(), 1_000, None).unwrap();
-        let b = db.begin_recording(&without_game.to_string_lossy(), 2_000, None).unwrap();
+        let a = db
+            .begin_recording(&with_game.to_string_lossy(), 1_000, None)
+            .unwrap();
+        let b = db
+            .begin_recording(&without_game.to_string_lossy(), 2_000, None)
+            .unwrap();
         db.update_live_summary(
             a,
-            &crate::db::LiveMatch { game_id: Some(77), ..Default::default() },
+            &crate::db::LiveMatch {
+                game_id: Some(77),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -1080,7 +1240,9 @@ mod tests {
         let dir = temp_dir("recover-settle-unreadable");
         let file = dir.join("junk.mp4");
         std::fs::write(&file, b"not an mp4").unwrap();
-        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        let id = db
+            .begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         recover_unfinished(&db, None).unwrap();
 
@@ -1099,12 +1261,17 @@ mod tests {
         if fixtures::fragmented(&ffmpeg, &whole, 2).is_none() {
             return;
         }
-        let (_, offset, size) =
-            fixtures::boxes(&whole).into_iter().filter(|b| b.0 == "mdat").nth(3).unwrap();
+        let (_, offset, size) = fixtures::boxes(&whole)
+            .into_iter()
+            .filter(|b| b.0 == "mdat")
+            .nth(3)
+            .unwrap();
         let file = dir.join("recording-1.mp4");
         fixtures::truncated_copy(&whole, &file, offset + size / 2);
         let db = Db::open_temporary().unwrap();
-        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        let id = db
+            .begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         recover_unfinished(&db, Some(&ffmpeg)).unwrap();
 
@@ -1135,9 +1302,14 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("recover-layout");
         let file = killed_file(&dir, "recording-4.mp4", 4);
-        let preset = crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None };
+        let preset = crate::recorder::audio::AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        };
         let json = serde_json::to_string(&preset.layout()).unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, Some(&json)).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, Some(&json))
+            .unwrap();
 
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 1);
         let rows = db.list_recordings().unwrap();
@@ -1153,13 +1325,17 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("recover-no-layout");
         db.set_audio_preset(&crate::recorder::audio::AudioPreset::GameMicDiscord {
-            mic_device_id: None, mic_name: None, mic_container_id: None
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
         })
         .unwrap();
         let matching = killed_file(&dir, "recording-5.mp4", 4);
         let other = killed_file(&dir, "recording-6.mp4", 2);
-        db.begin_recording(&matching.to_string_lossy(), 1_000, None).unwrap();
-        db.begin_recording(&other.to_string_lossy(), 2_000, None).unwrap();
+        db.begin_recording(&matching.to_string_lossy(), 1_000, None)
+            .unwrap();
+        db.begin_recording(&other.to_string_lossy(), 2_000, None)
+            .unwrap();
 
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 2);
         let row = |file: &Path| {
@@ -1170,7 +1346,10 @@ mod tests {
             labels(row(&matching).audio_tracks_json.as_deref()),
             ["Everything", "Game", "Mic", "Discord"]
         );
-        assert_eq!(labels(row(&other).audio_tracks_json.as_deref()), ["Everything", "Track 2"]);
+        assert_eq!(
+            labels(row(&other).audio_tracks_json.as_deref()),
+            ["Everything", "Track 2"]
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1183,7 +1362,8 @@ mod tests {
         let dir = temp_dir("recover-unreadable-layout");
         let file = dir.join("recording-7.mp4");
         std::fs::write(&file, b"partial but playable").unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 1);
         assert_eq!(db.list_recordings().unwrap()[0].audio_tracks_json, None);
@@ -1195,12 +1375,23 @@ mod tests {
     fn recovered_layout_uses_the_preset_only_when_the_count_matches() {
         let desktop = crate::recorder::audio::AudioPreset::Desktop.layout();
         let names = |layout: Option<AudioLayout>| -> Vec<String> {
-            layout.unwrap().tracks.into_iter().map(|t| t.label).collect()
+            layout
+                .unwrap()
+                .tracks
+                .into_iter()
+                .map(|t| t.label)
+                .collect()
         };
         assert_eq!(recovered_layout(&desktop, 0), None, "no audio, no menu");
-        assert_eq!(names(recovered_layout(&desktop, 2)), ["System audio", "Game"]);
+        assert_eq!(
+            names(recovered_layout(&desktop, 2)),
+            ["System audio", "Game"]
+        );
         assert_eq!(names(recovered_layout(&desktop, 1)), ["Everything"]);
-        assert_eq!(names(recovered_layout(&desktop, 3)), ["Everything", "Track 2", "Track 3"]);
+        assert_eq!(
+            names(recovered_layout(&desktop, 3)),
+            ["Everything", "Track 2", "Track 3"]
+        );
     }
 
     /// A crash mid-remux leaves the temp file beside the recording. It is a
@@ -1211,7 +1402,11 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("remux-tmp");
         let recording = dir.join("game.mp4");
-        std::fs::write(crate::recorder::remux::tmp_path(&recording), b"half a remux").unwrap();
+        std::fs::write(
+            crate::recorder::remux::tmp_path(&recording),
+            b"half a remux",
+        )
+        .unwrap();
         std::fs::write(dir.join("older.faststart.tmp.mp4"), b"half a remux").unwrap();
         std::fs::write(dir.join("OLDER2.FASTSTART.TMP.MP4"), b"half a remux").unwrap();
 
@@ -1266,7 +1461,9 @@ mod tests {
         std::fs::write(&file, b"still growing").unwrap();
         let tmp = crate::recorder::remux::tmp_path(&file);
         std::fs::write(&tmp, b"not ours to judge yet").unwrap();
-        let id = db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        let id = db
+            .begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         let mut asked = Vec::new();
         let report = recover_unfinished_with(&db, None, &mut |p| {
@@ -1274,12 +1471,22 @@ mod tests {
             false
         })
         .unwrap();
-        assert_eq!(report, RecoveryReport { still_writing: 1, ..Default::default() });
+        assert_eq!(
+            report,
+            RecoveryReport {
+                still_writing: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(asked, [file.clone()]);
         assert_eq!(std::fs::read(&file).unwrap(), b"still growing");
         assert!(tmp.exists());
         assert!(db.list_recordings().unwrap().is_empty(), "still hidden");
-        assert_eq!(db.unfinished_recordings().unwrap().len(), 1, "and still unfinished");
+        assert_eq!(
+            db.unfinished_recordings().unwrap().len(),
+            1,
+            "and still unfinished"
+        );
 
         // The import pass leaves it alone too: its row is found by path.
         assert_eq!(reconcile(&db, &dir, None).unwrap().imported, 0);
@@ -1296,7 +1503,8 @@ mod tests {
     fn recovery_does_not_wait_on_a_missing_file() {
         let db = Db::open_temporary().unwrap();
         let dir = temp_dir("recover-gone-no-wait");
-        db.begin_recording(&dir.join("gone.mp4").to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&dir.join("gone.mp4").to_string_lossy(), 1_000, None)
+            .unwrap();
 
         let report =
             recover_unfinished_with(&db, None, &mut |_| panic!("asked about a missing file"))
@@ -1314,7 +1522,8 @@ mod tests {
         std::fs::write(&file, b"partial").unwrap();
         let tmp = crate::recorder::remux::tmp_path(&file);
         std::fs::write(&tmp, b"half a remux").unwrap();
-        db.begin_recording(&file.to_string_lossy(), 1_000, None).unwrap();
+        db.begin_recording(&file.to_string_lossy(), 1_000, None)
+            .unwrap();
 
         assert_eq!(recover_unfinished(&db, None).unwrap().recovered, 1);
         assert!(!tmp.exists());

@@ -18,16 +18,16 @@
 //! that means nothing, and a snapshot is the only thing that can tell a
 //! reconnecting client where the stream it is about to read begins.
 
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::contract::events::Event;
 use crate::contract::snapshot::Snapshot;
 use crate::core::{Ctx, LcuStatus};
-use crate::state_machine::machine::GameState;
 use crate::daemon::rpc::{Events, SnapshotSource};
+use crate::state_machine::machine::GameState;
 
 /// The daemon's event stream: the broadcast, plus what having published to it
 /// implies about the daemon's state.
@@ -135,7 +135,10 @@ impl Stream {
             return;
         };
         match event {
-            Event::LcuPhase { phase, client_present } => {
+            Event::LcuPhase {
+                phase,
+                client_present,
+            } => {
                 // Formatted exactly as `core::lcu_status` formats it, because
                 // the two fill the same field and a client comparing them
                 // should not find two spellings of one phase.
@@ -257,7 +260,10 @@ mod tests {
             phase: Some(GameflowPhase::InProgress),
             client_present: true,
         });
-        stream.publish(Event::StateChanged { state: GameState::Idle, since_ms: 0 });
+        stream.publish(Event::StateChanged {
+            state: GameState::Idle,
+            since_ms: 0,
+        });
 
         let lcu = stream.seen.lcu.lock().await.clone();
         assert!(!lcu.connected);
@@ -281,10 +287,16 @@ mod tests {
         });
 
         // Exactly what a finalize publishes.
-        stream.publish(Event::LcuPhase { phase: None, client_present: false });
+        stream.publish(Event::LcuPhase {
+            phase: None,
+            client_present: false,
+        });
 
         let lcu = stream.seen.lcu.lock().await.clone();
-        assert!(lcu.connected, "the client is still running through a finalize");
+        assert!(
+            lcu.connected,
+            "the client is still running through a finalize"
+        );
         assert_eq!(lcu.phase, None, "but nothing is watching its phase");
     }
 
@@ -316,7 +328,10 @@ mod tests {
             seen.fetch_add(1, Ordering::SeqCst);
         }));
         stream.publish(Event::Lagged { dropped: 0 });
-        stream.publish(Event::LcuPhase { phase: None, client_present: false });
+        stream.publish(Event::LcuPhase {
+            phase: None,
+            client_present: false,
+        });
         assert_eq!(heard.load(Ordering::SeqCst), 2);
         assert!(!stream.has_subscribers());
     }

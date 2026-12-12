@@ -76,9 +76,14 @@ fn lit_only(svg: &str) -> Option<String> {
     let mut shapes = Vec::new();
     let mut rest = &svg[start + open.len()..];
     while let Some(at) = rest.find('<') {
-        let Some(len) = rest[at..].find('>') else { break };
+        let Some(len) = rest[at..].find('>') else {
+            break;
+        };
         let tag = &rest[at..at + len + 1];
-        let name = tag[1..].split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        let name = tag[1..]
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
         if SHAPES.contains(&name) && tag.ends_with("/>") && tag.contains(r#"class="active""#) {
             shapes.push(tag);
         }
@@ -87,10 +92,12 @@ fn lit_only(svg: &str) -> Option<String> {
     if shapes.is_empty() {
         return None;
     }
-    Some(format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}">{}</svg>"#,
-        shapes.join("")
-    ) + "\n")
+    Some(
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}">{}</svg>"#,
+            shapes.join("")
+        ) + "\n",
+    )
 }
 
 /// The elements a position icon is drawn with. Anything else is dropped.
@@ -244,6 +251,9 @@ mod tests {
             assert!(!lit.contains(gone), "{gone} survived: {lit}");
         }
         assert!(lit.contains(r#"<path class="active" d="M0Z"/>"#), "{lit}");
-        assert_eq!(lit_only(r#"<svg viewBox="0 0 34 34&quot;"><path class="active" d="M0Z"/></svg>"#), None);
+        assert_eq!(
+            lit_only(r#"<svg viewBox="0 0 34 34&quot;"><path class="active" d="M0Z"/></svg>"#),
+            None
+        );
     }
 }

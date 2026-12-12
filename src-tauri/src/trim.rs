@@ -153,7 +153,11 @@ impl TailEvidence {
     pub fn from_diagnostics(diagnostics_json: Option<&str>) -> Self {
         let stored = diagnostics_json
             .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .and_then(|value| value.get("unreadable_at_end").and_then(serde_json::Value::as_bool));
+            .and_then(|value| {
+                value
+                    .get("unreadable_at_end")
+                    .and_then(serde_json::Value::as_bool)
+            });
         match stored {
             Some(false) => TailEvidence::Clean,
             Some(true) => TailEvidence::Unreadable,
@@ -336,7 +340,11 @@ pub fn restore_interrupted_trims(db: &Db) -> usize {
         if backup.exists() {
             match std::fs::rename(&backup, &video) {
                 Ok(()) => {
-                    info!("trim", "put back the original of an interrupted trim: {}", video.display());
+                    info!(
+                        "trim",
+                        "put back the original of an interrupted trim: {}",
+                        video.display()
+                    );
                     restored += 1;
                 }
                 Err(e) => {
@@ -361,7 +369,9 @@ pub fn restore_interrupted_trims(db: &Db) -> usize {
 /// it was. A recording with nothing to cut is `Ok(NothingToCut)`.
 pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimmed, String> {
     let Some(row) = db.get_recording(recording_id).map_err(|e| e.to_string())? else {
-        return Ok(Trimmed::NothingToCut(format!("no recording {recording_id}")));
+        return Ok(Trimmed::NothingToCut(format!(
+            "no recording {recording_id}"
+        )));
     };
     // What the polls saw after the last sample, stored by the finalize. The
     // post-game tail is cut only when it is `Clean` (#305).
@@ -370,8 +380,9 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     // The same number the player uses, from the same place: a sample carries
     // both a game clock and a video clock, and the gap between them is the
     // loading screen.
-    let Some(game_starts_at) =
-        db.sample_alignment_offset(recording_id).map_err(|e| e.to_string())?
+    let Some(game_starts_at) = db
+        .sample_alignment_offset(recording_id)
+        .map_err(|e| e.to_string())?
     else {
         return Ok(Trimmed::NothingToCut(
             "this recording has no samples, so nothing knows where its game started".to_string(),
@@ -486,7 +497,9 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     // Read after the rename, so it is the size of what is actually there.
     // Falling back to the row's old size would tell the library the file is
     // bigger than it is, which is the same lie in a quieter form.
-    let new_size = std::fs::metadata(&video).map(|m| m.len() as i64).unwrap_or(row.size_bytes);
+    let new_size = std::fs::metadata(&video)
+        .map(|m| m.len() as i64)
+        .unwrap_or(row.size_bytes);
 
     if let Err(e) = db.apply_trim(recording_id, head_removed, after, new_size) {
         // The file is already trimmed and the database is not, which would
@@ -494,16 +507,23 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
         // original back rather than leave that behind.
         let _ = std::fs::remove_file(&video);
         let _ = std::fs::rename(&backup, &video);
-        return Err(format!("could not rebase markers, so the file was restored: {e}"));
+        return Err(format!(
+            "could not rebase markers, so the file was restored: {e}"
+        ));
     }
 
     if let Err(e) = std::fs::remove_file(&backup) {
-        warn!("trim", "trimmed recording {recording_id} but could not remove {}: {e}",
+        warn!(
+            "trim",
+            "trimmed recording {recording_id} but could not remove {}: {e}",
             backup.display()
         );
     }
 
-    info!("trim", "cut {removed:.1}s off recording {recording_id} ({before:.1}s → {after:.1}s)");
+    info!(
+        "trim",
+        "cut {removed:.1}s off recording {recording_id} ({before:.1}s → {after:.1}s)"
+    );
     Ok(Trimmed::Cut(TrimReport {
         game_starts_at_s: game_starts_at,
         requested_s: requested,
@@ -622,14 +642,20 @@ mod tests {
         std::fs::write(&video, b"the cut file").unwrap();
         std::fs::write(untrimmed_path(&video), b"the original").unwrap();
         let id = row_at(&db, &video, StepState::Pending);
-        let sample = crate::db::NewSample { video_time_s: 12.0, ..Default::default() };
+        let sample = crate::db::NewSample {
+            video_time_s: 12.0,
+            ..Default::default()
+        };
         db.insert_samples(id, &[sample]).unwrap();
 
         let refused = trim_recording(&db, Path::new("/no/ffmpeg"), id).unwrap_err();
 
         assert!(refused.contains("untrimmed.mp4"), "{refused}");
         assert_eq!(std::fs::read(&video).unwrap(), b"the cut file");
-        assert_eq!(std::fs::read(untrimmed_path(&video)).unwrap(), b"the original");
+        assert_eq!(
+            std::fs::read(untrimmed_path(&video)).unwrap(),
+            b"the original"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -640,7 +666,10 @@ mod tests {
         let ffmpeg = Path::new("/no/ffmpeg");
 
         let no_samples = trim_recording(&db, ffmpeg, id).unwrap();
-        assert!(matches!(no_samples, Trimmed::NothingToCut(_)), "{no_samples:?}");
+        assert!(
+            matches!(no_samples, Trimmed::NothingToCut(_)),
+            "{no_samples:?}"
+        );
         let gone = trim_recording(&db, ffmpeg, id + 100).unwrap();
         assert!(matches!(gone, Trimmed::NothingToCut(_)), "{gone:?}");
     }
@@ -669,7 +698,10 @@ mod tests {
     fn the_tail_is_cut_when_there_is_a_real_one() {
         // Game ends at 1500s in a 1520s file: 20s of black, all of it cut.
         // The cut lands on the last reported moment, with no margin after it.
-        assert_eq!(tail_point_s(1500.0, 1520.0, TailEvidence::Clean), Some(1500.0));
+        assert_eq!(
+            tail_point_s(1500.0, 1520.0, TailEvidence::Clean),
+            Some(1500.0)
+        );
     }
 
     /// Each refusal falls back to keeping the whole file, never to a guess —
@@ -712,7 +744,10 @@ mod tests {
     #[test]
     fn the_evidence_is_read_from_the_stored_diagnostics() {
         let read = |json: &str| TailEvidence::from_diagnostics(Some(json));
-        assert_eq!(read(r#"{"polls":80,"unreadable_at_end":false}"#), TailEvidence::Clean);
+        assert_eq!(
+            read(r#"{"polls":80,"unreadable_at_end":false}"#),
+            TailEvidence::Clean
+        );
         assert_eq!(
             read(r#"{"polls":38,"unreadable_polls":42,"unreadable_at_end":true}"#),
             TailEvidence::Unreadable
@@ -728,7 +763,10 @@ mod tests {
     #[test]
     fn a_clean_end_cuts_the_tail_as_before() {
         assert_eq!(tail_point_s(36.5, 79.8, TailEvidence::Clean), Some(36.5));
-        assert_eq!(tail_point_s(1500.0, 1512.0, TailEvidence::Clean), Some(1500.0));
+        assert_eq!(
+            tail_point_s(1500.0, 1512.0, TailEvidence::Clean),
+            Some(1500.0)
+        );
     }
 
     /// The two halves must stay separable: markers rebase by what came off
@@ -757,7 +795,10 @@ mod tests {
     fn a_cut_may_remove_less_than_asked_but_never_more() {
         assert!(removal_is_plausible(18.0, 18.0));
         assert!(removal_is_plausible(18.0, 16.0), "one GOP short is normal");
-        assert!(!removal_is_plausible(18.0, 18.5), "cannot exceed the request");
+        assert!(
+            !removal_is_plausible(18.0, 18.5),
+            "cannot exceed the request"
+        );
         assert!(!removal_is_plausible(18.0, 12.0), "too far short to trust");
         assert!(!removal_is_plausible(18.0, 0.0), "nothing came off");
         assert!(!removal_is_plausible(18.0, -3.0), "the file got longer");

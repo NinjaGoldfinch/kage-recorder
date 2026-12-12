@@ -117,10 +117,10 @@ Read: `CLAUDE.md` ("The gates"), `src-tauri/rust-toolchain.toml`. After: R0-01.
 Checked by: the gate.
 
 - [ ] One commit that runs `cargo fmt` over the tree and changes nothing else.
-- [ ] A `rustfmt.toml` stating the chosen settings, and `cargo fmt --check` in
+- [x] A `rustfmt.toml` stating the chosen settings, and `cargo fmt --check` in
       `just check`.
 - [ ] The commit is listed in `.git-blame-ignore-revs`.
-- [ ] `CLAUDE.md` no longer says not to run `cargo fmt`.
+- [x] `CLAUDE.md` no longer says not to run `cargo fmt`.
 
 ## R0-04 Rename to Kage
 

@@ -35,20 +35,20 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVLowLatencyMode,
-    ICodecAPI, IMFActivate, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType,
-    IMFSample, IMFShutdown, IMFTransform, METransformDrainComplete, METransformHaveOutput,
+    ICodecAPI, IMFActivate, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
+    IMFShutdown, IMFTransform, METransformDrainComplete, METransformHaveOutput,
     METransformNeedInput, MF_E_NO_EVENTS_AVAILABLE, MF_E_NOTACCEPTING, MF_EVENT_FLAG_NO_WAIT,
     MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_PROFILE,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
-    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE,
-    MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MFCreateDXGIDeviceManager,
-    MFMediaType_Video, MFNominalRange_16_235, MFT_MESSAGE_COMMAND_DRAIN,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-    MFT_MESSAGE_SET_D3D_MANAGER, MFT_MESSAGE_TYPE, MFVideoFormat_H264, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
-    MFVideoTransferMatrix_BT709, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
+    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE,
+    MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC,
+    MF_TRANSFORM_ASYNC_UNLOCK, MFCreateDXGIDeviceManager, MFMediaType_Video, MFNominalRange_16_235,
+    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_MESSAGE_TYPE,
+    MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
+    MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, eAVEncCommonRateControlMode_CBR,
+    eAVEncH264VProfile_High,
 };
 use windows::Win32::System::Variant::{
     VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_UI4,
@@ -56,14 +56,14 @@ use windows::Win32::System::Variant::{
 use windows::core::{GUID, Interface};
 
 use super::encode::{
-    self, Encoded, OutputAlloc, blob_attribute, new_media_type, pack,
-    set_guid, set_u32, set_u64, u32_attribute,
+    self, Encoded, OutputAlloc, blob_attribute, new_media_type, pack, set_guid, set_u32, set_u64,
+    u32_attribute,
 };
 use crate::mp4::write::extract_parameter_sets;
 use crate::recorder::own::mft::{AsyncPump, Event};
 use crate::recorder::own::select;
-use crate::recorder::video::VideoParams;
 use crate::recorder::own::status::Loaded;
+use crate::recorder::video::VideoParams;
 
 /// Frames an asynchronous encoder may leave waiting for a `NeedInput` before
 /// the recording is ended: two seconds. An encoder this far behind has
@@ -124,7 +124,9 @@ fn variant_true() -> VARIANT {
                 wReserved1: 0,
                 wReserved2: 0,
                 wReserved3: 0,
-                Anonymous: VARIANT_0_0_0 { boolVal: VARIANT_TRUE },
+                Anonymous: VARIANT_0_0_0 {
+                    boolVal: VARIANT_TRUE,
+                },
             }),
         },
     }
@@ -133,15 +135,40 @@ fn variant_true() -> VARIANT {
 /// Tags `media_type` BT.709, studio range: what `convert.rs` and the video
 /// processor produce, and what the stream's VUI should say.
 fn tag_bt709(media_type: &IMFMediaType) -> Result<(), String> {
-    set_u32(media_type, &MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32, "the primaries")?;
-    set_u32(media_type, &MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32, "the transfer")?;
-    set_u32(media_type, &MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32, "the matrix")?;
-    set_u32(media_type, &MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32, "the range")
+    set_u32(
+        media_type,
+        &MF_MT_VIDEO_PRIMARIES,
+        MFVideoPrimaries_BT709.0 as u32,
+        "the primaries",
+    )?;
+    set_u32(
+        media_type,
+        &MF_MT_TRANSFER_FUNCTION,
+        MFVideoTransFunc_709.0 as u32,
+        "the transfer",
+    )?;
+    set_u32(
+        media_type,
+        &MF_MT_YUV_MATRIX,
+        MFVideoTransferMatrix_BT709.0 as u32,
+        "the matrix",
+    )?;
+    set_u32(
+        media_type,
+        &MF_MT_VIDEO_NOMINAL_RANGE,
+        MFNominalRange_16_235.0 as u32,
+        "the range",
+    )
 }
 
 fn video_type(subtype: &GUID, width: u32, height: u32, fps: u32) -> Result<IMFMediaType, String> {
     let media_type = new_media_type()?;
-    set_guid(&media_type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video, "the major type")?;
+    set_guid(
+        &media_type,
+        &MF_MT_MAJOR_TYPE,
+        &MFMediaType_Video,
+        "the major type",
+    )?;
     set_guid(&media_type, &MF_MT_SUBTYPE, subtype, "the subtype")?;
     set_u32(
         &media_type,
@@ -152,9 +179,24 @@ fn video_type(subtype: &GUID, width: u32, height: u32, fps: u32) -> Result<IMFMe
     // Packed pairs in one 64-bit attribute, high half first. Setting them as
     // two 32-bit values fails at SetOutputType with an error that names
     // neither.
-    set_u64(&media_type, &MF_MT_FRAME_SIZE, pack(width, height), "the frame size")?;
-    set_u64(&media_type, &MF_MT_FRAME_RATE, pack(fps, 1), "the frame rate")?;
-    set_u64(&media_type, &MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1), "the pixel aspect ratio")?;
+    set_u64(
+        &media_type,
+        &MF_MT_FRAME_SIZE,
+        pack(width, height),
+        "the frame size",
+    )?;
+    set_u64(
+        &media_type,
+        &MF_MT_FRAME_RATE,
+        pack(fps, 1),
+        "the frame rate",
+    )?;
+    set_u64(
+        &media_type,
+        &MF_MT_PIXEL_ASPECT_RATIO,
+        pack(1, 1),
+        "the pixel aspect ratio",
+    )?;
     tag_bt709(&media_type)?;
     Ok(media_type)
 }
@@ -167,9 +209,19 @@ fn output_type(
     video: VideoParams,
 ) -> Result<IMFMediaType, String> {
     let media_type = video_type(&MFVideoFormat_H264, width, height, fps)?;
-    set_u32(&media_type, &MF_MT_AVG_BITRATE, video.bitrate_bps, "the bitrate")?;
+    set_u32(
+        &media_type,
+        &MF_MT_AVG_BITRATE,
+        video.bitrate_bps,
+        "the bitrate",
+    )?;
     if high {
-        set_u32(&media_type, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32, "the profile")?;
+        set_u32(
+            &media_type,
+            &MF_MT_MPEG2_PROFILE,
+            eAVEncH264VProfile_High.0 as u32,
+            "the profile",
+        )?;
     }
     Ok(media_type)
 }
@@ -250,8 +302,15 @@ impl VideoEncoder {
         // First, before any other call: an async MFT refuses everything
         // until it is unlocked.
         if is_async {
-            let attributes = attributes.as_ref().ok_or("an async MFT with no attributes")?;
-            set_u32(attributes, &MF_TRANSFORM_ASYNC_UNLOCK, 1, "MF_TRANSFORM_ASYNC_UNLOCK")?;
+            let attributes = attributes
+                .as_ref()
+                .ok_or("an async MFT with no attributes")?;
+            set_u32(
+                attributes,
+                &MF_TRANSFORM_ASYNC_UNLOCK,
+                1,
+                "MF_TRANSFORM_ASYNC_UNLOCK",
+            )?;
         }
 
         // Before the types: the device decides what input the encoder takes.
@@ -277,12 +336,13 @@ impl VideoEncoder {
                     self.input = InputMode::Texture;
                     self._manager = Some(manager);
                 }
-                Err(e) => self.refused.push(format!("{e}, so frames go in system memory")),
+                Err(e) => self
+                    .refused
+                    .push(format!("{e}, so frames go in system memory")),
             }
         } else if texture {
-            self.refused.push(
-                "the encoder is not D3D11-aware, so frames go in system memory".to_string(),
-            );
+            self.refused
+                .push("the encoder is not D3D11-aware, so frames go in system memory".to_string());
         }
 
         self.codec_api(video);
@@ -299,12 +359,23 @@ impl VideoEncoder {
                      its default profile ({second})"
                 )
             })?;
-            self.refused.push(format!("High profile ({first}), so its default profile"));
+            self.refused
+                .push(format!("High profile ({first}), so its default profile"));
         }
 
         self.alloc = OutputAlloc::of(&self.transform, width * height * 3 / 2)?;
-        message(&self.transform, "NOTIFY_BEGIN_STREAMING", MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
-        message(&self.transform, "NOTIFY_START_OF_STREAM", MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        message(
+            &self.transform,
+            "NOTIFY_BEGIN_STREAMING",
+            MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+            0,
+        )?;
+        message(
+            &self.transform,
+            "NOTIFY_START_OF_STREAM",
+            MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+            0,
+        )?;
         if is_async {
             let events: IMFMediaEventGenerator = self
                 .transform
@@ -322,20 +393,37 @@ impl VideoEncoder {
         let api: ICodecAPI = match self.transform.cast() {
             Ok(api) => api,
             Err(e) => {
-                self.refused.push(format!("every ICodecAPI property (no ICodecAPI: {e})"));
+                self.refused
+                    .push(format!("every ICodecAPI property (no ICodecAPI: {e})"));
                 return;
             }
         };
         let properties = [
-            (CODECAPI_AVEncCommonRateControlMode, variant_u32(eAVEncCommonRateControlMode_CBR.0 as u32), "CBR".to_string()),
+            (
+                CODECAPI_AVEncCommonRateControlMode,
+                variant_u32(eAVEncCommonRateControlMode_CBR.0 as u32),
+                "CBR".to_string(),
+            ),
             (
                 CODECAPI_AVEncCommonMeanBitRate,
                 variant_u32(video.bitrate_bps),
                 format!("{} Mbps", video.bitrate_bps / 1_000_000),
             ),
-            (CODECAPI_AVEncMPVGOPSize, variant_u32(video.gop_frames), format!("GOP {}", video.gop_frames)),
-            (CODECAPI_AVLowLatencyMode, variant_true(), "low latency".to_string()),
-            (CODECAPI_AVEncMPVDefaultBPictureCount, variant_u32(0), "no B-frames".to_string()),
+            (
+                CODECAPI_AVEncMPVGOPSize,
+                variant_u32(video.gop_frames),
+                format!("GOP {}", video.gop_frames),
+            ),
+            (
+                CODECAPI_AVLowLatencyMode,
+                variant_true(),
+                "low latency".to_string(),
+            ),
+            (
+                CODECAPI_AVEncMPVDefaultBPictureCount,
+                variant_u32(0),
+                "no B-frames".to_string(),
+            ),
         ];
         for (key, value, what) in properties {
             // SAFETY: `api` is live; `key` and `value` outlive the call, and
@@ -396,7 +484,9 @@ impl VideoEncoder {
             if let Ok(status) = unsafe { event.GetStatus() }
                 && status.is_err()
             {
-                return Err(format!("the encoder reported an error event ({kind}): {status}"));
+                return Err(format!(
+                    "the encoder reported an error event ({kind}): {status}"
+                ));
             }
             let kind = match kind {
                 k if k == METransformNeedInput.0 as u32 => Event::NeedInput,
@@ -494,7 +584,11 @@ impl VideoEncoder {
         let deadline = Instant::now() + DRAIN_WAIT;
         if self.events.is_some() {
             // Whatever is queued goes in first, as the encoder asks for it.
-            while self.events.as_ref().is_some_and(|(_, pump)| !pump.ready_to_drain()) {
+            while self
+                .events
+                .as_ref()
+                .is_some_and(|(_, pump)| !pump.ready_to_drain())
+            {
                 self.poll(out)?;
                 if Instant::now() >= deadline {
                     return Err("the hardware encoder stopped asking for frames at stop".into());
@@ -502,8 +596,18 @@ impl VideoEncoder {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        message(&self.transform, "NOTIFY_END_OF_STREAM", MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
-        message(&self.transform, "COMMAND_DRAIN", MFT_MESSAGE_COMMAND_DRAIN, 0)?;
+        message(
+            &self.transform,
+            "NOTIFY_END_OF_STREAM",
+            MFT_MESSAGE_NOTIFY_END_OF_STREAM,
+            0,
+        )?;
+        message(
+            &self.transform,
+            "COMMAND_DRAIN",
+            MFT_MESSAGE_COMMAND_DRAIN,
+            0,
+        )?;
         match self.events.as_mut() {
             None => self.drain_sync(out)?,
             Some((_, pump)) => {
@@ -520,7 +624,12 @@ impl VideoEncoder {
                 }
             }
         }
-        message(&self.transform, "NOTIFY_END_STREAMING", MFT_MESSAGE_NOTIFY_END_STREAMING, 0)
+        message(
+            &self.transform,
+            "NOTIFY_END_STREAMING",
+            MFT_MESSAGE_NOTIFY_END_STREAMING,
+            0,
+        )
     }
 }
 

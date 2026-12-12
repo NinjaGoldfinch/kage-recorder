@@ -28,9 +28,9 @@ use tokio::net::TcpStream;
 use tokio::sync::Notify;
 
 use crate::cloud::account::API_BASE_KEY;
-use crate::cloud::fake_wire::{read_request, write_reply, Read};
+use crate::cloud::fake_wire::{Read, read_request, write_reply};
 use crate::core::Ctx;
-use api::{Answer, FakeApi, FakeApiStatus, FAKE_TOKEN};
+use api::{Answer, FAKE_TOKEN, FakeApi, FakeApiStatus};
 
 /// `settings_kv`: what `cloud.api_base` was before the fake took it, as
 /// `{"previous": null}` for absent or `{"previous": "<address>"}`. Its
@@ -101,7 +101,9 @@ fn slot_lock(slot: &Slot) -> MutexGuard<'_, Option<Running>> {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 // ------------------------------------------------------------------ listener
@@ -118,7 +120,9 @@ fn body_cap(path: &str) -> usize {
 }
 
 async fn accept_loop(listener: std::net::TcpListener, shared: Arc<Shared>) {
-    let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
+    let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+        return;
+    };
     let mut connections = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
@@ -151,7 +155,11 @@ async fn serve(mut socket: TcpStream, shared: Arc<Shared>) {
     let answer = shared.api().answer(&req, now_ms());
     let out = match answer {
         Answer::Reply(reply) => reply,
-        Answer::Hold { ticket, upload_id, part } => {
+        Answer::Hold {
+            ticket,
+            upload_id,
+            part,
+        } => {
             if !wait_released_or_gone(&mut socket, &shared, ticket).await {
                 return;
             }
@@ -185,11 +193,22 @@ async fn wait_released_or_gone(socket: &mut TcpStream, shared: &Shared, ticket: 
 fn listen() -> Result<Running, String> {
     let socket = std::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
         .map_err(|e| format!("could not listen on 127.0.0.1: {e}"))?;
-    socket.set_nonblocking(true).map_err(|e| format!("could not set up the listener: {e}"))?;
-    let addr = socket.local_addr().map_err(|e| format!("could not read the listener's address: {e}"))?;
-    let shared = Arc::new(Shared { api: Mutex::new(FakeApi::new(addr.port())), released: Notify::new() });
+    socket
+        .set_nonblocking(true)
+        .map_err(|e| format!("could not set up the listener: {e}"))?;
+    let addr = socket
+        .local_addr()
+        .map_err(|e| format!("could not read the listener's address: {e}"))?;
+    let shared = Arc::new(Shared {
+        api: Mutex::new(FakeApi::new(addr.port())),
+        released: Notify::new(),
+    });
     let handle = tauri::async_runtime::spawn(accept_loop(socket, Arc::clone(&shared)));
-    Ok(Running { addr, shared, handle })
+    Ok(Running {
+        addr,
+        shared,
+        handle,
+    })
 }
 
 // -------------------------------------------------------------------- status
@@ -222,7 +241,12 @@ pub struct FakeServerStatus {
 fn saved_previous(prefs: &std::collections::HashMap<String, String>) -> Option<Option<String>> {
     let raw = prefs.get(PREVIOUS_KEY)?;
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    Some(value.get("previous").and_then(|v| v.as_str()).map(str::to_string))
+    Some(
+        value
+            .get("previous")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+    )
 }
 
 fn status_of(ctx: &Ctx, slot: &Slot, note: Option<String>) -> Result<FakeServerStatus, String> {
@@ -240,7 +264,10 @@ fn status_of(ctx: &Ctx, slot: &Slot, note: Option<String>) -> Result<FakeServerS
     let previous = saved_previous(&prefs);
     let points_at_dead_fake = !running
         && api_base.is_some()
-        && (api_base == saved_address || link.as_ref().is_some_and(|l| Some(&l.api_base) == saved_address.as_ref()));
+        && (api_base == saved_address
+            || link
+                .as_ref()
+                .is_some_and(|l| Some(&l.api_base) == saved_address.as_ref()));
     Ok(FakeServerStatus {
         running,
         address,
@@ -290,14 +317,20 @@ pub(crate) async fn start(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, St
         false
     } else {
         let saved = serde_json::json!({ "previous": prefs.get(API_BASE_KEY) }).to_string();
-        let saved = ctx.db.set_ui_pref(PREVIOUS_KEY, &saved).map_err(|e| e.to_string());
+        let saved = ctx
+            .db
+            .set_ui_pref(PREVIOUS_KEY, &saved)
+            .map_err(|e| e.to_string());
         if let Err(e) = saved {
             running.shut_down();
             return Err(e);
         }
         true
     };
-    let (old_base, old_address) = (prefs.get(API_BASE_KEY).cloned(), prefs.get(ADDRESS_KEY).cloned());
+    let (old_base, old_address) = (
+        prefs.get(API_BASE_KEY).cloned(),
+        prefs.get(ADDRESS_KEY).cloned(),
+    );
     // Puts back what this attempt found, so a failed start changes nothing.
     let undo = |ctx: &Ctx| {
         let _ = restore_api_base(ctx, old_base.clone());
@@ -367,7 +400,9 @@ pub(crate) async fn stop(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, Str
         running.shut_down();
     }
 
-    let current = prefs.get(API_BASE_KEY).map(|v| v.trim().trim_end_matches('/').to_string());
+    let current = prefs
+        .get(API_BASE_KEY)
+        .map(|v| v.trim().trim_end_matches('/').to_string());
     if current.as_deref() == Some(fake_base.as_str()) {
         match saved_previous(&prefs) {
             Some(previous) => {
@@ -375,10 +410,14 @@ pub(crate) async fn stop(ctx: &Ctx, slot: &Slot) -> Result<FakeServerStatus, Str
                     notes.push(e);
                 }
             }
-            None => notes.push(format!("no address was saved, so {API_BASE_KEY} was left as it is")),
+            None => notes.push(format!(
+                "no address was saved, so {API_BASE_KEY} was left as it is"
+            )),
         }
     } else if prefs.contains_key(API_BASE_KEY) {
-        notes.push(format!("left {API_BASE_KEY} alone: it no longer names the fake server"));
+        notes.push(format!(
+            "left {API_BASE_KEY} alone: it no longer names the fake server"
+        ));
     }
     forget_saved(ctx);
     status_of(ctx, slot, (!notes.is_empty()).then(|| notes.join("; ")))
@@ -415,12 +454,22 @@ pub async fn dev_fake_server_stop(ctx: &Ctx) -> Result<FakeServerStatus, String>
 
 /// `None` holds the next store `PUT` to arrive; a number holds every `PUT` of
 /// that part until `dev_fake_server_release`.
-pub fn dev_fake_server_stall(ctx: &Ctx, part_number: Option<i64>) -> Result<FakeServerStatus, String> {
+pub fn dev_fake_server_stall(
+    ctx: &Ctx,
+    part_number: Option<i64>,
+) -> Result<FakeServerStatus, String> {
     let part = match part_number {
         None => None,
-        Some(n) => Some(u32::try_from(n).ok().filter(|n| *n >= 1).ok_or("a part number is 1 or more")?),
+        Some(n) => Some(
+            u32::try_from(n)
+                .ok()
+                .filter(|n| *n >= 1)
+                .ok_or("a part number is 1 or more")?,
+        ),
     };
-    with_fake(ctx, &super::dev_state().fake_server, |s| s.api().stall(part))
+    with_fake(ctx, &super::dev_state().fake_server, |s| {
+        s.api().stall(part)
+    })
 }
 
 pub fn dev_fake_server_release(ctx: &Ctx) -> Result<FakeServerStatus, String> {
@@ -428,9 +477,13 @@ pub fn dev_fake_server_release(ctx: &Ctx) -> Result<FakeServerStatus, String> {
 }
 
 pub fn dev_fake_server_expire(ctx: &Ctx) -> Result<FakeServerStatus, String> {
-    with_fake(ctx, &super::dev_state().fake_server, |s| s.api().expire_all())
+    with_fake(ctx, &super::dev_state().fake_server, |s| {
+        s.api().expire_all()
+    })
 }
 
 pub fn dev_fake_server_quota(ctx: &Ctx, exceeded: bool) -> Result<FakeServerStatus, String> {
-    with_fake(ctx, &super::dev_state().fake_server, |s| s.api().set_quota_exceeded(exceeded))
+    with_fake(ctx, &super::dev_state().fake_server, |s| {
+        s.api().set_quota_exceeded(exceeded)
+    })
 }

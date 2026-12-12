@@ -79,8 +79,8 @@ macro_rules! all_boundary_types {
             crate::contract::events::ShutdownReason,
             crate::contract::events::StopOutcome,
             crate::contract::events::Topic,
-        crate::contract::snapshot::CurrentRecording,
-        crate::contract::snapshot::Snapshot,
+            crate::contract::snapshot::CurrentRecording,
+            crate::contract::snapshot::Snapshot,
             crate::core::AutostartStatus,
             crate::core::DiskUsage,
             crate::core::LcuStatus,
@@ -203,7 +203,10 @@ mod tests {
             }};
         }
         let n = all_boundary_types!(check);
-        assert_eq!(n, 72, "the boundary type list changed; update the count deliberately");
+        assert_eq!(
+            n, 72,
+            "the boundary type list changed; update the count deliberately"
+        );
     }
 
     /// The decision above, made executable. Rendering with ts-rs's default
@@ -262,7 +265,14 @@ mod tests {
     fn audio_presets_keep_every_variant_including_the_catch_all() {
         let cfg = config();
         let decl = <crate::recorder::audio::AudioPreset as TS>::decl(&cfg);
-        for variant in ["game", "game_mic", "game_mic_discord", "desktop", "custom", "unknown"] {
+        for variant in [
+            "game",
+            "game_mic",
+            "game_mic_discord",
+            "desktop",
+            "custom",
+            "unknown",
+        ] {
             assert!(
                 decl.contains(&format!(r#""{variant}""#)),
                 "AudioPreset lost the `{variant}` variant:\n{decl}"
@@ -294,4 +304,3 @@ mod tests {
         );
     }
 }
-

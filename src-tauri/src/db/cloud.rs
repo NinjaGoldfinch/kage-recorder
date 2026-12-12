@@ -185,7 +185,11 @@ impl Db {
              WHERE recording_id = ?1 ORDER BY part_number",
         )?;
         let rows = stmt.query_map([recording_id], |r| {
-            Ok(UploadPart { part_number: r.get(0)?, etag: r.get(1)?, md5: r.get(2)? })
+            Ok(UploadPart {
+                part_number: r.get(0)?,
+                etag: r.get(1)?,
+                md5: r.get(2)?,
+            })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
     }
@@ -201,7 +205,10 @@ impl Db {
     ) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM cloud_upload_parts WHERE recording_id = ?1", [recording_id])?;
+        tx.execute(
+            "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+            [recording_id],
+        )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = ?2, upload_id = ?3, part_size = ?4,
                     bytes_sent = 0, state = 'uploading'
@@ -253,7 +260,10 @@ impl Db {
     ) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM cloud_upload_parts WHERE recording_id = ?1", [recording_id])?;
+        tx.execute(
+            "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+            [recording_id],
+        )?;
         for p in parts {
             tx.execute(
                 "INSERT INTO cloud_upload_parts (recording_id, part_number, etag, md5)
@@ -271,7 +281,10 @@ impl Db {
     pub fn upload_clear_for_start_over(&self, recording_id: i64) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM cloud_upload_parts WHERE recording_id = ?1", [recording_id])?;
+        tx.execute(
+            "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+            [recording_id],
+        )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = NULL, upload_id = NULL, part_size = NULL,
                     bytes_sent = 0, state = 'preparing'
@@ -326,7 +339,12 @@ impl Db {
             "UPDATE cloud_uploads SET state = 'failed', last_error = ?2,
                     refused_bytes = ?3, refused_mtime = ?4
               WHERE recording_id = ?1",
-            rusqlite::params![recording_id, last_error, stamp.map(|s| s.0), stamp.map(|s| s.1)],
+            rusqlite::params![
+                recording_id,
+                last_error,
+                stamp.map(|s| s.0),
+                stamp.map(|s| s.1)
+            ],
         )?;
         Ok(())
     }
@@ -338,12 +356,20 @@ impl Db {
             "SELECT refused_bytes, refused_mtime, last_error FROM cloud_uploads
               WHERE recording_id = ?1 AND state = 'failed'",
             [recording_id],
-            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<String>>(2)?)),
+            |r| {
+                Ok((
+                    r.get::<_, Option<i64>>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
         );
         match row {
-            Ok((Some(bytes), Some(mtime_ms), why)) => {
-                Ok(Some(RefusedStamp { bytes, mtime_ms, why: why.unwrap_or_default() }))
-            }
+            Ok((Some(bytes), Some(mtime_ms), why)) => Ok(Some(RefusedStamp {
+                bytes,
+                mtime_ms,
+                why: why.unwrap_or_default(),
+            })),
             Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -396,7 +422,11 @@ impl Db {
                 queued_at: r.get(13)?,
                 done_at: r.get(18)?,
                 finished: r.get(14)?,
-                settle: crate::settle::States { remux: step(15)?, trim: step(16)?, summary: step(17)? },
+                settle: crate::settle::States {
+                    remux: step(15)?,
+                    trim: step(16)?,
+                    summary: step(17)?,
+                },
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
@@ -435,9 +465,11 @@ impl Db {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
         let state: Option<String> = tx
-            .query_row("SELECT state FROM cloud_uploads WHERE recording_id = ?1", [recording_id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT state FROM cloud_uploads WHERE recording_id = ?1",
+                [recording_id],
+                |r| r.get(0),
+            )
             .map(Some)
             .or_else(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => Ok(None),
@@ -454,7 +486,10 @@ impl Db {
                 Enqueued::New
             }
             Some(Some(UploadState::Cancelled)) => {
-                tx.execute("DELETE FROM cloud_upload_parts WHERE recording_id = ?1", [recording_id])?;
+                tx.execute(
+                    "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+                    [recording_id],
+                )?;
                 tx.execute(
                     "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
                             part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
@@ -462,7 +497,13 @@ impl Db {
                             refused_mtime = NULL, source_path = ?2, source_bytes = ?3,
                             reason = ?4, queued_at = ?5
                      WHERE recording_id = ?1",
-                    rusqlite::params![recording_id, source_path, source_bytes, reason.as_str(), now],
+                    rusqlite::params![
+                        recording_id,
+                        source_path,
+                        source_bytes,
+                        reason.as_str(),
+                        now
+                    ],
                 )?;
                 Enqueued::Requeued
             }
@@ -486,7 +527,11 @@ impl Db {
     /// upload on the server its size is read again, because a trim that
     /// settled after the row was queued replaced the file; once the server
     /// has an upload the size stays what it was told.
-    pub fn upload_begin_prepare(&self, recording_id: i64, source_bytes: i64) -> Result<(), DbError> {
+    pub fn upload_begin_prepare(
+        &self,
+        recording_id: i64,
+        source_bytes: i64,
+    ) -> Result<(), DbError> {
         self.pool.write().execute(
             "UPDATE cloud_uploads SET state = 'preparing',
                     source_bytes = CASE WHEN upload_id IS NULL THEN ?2 ELSE source_bytes END
@@ -572,9 +617,9 @@ impl Db {
 mod tests {
     use super::*;
     use crate::db::finalize::Finalize;
-    use crate::db::{reconcile, Db, DbError, NewRecording, MIGRATIONS};
-    use rusqlite::types::Value;
+    use crate::db::{Db, DbError, MIGRATIONS, NewRecording, reconcile};
     use rusqlite::Connection;
+    use rusqlite::types::Value;
 
     /// The schema version before the upload tables.
     const BEFORE_UPLOAD_TABLES: usize = 20;
@@ -609,7 +654,13 @@ mod tests {
         .unwrap()
     }
 
-    fn put_upload(db: &Db, id: i64, client_vod_id: &str, state: &str, reason: &str) -> rusqlite::Result<usize> {
+    fn put_upload(
+        db: &Db,
+        id: i64,
+        client_vod_id: &str,
+        state: &str,
+        reason: &str,
+    ) -> rusqlite::Result<usize> {
         db.pool.write().execute(
             "INSERT INTO cloud_uploads
                 (recording_id, client_vod_id, state, source_path, source_bytes, reason, queued_at)
@@ -630,28 +681,47 @@ mod tests {
         let db = db();
         let id = seed(&db, "a.mp4");
         assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
-        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        db.upload_preflight_refused(id, "why", Some((10, 99)))
+            .unwrap();
         let stamp = db.upload_refused_stamp(id).unwrap().unwrap();
-        assert_eq!((stamp.bytes, stamp.mtime_ms, stamp.why.as_str()), (10, 99, "why"));
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Failed);
+        assert_eq!(
+            (stamp.bytes, stamp.mtime_ms, stamp.why.as_str()),
+            (10, 99, "why")
+        );
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::Failed
+        );
 
         // A file that changed while it was read has no stamp to hold it by.
         db.upload_preflight_refused(id, "why", None).unwrap();
         assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
 
-        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        db.upload_preflight_refused(id, "why", Some((10, 99)))
+            .unwrap();
         db.upload_refused(id, UploadState::Failed, "other").unwrap();
-        assert_eq!(db.upload_refused_stamp(id).unwrap(), None, "another refusal drops it");
+        assert_eq!(
+            db.upload_refused_stamp(id).unwrap(),
+            None,
+            "another refusal drops it"
+        );
 
-        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
+        db.upload_preflight_refused(id, "why", Some((10, 99)))
+            .unwrap();
         assert!(db.upload_retry(id).unwrap());
         assert_eq!(db.upload_refused_stamp(id).unwrap(), None);
-        db.upload_preflight_refused(id, "why", Some((10, 99))).unwrap();
-        db.upload_enqueue(id, "x", "a.mp4", 10, UploadReason::Manual, 5).unwrap();
+        db.upload_preflight_refused(id, "why", Some((10, 99)))
+            .unwrap();
+        db.upload_enqueue(id, "x", "a.mp4", 10, UploadReason::Manual, 5)
+            .unwrap();
         let (b, m): (Option<i64>, Option<i64>) = db
             .pool
             .read()
-            .query_row("SELECT refused_bytes, refused_mtime FROM cloud_uploads", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT refused_bytes, refused_mtime FROM cloud_uploads",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!((b, m), (None, None));
     }
@@ -668,8 +738,14 @@ mod tests {
 
     fn rows_of(db: &Db, id: i64) -> (i64, i64) {
         (
-            count(db, &format!("SELECT COUNT(*) FROM cloud_uploads WHERE recording_id = {id}")),
-            count(db, &format!("SELECT COUNT(*) FROM cloud_upload_parts WHERE recording_id = {id}")),
+            count(
+                db,
+                &format!("SELECT COUNT(*) FROM cloud_uploads WHERE recording_id = {id}"),
+            ),
+            count(
+                db,
+                &format!("SELECT COUNT(*) FROM cloud_upload_parts WHERE recording_id = {id}"),
+            ),
         )
     }
 
@@ -677,9 +753,13 @@ mod tests {
 
     fn columns(db: &Db, table: &str) -> Vec<Column> {
         let conn = db.pool.write();
-        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
         let rows = stmt
-            .query_map([], |r| Ok((r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .query_map([], |r| {
+                Ok((r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            })
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
@@ -687,13 +767,21 @@ mod tests {
     }
 
     fn col(name: &str, ty: &str, notnull: i64, default: Option<&str>, pk: i64) -> Column {
-        (name.into(), ty.into(), notnull, default.map(String::from), pk)
+        (
+            name.into(),
+            ty.into(),
+            notnull,
+            default.map(String::from),
+            pk,
+        )
     }
 
     /// (table, from, to, on_delete) of each foreign key.
     fn foreign_keys(db: &Db, table: &str) -> Vec<(String, String, String, String)> {
         let conn = db.pool.write();
-        let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list({table})")).unwrap();
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA foreign_key_list({table})"))
+            .unwrap();
         let rows = stmt
             .query_map([], |r| Ok((r.get(2)?, r.get(3)?, r.get(4)?, r.get(6)?)))
             .unwrap()
@@ -705,17 +793,27 @@ mod tests {
     fn table_sql(db: &Db, table: &str) -> String {
         db.pool
             .write()
-            .query_row("SELECT sql FROM sqlite_master WHERE name = ?1", [table], |r| r.get(0))
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
             .unwrap()
     }
 
     /// The quoted values of the list after `marker`, in order.
     fn list_after(sql: &str, marker: &str) -> Vec<String> {
-        let start = sql.find(marker).unwrap_or_else(|| panic!("no {marker} in {sql}")) + marker.len();
+        let start = sql
+            .find(marker)
+            .unwrap_or_else(|| panic!("no {marker} in {sql}"))
+            + marker.len();
         let rest = &sql[start..];
         rest[..rest.find(')').unwrap()]
             .split(',')
-            .map(|v| v.trim_matches(|c: char| c.is_whitespace() || c == '\'').to_string())
+            .map(|v| {
+                v.trim_matches(|c: char| c.is_whitespace() || c == '\'')
+                    .to_string()
+            })
             .collect()
     }
 
@@ -780,21 +878,47 @@ mod tests {
 
         assert_eq!(
             foreign_keys(&db, "cloud_uploads"),
-            vec![("recordings".into(), "recording_id".into(), "id".into(), "CASCADE".into())]
+            vec![(
+                "recordings".into(),
+                "recording_id".into(),
+                "id".into(),
+                "CASCADE".into()
+            )]
         );
         assert_eq!(
             foreign_keys(&db, "cloud_upload_parts"),
-            vec![("cloud_uploads".into(), "recording_id".into(), "recording_id".into(), "CASCADE".into())]
+            vec![(
+                "cloud_uploads".into(),
+                "recording_id".into(),
+                "recording_id".into(),
+                "CASCADE".into()
+            )]
         );
         assert!(unique_indexes(&db).contains(&vec!["client_vod_id".to_string()]));
 
         let uploads = table_sql(&db, "cloud_uploads");
         assert_eq!(
             list_after(&uploads, "CHECK (state IN ("),
-            ["queued", "preparing", "uploading", "paused", "completing", "done", "failed", "over_quota", "cancelled"]
+            [
+                "queued",
+                "preparing",
+                "uploading",
+                "paused",
+                "completing",
+                "done",
+                "failed",
+                "over_quota",
+                "cancelled"
+            ]
         );
-        assert_eq!(list_after(&uploads, "CHECK (reason IN ("), ["auto", "manual"]);
-        assert!(table_sql(&db, "cloud_upload_parts").contains("CHECK (part_number BETWEEN 1 AND 10000)"));
+        assert_eq!(
+            list_after(&uploads, "CHECK (reason IN ("),
+            ["auto", "manual"]
+        );
+        assert!(
+            table_sql(&db, "cloud_upload_parts")
+                .contains("CHECK (part_number BETWEEN 1 AND 10000)")
+        );
     }
 
     #[test]
@@ -819,12 +943,21 @@ mod tests {
     #[test]
     fn the_wire_spelling_is_the_stored_spelling() {
         for s in UploadState::ALL {
-            assert_eq!(serde_json::to_string(s).unwrap(), format!("\"{}\"", s.as_str()));
+            assert_eq!(
+                serde_json::to_string(s).unwrap(),
+                format!("\"{}\"", s.as_str())
+            );
         }
         for r in UploadReason::ALL {
-            assert_eq!(serde_json::to_string(r).unwrap(), format!("\"{}\"", r.as_str()));
+            assert_eq!(
+                serde_json::to_string(r).unwrap(),
+                format!("\"{}\"", r.as_str())
+            );
         }
-        assert_eq!(serde_json::to_string(&Enqueued::AlreadyQueued).unwrap(), "\"alreadyQueued\"");
+        assert_eq!(
+            serde_json::to_string(&Enqueued::AlreadyQueued).unwrap(),
+            "\"alreadyQueued\""
+        );
         assert_eq!(serde_json::to_string(&Enqueued::New).unwrap(), "\"new\"");
     }
 
@@ -842,9 +975,18 @@ mod tests {
 
         let id = recording(&db, "x.mp4");
         for state in ["uploaded", "over quota"] {
-            assert!(is_constraint_error(put_upload(&db, id, "c-x", state, "auto")), "{state}");
+            assert!(
+                is_constraint_error(put_upload(&db, id, "c-x", state, "auto")),
+                "{state}"
+            );
         }
-        assert!(is_constraint_error(put_upload(&db, id, "c-x", "queued", "automatic")));
+        assert!(is_constraint_error(put_upload(
+            &db,
+            id,
+            "c-x",
+            "queued",
+            "automatic"
+        )));
         assert!(is_constraint_error(exec(
             &db,
             &format!(
@@ -859,18 +1001,25 @@ mod tests {
 
         let first = recording(&db, "first.mp4");
         put_upload(&db, first, "same", "queued", "auto").unwrap();
-        assert!(is_constraint_error(put_upload(&db, id, "same", "queued", "auto")));
+        assert!(is_constraint_error(put_upload(
+            &db, id, "same", "queued", "auto"
+        )));
 
         for n in [0, 10001] {
             assert!(is_constraint_error(put_part(&db, first, n)), "part {n}");
         }
         put_part(&db, first, 1).unwrap();
         put_part(&db, first, 10000).unwrap();
-        assert!(is_constraint_error(put_part(&db, id, 1)), "a part needs its upload");
+        assert!(
+            is_constraint_error(put_part(&db, id, 1)),
+            "a part needs its upload"
+        );
     }
 
     fn snapshot(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
-        let mut stmt = conn.prepare(&format!("SELECT * FROM {table} ORDER BY rowid")).unwrap();
+        let mut stmt = conn
+            .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+            .unwrap();
         let n = stmt.column_count();
         let rows = stmt
             .query_map([], |r| (0..n).map(|i| r.get::<_, Value>(i)).collect())
@@ -883,9 +1032,16 @@ mod tests {
     #[test]
     fn an_upgrade_from_migration_20_keeps_every_row() {
         let mut conn = Connection::open_in_memory().unwrap();
-        MIGRATIONS.0.to_version(&mut conn, BEFORE_UPLOAD_TABLES).unwrap();
+        MIGRATIONS
+            .0
+            .to_version(&mut conn, BEFORE_UPLOAD_TABLES)
+            .unwrap();
         let present: i64 = conn
-            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'cloud_upload%'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'cloud_upload%'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(present, 0);
 
@@ -905,7 +1061,9 @@ mod tests {
 
         Db::init(&mut conn).unwrap();
 
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, MIGRATIONS.1);
         let after: Vec<_> = tables.iter().map(|t| snapshot(&conn, t)).collect();
         assert_eq!(before, after);
@@ -913,7 +1071,8 @@ mod tests {
             assert!(snapshot(&conn, t).is_empty());
         }
 
-        conn.pragma_update(None, "user_version", MIGRATIONS.1 + 1).unwrap();
+        conn.pragma_update(None, "user_version", MIGRATIONS.1 + 1)
+            .unwrap();
         match Db::init(&mut conn) {
             Err(DbError::SchemaTooNew { found, expected }) => {
                 assert_eq!((found, expected), (MIGRATIONS.1 + 1, MIGRATIONS.1));
@@ -937,15 +1096,26 @@ mod tests {
         let db = db();
         let a = seed(&db, "a.mp4");
         let b = seed(&db, "b.mp4");
-        exec(&db, &format!("DELETE FROM cloud_uploads WHERE recording_id = {a}")).unwrap();
+        exec(
+            &db,
+            &format!("DELETE FROM cloud_uploads WHERE recording_id = {a}"),
+        )
+        .unwrap();
         assert_eq!(rows_of(&db, a), (0, 0));
         assert_eq!(rows_of(&db, b), (1, 3));
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM recordings WHERE id = {a}")), 1);
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) FROM recordings WHERE id = {a}")
+            ),
+            1
+        );
     }
 
     #[test]
     fn the_orphan_sweep_removes_upload_rows() {
-        let dir = std::env::temp_dir().join(format!("kage-cloud-test-sweep-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("kage-cloud-test-sweep-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let kept_path = dir.join("kept.mp4");
         std::fs::write(&kept_path, b"fake video bytes").unwrap();
@@ -997,7 +1167,10 @@ mod tests {
         let db = db();
         let id = recording(&db, "a.mp4");
         db.put_upload_row(id, "client-1", "a.mp4", 2500);
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Queued);
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::Queued
+        );
         assert_eq!(db.upload_row(id + 1).unwrap(), None);
 
         // A new upload has no parts, whatever an older one left.
@@ -1021,33 +1194,57 @@ mod tests {
         db.upload_record_failure(id, 3, 99, "why").unwrap();
         db.upload_store_part(id, 2, "\"2\"", "2").unwrap();
         let row = db.upload_row(id).unwrap().unwrap();
-        assert_eq!((row.bytes_sent, row.attempts, row.next_attempt_at), (2500, 0, None));
+        assert_eq!(
+            (row.bytes_sent, row.attempts, row.next_attempt_at),
+            (2500, 0, None)
+        );
         assert_eq!(row.last_error.as_deref(), Some("why"));
 
-        db.upload_refused(id, UploadState::OverQuota, "no room").unwrap();
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::OverQuota);
+        db.upload_refused(id, UploadState::OverQuota, "no room")
+            .unwrap();
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::OverQuota
+        );
 
         // Starting over leaves a row that is prepared.
         db.upload_clear_for_start_over(id).unwrap();
         let row = db.upload_row(id).unwrap().unwrap();
         assert_eq!(
-            (row.state, row.upload_id, row.vod_id, row.part_size, row.bytes_sent),
+            (
+                row.state,
+                row.upload_id,
+                row.vod_id,
+                row.part_size,
+                row.bytes_sent
+            ),
             (UploadState::Preparing, None, None, None, 0)
         );
         assert!(db.upload_parts(id).unwrap().is_empty());
     }
 
     fn enqueue(db: &Db, id: i64, reason: UploadReason, bytes: i64) -> Enqueued {
-        db.upload_enqueue(id, "client-new", "new.mp4", bytes, reason, 77).unwrap()
+        db.upload_enqueue(id, "client-new", "new.mp4", bytes, reason, 77)
+            .unwrap()
     }
 
     #[test]
     fn the_source_is_the_path_and_whether_the_recording_is_finished() {
         let db = db();
         let id = recording(&db, "a.mp4");
-        assert_eq!(db.upload_source(id).unwrap(), Some(("a.mp4".to_string(), true)));
-        exec(&db, &format!("UPDATE recordings SET finished_at = NULL WHERE id = {id}")).unwrap();
-        assert_eq!(db.upload_source(id).unwrap(), Some(("a.mp4".to_string(), false)));
+        assert_eq!(
+            db.upload_source(id).unwrap(),
+            Some(("a.mp4".to_string(), true))
+        );
+        exec(
+            &db,
+            &format!("UPDATE recordings SET finished_at = NULL WHERE id = {id}"),
+        )
+        .unwrap();
+        assert_eq!(
+            db.upload_source(id).unwrap(),
+            Some(("a.mp4".to_string(), false))
+        );
         assert_eq!(db.upload_source(id + 1).unwrap(), None);
     }
 
@@ -1057,12 +1254,21 @@ mod tests {
         let id = recording(&db, "a.mp4");
         assert_eq!(enqueue(&db, id, UploadReason::Manual, 10), Enqueued::New);
         let row = db.upload_row(id).unwrap().unwrap();
-        assert_eq!((row.state, row.client_vod_id.as_str(), row.source_bytes), (UploadState::Queued, "client-new", 10));
-        assert_eq!(enqueue(&db, id, UploadReason::Manual, 99), Enqueued::AlreadyQueued);
+        assert_eq!(
+            (row.state, row.client_vod_id.as_str(), row.source_bytes),
+            (UploadState::Queued, "client-new", 10)
+        );
+        assert_eq!(
+            enqueue(&db, id, UploadReason::Manual, 99),
+            Enqueued::AlreadyQueued
+        );
         assert_eq!(db.upload_row(id).unwrap().unwrap().source_bytes, 10);
         for state in [UploadState::Done, UploadState::Uploading] {
             db.upload_set_state(id, state).unwrap();
-            assert_eq!(enqueue(&db, id, UploadReason::Manual, 99), Enqueued::AlreadyQueued);
+            assert_eq!(
+                enqueue(&db, id, UploadReason::Manual, 99),
+                Enqueued::AlreadyQueued
+            );
             assert_eq!(db.upload_row(id).unwrap().unwrap().state, state);
         }
     }
@@ -1074,16 +1280,36 @@ mod tests {
         db.upload_created(id, "VOD", "UP", 4).unwrap();
         db.upload_record_failure(id, 4, 99, "why").unwrap();
         db.upload_mark_cancelled(id).unwrap();
-        assert_eq!(enqueue(&db, id, UploadReason::Manual, 55), Enqueued::Requeued);
+        assert_eq!(
+            enqueue(&db, id, UploadReason::Manual, 55),
+            Enqueued::Requeued
+        );
         let row = db.upload_row(id).unwrap().unwrap();
         assert_eq!(row.state, UploadState::Queued);
         assert_eq!(row.client_vod_id, format!("client-{id}"));
-        assert_eq!((row.vod_id, row.upload_id, row.part_size), (None, None, None));
-        assert_eq!((row.bytes_sent, row.attempts, row.next_attempt_at, row.last_error), (0, 0, None, None));
-        assert_eq!((row.source_path.as_str(), row.source_bytes), ("new.mp4", 55));
+        assert_eq!(
+            (row.vod_id, row.upload_id, row.part_size),
+            (None, None, None)
+        );
+        assert_eq!(
+            (
+                row.bytes_sent,
+                row.attempts,
+                row.next_attempt_at,
+                row.last_error
+            ),
+            (0, 0, None, None)
+        );
+        assert_eq!(
+            (row.source_path.as_str(), row.source_bytes),
+            ("new.mp4", 55)
+        );
         assert!(db.upload_parts(id).unwrap().is_empty());
         let rows = db.upload_queue_rows().unwrap();
-        assert_eq!((rows[0].reason, rows[0].queued_at), (UploadReason::Manual, 77));
+        assert_eq!(
+            (rows[0].reason, rows[0].queued_at),
+            (UploadReason::Manual, 77)
+        );
     }
 
     #[test]
@@ -1093,9 +1319,20 @@ mod tests {
         db.upload_created(id, "VOD", "UP", 4).unwrap();
         db.upload_record_failure(id, 10, 99, "why").unwrap();
         db.upload_refused(id, UploadState::Failed, "why").unwrap();
-        assert_eq!(enqueue(&db, id, UploadReason::Manual, 55), Enqueued::Requeued);
+        assert_eq!(
+            enqueue(&db, id, UploadReason::Manual, 55),
+            Enqueued::Requeued
+        );
         let row = db.upload_row(id).unwrap().unwrap();
-        assert_eq!((row.state, row.upload_id.as_deref(), row.attempts, row.next_attempt_at), (UploadState::Queued, Some("UP"), 0, None));
+        assert_eq!(
+            (
+                row.state,
+                row.upload_id.as_deref(),
+                row.attempts,
+                row.next_attempt_at
+            ),
+            (UploadState::Queued, Some("UP"), 0, None)
+        );
         assert_eq!(row.source_bytes, 10);
     }
 
@@ -1103,11 +1340,24 @@ mod tests {
     fn the_queue_rows_carry_the_recording_facts_in_queued_order() {
         let db = db();
         let (a, b) = (recording(&db, "a.mp4"), recording(&db, "b.mp4"));
-        db.upload_enqueue(b, "cb", "b.mp4", 1, UploadReason::Manual, 5).unwrap();
-        db.upload_enqueue(a, "ca", "a.mp4", 1, UploadReason::Auto, 9).unwrap();
-        exec(&db, &format!("UPDATE recordings SET trim_state = 'pending', finished_at = NULL WHERE id = {a}")).unwrap();
+        db.upload_enqueue(b, "cb", "b.mp4", 1, UploadReason::Manual, 5)
+            .unwrap();
+        db.upload_enqueue(a, "ca", "a.mp4", 1, UploadReason::Auto, 9)
+            .unwrap();
+        exec(
+            &db,
+            &format!(
+                "UPDATE recordings SET trim_state = 'pending', finished_at = NULL WHERE id = {a}"
+            ),
+        )
+        .unwrap();
         let rows = db.upload_queue_rows().unwrap();
-        assert_eq!(rows.iter().map(|r| r.upload.recording_id).collect::<Vec<_>>(), vec![b, a]);
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.upload.recording_id)
+                .collect::<Vec<_>>(),
+            vec![b, a]
+        );
         assert!(rows[0].finished && rows[0].settle.is_settled());
         assert!(!rows[1].finished && !rows[1].settle.is_settled());
         assert_eq!(rows[1].reason, UploadReason::Auto);
@@ -1134,9 +1384,15 @@ mod tests {
         let id = recording(&db, "a.mp4");
         enqueue(&db, id, UploadReason::Manual, 10);
         db.upload_mark_paused(id).unwrap();
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Paused);
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::Paused
+        );
         db.upload_mark_cancelled(id).unwrap();
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Cancelled);
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::Cancelled
+        );
         db.upload_mark_done(id, 1234).unwrap();
         assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Done);
         assert_eq!(count(&db, "SELECT done_at FROM cloud_uploads"), 1234);
@@ -1151,14 +1407,21 @@ mod tests {
         db.upload_record_failure(id, 3, 99, "why").unwrap();
         assert!(db.upload_retry(id).unwrap());
         let row = db.upload_row(id).unwrap().unwrap();
-        assert_eq!((row.state, row.attempts, row.next_attempt_at), (UploadState::Uploading, 3, None));
-        db.upload_refused(id, UploadState::OverQuota, "no room").unwrap();
+        assert_eq!(
+            (row.state, row.attempts, row.next_attempt_at),
+            (UploadState::Uploading, 3, None)
+        );
+        db.upload_refused(id, UploadState::OverQuota, "no room")
+            .unwrap();
         assert!(db.upload_retry(id).unwrap());
         let row = db.upload_row(id).unwrap().unwrap();
         assert_eq!((row.state, row.attempts), (UploadState::Queued, 0));
         db.upload_mark_cancelled(id).unwrap();
         assert!(!db.upload_retry(id).unwrap());
-        assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Cancelled);
+        assert_eq!(
+            db.upload_row(id).unwrap().unwrap().state,
+            UploadState::Cancelled
+        );
         assert!(!db.upload_retry(id + 100).unwrap());
     }
 
@@ -1190,7 +1453,12 @@ mod tests {
         enqueue(&db, id, UploadReason::Manual, 10);
         db.upload_set_state(id, UploadState::Done).unwrap();
         assert!(!db.upload_remove_done(id, i64::MAX).unwrap());
-        for state in [UploadState::Queued, UploadState::Uploading, UploadState::Failed, UploadState::OverQuota] {
+        for state in [
+            UploadState::Queued,
+            UploadState::Uploading,
+            UploadState::Failed,
+            UploadState::OverQuota,
+        ] {
             db.upload_set_state(id, state).unwrap();
             db.upload_mark_done(id, 1).unwrap();
             db.upload_set_state(id, state).unwrap();

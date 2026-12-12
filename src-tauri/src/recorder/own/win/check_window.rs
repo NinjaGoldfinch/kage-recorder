@@ -58,7 +58,11 @@ impl CheckWindow {
             .spawn(move || pump(&thread_stop, &ready))
             .map_err(|e| format!("could not start the test window's thread: {e}"))?;
         match answer.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(handle)) => Ok(CheckWindow { handle, stop, thread: Some(thread) }),
+            Ok(Ok(handle)) => Ok(CheckWindow {
+                handle,
+                stop,
+                thread: Some(thread),
+            }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
@@ -133,16 +137,14 @@ fn create() -> Result<HWND, String> {
     // SAFETY: `class` is fully initialised and its strings are static.
     unsafe { RegisterClassW(&class) };
     // The outer size that leaves a client area of WIDTH x HEIGHT.
-    let mut outer = RECT { left: 0, top: 0, right: WIDTH, bottom: HEIGHT };
-    // SAFETY: `outer` is a live in-out rectangle.
-    let _ = unsafe {
-        AdjustWindowRectEx(
-            &mut outer,
-            WS_OVERLAPPEDWINDOW,
-            false,
-            WS_EX_LEFT,
-        )
+    let mut outer = RECT {
+        left: 0,
+        top: 0,
+        right: WIDTH,
+        bottom: HEIGHT,
     };
+    // SAFETY: `outer` is a live in-out rectangle.
+    let _ = unsafe { AdjustWindowRectEx(&mut outer, WS_OVERLAPPEDWINDOW, false, WS_EX_LEFT) };
     // SAFETY: the class was registered above; no parent, menu or param.
     let hwnd = unsafe {
         CreateWindowExW(

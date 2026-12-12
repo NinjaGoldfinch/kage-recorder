@@ -80,10 +80,21 @@ fn texture_desc(size: Size, format: DXGI_FORMAT, staging: bool, bind: u32) -> D3
         MipLevels: 1,
         ArraySize: 1,
         Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Usage: if staging { D3D11_USAGE_STAGING } else { D3D11_USAGE_DEFAULT },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: if staging {
+            D3D11_USAGE_STAGING
+        } else {
+            D3D11_USAGE_DEFAULT
+        },
         BindFlags: bind,
-        CPUAccessFlags: if staging { D3D11_CPU_ACCESS_READ.0 as u32 } else { 0 },
+        CPUAccessFlags: if staging {
+            D3D11_CPU_ACCESS_READ.0 as u32
+        } else {
+            0
+        },
         MiscFlags: 0,
     }
 }
@@ -91,8 +102,12 @@ fn texture_desc(size: Size, format: DXGI_FORMAT, staging: bool, bind: u32) -> D3
 fn create_texture(device: &Device, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D, String> {
     let mut texture: Option<ID3D11Texture2D> = None;
     // SAFETY: `desc` is a live, fully initialised descriptor; no initial data.
-    unsafe { device.device.CreateTexture2D(desc, None, Some(&mut texture)) }
-        .map_err(|e| format!("CreateTexture2D ({:?}) failed: {e}", desc.Format))?;
+    unsafe {
+        device
+            .device
+            .CreateTexture2D(desc, None, Some(&mut texture))
+    }
+    .map_err(|e| format!("CreateTexture2D ({:?}) failed: {e}", desc.Format))?;
     texture.ok_or_else(|| "CreateTexture2D returned nothing".to_string())
 }
 
@@ -100,24 +115,32 @@ fn create_texture(device: &Device, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11
 /// marked for the video encoder where the driver allows it.
 fn create_nv12(device: &Device, size: Size) -> Result<ID3D11Texture2D, String> {
     let with_encoder = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_VIDEO_ENCODER.0) as u32;
-    create_texture(device, &texture_desc(size, DXGI_FORMAT_NV12, false, with_encoder)).or_else(
-        |_| {
-            let plain = D3D11_BIND_RENDER_TARGET.0 as u32;
-            create_texture(device, &texture_desc(size, DXGI_FORMAT_NV12, false, plain))
-        },
+    create_texture(
+        device,
+        &texture_desc(size, DXGI_FORMAT_NV12, false, with_encoder),
     )
+    .or_else(|_| {
+        let plain = D3D11_BIND_RENDER_TARGET.0 as u32;
+        create_texture(device, &texture_desc(size, DXGI_FORMAT_NV12, false, plain))
+    })
 }
 
 impl Frames {
     /// Frames of `size` for an encoder taking `input`, over `slots` slots.
     /// Texture input needs the video processor; system memory falls back to
     /// the CPU without one.
-    pub fn new(device: &Device, size: Size, slots: usize, input: InputMode) -> Result<Frames, String> {
+    pub fn new(
+        device: &Device,
+        size: Size,
+        slots: usize,
+        input: InputMode,
+    ) -> Result<Frames, String> {
         let processor = Processor::new(device, size, size, DXGI_FORMAT_NV12);
         let (conversion, textures, staging) = match (input, processor) {
             (InputMode::Texture, Ok(processor)) => {
-                let textures =
-                    (0..slots).map(|_| create_nv12(device, size)).collect::<Result<Vec<_>, _>>()?;
+                let textures = (0..slots)
+                    .map(|_| create_nv12(device, size))
+                    .collect::<Result<Vec<_>, _>>()?;
                 (Conversion::Gpu(processor), textures, None)
             }
             (InputMode::Texture, Err(e)) => {
@@ -128,16 +151,27 @@ impl Frames {
             }
             (InputMode::Memory, Ok(processor)) => {
                 let texture = create_nv12(device, size)?;
-                let staging = create_texture(device, &texture_desc(size, DXGI_FORMAT_NV12, true, 0))?;
+                let staging =
+                    create_texture(device, &texture_desc(size, DXGI_FORMAT_NV12, true, 0))?;
                 (Conversion::Gpu(processor), vec![texture], Some(staging))
             }
             (InputMode::Memory, Err(_)) => {
-                let staging =
-                    create_texture(device, &texture_desc(size, DXGI_FORMAT_B8G8R8A8_UNORM, true, 0))?;
+                let staging = create_texture(
+                    device,
+                    &texture_desc(size, DXGI_FORMAT_B8G8R8A8_UNORM, true, 0),
+                )?;
                 (Conversion::Cpu, Vec::new(), Some(staging))
             }
         };
-        Ok(Frames { size, input, conversion, textures, staging, converted: None, bytes: Vec::new() })
+        Ok(Frames {
+            size,
+            input,
+            conversion,
+            textures,
+            staging,
+            converted: None,
+            bytes: Vec::new(),
+        })
     }
 
     /// How frames are made, for the log.
@@ -176,7 +210,12 @@ impl Frames {
     }
 
     fn convert(&mut self, device: &Device, slot: &Slot, index: usize) -> Result<(), String> {
-        let whole = Rect { left: 0, top: 0, width: self.size.width, height: self.size.height };
+        let whole = Rect {
+            left: 0,
+            top: 0,
+            width: self.size.width,
+            height: self.size.height,
+        };
         match &mut self.conversion {
             Conversion::Gpu(processor) => {
                 let target = match self.input {
@@ -221,9 +260,16 @@ fn map<T>(
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: `staging` is CPU-readable on this device; `mapped` is a live
     // out-parameter. The map waits for the copy into it to finish.
-    unsafe { device.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
-        .map_err(|e| format!("Map failed: {e}"))?;
-    let out = read(mapped.pData.cast::<u8>().cast_const(), mapped.RowPitch as usize);
+    unsafe {
+        device
+            .context
+            .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+    }
+    .map_err(|e| format!("Map failed: {e}"))?;
+    let out = read(
+        mapped.pData.cast::<u8>().cast_const(),
+        mapped.RowPitch as usize,
+    );
     // SAFETY: mapped above, and `read` has returned.
     unsafe { device.context.Unmap(staging, 0) };
     Ok(out)
@@ -277,8 +323,9 @@ fn texture_sample(
         slot.in_flight.fetch_sub(1, Ordering::AcqRel);
         return Err(format!("SetAllocator failed: {e}"));
     }
-    let sample: IMFSample =
-        tracked.cast().map_err(|e| format!("a tracked sample is not an IMFSample: {e}"))?;
+    let sample: IMFSample = tracked
+        .cast()
+        .map_err(|e| format!("a tracked sample is not an IMFSample: {e}"))?;
     // SAFETY: `sample` and `buffer` are live.
     unsafe { sample.AddBuffer(&buffer) }.map_err(|e| format!("AddBuffer failed: {e}"))?;
     encode::set_times(&sample, time, duration)?;

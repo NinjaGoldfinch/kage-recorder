@@ -134,17 +134,16 @@ pub async fn dev_open_portal(
         return Ok(());
     }
 
-    let window =
-        WebviewWindowBuilder::new(
-            &app,
-            PORTAL_LABEL,
-            WebviewUrl::App(format!("dev.html{fragment}").into()),
-        )
-            .title("Kage — dev portal")
-            .inner_size(1280.0, 860.0)
-            .min_inner_size(900.0, 600.0)
-            .build()
-            .map_err(|e| e.to_string())?;
+    let window = WebviewWindowBuilder::new(
+        &app,
+        PORTAL_LABEL,
+        WebviewUrl::App(format!("dev.html{fragment}").into()),
+    )
+    .title("Kage — dev portal")
+    .inner_size(1280.0, 860.0)
+    .min_inner_size(900.0, 600.0)
+    .build()
+    .map_err(|e| e.to_string())?;
 
     // Opened with the window rather than left to a right-click. The case
     // that most needs a console is the page failing to load at all, and a

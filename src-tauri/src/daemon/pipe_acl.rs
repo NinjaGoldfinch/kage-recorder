@@ -73,7 +73,10 @@ impl PipeSecurity {
         let sid = match current_user_sid() {
             Ok(sid) => sid,
             Err(e) => {
-                warn!("rpc", "cannot read this process's user SID, using the default pipe ACL: {e}");
+                warn!(
+                    "rpc",
+                    "cannot read this process's user SID, using the default pipe ACL: {e}"
+                );
                 return None;
             }
         };
@@ -105,7 +108,10 @@ impl PipeSecurity {
             )
         };
         if let Err(e) = built {
-            warn!("rpc", "cannot build the pipe's security descriptor, using the default: {e}");
+            warn!(
+                "rpc",
+                "cannot build the pipe's security descriptor, using the default: {e}"
+            );
             return None;
         }
 

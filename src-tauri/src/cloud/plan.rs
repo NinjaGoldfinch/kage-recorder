@@ -114,7 +114,9 @@ pub enum WaitReason {
     Game,
     NotSettled,
     NoDiskSpace,
-    Backoff { until: i64 },
+    Backoff {
+        until: i64,
+    },
     /// Another row holds the one upload slot.
     Behind(i64),
 }
@@ -135,8 +137,14 @@ pub enum Action {
     StartOver(i64),
     MarkDone(i64),
     Fail(i64),
-    Cancel { recording_id: i64, abort_server_upload: bool },
-    Wait { recording_id: i64, why: WaitReason },
+    Cancel {
+        recording_id: i64,
+        abort_server_upload: bool,
+    },
+    Wait {
+        recording_id: i64,
+        why: WaitReason,
+    },
     /// Send a done recording's review data.
     SendReview(i64),
     /// Stop sending it: a blocker came up while it was in flight. It is due
@@ -210,7 +218,10 @@ fn is_started(state: UploadState) -> bool {
 
 /// Whether the row's upload expired and has not been started over yet.
 fn starts_over(row: &Row) -> bool {
-    row.answer == Some(Answer::Expired { after_start_over: false })
+    row.answer
+        == Some(Answer::Expired {
+            after_start_over: false,
+        })
 }
 
 /// What the queue does next. Every live row gets one action, except the row
@@ -243,7 +254,10 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
     for (i, row) in live.iter().enumerate() {
         let id = row.recording_id;
         let is_in_flight = inputs.in_flight == Some(id);
-        let wait = |why| Action::Wait { recording_id: id, why };
+        let wait = |why| Action::Wait {
+            recording_id: id,
+            why,
+        };
 
         // A local write only, so nothing blocks it.
         if row.answer == Some(Answer::Finished) {
@@ -262,7 +276,10 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
         }
         let before_sending = matches!(
             row.state,
-            UploadState::Queued | UploadState::Preparing | UploadState::Uploading | UploadState::Paused
+            UploadState::Queued
+                | UploadState::Preparing
+                | UploadState::Uploading
+                | UploadState::Paused
         );
         if before_sending && !row.file_present {
             actions[i] = Some(Action::Cancel {
@@ -271,14 +288,21 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             });
             continue;
         }
-        if row.answer == Some(Answer::Expired { after_start_over: true }) {
+        if row.answer
+            == Some(Answer::Expired {
+                after_start_over: true,
+            })
+        {
             actions[i] = Some(Action::Fail(id));
             continue;
         }
         let start_over = starts_over(row);
         let tried = matches!(
             row.state,
-            UploadState::Preparing | UploadState::Uploading | UploadState::Paused | UploadState::Completing
+            UploadState::Preparing
+                | UploadState::Uploading
+                | UploadState::Paused
+                | UploadState::Completing
         );
         if !start_over && tried && row.attempts >= MAX_ATTEMPTS {
             actions[i] = Some(Action::Fail(id));
@@ -317,7 +341,12 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
         // Started before queued, manual before automatic, then oldest.
         candidates.sort_by_key(|&i| {
             let r = live[i];
-            (!is_started(r.state), r.reason != UploadReason::Manual, r.queued_at, r.recording_id)
+            (
+                !is_started(r.state),
+                r.reason != UploadReason::Manual,
+                r.queued_at,
+                r.recording_id,
+            )
         });
         if let Some((&first, rest)) = candidates.split_first() {
             let chosen = live[first];
@@ -325,7 +354,10 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             actions[first] = Some(match chosen.next_attempt_at {
                 Some(until) if until > inputs.now_ms => {
                     wake = Some(until);
-                    Action::Wait { recording_id: id, why: WaitReason::Backoff { until } }
+                    Action::Wait {
+                        recording_id: id,
+                        why: WaitReason::Backoff { until },
+                    }
                 }
                 // Starting over sends, so it takes the slot as any send does.
                 _ if starts_over(chosen) => Action::StartOver(id),
@@ -352,7 +384,9 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
         && let Some(&id) = inputs.reviews_due.first()
     {
         match inputs.review_not_before_ms {
-            Some(until) if until > inputs.now_ms => wake = Some(wake.map_or(until, |w| w.min(until))),
+            Some(until) if until > inputs.now_ms => {
+                wake = Some(wake.map_or(until, |w| w.min(until)))
+            }
             _ => out.push(Action::SendReview(id)),
         }
     }
@@ -363,9 +397,11 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use settle::{States, StepState};
     use UploadReason::{Auto, Manual};
-    use UploadState::{Cancelled, Completing, Done, Failed, OverQuota, Paused, Preparing, Queued, Uploading};
+    use UploadState::{
+        Cancelled, Completing, Done, Failed, OverQuota, Paused, Preparing, Queued, Uploading,
+    };
+    use settle::{States, StepState};
 
     const NOW: i64 = 1_000_000;
 
@@ -442,15 +478,25 @@ mod tests {
     }
 
     fn wait(id: i64, why: WaitReason) -> Action {
-        Action::Wait { recording_id: id, why }
+        Action::Wait {
+            recording_id: id,
+            why,
+        }
     }
 
     fn world(rows: Vec<Row>) -> World {
-        World { rows, ..World::default() }
+        World {
+            rows,
+            ..World::default()
+        }
     }
 
     fn in_phase(phase: Option<GameflowPhase>, rows: Vec<Row>) -> World {
-        World { phase, rows, ..World::default() }
+        World {
+            phase,
+            rows,
+            ..World::default()
+        }
     }
 
     /// The recording an action is about, if it is about one.
@@ -463,7 +509,9 @@ mod tests {
             | Action::StartOver(id)
             | Action::MarkDone(id)
             | Action::Fail(id) => Some(id),
-            Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => Some(recording_id),
+            Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => {
+                Some(recording_id)
+            }
             Action::SendReview(_) | Action::StopReview(_) | Action::WakeAt(_) => None,
         }
     }
@@ -500,9 +548,17 @@ mod tests {
             let name = format!("{phase:?}");
             let w = in_phase(
                 Some(phase.clone()),
-                vec![with_state(1, Uploading), row(2), with_state(3, Paused), with_state(4, Preparing)],
+                vec![
+                    with_state(1, Uploading),
+                    row(2),
+                    with_state(3, Paused),
+                    with_state(4, Preparing),
+                ],
             );
-            let w = World { in_flight: Some(4), ..w };
+            let w = World {
+                in_flight: Some(4),
+                ..w
+            };
             assert_eq!(
                 w.plan(),
                 vec![
@@ -520,7 +576,11 @@ mod tests {
             assert_eq!(w.plan(), vec![Action::Prepare(1)], "{name}");
         }
         check(vec![
-            ("no client", in_phase(None, vec![row(1)]), vec![Action::Prepare(1)]),
+            (
+                "no client",
+                in_phase(None, vec![row(1)]),
+                vec![Action::Prepare(1)],
+            ),
             (
                 "in-flight completing is interrupted",
                 World {
@@ -531,12 +591,18 @@ mod tests {
             ),
             (
                 "in flight and still paused: the resume is interrupted",
-                World { in_flight: Some(1), ..in_phase(Some(P::InProgress), vec![with_state(1, Paused)]) },
+                World {
+                    in_flight: Some(1),
+                    ..in_phase(Some(P::InProgress), vec![with_state(1, Paused)])
+                },
                 vec![Action::Interrupt(1)],
             ),
             (
                 "in flight and still queued: the pre-flight is interrupted",
-                World { in_flight: Some(1), ..in_phase(Some(P::InProgress), vec![row(1)]) },
+                World {
+                    in_flight: Some(1),
+                    ..in_phase(Some(P::InProgress), vec![row(1)])
+                },
                 vec![Action::Interrupt(1)],
             ),
         ]);
@@ -544,37 +610,82 @@ mod tests {
 
     #[test]
     fn settled_first() {
-        let pending = |remux, trim, summary| Row { settle: States { remux, trim, summary }, ..row(1) };
+        let pending = |remux, trim, summary| Row {
+            settle: States {
+                remux,
+                trim,
+                summary,
+            },
+            ..row(1)
+        };
         let p = StepState::Pending;
         let n = StepState::NotNeeded;
         let not_settled = vec![wait(1, WaitReason::NotSettled)];
         check(vec![
-            ("remux pending", world(vec![pending(p, n, n)]), not_settled.clone()),
-            ("trim pending", world(vec![pending(n, p, n)]), not_settled.clone()),
-            ("summary pending", world(vec![pending(n, n, p)]), not_settled.clone()),
+            (
+                "remux pending",
+                world(vec![pending(p, n, n)]),
+                not_settled.clone(),
+            ),
+            (
+                "trim pending",
+                world(vec![pending(n, p, n)]),
+                not_settled.clone(),
+            ),
+            (
+                "summary pending",
+                world(vec![pending(n, n, p)]),
+                not_settled.clone(),
+            ),
             (
                 "not finished, states alone read as settled",
-                world(vec![Row { finished: false, ..row(1) }]),
+                world(vec![Row {
+                    finished: false,
+                    ..row(1)
+                }]),
                 not_settled.clone(),
             ),
             (
                 "a preparing row that is not settled",
-                world(vec![Row { state: Preparing, finished: false, ..row(1) }]),
+                world(vec![Row {
+                    state: Preparing,
+                    finished: false,
+                    ..row(1)
+                }]),
                 not_settled,
             ),
             (
                 "failed steps are settled",
-                world(vec![pending(StepState::Failed, StepState::Failed, StepState::Failed)]),
+                world(vec![pending(
+                    StepState::Failed,
+                    StepState::Failed,
+                    StepState::Failed,
+                )]),
                 vec![Action::Prepare(1)],
             ),
             (
                 "an unsettled row does not hold the slot",
-                world(vec![Row { finished: false, ..row(1) }, row(2)]),
+                world(vec![
+                    Row {
+                        finished: false,
+                        ..row(1)
+                    },
+                    row(2),
+                ]),
                 vec![wait(1, WaitReason::NotSettled), Action::Prepare(2)],
             ),
             (
                 "an upload in flight, an unsettled queued row",
-                World { in_flight: Some(1), ..world(vec![with_state(1, Uploading), Row { finished: false, ..row(2) }]) },
+                World {
+                    in_flight: Some(1),
+                    ..world(vec![
+                        with_state(1, Uploading),
+                        Row {
+                            finished: false,
+                            ..row(2)
+                        },
+                    ])
+                },
                 vec![wait(2, WaitReason::NotSettled)],
             ),
         ]);
@@ -582,13 +693,26 @@ mod tests {
 
     #[test]
     fn one_upload_at_a_time() {
-        let auto = |id, queued_at| Row { reason: Auto, queued_at, ..row(id) };
-        let manual = |id, queued_at| Row { queued_at, ..row(id) };
+        let auto = |id, queued_at| Row {
+            reason: Auto,
+            queued_at,
+            ..row(id)
+        };
+        let manual = |id, queued_at| Row {
+            queued_at,
+            ..row(id)
+        };
         check(vec![
             (
                 "one in flight holds the others",
-                World { in_flight: Some(1), ..world(vec![with_state(1, Uploading), row(2), row(3)]) },
-                vec![wait(2, WaitReason::Behind(1)), wait(3, WaitReason::Behind(1))],
+                World {
+                    in_flight: Some(1),
+                    ..world(vec![with_state(1, Uploading), row(2), row(3)])
+                },
+                vec![
+                    wait(2, WaitReason::Behind(1)),
+                    wait(3, WaitReason::Behind(1)),
+                ],
             ),
             (
                 "manual ahead of auto",
@@ -598,7 +722,11 @@ mod tests {
             (
                 "oldest first",
                 world(vec![manual(1, 9), manual(2, 3), manual(3, 5)]),
-                vec![wait(1, WaitReason::Behind(2)), Action::Prepare(2), wait(3, WaitReason::Behind(2))],
+                vec![
+                    wait(1, WaitReason::Behind(2)),
+                    Action::Prepare(2),
+                    wait(3, WaitReason::Behind(2)),
+                ],
             ),
             (
                 "same time, lower id first",
@@ -607,12 +735,23 @@ mod tests {
             ),
             (
                 "started ahead of queued, even auto ahead of manual",
-                world(vec![manual(1, 1), Row { state: Paused, reason: Auto, queued_at: 8, ..row(2) }]),
+                world(vec![
+                    manual(1, 1),
+                    Row {
+                        state: Paused,
+                        reason: Auto,
+                        queued_at: 8,
+                        ..row(2)
+                    },
+                ]),
                 vec![wait(1, WaitReason::Behind(2)), Action::Resume(2)],
             ),
             (
                 "the row in flight is left alone",
-                World { in_flight: Some(1), ..world(vec![with_state(1, Uploading)]) },
+                World {
+                    in_flight: Some(1),
+                    ..world(vec![with_state(1, Uploading)])
+                },
                 vec![],
             ),
         ]);
@@ -636,9 +775,21 @@ mod tests {
         }
         let retry = [
             ("schedule", retry_at(NOW, 2, None), NOW + 120_000),
-            ("retryAfter replaces it", retry_at(NOW, 2, Some(7_000)), NOW + 7_000),
-            ("retryAfter longer than the schedule", retry_at(NOW, 1, Some(900_000)), NOW + 900_000),
-            ("a negative retryAfter is now", retry_at(NOW, 1, Some(-5)), NOW),
+            (
+                "retryAfter replaces it",
+                retry_at(NOW, 2, Some(7_000)),
+                NOW + 7_000,
+            ),
+            (
+                "retryAfter longer than the schedule",
+                retry_at(NOW, 1, Some(900_000)),
+                NOW + 900_000,
+            ),
+            (
+                "a negative retryAfter is now",
+                retry_at(NOW, 1, Some(-5)),
+                NOW,
+            ),
             ("no overflow", retry_at(i64::MAX, 9, None), i64::MAX),
         ];
         for (name, got, expected) in retry {
@@ -648,13 +799,20 @@ mod tests {
 
     #[test]
     fn backoff_holds_the_queue() {
-        let waiting = |id, until| Row { next_attempt_at: Some(until), attempts: 1, ..row(id) };
+        let waiting = |id, until| Row {
+            next_attempt_at: Some(until),
+            attempts: 1,
+            ..row(id)
+        };
         let until = NOW + 5_000;
         check(vec![
             (
                 "not yet due waits and wakes",
                 world(vec![waiting(1, until)]),
-                vec![wait(1, WaitReason::Backoff { until }), Action::WakeAt(until)],
+                vec![
+                    wait(1, WaitReason::Backoff { until }),
+                    Action::WakeAt(until),
+                ],
             ),
             (
                 "due now goes",
@@ -664,7 +822,11 @@ mod tests {
             (
                 "one backing off, one queued and ready: nothing is prepared",
                 world(vec![waiting(1, until), row(2)]),
-                vec![wait(1, WaitReason::Backoff { until }), wait(2, WaitReason::Behind(1)), Action::WakeAt(until)],
+                vec![
+                    wait(1, WaitReason::Backoff { until }),
+                    wait(2, WaitReason::Behind(1)),
+                    Action::WakeAt(until),
+                ],
             ),
             (
                 "a later row in backoff does not matter while the first goes",
@@ -673,27 +835,47 @@ mod tests {
             ),
             (
                 "the tenth failure fails",
-                world(vec![Row { state: Preparing, attempts: MAX_ATTEMPTS, ..row(1) }]),
+                world(vec![Row {
+                    state: Preparing,
+                    attempts: MAX_ATTEMPTS,
+                    ..row(1)
+                }]),
                 vec![Action::Fail(1)],
             ),
             (
                 "the ninth does not",
-                world(vec![Row { state: Preparing, attempts: MAX_ATTEMPTS - 1, ..row(1) }]),
+                world(vec![Row {
+                    state: Preparing,
+                    attempts: MAX_ATTEMPTS - 1,
+                    ..row(1)
+                }]),
                 vec![Action::Prepare(1)],
             ),
             (
                 "uploading at ten fails",
-                world(vec![Row { state: Uploading, attempts: MAX_ATTEMPTS, ..row(1) }]),
+                world(vec![Row {
+                    state: Uploading,
+                    attempts: MAX_ATTEMPTS,
+                    ..row(1)
+                }]),
                 vec![Action::Fail(1)],
             ),
             (
                 "completing at ten fails",
-                world(vec![Row { state: Completing, attempts: MAX_ATTEMPTS, ..row(1) }]),
+                world(vec![Row {
+                    state: Completing,
+                    attempts: MAX_ATTEMPTS,
+                    ..row(1)
+                }]),
                 vec![Action::Fail(1)],
             ),
             (
                 "paused at ten fails, not resumed",
-                world(vec![Row { state: Paused, attempts: MAX_ATTEMPTS, ..row(1) }]),
+                world(vec![Row {
+                    state: Paused,
+                    attempts: MAX_ATTEMPTS,
+                    ..row(1)
+                }]),
                 vec![Action::Fail(1)],
             ),
         ]);
@@ -702,27 +884,62 @@ mod tests {
     #[test]
     fn resume_never_restart() {
         check(vec![
-            ("paused", world(vec![with_state(1, Paused)]), vec![Action::Resume(1)]),
-            ("uploading after a restart", world(vec![with_state(1, Uploading)]), vec![Action::Resume(1)]),
-            ("completing after a restart", world(vec![with_state(1, Completing)]), vec![Action::Resume(1)]),
-            ("preparing is prepared again", world(vec![with_state(1, Preparing)]), vec![Action::Prepare(1)]),
+            (
+                "paused",
+                world(vec![with_state(1, Paused)]),
+                vec![Action::Resume(1)],
+            ),
+            (
+                "uploading after a restart",
+                world(vec![with_state(1, Uploading)]),
+                vec![Action::Resume(1)],
+            ),
+            (
+                "completing after a restart",
+                world(vec![with_state(1, Completing)]),
+                vec![Action::Resume(1)],
+            ),
+            (
+                "preparing is prepared again",
+                world(vec![with_state(1, Preparing)]),
+                vec![Action::Prepare(1)],
+            ),
         ]);
     }
 
     #[test]
     fn already_finished() {
-        let finished = |state| Row { state, answer: Some(Answer::Finished), ..row(1) };
+        let finished = |state| Row {
+            state,
+            answer: Some(Answer::Finished),
+            ..row(1)
+        };
         check(vec![
-            ("uploading", world(vec![finished(Uploading)]), vec![Action::MarkDone(1)]),
-            ("completing", world(vec![finished(Completing)]), vec![Action::MarkDone(1)]),
+            (
+                "uploading",
+                world(vec![finished(Uploading)]),
+                vec![Action::MarkDone(1)],
+            ),
+            (
+                "completing",
+                world(vec![finished(Completing)]),
+                vec![Action::MarkDone(1)],
+            ),
             (
                 "whatever is blocking",
-                World { client_too_old: true, account: AccountState::Unlinked, ..world(vec![finished(Paused)]) },
+                World {
+                    client_too_old: true,
+                    account: AccountState::Unlinked,
+                    ..world(vec![finished(Paused)])
+                },
                 vec![Action::MarkDone(1)],
             ),
             (
                 "even with the file gone",
-                world(vec![Row { file_present: false, ..finished(Uploading) }]),
+                world(vec![Row {
+                    file_present: false,
+                    ..finished(Uploading)
+                }]),
                 vec![Action::MarkDone(1)],
             ),
         ]);
@@ -737,8 +954,16 @@ mod tests {
             ..row(1)
         };
         check(vec![
-            ("the first time starts over", world(vec![expired(false)]), vec![Action::StartOver(1)]),
-            ("the second time fails", world(vec![expired(true)]), vec![Action::Fail(1)]),
+            (
+                "the first time starts over",
+                world(vec![expired(false)]),
+                vec![Action::StartOver(1)],
+            ),
+            (
+                "the second time fails",
+                world(vec![expired(true)]),
+                vec![Action::Fail(1)],
+            ),
             (
                 "not while a game is on",
                 in_phase(Some(GameflowPhase::InProgress), vec![expired(false)]),
@@ -751,34 +976,60 @@ mod tests {
             ),
             (
                 "the row in flight starts over where it is",
-                World { in_flight: Some(1), ..world(vec![expired(false), row(2)]) },
+                World {
+                    in_flight: Some(1),
+                    ..world(vec![expired(false), row(2)])
+                },
                 vec![Action::StartOver(1), wait(2, WaitReason::Behind(1))],
             ),
             (
                 "not while another row is in flight",
-                World { in_flight: Some(2), ..world(vec![expired(false), with_state(2, Uploading)]) },
+                World {
+                    in_flight: Some(2),
+                    ..world(vec![expired(false), with_state(2, Uploading)])
+                },
                 vec![wait(1, WaitReason::Behind(2))],
             ),
             (
                 "not before its backoff is over",
-                world(vec![Row { next_attempt_at: Some(NOW + 5_000), ..expired(false) }]),
-                vec![wait(1, WaitReason::Backoff { until: NOW + 5_000 }), Action::WakeAt(NOW + 5_000)],
+                world(vec![Row {
+                    next_attempt_at: Some(NOW + 5_000),
+                    ..expired(false)
+                }]),
+                vec![
+                    wait(1, WaitReason::Backoff { until: NOW + 5_000 }),
+                    Action::WakeAt(NOW + 5_000),
+                ],
             ),
         ]);
     }
 
     #[test]
     fn unlinked() {
-        let w = |rows| World { account: AccountState::Unlinked, ..world(rows) };
+        let w = |rows| World {
+            account: AccountState::Unlinked,
+            ..world(rows)
+        };
         check(vec![
             (
                 "uploads pause and the rest wait",
-                w(vec![with_state(1, Uploading), row(2), with_state(3, Paused)]),
-                vec![Action::Pause(1), wait(2, WaitReason::Unlinked), wait(3, WaitReason::Unlinked)],
+                w(vec![
+                    with_state(1, Uploading),
+                    row(2),
+                    with_state(3, Paused),
+                ]),
+                vec![
+                    Action::Pause(1),
+                    wait(2, WaitReason::Unlinked),
+                    wait(3, WaitReason::Unlinked),
+                ],
             ),
             (
                 "an in-flight preparing row is interrupted",
-                World { in_flight: Some(1), ..w(vec![with_state(1, Preparing)]) },
+                World {
+                    in_flight: Some(1),
+                    ..w(vec![with_state(1, Preparing)])
+                },
                 vec![Action::Interrupt(1)],
             ),
         ]);
@@ -786,7 +1037,10 @@ mod tests {
 
     #[test]
     fn client_too_old() {
-        let w = |rows| World { client_too_old: true, ..world(rows) };
+        let w = |rows| World {
+            client_too_old: true,
+            ..world(rows)
+        };
         check(vec![
             (
                 "stops the queue",
@@ -795,32 +1049,62 @@ mod tests {
             ),
             (
                 "comes before unlinked",
-                World { account: AccountState::Unlinked, ..w(vec![row(1)]) },
+                World {
+                    account: AccountState::Unlinked,
+                    ..w(vec![row(1)])
+                },
                 vec![wait(1, WaitReason::ClientTooOld)],
             ),
             (
                 "paused by the user comes after",
-                World { settings: Settings { paused: true }, ..w(vec![row(1)]) },
+                World {
+                    settings: Settings { paused: true },
+                    ..w(vec![row(1)])
+                },
                 vec![wait(1, WaitReason::ClientTooOld)],
             ),
         ]);
         check(vec![(
             "paused by the user",
-            World { settings: Settings { paused: true }, ..world(vec![with_state(1, Uploading), row(2)]) },
+            World {
+                settings: Settings { paused: true },
+                ..world(vec![with_state(1, Uploading), row(2)])
+            },
             vec![Action::Pause(1), wait(2, WaitReason::PausedByUser)],
         )]);
     }
 
     #[test]
     fn disk() {
-        let copy = |bytes| Row { copy_bytes: bytes, ..row(1) };
+        let copy = |bytes| Row {
+            copy_bytes: bytes,
+            ..row(1)
+        };
         check(vec![
-            ("no room waits", world(vec![copy(Some(1_001))]), vec![wait(1, WaitReason::NoDiskSpace)]),
-            ("exactly enough goes", world(vec![copy(Some(1_000))]), vec![Action::Prepare(1)]),
-            ("no copy never waits", World { free_disk_bytes: 0, ..world(vec![copy(None)]) }, vec![Action::Prepare(1)]),
+            (
+                "no room waits",
+                world(vec![copy(Some(1_001))]),
+                vec![wait(1, WaitReason::NoDiskSpace)],
+            ),
+            (
+                "exactly enough goes",
+                world(vec![copy(Some(1_000))]),
+                vec![Action::Prepare(1)],
+            ),
+            (
+                "no copy never waits",
+                World {
+                    free_disk_bytes: 0,
+                    ..world(vec![copy(None)])
+                },
+                vec![Action::Prepare(1)],
+            ),
             (
                 "an upload in flight does not hide it",
-                World { in_flight: Some(2), ..world(vec![copy(Some(5_000)), with_state(2, Uploading)]) },
+                World {
+                    in_flight: Some(2),
+                    ..world(vec![copy(Some(5_000)), with_state(2, Uploading)])
+                },
                 vec![wait(1, WaitReason::NoDiskSpace)],
             ),
             (
@@ -833,16 +1117,43 @@ mod tests {
 
     #[test]
     fn file_moved_or_deleted() {
-        let gone = |state, has_server_upload| Row { state, has_server_upload, file_present: false, ..row(1) };
-        let cancel = |abort_server_upload| Action::Cancel { recording_id: 1, abort_server_upload };
+        let gone = |state, has_server_upload| Row {
+            state,
+            has_server_upload,
+            file_present: false,
+            ..row(1)
+        };
+        let cancel = |abort_server_upload| Action::Cancel {
+            recording_id: 1,
+            abort_server_upload,
+        };
         check(vec![
-            ("queued, nothing on the server", world(vec![gone(Queued, false)]), vec![cancel(false)]),
-            ("preparing", world(vec![gone(Preparing, false)]), vec![cancel(false)]),
-            ("uploading, aborts the upload", world(vec![gone(Uploading, true)]), vec![cancel(true)]),
-            ("paused, aborts the upload", world(vec![gone(Paused, true)]), vec![cancel(true)]),
+            (
+                "queued, nothing on the server",
+                world(vec![gone(Queued, false)]),
+                vec![cancel(false)],
+            ),
+            (
+                "preparing",
+                world(vec![gone(Preparing, false)]),
+                vec![cancel(false)],
+            ),
+            (
+                "uploading, aborts the upload",
+                world(vec![gone(Uploading, true)]),
+                vec![cancel(true)],
+            ),
+            (
+                "paused, aborts the upload",
+                world(vec![gone(Paused, true)]),
+                vec![cancel(true)],
+            ),
             (
                 "in flight",
-                World { in_flight: Some(1), ..world(vec![gone(Uploading, true)]) },
+                World {
+                    in_flight: Some(1),
+                    ..world(vec![gone(Uploading, true)])
+                },
                 vec![cancel(true)],
             ),
             (
@@ -856,12 +1167,20 @@ mod tests {
     #[test]
     fn rows_that_are_over_get_nothing() {
         for state in [Done, Failed, OverQuota, Cancelled] {
-            check(vec![("terminal", world(vec![with_state(1, state)]), vec![])]);
+            check(vec![(
+                "terminal",
+                world(vec![with_state(1, state)]),
+                vec![],
+            )]);
         }
     }
 
     fn reviews(due: &[i64], in_flight: Option<i64>, w: World) -> World {
-        World { reviews_due: due.to_vec(), review_in_flight: in_flight, ..w }
+        World {
+            reviews_due: due.to_vec(),
+            review_in_flight: in_flight,
+            ..w
+        }
     }
 
     #[test]
@@ -869,52 +1188,123 @@ mod tests {
         use GameflowPhase as P;
         let clear = World::default();
         let mut cases = vec![
-            ("due and clear sends the first", reviews(&[7, 8], None, clear.clone()), vec![Action::SendReview(7)]),
+            (
+                "due and clear sends the first",
+                reviews(&[7, 8], None, clear.clone()),
+                vec![Action::SendReview(7)],
+            ),
             ("nothing due", reviews(&[], None, clear.clone()), vec![]),
-            ("in flight and clear carries on", reviews(&[8], Some(7), clear.clone()), vec![]),
+            (
+                "in flight and clear carries on",
+                reviews(&[8], Some(7), clear.clone()),
+                vec![],
+            ),
             (
                 "paused holds it",
-                reviews(&[7], None, World { settings: Settings { paused: true }, ..clear.clone() }),
+                reviews(
+                    &[7],
+                    None,
+                    World {
+                        settings: Settings { paused: true },
+                        ..clear.clone()
+                    },
+                ),
                 vec![],
             ),
             (
                 "unlinked holds it",
-                reviews(&[7], None, World { account: AccountState::Unlinked, ..clear.clone() }),
+                reviews(
+                    &[7],
+                    None,
+                    World {
+                        account: AccountState::Unlinked,
+                        ..clear.clone()
+                    },
+                ),
                 vec![],
             ),
             (
                 "a client too old holds it",
-                reviews(&[7], None, World { client_too_old: true, ..clear.clone() }),
+                reviews(
+                    &[7],
+                    None,
+                    World {
+                        client_too_old: true,
+                        ..clear.clone()
+                    },
+                ),
                 vec![],
             ),
             (
                 "in flight and paused stops",
-                reviews(&[], Some(7), World { settings: Settings { paused: true }, ..clear.clone() }),
+                reviews(
+                    &[],
+                    Some(7),
+                    World {
+                        settings: Settings { paused: true },
+                        ..clear.clone()
+                    },
+                ),
                 vec![Action::StopReview(7)],
             ),
             (
                 "in flight and unlinked stops",
-                reviews(&[], Some(7), World { account: AccountState::Unlinked, ..clear.clone() }),
+                reviews(
+                    &[],
+                    Some(7),
+                    World {
+                        account: AccountState::Unlinked,
+                        ..clear.clone()
+                    },
+                ),
                 vec![Action::StopReview(7)],
             ),
             (
                 "in flight and too old stops",
-                reviews(&[], Some(7), World { client_too_old: true, ..clear.clone() }),
+                reviews(
+                    &[],
+                    Some(7),
+                    World {
+                        client_too_old: true,
+                        ..clear.clone()
+                    },
+                ),
                 vec![Action::StopReview(7)],
             ),
             (
                 "a wait holds it and wakes at its end",
-                reviews(&[7], None, World { review_not_before_ms: Some(NOW + 5_000), ..clear.clone() }),
+                reviews(
+                    &[7],
+                    None,
+                    World {
+                        review_not_before_ms: Some(NOW + 5_000),
+                        ..clear.clone()
+                    },
+                ),
                 vec![Action::WakeAt(NOW + 5_000)],
             ),
             (
                 "a wait that is over sends",
-                reviews(&[7], None, World { review_not_before_ms: Some(NOW - 1), ..clear.clone() }),
+                reviews(
+                    &[7],
+                    None,
+                    World {
+                        review_not_before_ms: Some(NOW - 1),
+                        ..clear.clone()
+                    },
+                ),
                 vec![Action::SendReview(7)],
             ),
             (
                 "a wait with nothing due wakes nothing",
-                reviews(&[], None, World { review_not_before_ms: Some(NOW + 5_000), ..clear.clone() }),
+                reviews(
+                    &[],
+                    None,
+                    World {
+                        review_not_before_ms: Some(NOW + 5_000),
+                        ..clear.clone()
+                    },
+                ),
                 vec![],
             ),
             (
@@ -922,15 +1312,38 @@ mod tests {
                 reviews(
                     &[7],
                     None,
-                    World { rows: vec![with_state(1, Uploading)], in_flight: Some(1), ..clear.clone() },
+                    World {
+                        rows: vec![with_state(1, Uploading)],
+                        in_flight: Some(1),
+                        ..clear.clone()
+                    },
                 ),
                 vec![Action::SendReview(7)],
             ),
         ];
-        for phase in [P::ChampSelect, P::GameStart, P::InProgress, P::Reconnect, P::WaitingForStats, P::PreEndOfGame, P::Unknown("New".into())] {
-            let w = World { phase: Some(phase.clone()), ..clear.clone() };
-            cases.push(("due in a game gives nothing", reviews(&[7], None, w.clone()), vec![]));
-            cases.push(("in flight in a game stops", reviews(&[], Some(7), w), vec![Action::StopReview(7)]));
+        for phase in [
+            P::ChampSelect,
+            P::GameStart,
+            P::InProgress,
+            P::Reconnect,
+            P::WaitingForStats,
+            P::PreEndOfGame,
+            P::Unknown("New".into()),
+        ] {
+            let w = World {
+                phase: Some(phase.clone()),
+                ..clear.clone()
+            };
+            cases.push((
+                "due in a game gives nothing",
+                reviews(&[7], None, w.clone()),
+                vec![],
+            ));
+            cases.push((
+                "in flight in a game stops",
+                reviews(&[], Some(7), w),
+                vec![Action::StopReview(7)],
+            ));
         }
         check(cases);
     }
@@ -947,8 +1360,17 @@ mod tests {
         };
         let actions = w.plan();
         assert_eq!(actions.last(), Some(&Action::WakeAt(NOW + 3_000)));
-        assert_eq!(actions.iter().filter(|a| matches!(a, Action::WakeAt(_))).count(), 1);
-        let w = World { review_not_before_ms: Some(NOW + 30_000), ..w };
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| matches!(a, Action::WakeAt(_)))
+                .count(),
+            1
+        );
+        let w = World {
+            review_not_before_ms: Some(NOW + 30_000),
+            ..w
+        };
         assert_eq!(w.plan().last(), Some(&Action::WakeAt(NOW + 9_000)));
     }
 
@@ -956,17 +1378,33 @@ mod tests {
     #[test]
     fn the_rules_hold_across_a_grid() {
         use GameflowPhase as P;
-        let states = [Queued, Preparing, Uploading, Paused, Completing, Done, Failed, OverQuota, Cancelled];
-        let phases = [None, Some(P::Lobby), Some(P::EndOfGame), Some(P::InProgress), Some(P::ChampSelect)];
+        let states = [
+            Queued, Preparing, Uploading, Paused, Completing, Done, Failed, OverQuota, Cancelled,
+        ];
+        let phases = [
+            None,
+            Some(P::Lobby),
+            Some(P::EndOfGame),
+            Some(P::InProgress),
+            Some(P::ChampSelect),
+        ];
         let answers = [
             None,
             Some(Answer::Finished),
-            Some(Answer::Expired { after_start_over: false }),
-            Some(Answer::Expired { after_start_over: true }),
+            Some(Answer::Expired {
+                after_start_over: false,
+            }),
+            Some(Answer::Expired {
+                after_start_over: true,
+            }),
         ];
         let settles = [
             States::SETTLED,
-            States { remux: StepState::Pending, trim: StepState::NotNeeded, summary: StepState::NotNeeded },
+            States {
+                remux: StepState::Pending,
+                trim: StepState::NotNeeded,
+                summary: StepState::NotNeeded,
+            },
         ];
         let mut count = 0;
         for state in states {
@@ -983,13 +1421,25 @@ mod tests {
                                                     count += 1;
                                                     let w = World {
                                                         rows: vec![
-                                                            Row { state, answer, settle, finished, file_present, attempts, ..row(1) },
+                                                            Row {
+                                                                state,
+                                                                answer,
+                                                                settle,
+                                                                finished,
+                                                                file_present,
+                                                                attempts,
+                                                                ..row(1)
+                                                            },
                                                             row(2),
                                                             with_state(3, Done),
                                                         ],
                                                         phase: phase.clone(),
                                                         settings: Settings { paused },
-                                                        account: if unlinked { AccountState::Unlinked } else { AccountState::Linked },
+                                                        account: if unlinked {
+                                                            AccountState::Unlinked
+                                                        } else {
+                                                            AccountState::Linked
+                                                        },
                                                         client_too_old: too_old,
                                                         in_flight,
                                                         ..World::default()
@@ -1011,7 +1461,10 @@ mod tests {
 
     fn check_rules(w: &World) {
         let actions = w.plan();
-        let ctx = format!("{:?} {:?} {:?} in flight {:?}", w.rows[0], w.phase, w.settings, w.in_flight);
+        let ctx = format!(
+            "{:?} {:?} {:?} in flight {:?}",
+            w.rows[0], w.phase, w.settings, w.in_flight
+        );
         let blocked = w.client_too_old
             || w.account == AccountState::Unlinked
             || w.settings.paused
@@ -1020,7 +1473,10 @@ mod tests {
         // At most one action per row, exactly one for a live row that is not
         // in flight, and none for a row that is over.
         for r in &w.rows {
-            let n = actions.iter().filter(|a| about(a) == Some(r.recording_id)).count();
+            let n = actions
+                .iter()
+                .filter(|a| about(a) == Some(r.recording_id))
+                .count();
             if !is_live(r.state) {
                 assert_eq!(n, 0, "over: {ctx}");
             } else if w.in_flight == Some(r.recording_id) {
@@ -1029,29 +1485,51 @@ mod tests {
                 assert_eq!(n, 1, "live: {ctx} {actions:?}");
             }
         }
-        assert!(actions.iter().filter(|a| matches!(a, Action::WakeAt(_))).count() <= 1, "{ctx}");
+        assert!(
+            actions
+                .iter()
+                .filter(|a| matches!(a, Action::WakeAt(_)))
+                .count()
+                <= 1,
+            "{ctx}"
+        );
 
         let sends: Vec<&Action> = actions
             .iter()
-            .filter(|a| matches!(a, Action::Prepare(_) | Action::Resume(_) | Action::StartOver(_)))
+            .filter(|a| {
+                matches!(
+                    a,
+                    Action::Prepare(_) | Action::Resume(_) | Action::StartOver(_)
+                )
+            })
             .collect();
         assert!(sends.len() <= 1, "one at a time: {ctx} {actions:?}");
         if let Some(busy) = w.in_flight {
             // Only the row in flight may send, and only to start over.
             for a in &sends {
-                assert_eq!(**a, Action::StartOver(busy), "something is in flight: {ctx} {actions:?}");
+                assert_eq!(
+                    **a,
+                    Action::StartOver(busy),
+                    "something is in flight: {ctx} {actions:?}"
+                );
             }
         }
         if blocked {
-            let started = actions
-                .iter()
-                .any(|a| matches!(a, Action::Prepare(_) | Action::Resume(_) | Action::StartOver(_)));
+            let started = actions.iter().any(|a| {
+                matches!(
+                    a,
+                    Action::Prepare(_) | Action::Resume(_) | Action::StartOver(_)
+                )
+            });
             assert!(!started, "blocked: {ctx} {actions:?}");
         }
         for a in &actions {
             if let Action::Prepare(id) = a {
                 let r = w.rows.iter().find(|r| r.recording_id == *id).unwrap();
-                assert!(r.settle.is_settled() && r.finished, "unsettled prepared: {ctx}");
+                assert!(
+                    r.settle.is_settled() && r.finished,
+                    "unsettled prepared: {ctx}"
+                );
             }
         }
     }

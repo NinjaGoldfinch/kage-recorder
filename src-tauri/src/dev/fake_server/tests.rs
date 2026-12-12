@@ -2,15 +2,15 @@
 //! then the real account, transfer and queue run against it.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
 use md5::{Digest, Md5};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::api::{Answer, FakeApi, FAKE_TOKEN};
+use super::api::{Answer, FAKE_TOKEN, FakeApi};
 use super::*;
 use crate::cloud::account::API_BASE_KEY;
 use crate::cloud::fake_wire::{Reply, Req};
@@ -19,7 +19,7 @@ use crate::cloud::report::Report;
 use crate::contract::events::Event;
 use crate::db::{Db, NewRecording, UploadState};
 use crate::lcu::GameflowPhase;
-use crate::recorder::{stub::StubRecorder, Recorder};
+use crate::recorder::{Recorder, stub::StubRecorder};
 use crate::state_machine;
 
 const NOW: i64 = 1_765_000_000_000;
@@ -30,7 +30,12 @@ fn req(method: &str, path: &str, body: &[u8], auth: bool) -> Req {
     if auth {
         headers.push(("Authorization".to_string(), format!("Bearer {FAKE_TOKEN}")));
     }
-    Req { method: method.into(), path: path.into(), headers, body: body.to_vec() }
+    Req {
+        method: method.into(),
+        path: path.into(),
+        headers,
+        body: body.to_vec(),
+    }
 }
 
 fn reply_of(answer: Answer) -> Reply {
@@ -78,13 +83,23 @@ fn created(api: &mut FakeApi, client_vod_id: &str, size: u64) -> Value {
 
 /// Sends every part of an upload, `size` bytes in all, and returns the ETags.
 fn send_all(api: &mut FakeApi, up: &Value, size: u64) -> Vec<Value> {
-    let (id, part_size, count) = (up["uploadId"].as_str().unwrap(), up["partSize"].as_u64().unwrap(), up["partCount"].as_u64().unwrap());
+    let (id, part_size, count) = (
+        up["uploadId"].as_str().unwrap(),
+        up["partSize"].as_u64().unwrap(),
+        up["partCount"].as_u64().unwrap(),
+    );
     let mut parts = Vec::new();
     for n in 1..=count {
         let len = (size - (n - 1) * part_size).min(part_size) as usize;
         let r = reply_of(put_part(api, id, n as u32, &vec![n as u8; len]));
         assert_eq!(r.status, 200);
-        let etag = r.headers.iter().find(|(k, _)| k == "ETag").unwrap().1.clone();
+        let etag = r
+            .headers
+            .iter()
+            .find(|(k, _)| k == "ETag")
+            .unwrap()
+            .1
+            .clone();
         parts.push(json!({ "partNumber": n, "etag": etag }));
     }
     parts
@@ -99,10 +114,14 @@ fn a_missing_wrong_or_revoked_token_is_401_and_the_store_needs_none() {
     assert_eq!(anon.status, 401);
     assert!(anon.headers.iter().any(|(k, _)| k == "X-Request-Id"));
     let mut wrong = req("GET", "/v1/me", b"", false);
-    wrong.headers.push(("Authorization".into(), "Bearer kgd_other".into()));
+    wrong
+        .headers
+        .push(("Authorization".into(), "Bearer kgd_other".into()));
     assert_eq!(reply_of(api.answer(&wrong, NOW)).status, 401);
     let mut twice = req("GET", "/v1/me", b"", true);
-    twice.headers.push(("Authorization".into(), format!("Bearer {FAKE_TOKEN}")));
+    twice
+        .headers
+        .push(("Authorization".into(), format!("Bearer {FAKE_TOKEN}")));
     assert_eq!(reply_of(api.answer(&twice, NOW)).status, 401);
 
     assert_eq!(call(&mut api, "GET", "/v1/me", Value::Null).0, 200);
@@ -132,13 +151,18 @@ fn create_answers_201_with_geometry_transfer_accepts_and_a_repeat_200() {
     let mut api = FakeApi::new(1);
     for size in [1u64, 7, 1000, 100 * 1024 * 1024, 3 * 1024 * 1024 * 1024] {
         let body = created(&mut api, &format!("c{size}"), size);
-        let (ps, pc) = (body["partSize"].as_u64().unwrap(), body["partCount"].as_u64().unwrap());
+        let (ps, pc) = (
+            body["partSize"].as_u64().unwrap(),
+            body["partCount"].as_u64().unwrap(),
+        );
         assert!(ps >= 1 && ps <= 16 * 1024 * 1024);
         assert_eq!(pc, size.div_ceil(ps), "{size}");
         assert_eq!(body["maxConcurrentParts"], 4);
         assert_eq!(body["expiresAt"], NOW + 48 * HOUR);
         assert_eq!(body["vodId"].as_str().unwrap().len(), 26);
-        assert!(crate::cloud::account::usable_vod_id(body["vodId"].as_str().unwrap()));
+        assert!(crate::cloud::account::usable_vod_id(
+            body["vodId"].as_str().unwrap()
+        ));
     }
     let first = created(&mut api, "again", 500);
     let (status, repeat) = call(&mut api, "POST", "/v1/uploads", create_body("again", 500));
@@ -194,13 +218,21 @@ fn quota_exceeded_answers_409_with_the_four_figures_and_the_plan_has_no_room() {
     let (_, me) = call(&mut api, "GET", "/v1/me", Value::Null);
     assert_eq!(me["plan"]["quotaBytes"], 4000);
     api.set_quota_exceeded(false);
-    assert_eq!(call(&mut api, "POST", "/v1/uploads", create_body("new", 1000)).0, 201);
+    assert_eq!(
+        call(&mut api, "POST", "/v1/uploads", create_body("new", 1000)).0,
+        201
+    );
 }
 
 #[test]
 fn a_file_over_the_plans_largest_is_413() {
     let mut api = FakeApi::new(1);
-    let (status, body) = call(&mut api, "POST", "/v1/uploads", create_body("big", 9 * 1024 * 1024 * 1024));
+    let (status, body) = call(
+        &mut api,
+        "POST",
+        "/v1/uploads",
+        create_body("big", 9 * 1024 * 1024 * 1024),
+    );
     assert_eq!((status, code(&body)), (413, "VOD_TOO_LARGE"));
 }
 
@@ -217,8 +249,17 @@ fn expire_makes_get_parts_and_complete_410_and_frees_the_reservation() {
         ("POST", format!("/v1/uploads/{id}/parts")),
         ("POST", format!("/v1/uploads/{id}/complete")),
     ] {
-        let (status, body) = call(&mut api, method, &path, json!({ "partNumbers": [1], "parts": [] }));
-        assert_eq!((status, code(&body)), (410, "UPLOAD_EXPIRED"), "{method} {path}");
+        let (status, body) = call(
+            &mut api,
+            method,
+            &path,
+            json!({ "partNumbers": [1], "parts": [] }),
+        );
+        assert_eq!(
+            (status, code(&body)),
+            (410, "UPLOAD_EXPIRED"),
+            "{method} {path}"
+        );
     }
     let (_, me) = call(&mut api, "GET", "/v1/me", Value::Null);
     assert_eq!(me["usage"]["reservedBytes"], 0);
@@ -234,11 +275,29 @@ fn an_upload_past_its_idle_expiry_is_expired_by_the_clock() {
     let up = created(&mut api, "a", 1000);
     let id = up["uploadId"].as_str().unwrap();
     let later = NOW + 48 * HOUR;
-    let (status, body) = call_at(&mut api, later - 1, "GET", &format!("/v1/uploads/{id}"), Value::Null);
+    let (status, body) = call_at(
+        &mut api,
+        later - 1,
+        "GET",
+        &format!("/v1/uploads/{id}"),
+        Value::Null,
+    );
     assert_eq!(status, 200, "{body}");
-    let (status, body) = call_at(&mut api, later, "GET", &format!("/v1/uploads/{id}"), Value::Null);
+    let (status, body) = call_at(
+        &mut api,
+        later,
+        "GET",
+        &format!("/v1/uploads/{id}"),
+        Value::Null,
+    );
     assert_eq!((status, code(&body)), (410, "UPLOAD_EXPIRED"));
-    let (status, _) = call_at(&mut api, later, "POST", "/v1/uploads", create_body("a", 1000));
+    let (status, _) = call_at(
+        &mut api,
+        later,
+        "POST",
+        "/v1/uploads",
+        create_body("a", 1000),
+    );
     assert_eq!(status, 201);
 }
 
@@ -252,28 +311,66 @@ fn a_whole_upload_goes_ready_and_every_later_call_says_so() {
     let count = up["partCount"].as_u64().unwrap();
 
     let numbers: Vec<u64> = (1..=count).collect();
-    let (status, urls) = call(&mut api, "POST", &format!("/v1/uploads/{id}/parts"), json!({ "partNumbers": numbers }));
+    let (status, urls) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/parts"),
+        json!({ "partNumbers": numbers }),
+    );
     assert_eq!(status, 200);
-    assert_eq!(urls["urls"][0]["url"], format!("http://127.0.0.1:7/store/{id}/1"));
+    assert_eq!(
+        urls["urls"][0]["url"],
+        format!("http://127.0.0.1:7/store/{id}/1")
+    );
     assert_eq!(urls["expiresAt"], NOW + HOUR);
 
     let parts = send_all(&mut api, &up, 1000);
     let (_, got) = call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null);
     assert_eq!(got["parts"].as_array().unwrap().len(), count as usize);
 
-    let (status, done) = call(&mut api, "POST", &format!("/v1/uploads/{id}/complete"), json!({ "parts": parts }));
+    let (status, done) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/complete"),
+        json!({ "parts": parts }),
+    );
     assert_eq!(status, 200, "{done}");
-    assert_eq!((done["status"].as_str(), done["verification"].as_str()), (Some("ready"), Some("pending")));
+    assert_eq!(
+        (done["status"].as_str(), done["verification"].as_str()),
+        (Some("ready"), Some("pending"))
+    );
     assert_eq!(done["sizeBytes"], 1000);
     assert_eq!(done["readyAt"], NOW);
-    let (status, again) = call(&mut api, "POST", &format!("/v1/uploads/{id}/complete"), json!({ "parts": parts }));
+    let (status, again) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/complete"),
+        json!({ "parts": parts }),
+    );
     assert_eq!((status, &again), (200, &done));
 
     let (status, got) = call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null);
-    assert_eq!((status, got["status"].as_str(), got["parts"].as_array().map(Vec::len)), (200, Some("ready"), Some(0)));
-    let (status, body) = call(&mut api, "POST", &format!("/v1/uploads/{id}/parts"), json!({ "partNumbers": [1] }));
+    assert_eq!(
+        (
+            status,
+            got["status"].as_str(),
+            got["parts"].as_array().map(Vec::len)
+        ),
+        (200, Some("ready"), Some(0))
+    );
+    let (status, body) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/parts"),
+        json!({ "partNumbers": [1] }),
+    );
     assert_eq!((status, code(&body)), (403, "FORBIDDEN"));
-    let (status, body) = call(&mut api, "DELETE", &format!("/v1/uploads/{id}"), Value::Null);
+    let (status, body) = call(
+        &mut api,
+        "DELETE",
+        &format!("/v1/uploads/{id}"),
+        Value::Null,
+    );
     assert_eq!((status, code(&body)), (403, "FORBIDDEN"));
     let (status, repeat) = call(&mut api, "POST", "/v1/uploads", create_body("a", 1000));
     assert_eq!((status, repeat["status"].as_str()), (200, Some("ready")));
@@ -285,12 +382,30 @@ fn part_numbers_are_checked() {
     let up = created(&mut api, "a", 1000);
     let id = up["uploadId"].as_str().unwrap();
     let count = up["partCount"].as_u64().unwrap();
-    for numbers in [json!([]), json!([0]), json!([count + 1]), json!([1, 1]), json!(["1"]), json!([1.5]), json!(1)] {
-        let (status, body) = call(&mut api, "POST", &format!("/v1/uploads/{id}/parts"), json!({ "partNumbers": numbers }));
+    for numbers in [
+        json!([]),
+        json!([0]),
+        json!([count + 1]),
+        json!([1, 1]),
+        json!(["1"]),
+        json!([1.5]),
+        json!(1),
+    ] {
+        let (status, body) = call(
+            &mut api,
+            "POST",
+            &format!("/v1/uploads/{id}/parts"),
+            json!({ "partNumbers": numbers }),
+        );
         assert_eq!((status, code(&body)), (400, "VALIDATION"), "{numbers}");
     }
     let many: Vec<u32> = (1..=101).collect();
-    let (status, _) = call(&mut api, "POST", &format!("/v1/uploads/{id}/parts"), json!({ "partNumbers": many }));
+    let (status, _) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/parts"),
+        json!({ "partNumbers": many }),
+    );
     assert_eq!(status, 400);
 }
 
@@ -301,14 +416,34 @@ fn complete_with_a_wrong_etag_is_400_parts_and_the_upload_stays_usable() {
     let id = up["uploadId"].as_str().unwrap();
     let mut parts = send_all(&mut api, &up, 1000);
     parts[0]["etag"] = json!("\"00000000000000000000000000000000\"");
-    let (status, body) = call(&mut api, "POST", &format!("/v1/uploads/{id}/complete"), json!({ "parts": parts }));
+    let (status, body) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/complete"),
+        json!({ "parts": parts }),
+    );
     assert_eq!((status, code(&body)), (400, "VALIDATION"));
-    assert!(body["error"]["message"].as_str().unwrap().starts_with("parts:"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("parts:")
+    );
     let (status, _) = call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null);
     assert_eq!(status, 200);
-    let (status, body) = call(&mut api, "POST", &format!("/v1/uploads/{id}/complete"), json!({ "parts": [] }));
+    let (status, body) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/complete"),
+        json!({ "parts": [] }),
+    );
     assert_eq!(status, 400);
-    assert!(body["error"]["message"].as_str().unwrap().starts_with("parts:"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("parts:")
+    );
 }
 
 #[test]
@@ -325,7 +460,12 @@ fn complete_with_the_wrong_total_is_422_and_the_attempt_has_failed() {
         let r = reply_of(put_part(&mut api, id, n as u32, &vec![1u8; len.max(1)]));
         parts.push(json!({ "partNumber": n, "etag": r.headers.iter().find(|(k, _)| k == "ETag").unwrap().1 }));
     }
-    let (status, body) = call(&mut api, "POST", &format!("/v1/uploads/{id}/complete"), json!({ "parts": parts }));
+    let (status, body) = call(
+        &mut api,
+        "POST",
+        &format!("/v1/uploads/{id}/complete"),
+        json!({ "parts": parts }),
+    );
     assert_eq!((status, code(&body)), (422, "UPLOAD_MISMATCH"));
     let (status, body) = call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null);
     assert_eq!((status, code(&body)), (410, "UPLOAD_EXPIRED"));
@@ -336,11 +476,44 @@ fn cancel_is_204_then_404_for_get_and_parts() {
     let mut api = FakeApi::new(1);
     let up = created(&mut api, "a", 1000);
     let id = up["uploadId"].as_str().unwrap();
-    assert_eq!(call(&mut api, "DELETE", &format!("/v1/uploads/{id}"), Value::Null).0, 204);
-    assert_eq!(call(&mut api, "DELETE", &format!("/v1/uploads/{id}"), Value::Null).0, 204);
-    assert_eq!(call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null).0, 404);
-    assert_eq!(call(&mut api, "POST", &format!("/v1/uploads/{id}/parts"), json!({ "partNumbers": [1] })).0, 404);
-    assert_eq!(call(&mut api, "GET", "/v1/uploads/nope", Value::Null).0, 404);
+    assert_eq!(
+        call(
+            &mut api,
+            "DELETE",
+            &format!("/v1/uploads/{id}"),
+            Value::Null
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call(
+            &mut api,
+            "DELETE",
+            &format!("/v1/uploads/{id}"),
+            Value::Null
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call(&mut api, "GET", &format!("/v1/uploads/{id}"), Value::Null).0,
+        404
+    );
+    assert_eq!(
+        call(
+            &mut api,
+            "POST",
+            &format!("/v1/uploads/{id}/parts"),
+            json!({ "partNumbers": [1] })
+        )
+        .0,
+        404
+    );
+    assert_eq!(
+        call(&mut api, "GET", "/v1/uploads/nope", Value::Null).0,
+        404
+    );
     let (_, me) = call(&mut api, "GET", "/v1/me", Value::Null);
     assert_eq!(me["usage"]["reservedBytes"], 0);
 }
@@ -358,7 +531,10 @@ fn the_store_refuses_plainly_a_bad_md5_and_an_upload_that_is_not_live() {
     let r = reply_of(api.answer(&bad, NOW));
     assert_eq!(r.status, 400);
     assert!(!r.body.contains("requestId"), "the store has no envelope");
-    assert_eq!(reply_of(api.answer(&req("PUT", &format!("/store/{id}/1"), b"data", false), NOW)).status, 400);
+    assert_eq!(
+        reply_of(api.answer(&req("PUT", &format!("/store/{id}/1"), b"data", false), NOW)).status,
+        400
+    );
 
     assert_eq!(reply_of(put_part(&mut api, "unknown", 1, b"x")).status, 404);
     assert_eq!(reply_of(put_part(&mut api, &id, 99, b"x")).status, 404);
@@ -388,7 +564,10 @@ fn stalling_a_part_holds_every_put_of_it_until_released() {
     assert!(api.is_held(first) && api.is_held(again));
     let status = api.status();
     assert_eq!(status.held.len(), 2);
-    assert_eq!((status.held[0].part, status.held[0].upload_id.as_str()), (2, id.as_str()));
+    assert_eq!(
+        (status.held[0].part, status.held[0].upload_id.as_str()),
+        (2, id.as_str())
+    );
     assert_eq!(status.stall_part, Some(2));
 
     api.release();
@@ -435,10 +614,31 @@ fn review_data_is_204_for_a_live_vod_and_404_or_400_otherwise() {
     let mut api = FakeApi::new(1);
     let up = created(&mut api, "a", 1000);
     let vod = up["vodId"].as_str().unwrap();
-    assert_eq!(call(&mut api, "PUT", &format!("/v1/vods/{vod}/review"), json!({ "schemaVersion": 1 })).0, 204);
+    assert_eq!(
+        call(
+            &mut api,
+            "PUT",
+            &format!("/v1/vods/{vod}/review"),
+            json!({ "schemaVersion": 1 })
+        )
+        .0,
+        204
+    );
     assert!(api.status().vods[0].has_review);
-    assert_eq!(call(&mut api, "PUT", &format!("/v1/vods/{vod}/review"), json!([1])).0, 400);
-    assert_eq!(call(&mut api, "PUT", "/v1/vods/nope/review", json!({})).0, 404);
+    assert_eq!(
+        call(
+            &mut api,
+            "PUT",
+            &format!("/v1/vods/{vod}/review"),
+            json!([1])
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        call(&mut api, "PUT", "/v1/vods/nope/review", json!({})).0,
+        404
+    );
 }
 
 #[test]
@@ -446,43 +646,114 @@ fn the_listing_pages_oldest_first_and_a_deleting_vod_is_listed_once() {
     let mut api = FakeApi::new(1);
     let mut vods = Vec::new();
     for n in 0..5 {
-        vods.push(created(&mut api, &format!("c{n}"), 100)["vodId"].as_str().unwrap().to_string());
+        vods.push(
+            created(&mut api, &format!("c{n}"), 100)["vodId"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
     }
     let (status, page) = call(&mut api, "GET", "/v1/vods?limit=2", Value::Null);
     assert_eq!(status, 200);
-    let ids: Vec<_> = page["vods"].as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap().to_string()).collect();
+    let ids: Vec<_> = page["vods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["id"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(ids, vods[..2]);
     let first = &page["vods"][0];
-    for key in ["id", "clientVodId", "status", "sizeBytes", "durationS", "recordedAt", "createdAt", "readyAt", "game", "review"] {
+    for key in [
+        "id",
+        "clientVodId",
+        "status",
+        "sizeBytes",
+        "durationS",
+        "recordedAt",
+        "createdAt",
+        "readyAt",
+        "game",
+        "review",
+    ] {
         assert!(first.get(key).is_some(), "{key}");
     }
     assert!(first["review"].is_null());
     let cursor = page["nextCursor"].as_str().unwrap().to_string();
-    let (_, page) = call(&mut api, "GET", &format!("/v1/vods?limit=2&cursor={cursor}"), Value::Null);
+    let (_, page) = call(
+        &mut api,
+        "GET",
+        &format!("/v1/vods?limit=2&cursor={cursor}"),
+        Value::Null,
+    );
     assert_eq!(page["vods"][0]["id"], vods[2]);
-    let (_, last) = call(&mut api, "GET", &format!("/v1/vods?limit=10&cursor={}", page["nextCursor"].as_str().unwrap()), Value::Null);
+    let (_, last) = call(
+        &mut api,
+        "GET",
+        &format!(
+            "/v1/vods?limit=10&cursor={}",
+            page["nextCursor"].as_str().unwrap()
+        ),
+        Value::Null,
+    );
     assert_eq!(last["vods"].as_array().unwrap().len(), 1);
     assert!(last["nextCursor"].is_null());
 
-    for bad in ["/v1/vods?limit=0", "/v1/vods?limit=201", "/v1/vods?limit=x", "/v1/vods?cursor=zz"] {
+    for bad in [
+        "/v1/vods?limit=0",
+        "/v1/vods?limit=201",
+        "/v1/vods?limit=x",
+        "/v1/vods?cursor=zz",
+    ] {
         assert_eq!(call(&mut api, "GET", bad, Value::Null).0, 400, "{bad}");
     }
 
     // Uploading is not deletable; a ready one is, and is listed `deleting` once.
-    assert_eq!(call(&mut api, "DELETE", &format!("/v1/vods/{}", vods[0]), Value::Null).0, 403);
+    assert_eq!(
+        call(
+            &mut api,
+            "DELETE",
+            &format!("/v1/vods/{}", vods[0]),
+            Value::Null
+        )
+        .0,
+        403
+    );
     api.expire_all();
-    assert_eq!(call(&mut api, "DELETE", &format!("/v1/vods/{}", vods[0]), Value::Null).0, 204);
-    assert_eq!(call(&mut api, "DELETE", "/v1/vods/nope", Value::Null).0, 404);
+    assert_eq!(
+        call(
+            &mut api,
+            "DELETE",
+            &format!("/v1/vods/{}", vods[0]),
+            Value::Null
+        )
+        .0,
+        204
+    );
+    assert_eq!(
+        call(&mut api, "DELETE", "/v1/vods/nope", Value::Null).0,
+        404
+    );
     let (_, all) = call(&mut api, "GET", "/v1/vods?limit=200", Value::Null);
     assert_eq!(all["vods"][0]["status"], "deleting");
     let (_, all) = call(&mut api, "GET", "/v1/vods?limit=200", Value::Null);
-    assert!(all["vods"].as_array().unwrap().iter().all(|v| v["id"] != vods[0].as_str()));
+    assert!(
+        all["vods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["id"] != vods[0].as_str())
+    );
 }
 
 #[test]
 fn an_unknown_route_is_404_in_the_envelope() {
     let mut api = FakeApi::new(1);
-    for (m, p) in [("GET", "/v1/nothing"), ("PATCH", "/v1/me"), ("GET", "/"), ("GET", "/v1/vods/")] {
+    for (m, p) in [
+        ("GET", "/v1/nothing"),
+        ("PATCH", "/v1/me"),
+        ("GET", "/"),
+        ("GET", "/v1/vods/"),
+    ] {
         let (status, body) = call(&mut api, m, p, Value::Null);
         assert_eq!((status, code(&body)), (404, "NOT_FOUND"), "{m} {p}");
     }
@@ -509,14 +780,30 @@ fn nothing_a_client_sends_panics_the_fake() {
         "//".to_string(),
         String::new(),
     ];
-    let bodies: [&[u8]; 8] = [b"", b"{", b"null", b"[]", b"{\"partNumbers\":[1e999]}", b"{\"parts\":[{}]}", &[0xff, 0xfe], b"{\"sizeBytes\":1e999}"];
+    let bodies: [&[u8]; 8] = [
+        b"",
+        b"{",
+        b"null",
+        b"[]",
+        b"{\"partNumbers\":[1e999]}",
+        b"{\"parts\":[{}]}",
+        &[0xff, 0xfe],
+        b"{\"sizeBytes\":1e999}",
+    ];
     let mut seed = 12345u64;
     let mut next = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (seed >> 33) as usize
     };
     for _ in 0..3000 {
-        let r = req(methods[next() % methods.len()], &paths[next() % paths.len()], bodies[next() % bodies.len()], next() % 4 != 0);
+        let r = req(
+            methods[next() % methods.len()],
+            &paths[next() % paths.len()],
+            bodies[next() % bodies.len()],
+            next() % 4 != 0,
+        );
         let _ = api.answer(&r, NOW + (next() % 1000) as i64);
         if next() % 50 == 0 {
             api.stall(if next() % 2 == 0 { None } else { Some(1) });
@@ -530,7 +817,11 @@ fn nothing_a_client_sends_panics_the_fake() {
 // ------------------------------------------------------------------ listener
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(20)).build().unwrap()
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap()
 }
 
 fn auth(b: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -541,10 +832,17 @@ fn auth(b: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
 async fn the_listener_is_on_loopback_and_answers() {
     let running = listen().unwrap();
     assert_eq!(running.addr.ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let r = auth(client().get(format!("{}/v1/me", running.base()))).send().await.unwrap();
+    let r = auth(client().get(format!("{}/v1/me", running.base())))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     assert!(r.headers().contains_key("x-request-id"));
-    let r = client().get(format!("{}/v1/me", running.base())).send().await.unwrap();
+    let r = client()
+        .get(format!("{}/v1/me", running.base()))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 401);
     running.shut_down();
 }
@@ -553,7 +851,11 @@ async fn the_listener_is_on_loopback_and_answers() {
 async fn a_body_over_its_cap_is_answered_400_in_the_envelope() {
     let running = listen().unwrap();
     let big = vec![b'a'; 1024 * 1024 + 1];
-    let r = auth(client().post(format!("{}/v1/uploads", running.base()))).body(big).send().await.unwrap();
+    let r = auth(client().post(format!("{}/v1/uploads", running.base())))
+        .body(big)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 400);
     let body: Value = r.json().await.unwrap();
     assert_eq!(code(&body), "VALIDATION");
@@ -564,14 +866,22 @@ async fn a_body_over_its_cap_is_answered_400_in_the_envelope() {
 async fn a_garbled_request_is_dropped_and_the_listener_goes_on() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let running = listen().unwrap();
-    for junk in [&b"\r\n\r\n"[..], b"GET\r\n\r\n", b"POST /v1/uploads HTTP/1.1\r\nContent-Length: abc\r\n\r\n", b"\xff\xfe"] {
+    for junk in [
+        &b"\r\n\r\n"[..],
+        b"GET\r\n\r\n",
+        b"POST /v1/uploads HTTP/1.1\r\nContent-Length: abc\r\n\r\n",
+        b"\xff\xfe",
+    ] {
         let mut s = tokio::net::TcpStream::connect(running.addr).await.unwrap();
         s.write_all(junk).await.unwrap();
         s.shutdown().await.ok();
         let mut sink = Vec::new();
         let _ = s.read_to_end(&mut sink).await;
     }
-    let r = auth(client().get(format!("{}/v1/me", running.base()))).send().await.unwrap();
+    let r = auth(client().get(format!("{}/v1/me", running.base())))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     running.shut_down();
 }
@@ -595,7 +905,13 @@ async fn a_stalled_part_is_held_until_release_and_then_answered() {
     let md5 = base64::engine::general_purpose::STANDARD.encode(Md5::digest(b"abc"));
     let put = {
         let (c, url) = (c.clone(), format!("{base}/store/{id}/1"));
-        tokio::spawn(async move { c.put(url).header("Content-MD5", md5).body("abc").send().await })
+        tokio::spawn(async move {
+            c.put(url)
+                .header("Content-MD5", md5)
+                .body("abc")
+                .send()
+                .await
+        })
     };
     while running.shared.api().status().held.is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -640,12 +956,25 @@ fn env() -> Env {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("kage-fake-server-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let recorder: Arc<std::sync::Mutex<Box<dyn Recorder>>> = Arc::new(std::sync::Mutex::new(Box::new(StubRecorder::new())));
+    let recorder: Arc<std::sync::Mutex<Box<dyn Recorder>>> =
+        Arc::new(std::sync::Mutex::new(Box::new(StubRecorder::new())));
     let db = Arc::new(Db::open_temporary().unwrap());
-    let supervisor = state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-    let ctx = Arc::new(Ctx::new(recorder, supervisor, db.clone(), dir.clone(), dir.join("art"), None));
+    let supervisor =
+        state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
+    let ctx = Arc::new(Ctx::new(
+        recorder,
+        supervisor,
+        db.clone(),
+        dir.clone(),
+        dir.join("art"),
+        None,
+    ));
     let report = Arc::new(Report::new(Arc::new(|_| {})));
-    let timing = Timing { start_grace: Duration::from_millis(20), stop_grace: Duration::from_millis(300), ..Timing::default() };
+    let timing = Timing {
+        start_grace: Duration::from_millis(20),
+        stop_grace: Duration::from_millis(300),
+        ..Timing::default()
+    };
     let (handle, task) = queue::spawn(
         db,
         Arc::clone(&ctx.cloud),
@@ -657,7 +986,11 @@ fn env() -> Env {
     );
     std::mem::forget(task);
     assert!(ctx.uploads.set(handle).is_ok());
-    Env { ctx, slot: Slot::default(), dir }
+    Env {
+        ctx,
+        slot: Slot::default(),
+        dir,
+    }
 }
 
 impl Env {
@@ -677,7 +1010,10 @@ impl Env {
     }
 
     fn phase(&self, phase: GameflowPhase) {
-        self.ctx.uploads.get().unwrap().on_event(&Event::LcuPhase { phase: Some(phase), client_present: true });
+        self.ctx.uploads.get().unwrap().on_event(&Event::LcuPhase {
+            phase: Some(phase),
+            client_present: true,
+        });
     }
 
     fn state(&self, id: i64) -> UploadState {
@@ -690,13 +1026,21 @@ impl Env {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        if tokio::time::timeout(Duration::from_secs(30), wait).await.is_err() {
+        if tokio::time::timeout(Duration::from_secs(30), wait)
+            .await
+            .is_err()
+        {
             panic!("the row stayed {:?}, wanted {want:?}", self.state(id));
         }
     }
 
     fn fake(&self) -> FakeApiStatus {
-        slot_lock(&self.slot).as_ref().unwrap().shared.api().status()
+        slot_lock(&self.slot)
+            .as_ref()
+            .unwrap()
+            .shared
+            .api()
+            .status()
     }
 
     /// The saved preferences, less the display name the account caches on a
@@ -721,7 +1065,12 @@ async fn a_recording_uploads_to_the_fake_and_stop_puts_everything_back() {
     assert!(base.starts_with("http://127.0.0.1:"));
     assert!(started.previous_saved && started.previous_api_base.is_none());
     assert_eq!(env.ctx.cloud.link().unwrap().unwrap().api_base, base);
-    assert!(start(&env.ctx, &env.slot).await.unwrap_err().contains("already running"));
+    assert!(
+        start(&env.ctx, &env.slot)
+            .await
+            .unwrap_err()
+            .contains("already running")
+    );
 
     let id = env.recording();
     env.ctx.uploads.get().unwrap().enqueue(id).await.unwrap();
@@ -729,7 +1078,10 @@ async fn a_recording_uploads_to_the_fake_and_stop_puts_everything_back() {
     env.until_state(id, UploadState::Done).await;
     let fake = env.fake();
     assert_eq!(fake.vods.len(), 1);
-    assert_eq!(fake.vods[0].client_vod_id, env.ctx.db.upload_row(id).unwrap().unwrap().client_vod_id);
+    assert_eq!(
+        fake.vods[0].client_vod_id,
+        env.ctx.db.upload_row(id).unwrap().unwrap().client_vod_id
+    );
 
     let stopped = stop(&env.ctx, &env.slot).await.unwrap();
     assert!(!stopped.running && !stopped.linked && stopped.note.is_none());
@@ -741,19 +1093,30 @@ async fn a_recording_uploads_to_the_fake_and_stop_puts_everything_back() {
 #[tokio::test]
 async fn stop_puts_a_custom_address_back_and_start_refuses_while_linked() {
     let env = env();
-    env.ctx.db.set_ui_pref(API_BASE_KEY, "https://api.example.test").unwrap();
+    env.ctx
+        .db
+        .set_ui_pref(API_BASE_KEY, "https://api.example.test")
+        .unwrap();
 
-    env.ctx.cloud.link_for_test("https://api.example.test", "kgd_real_token");
+    env.ctx
+        .cloud
+        .link_for_test("https://api.example.test", "kgd_real_token");
     let err = start(&env.ctx, &env.slot).await.unwrap_err();
     assert!(err.contains("unlink"), "{err}");
-    assert_eq!(env.prefs().get(API_BASE_KEY).map(String::as_str), Some("https://api.example.test"));
+    assert_eq!(
+        env.prefs().get(API_BASE_KEY).map(String::as_str),
+        Some("https://api.example.test")
+    );
     assert!(!env.prefs().contains_key(PREVIOUS_KEY));
     env.ctx.cloud.unlink_for_test();
 
     start(&env.ctx, &env.slot).await.unwrap();
     stop(&env.ctx, &env.slot).await.unwrap();
     let prefs = env.prefs();
-    assert_eq!(prefs.get(API_BASE_KEY).map(String::as_str), Some("https://api.example.test"));
+    assert_eq!(
+        prefs.get(API_BASE_KEY).map(String::as_str),
+        Some("https://api.example.test")
+    );
     assert!(!prefs.contains_key(PREVIOUS_KEY) && !prefs.contains_key(ADDRESS_KEY));
 }
 
@@ -762,7 +1125,10 @@ fn after_a_restart(env: &Env, previous: Value, link_to: Option<&str>) {
     let dead = "http://127.0.0.1:9";
     env.ctx.db.set_ui_pref(ADDRESS_KEY, dead).unwrap();
     env.ctx.db.set_ui_pref(API_BASE_KEY, dead).unwrap();
-    env.ctx.db.set_ui_pref(PREVIOUS_KEY, &previous.to_string()).unwrap();
+    env.ctx
+        .db
+        .set_ui_pref(PREVIOUS_KEY, &previous.to_string())
+        .unwrap();
     if let Some(to) = link_to {
         env.ctx.cloud.link_for_test(to, "kgd_a_token");
     }
@@ -771,7 +1137,11 @@ fn after_a_restart(env: &Env, previous: Value, link_to: Option<&str>) {
 #[tokio::test]
 async fn stop_after_a_restart_unlinks_the_fakes_link_and_restores_the_address() {
     let env = env();
-    after_a_restart(&env, json!({ "previous": null }), Some("http://127.0.0.1:9"));
+    after_a_restart(
+        &env,
+        json!({ "previous": null }),
+        Some("http://127.0.0.1:9"),
+    );
     let before = status_of(&env.ctx, &env.slot, None).unwrap();
     assert!(before.points_at_dead_fake && !before.running);
 
@@ -783,12 +1153,22 @@ async fn stop_after_a_restart_unlinks_the_fakes_link_and_restores_the_address() 
 #[tokio::test]
 async fn stop_never_unlinks_a_link_it_did_not_make() {
     let env = env();
-    after_a_restart(&env, json!({ "previous": "https://api.example.test" }), Some("https://real.example.test"));
+    after_a_restart(
+        &env,
+        json!({ "previous": "https://api.example.test" }),
+        Some("https://real.example.test"),
+    );
     let stopped = stop(&env.ctx, &env.slot).await.unwrap();
     assert!(stopped.linked, "the real link is kept");
-    assert_eq!(env.ctx.cloud.link().unwrap().unwrap().api_base, "https://real.example.test");
+    assert_eq!(
+        env.ctx.cloud.link().unwrap().unwrap().api_base,
+        "https://real.example.test"
+    );
     assert!(stopped.note.unwrap().contains("did not make it"));
-    assert_eq!(env.prefs().get(API_BASE_KEY).map(String::as_str), Some("https://api.example.test"));
+    assert_eq!(
+        env.prefs().get(API_BASE_KEY).map(String::as_str),
+        Some("https://api.example.test")
+    );
     assert!(!env.prefs().contains_key(PREVIOUS_KEY));
 }
 
@@ -796,9 +1176,15 @@ async fn stop_never_unlinks_a_link_it_did_not_make() {
 async fn stop_leaves_an_address_that_no_longer_names_the_fake() {
     let env = env();
     after_a_restart(&env, json!({ "previous": null }), None);
-    env.ctx.db.set_ui_pref(API_BASE_KEY, "https://mine.example.test").unwrap();
+    env.ctx
+        .db
+        .set_ui_pref(API_BASE_KEY, "https://mine.example.test")
+        .unwrap();
     let stopped = stop(&env.ctx, &env.slot).await.unwrap();
-    assert_eq!(env.prefs().get(API_BASE_KEY).map(String::as_str), Some("https://mine.example.test"));
+    assert_eq!(
+        env.prefs().get(API_BASE_KEY).map(String::as_str),
+        Some("https://mine.example.test")
+    );
     assert!(stopped.note.unwrap().contains("no longer names"));
     assert!(!env.prefs().contains_key(ADDRESS_KEY));
 }
@@ -806,17 +1192,31 @@ async fn stop_leaves_an_address_that_no_longer_names_the_fake() {
 #[tokio::test]
 async fn a_second_start_after_a_restart_keeps_the_address_saved_the_first_time() {
     let env = env();
-    env.ctx.db.set_ui_pref(PREVIOUS_KEY, &json!({ "previous": "https://api.example.test" }).to_string()).unwrap();
-    env.ctx.db.set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9").unwrap();
+    env.ctx
+        .db
+        .set_ui_pref(
+            PREVIOUS_KEY,
+            &json!({ "previous": "https://api.example.test" }).to_string(),
+        )
+        .unwrap();
+    env.ctx
+        .db
+        .set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9")
+        .unwrap();
     start(&env.ctx, &env.slot).await.unwrap();
     stop(&env.ctx, &env.slot).await.unwrap();
-    assert_eq!(env.prefs().get(API_BASE_KEY).map(String::as_str), Some("https://api.example.test"));
+    assert_eq!(
+        env.prefs().get(API_BASE_KEY).map(String::as_str),
+        Some("https://api.example.test")
+    );
 }
 
 #[tokio::test]
 async fn the_knobs_need_a_running_fake() {
     let env = env();
-    let err = with_fake(&env.ctx, &env.slot, |s| s.api().expire_all()).err().unwrap();
+    let err = with_fake(&env.ctx, &env.slot, |s| s.api().expire_all())
+        .err()
+        .unwrap();
     assert!(err.contains("no fake server is running"));
 }
 
@@ -848,7 +1248,12 @@ async fn a_game_in_the_middle_of_an_upload_pauses_it_and_the_end_of_the_game_res
 async fn an_over_cap_store_put_is_refused_plainly_not_in_the_envelope() {
     let running = listen().unwrap();
     let big = vec![0u8; 32 * 1024 * 1024 + 1];
-    let r = client().put(format!("{}/store/x/1", running.base())).body(big).send().await.unwrap();
+    let r = client()
+        .put(format!("{}/store/x/1", running.base()))
+        .body(big)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 400);
     assert!(!r.text().await.unwrap().contains("requestId"));
     running.shut_down();
@@ -872,7 +1277,8 @@ async fn a_held_put_whose_client_went_away_is_forgotten() {
 
     let md5 = base64::engine::general_purpose::STANDARD.encode(Md5::digest(b"abc"));
     let mut s = tokio::net::TcpStream::connect(running.addr).await.unwrap();
-    let head = format!("PUT /store/{id}/1 HTTP/1.1\r\nContent-Length: 3\r\nContent-MD5: {md5}\r\n\r\nabc");
+    let head =
+        format!("PUT /store/{id}/1 HTTP/1.1\r\nContent-Length: 3\r\nContent-MD5: {md5}\r\n\r\nabc");
     s.write_all(head.as_bytes()).await.unwrap();
     while running.shared.api().status().held.is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -883,6 +1289,8 @@ async fn a_held_put_whose_client_went_away_is_forgotten() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), wait).await.expect("the hold was never forgotten");
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .expect("the hold was never forgotten");
     running.shut_down();
 }

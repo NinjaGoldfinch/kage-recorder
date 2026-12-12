@@ -14,8 +14,8 @@ pub mod shapes;
 
 pub use client::LiveClientDataClient;
 pub use events::{
-    poll_trace, scoreboard, self_summary, team_diff, AlignmentTracker, AllGameData, LiveSummary,
-    Marker, MarkerTracker, Scoreboard, TeamDiff, TimeAlignment,
+    AlignmentTracker, AllGameData, LiveSummary, Marker, MarkerTracker, Scoreboard, TeamDiff,
+    TimeAlignment, poll_trace, scoreboard, self_summary, team_diff,
 };
 
 // Named only by the dev portal's seed, which is compiled out without the

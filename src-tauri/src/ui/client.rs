@@ -103,7 +103,10 @@ pub enum Health {
     Connected,
     Reconnecting,
     /// Terminal. Nothing will retry.
-    Skewed { ours: u32, theirs: u32 },
+    Skewed {
+        ours: u32,
+        theirs: u32,
+    },
 }
 
 /// One request, and where to put the answer.
@@ -142,7 +145,11 @@ impl Client {
             Health::Reconnecting => return Err(ClientError::Disconnected),
         }
         let (reply, answer) = oneshot::channel();
-        let pending = Pending { command: command.to_string(), args, reply };
+        let pending = Pending {
+            command: command.to_string(),
+            args,
+            reply,
+        };
         if self.tx.send(pending).await.is_err() {
             return Err(ClientError::Disconnected);
         }
@@ -179,11 +186,7 @@ pub enum FromDaemon {
 /// which is what lets the tests drive this under `#[tokio::test]` and the app
 /// drive it under Tauri's.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn spawn<C, S, F>(
-    connect: C,
-    topics: Vec<Topic>,
-    out: mpsc::Sender<FromDaemon>,
-) -> Client
+pub fn spawn<C, S, F>(connect: C, topics: Vec<Topic>, out: mpsc::Sender<FromDaemon>) -> Client
 where
     C: Fn() -> F + Send + Sync + 'static,
     F: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
@@ -191,7 +194,10 @@ where
 {
     let (tx, rx) = mpsc::channel::<Pending>(64);
     let health = Arc::new(Mutex::new(Health::Reconnecting));
-    let client = Client { tx, health: Arc::clone(&health) };
+    let client = Client {
+        tx,
+        health: Arc::clone(&health),
+    };
     tokio::spawn(run(connect, topics, rx, out, health));
     client
 }
@@ -228,7 +234,9 @@ async fn run<C, S, F>(
                 // Drain so callers get a definite error rather than hanging on
                 // a loop that will never run again.
                 while let Some(p) = rx.recv().await {
-                    let _ = p.reply.send(Err(ClientError::ProtocolSkew { ours, theirs }));
+                    let _ = p
+                        .reply
+                        .send(Err(ClientError::ProtocolSkew { ours, theirs }));
                 }
                 return;
             }
@@ -270,35 +278,47 @@ where
     // cannot interpret the silence of.
     let hello_id = next_id;
     next_id += 1;
-    send(&mut w, &serde_json::json!({
-        "method": "hello", "id": hello_id, "protocol": PROTOCOL
-    }))
+    send(
+        &mut w,
+        &serde_json::json!({
+            "method": "hello", "id": hello_id, "protocol": PROTOCOL
+        }),
+    )
     .await?;
 
     loop {
         let Some(line) = lines.next_line().await.ok().flatten() else {
             return Ok(());
         };
-        let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         match frame["type"].as_str() {
             Some("hello") => {
                 let theirs = frame["protocol"].as_u64().unwrap_or(0) as u32;
                 if theirs != PROTOCOL {
-                    return Err(ClientError::ProtocolSkew { ours: PROTOCOL, theirs });
+                    return Err(ClientError::ProtocolSkew {
+                        ours: PROTOCOL,
+                        theirs,
+                    });
                 }
                 // Connected *before* the snapshot goes out: a caller that acts
                 // on the snapshot must not find the client still reporting
                 // itself disconnected and get refused for it.
                 set(health, out, Health::Connected).await;
-                if let Ok(snapshot) = serde_json::from_value::<Snapshot>(frame["snapshot"].clone()) {
+                if let Ok(snapshot) = serde_json::from_value::<Snapshot>(frame["snapshot"].clone())
+                {
                     let _ = out.send(FromDaemon::Snapshot(Box::new(snapshot))).await;
                 }
                 if !topics.is_empty() {
                     let id = next_id;
                     next_id += 1;
-                    send(&mut w, &serde_json::json!({
-                        "method": "subscribe", "id": id, "topics": topics
-                    }))
+                    send(
+                        &mut w,
+                        &serde_json::json!({
+                            "method": "subscribe", "id": id, "topics": topics
+                        }),
+                    )
                     .await?;
                 }
                 break;
@@ -306,7 +326,10 @@ where
             // The daemon refused the handshake itself.
             Some("err") if frame["id"].as_u64() == Some(hello_id) => {
                 return Err(ClientError::Command(
-                    frame["error"].as_str().unwrap_or("handshake refused").to_string(),
+                    frame["error"]
+                        .as_str()
+                        .unwrap_or("handshake refused")
+                        .to_string(),
                 ));
             }
             _ => continue,
@@ -375,7 +398,9 @@ where
 {
     let mut line = frame.to_string();
     line.push('\n');
-    w.write_all(line.as_bytes()).await.map_err(|_| ClientError::Disconnected)?;
+    w.write_all(line.as_bytes())
+        .await
+        .map_err(|_| ClientError::Disconnected)?;
     w.flush().await.map_err(|_| ClientError::Disconnected)
 }
 
@@ -410,7 +435,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kage-client-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))
+        Arc::new(Ctx::new(
+            recorder,
+            supervisor,
+            db,
+            dir.clone(),
+            dir.join("ddragon"),
+            None,
+        ))
     }
 
     /// A server that keeps accepting, so a reconnect finds something there.
@@ -421,7 +453,9 @@ mod tests {
         let snapshot = rpc::test_snapshot(&ctx);
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { return };
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
                 let (ctx, events, snapshot) =
                     (Arc::clone(&ctx), events.clone(), Arc::clone(&snapshot));
                 tokio::spawn(async move {
@@ -432,8 +466,12 @@ mod tests {
         addr
     }
 
-    fn connect_to(addr: std::net::SocketAddr) -> impl Fn() -> futures_util::future::BoxFuture<'static, std::io::Result<TcpStream>> + Send + Sync + 'static
-    {
+    fn connect_to(
+        addr: std::net::SocketAddr,
+    ) -> impl Fn() -> futures_util::future::BoxFuture<'static, std::io::Result<TcpStream>>
+    + Send
+    + Sync
+    + 'static {
         move || Box::pin(TcpStream::connect(addr))
     }
 
@@ -457,7 +495,10 @@ mod tests {
         assert!(snapshot.prefs.is_empty() || !snapshot.prefs.is_empty());
         assert_eq!(client.health().await, Health::Connected);
 
-        let rows = client.call("list_recordings", serde_json::json!({})).await.unwrap();
+        let rows = client
+            .call("list_recordings", serde_json::json!({}))
+            .await
+            .unwrap();
         assert!(rows.is_array());
     }
 
@@ -476,7 +517,10 @@ mod tests {
 
         assert!(a.unwrap().is_string(), "get_recordings_dir returns a path");
         assert!(b.unwrap().is_array(), "list_recordings returns rows");
-        assert!(matches!(c, Err(ClientError::Command(_))), "an unknown command is an error");
+        assert!(
+            matches!(c, Err(ClientError::Command(_))),
+            "an unknown command is an error"
+        );
     }
 
     /// Subscribed events reach the caller.
@@ -490,7 +534,10 @@ mod tests {
 
         // Give the subscribe frame a moment to land before publishing.
         tokio::time::sleep(Duration::from_millis(50)).await;
-        events.publish(Event::RetentionRan { deleted: vec![7], freed_bytes: 7 });
+        events.publish(Event::RetentionRan {
+            deleted: vec![7],
+            freed_bytes: 7,
+        });
 
         loop {
             match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
@@ -530,7 +577,9 @@ mod tests {
         let (served_tx, mut served_rx) = mpsc::channel::<tokio::task::JoinHandle<()>>(8);
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { return };
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
                 let (ctx, events, snapshot) =
                     (Arc::clone(&ctx), events.clone(), Arc::clone(&snapshot));
                 let handle = tokio::spawn(async move {
@@ -550,13 +599,19 @@ mod tests {
 
         // Kill the connection the client is using. The daemon is still there;
         // the pipe is not.
-        let first = served_rx.recv().await.expect("the first connection was served");
+        let first = served_rx
+            .recv()
+            .await
+            .expect("the first connection was served");
         first.abort();
 
         // A second snapshot, which nothing asked for, is the whole point.
         wait_for_snapshot(&mut rx).await;
         assert_eq!(client.health().await, Health::Connected);
-        let rows = client.call("list_recordings", serde_json::json!({})).await.unwrap();
+        let rows = client
+            .call("list_recordings", serde_json::json!({}))
+            .await
+            .unwrap();
         assert!(rows.is_array(), "the client works again after reconnecting");
     }
 
@@ -573,7 +628,9 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { return };
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
                 tokio::spawn(async move {
                     let (r, mut w) = tokio::io::split(stream);
                     let mut lines = BufReader::new(r).lines();
@@ -610,7 +667,10 @@ mod tests {
 
         // And a caller gets a definite answer rather than hanging on a loop
         // that has stopped.
-        let err = client.call("list_recordings", serde_json::json!({})).await.unwrap_err();
+        let err = client
+            .call("list_recordings", serde_json::json!({}))
+            .await
+            .unwrap_err();
         assert!(matches!(err, ClientError::ProtocolSkew { .. }), "{err:?}");
         assert!(err.to_string().contains("different builds"), "{err}");
     }

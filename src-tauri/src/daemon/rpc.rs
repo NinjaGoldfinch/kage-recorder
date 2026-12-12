@@ -98,7 +98,11 @@ pub enum Reply {
     /// events arrive that the client has no baseline to apply them to, which is
     /// the exact gap `seq` exists to close.
     #[serde(rename_all = "camelCase")]
-    Hello { id: u64, protocol: u32, snapshot: Box<Snapshot> },
+    Hello {
+        id: u64,
+        protocol: u32,
+        snapshot: Box<Snapshot>,
+    },
     /// A command succeeded. `value` is whatever the command returns, already
     /// serialized by the dispatcher.
     Ok { id: u64, value: Value },
@@ -191,7 +195,10 @@ where
     // subscription. Frames for topics it has not asked for are dropped on the
     // way out, which costs nothing and closes that window.
     let mut rx_events = events.subscribe();
-    let mut session = Session { topics: Vec::new(), greeted: false };
+    let mut session = Session {
+        topics: Vec::new(),
+        greeted: false,
+    };
 
     // **One task owns the connection.** The first version spawned the event
     // pump separately, sharing the write half through an `Arc<Mutex<..>>`. That
@@ -261,18 +268,31 @@ async fn handle(
                 };
             }
             session.greeted = true;
-            Reply::Hello { id, protocol: PROTOCOL, snapshot: Box::new(snapshot()) }
+            Reply::Hello {
+                id,
+                protocol: PROTOCOL,
+                snapshot: Box::new(snapshot()),
+            }
         }
         Request::Subscribe { id, topics } => {
             if !session.greeted {
-                return Reply::Err { id, error: "subscribe before hello".to_string() };
+                return Reply::Err {
+                    id,
+                    error: "subscribe before hello".to_string(),
+                };
             }
             session.topics = topics;
-            Reply::Ok { id, value: Value::Null }
+            Reply::Ok {
+                id,
+                value: Value::Null,
+            }
         }
         Request::Invoke { id, command, args } => {
             if !session.greeted {
-                return Reply::Err { id, error: "invoke before hello".to_string() };
+                return Reply::Err {
+                    id,
+                    error: "invoke before hello".to_string(),
+                };
             }
             match invoke(ctx, &command, args).await {
                 Ok(value) => Reply::Ok { id, value },
@@ -335,7 +355,11 @@ where
 /// build's own identifier: it is the single-instance lock, and renaming it
 /// would let an already-running daemon of the same build go unnoticed by the
 /// next one.
-pub(crate) const BUILD: &str = if cfg!(feature = "devtools") { "devtools" } else { "release" };
+pub(crate) const BUILD: &str = if cfg!(feature = "devtools") {
+    "devtools"
+} else {
+    "release"
+};
 
 /// The address the daemon binds and a client connects to.
 ///
@@ -413,7 +437,10 @@ impl Listener {
             let name = endpoint.as_os_str().to_os_string();
             let mut security = crate::daemon::pipe_acl::PipeSecurity::current_user_only();
             match create_instance(&name, true, security.as_mut()) {
-                Ok(idle) => Ok(Some(Listener { name, idle: Some(idle) })),
+                Ok(idle) => Ok(Some(Listener {
+                    name,
+                    idle: Some(idle),
+                })),
                 // The one error that means "someone else got here first".
                 // Every other failure is a real one and is reported.
                 Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(None),
@@ -425,9 +452,10 @@ impl Listener {
             use tokio::net::UnixListener;
 
             match UnixListener::bind(endpoint) {
-                Ok(listener) => {
-                    Ok(Some(Listener { listener, path: endpoint.to_path_buf() }))
-                }
+                Ok(listener) => Ok(Some(Listener {
+                    listener,
+                    path: endpoint.to_path_buf(),
+                })),
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                     // Someone answering means a live daemon. A refused
                     // connection means the file outlived the process that
@@ -438,7 +466,10 @@ impl Listener {
                         Err(_) => {
                             std::fs::remove_file(endpoint)?;
                             let listener = UnixListener::bind(endpoint)?;
-                            Ok(Some(Listener { listener, path: endpoint.to_path_buf() }))
+                            Ok(Some(Listener {
+                                listener,
+                                path: endpoint.to_path_buf(),
+                            }))
                         }
                     }
                 }
@@ -633,7 +664,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kage-rpc-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))
+        Arc::new(Ctx::new(
+            recorder,
+            supervisor,
+            db,
+            dir.clone(),
+            dir.join("ddragon"),
+            None,
+        ))
     }
 
     type Rx = BufReader<tokio::net::tcp::OwnedReadHalf>;
@@ -682,7 +720,10 @@ mod tests {
         // The whole of the daemon's observable state, in the handshake: a
         // reconnecting client must not need a second round trip to have a
         // baseline for the events that follow.
-        assert!(reply["snapshot"].is_object(), "hello must carry the snapshot: {reply}");
+        assert!(
+            reply["snapshot"].is_object(),
+            "hello must carry the snapshot: {reply}"
+        );
         assert!(reply["snapshot"]["state"].is_string());
         assert!(reply["snapshot"]["prefs"].is_object());
     }
@@ -697,13 +738,20 @@ mod tests {
         assert_eq!(reply["type"], "err");
         assert_eq!(reply["id"], 7);
         let msg = reply["error"].as_str().unwrap();
-        assert!(msg.contains("999") && msg.contains("different builds"), "{msg}");
+        assert!(
+            msg.contains("999") && msg.contains("different builds"),
+            "{msg}"
+        );
     }
 
     #[tokio::test]
     async fn a_command_before_hello_is_refused() {
         let (mut rx, mut tx) = connected(Events::new()).await;
-        send(&mut tx, r#"{"method":"invoke","id":1,"command":"list_recordings"}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"invoke","id":1,"command":"list_recordings"}"#,
+        )
+        .await;
         let reply = next(&mut rx).await;
         assert_eq!(reply["type"], "err");
         assert!(reply["error"].as_str().unwrap().contains("before hello"));
@@ -737,7 +785,12 @@ mod tests {
 
         // A mix of read, write and unknown, so the blocking path, the async
         // path and the error path are all in the interleaving.
-        let commands = ["list_recordings", "get_disk_usage", "get_ui_prefs", "no_such_command"];
+        let commands = [
+            "list_recordings",
+            "get_disk_usage",
+            "get_ui_prefs",
+            "no_such_command",
+        ];
         for id in 1..=100u64 {
             let command = commands[(id as usize) % commands.len()];
             send(
@@ -751,7 +804,9 @@ mod tests {
         while seen.len() < 100 {
             let reply = next(&mut rx).await;
             // Events would have no id; none are published in this test.
-            let id = reply["id"].as_u64().expect("every reply echoes its request id");
+            let id = reply["id"]
+                .as_u64()
+                .expect("every reply echoes its request id");
             assert!(seen.insert(id), "id {id} was answered twice");
             let kind = reply["type"].as_str().unwrap();
             assert!(kind == "ok" || kind == "err", "unexpected frame {reply}");
@@ -768,11 +823,18 @@ mod tests {
         let (mut rx, mut tx) = connected(events.clone()).await;
         send(&mut tx, r#"{"method":"hello","id":1,"protocol":1}"#).await;
         assert_eq!(next(&mut rx).await["type"], "hello");
-        send(&mut tx, r#"{"method":"subscribe","id":2,"topics":["library"]}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"subscribe","id":2,"topics":["library"]}"#,
+        )
+        .await;
         assert_eq!(next(&mut rx).await["type"], "ok");
 
         for i in 0..20u64 {
-            events.publish(Event::RetentionRan { deleted: vec![i as i64], freed_bytes: i as i64 });
+            events.publish(Event::RetentionRan {
+                deleted: vec![i as i64],
+                freed_bytes: i as i64,
+            });
         }
 
         for i in 0..20u64 {
@@ -793,12 +855,22 @@ mod tests {
         let (mut rx, mut tx) = connected(events.clone()).await;
         send(&mut tx, r#"{"method":"hello","id":1,"protocol":1}"#).await;
         assert_eq!(next(&mut rx).await["type"], "hello");
-        send(&mut tx, r#"{"method":"subscribe","id":2,"topics":["library"]}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"subscribe","id":2,"topics":["library"]}"#,
+        )
+        .await;
         assert_eq!(next(&mut rx).await["type"], "ok");
 
         // `lcu` is not subscribed; `library` is. Only the second should arrive.
-        events.publish(Event::LcuPhase { phase: None, client_present: false });
-        events.publish(Event::RetentionRan { deleted: vec![9], freed_bytes: 1 });
+        events.publish(Event::LcuPhase {
+            phase: None,
+            client_present: false,
+        });
+        events.publish(Event::RetentionRan {
+            deleted: vec![9],
+            freed_bytes: 1,
+        });
 
         let frame = next(&mut rx).await;
         assert_eq!(frame["event"]["type"], "retentionRan");
@@ -813,12 +885,19 @@ mod tests {
         let (mut rx, mut tx) = connected(events.clone()).await;
         send(&mut tx, r#"{"method":"hello","id":1,"protocol":1}"#).await;
         assert_eq!(next(&mut rx).await["type"], "hello");
-        send(&mut tx, r#"{"method":"subscribe","id":2,"topics":["library"]}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"subscribe","id":2,"topics":["library"]}"#,
+        )
+        .await;
         assert_eq!(next(&mut rx).await["type"], "ok");
 
         // Comfortably past the buffer, published faster than the pump drains.
         for i in 0..(EVENT_BUFFER as i64 * 3) {
-            events.publish(Event::RetentionRan { deleted: vec![i], freed_bytes: i });
+            events.publish(Event::RetentionRan {
+                deleted: vec![i],
+                freed_bytes: i,
+            });
         }
 
         let mut saw_lagged = false;
@@ -830,7 +909,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_lagged, "a session that overflowed the buffer must be told");
+        assert!(
+            saw_lagged,
+            "a session that overflowed the buffer must be told"
+        );
     }
 
     /// #20's literal ask, kept: the same `serve` over a Unix socket.
@@ -844,8 +926,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::net::{UnixListener, UnixStream};
 
-        let path = std::env::temp_dir()
-            .join(format!("kage-rpc-{}-unix.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kage-rpc-{}-unix.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
 
@@ -861,7 +942,9 @@ mod tests {
         let (rx, mut tx) = client.into_split();
         let mut rx = BufReader::new(rx);
 
-        tx.write_all(b"{\"method\":\"hello\",\"id\":1,\"protocol\":1}\n").await.unwrap();
+        tx.write_all(b"{\"method\":\"hello\",\"id\":1,\"protocol\":1}\n")
+            .await
+            .unwrap();
         tx.flush().await.unwrap();
 
         let mut line = String::new();
@@ -887,7 +970,11 @@ mod tests {
     fn test_endpoint() -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let unique = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let unique = format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
 
         #[cfg(windows)]
         {
@@ -911,16 +998,26 @@ mod tests {
         let endpoint = endpoint(std::path::Path::new("/tmp/data"));
         let name = endpoint.display().to_string();
 
-        assert!(name.contains(BUILD), "the endpoint must name the build: {name}");
+        assert!(
+            name.contains(BUILD),
+            "the endpoint must name the build: {name}"
+        );
         assert_eq!(
             BUILD,
-            if cfg!(feature = "devtools") { "devtools" } else { "release" },
+            if cfg!(feature = "devtools") {
+                "devtools"
+            } else {
+                "release"
+            },
             "the two builds must not agree on a name"
         );
 
         #[cfg(windows)]
         {
-            assert!(name.starts_with(r"\\.\pipe\"), "a named pipe lives in the pipe namespace: {name}");
+            assert!(
+                name.starts_with(r"\\.\pipe\"),
+                "a named pipe lives in the pipe namespace: {name}"
+            );
             assert_eq!(
                 name,
                 format!(r"\\.\pipe\kage.gg.kagerec.{BUILD}"),
@@ -931,7 +1028,10 @@ mod tests {
         {
             // Under the data directory, which is per-user, rather than in a
             // world-writable `/tmp`.
-            assert!(endpoint.starts_with("/tmp/data"), "the socket belongs beside the database: {name}");
+            assert!(
+                endpoint.starts_with("/tmp/data"),
+                "the socket belongs beside the database: {name}"
+            );
         }
     }
 
@@ -945,13 +1045,19 @@ mod tests {
         assert!(first.is_some(), "the first daemon takes the endpoint");
 
         let second = Listener::bind(&endpoint).unwrap();
-        assert!(second.is_none(), "the second must find it owned, not fail and not steal it");
+        assert!(
+            second.is_none(),
+            "the second must find it owned, not fail and not steal it"
+        );
 
         // And once the first lets go, the name is available again — otherwise
         // a daemon could not be restarted without a reboot.
         drop(first);
         let third = Listener::bind(&endpoint).unwrap();
-        assert!(third.is_some(), "the endpoint is free once its owner is gone");
+        assert!(
+            third.is_some(),
+            "the endpoint is free once its owner is gone"
+        );
     }
 
     /// A socket file outlives the process that bound it, so "the file is
@@ -966,7 +1072,10 @@ mod tests {
         // Exactly what a kill -9 leaves: the file, and nothing listening.
         let stale = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
         drop(stale);
-        assert!(endpoint.exists(), "dropping a listener leaves the file behind");
+        assert!(
+            endpoint.exists(),
+            "dropping a listener leaves the file behind"
+        );
 
         let listener = Listener::bind(&endpoint).unwrap();
         assert!(listener.is_some(), "a stale socket is not a running daemon");
@@ -981,7 +1090,9 @@ mod tests {
     #[tokio::test]
     async fn a_client_reaches_the_daemon_over_the_real_endpoint() {
         let endpoint = test_endpoint();
-        let mut listener = Listener::bind(&endpoint).unwrap().expect("a fresh endpoint is free");
+        let mut listener = Listener::bind(&endpoint)
+            .unwrap()
+            .expect("a fresh endpoint is free");
 
         let ctx = ctx();
         let snapshot = super::test_snapshot(&ctx);
@@ -1020,20 +1131,34 @@ mod tests {
 
         send(&mut tx, r#"{"method":"hello","id":1,"protocol":1}"#).await;
         let hello = reply(&mut rx).await;
-        assert_eq!(hello["type"], "hello", "the handshake crosses the real transport: {hello}");
+        assert_eq!(
+            hello["type"], "hello",
+            "the handshake crosses the real transport: {hello}"
+        );
         assert!(hello["snapshot"].is_object());
 
         // `daemon` as well as `recording`, because the event below is the
         // transport's own rather than a game's.
-        send(&mut tx, r#"{"method":"subscribe","id":2,"topics":["recording","daemon"]}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"subscribe","id":2,"topics":["recording","daemon"]}"#,
+        )
+        .await;
         assert_eq!(reply(&mut rx).await["type"], "ok");
 
         // A command, because a transport that carries only the handshake
         // carries nothing worth having.
-        send(&mut tx, r#"{"method":"invoke","id":3,"command":"game_state_status","args":{}}"#).await;
+        send(
+            &mut tx,
+            r#"{"method":"invoke","id":3,"command":"game_state_status","args":{}}"#,
+        )
+        .await;
         let ran = reply(&mut rx).await;
         assert_eq!(ran["id"], 3);
-        assert_eq!(ran["value"]["state"], "Idle", "the command ran in the daemon: {ran}");
+        assert_eq!(
+            ran["value"]["state"], "Idle",
+            "the command ran in the daemon: {ran}"
+        );
 
         // And an event pushed the other way, which is the half a
         // request/reply transport would let you forget about.

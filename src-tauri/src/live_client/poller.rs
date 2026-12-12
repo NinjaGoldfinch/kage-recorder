@@ -3,9 +3,9 @@
 //! game just ended). DEVELOPMENT.md §3.2, issue acceptance: "poller with
 //! backoff while port 2999 is down."
 
-use crate::{debug, warn};
 use super::client::{LiveClientDataClient, LiveClientError};
 use super::events::AllGameData;
+use crate::{debug, warn};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -116,7 +116,10 @@ pub async fn watch<OnSnapshot, OnUnreadable, OnDown>(
                 // ending a recording on a 404 would cut it short here and cut
                 // it before it began during a loading screen.
                 if e.means_no_game() {
-                    debug!("live-poll", "the endpoint says no game in progress; still recording");
+                    debug!(
+                        "live-poll",
+                        "the endpoint says no game in progress; still recording"
+                    );
                 } else {
                     warn!("live-poll", "unreadable response, still recording: {e}");
                     if let LiveClientError::Unreadable { raw, .. } = &e
@@ -129,10 +132,9 @@ pub async fn watch<OnSnapshot, OnUnreadable, OnDown>(
                                 "saved the first unreadable response of this game to {}",
                                 path.display()
                             ),
-                            Some(Err(err)) => warn!(
-                                "live-poll",
-                                "could not save the unreadable response: {err}"
-                            ),
+                            Some(Err(err)) => {
+                                warn!("live-poll", "could not save the unreadable response: {err}")
+                            }
                             None => debug!("live-poll", "no log directory to save the response in"),
                         }
                     }
@@ -216,12 +218,18 @@ mod tests {
 
         let path = save_unreadable(&dir, r#"{"allPlayers":[{"items":{}}]}"#).unwrap();
         assert_eq!(path, dir.join(UNREADABLE_FILE));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"allPlayers":[{"items":{}}]}"#);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"allPlayers":[{"items":{}}]}"#
+        );
 
         // Overwritten, not appended: one file per game, not per poll.
         let big = "x".repeat(UNREADABLE_CAP_BYTES + 10);
         save_unreadable(&dir, &big).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().len() as usize, UNREADABLE_CAP_BYTES);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len() as usize,
+            UNREADABLE_CAP_BYTES
+        );
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -90,7 +90,10 @@ pub fn extract(
 /// it the sidecars outlive their recording forever: nothing else knows they
 /// exist, and they aren't counted in the library's disk usage.
 pub fn remove_for(recordings_dir: &Path, recording_path: &Path) {
-    let Some(stem) = recording_path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+    let Some(stem) = recording_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
         return;
     };
     let cache = recordings_dir.join(CACHE_DIR);
@@ -113,11 +116,7 @@ mod tests {
 
     #[test]
     fn sidecar_lives_in_the_cache_dir_not_beside_the_recording() {
-        let path = sidecar_path(
-            Path::new("/vods"),
-            Path::new("/vods/recording-123.mp4"),
-            2,
-        );
+        let path = sidecar_path(Path::new("/vods"), Path::new("/vods/recording-123.mp4"), 2);
         assert_eq!(path, Path::new("/vods/audio-tracks/recording-123.a2.mp4"));
         // The reason: reconcile scans /vods non-recursively and would
         // import anything video-shaped it found there.

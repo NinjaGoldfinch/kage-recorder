@@ -6,7 +6,14 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 fn marker(id: i64, game: f64, video: f64, payload: &str) -> MarkerRow {
-    MarkerRow { id, recording_id: 1, game_time_s: game, video_time_s: video, kind: "kill".into(), payload_json: payload.into() }
+    MarkerRow {
+        id,
+        recording_id: 1,
+        game_time_s: game,
+        video_time_s: video,
+        kind: "kill".into(),
+        payload_json: payload.into(),
+    }
 }
 
 fn sample(game: f64, video: f64) -> SampleRow {
@@ -36,10 +43,17 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 fn the_offset_is_worked_out_from_the_rows_sent() {
     let both = document(&[marker(1, 60.0, 68.0, "{}")], &[sample(12.0, 20.25)], None);
     assert_eq!(both.recording_offset_ms, Some(-8_250));
-    assert_eq!(document(&[], &[sample(12.0, 20.25)], None).recording_offset_ms, Some(-8_250));
+    assert_eq!(
+        document(&[], &[sample(12.0, 20.25)], None).recording_offset_ms,
+        Some(-8_250)
+    );
     assert_eq!(document(&[], &[], None).recording_offset_ms, None);
     // No row with two finite clocks.
-    let nan = document(&[marker(1, f64::NAN, 1.0, "{}")], &[sample(f64::INFINITY, 2.0)], None);
+    let nan = document(
+        &[marker(1, f64::NAN, 1.0, "{}")],
+        &[sample(f64::INFINITY, 2.0)],
+        None,
+    );
     assert_eq!(nan.recording_offset_ms, None);
 }
 
@@ -61,7 +75,14 @@ fn nan_and_infinity_go_as_null_the_times_included() {
 
 #[test]
 fn a_marker_payload_is_an_object_and_one_that_does_not_parse_is_null() {
-    let doc = document(&[marker(1, 1.0, 2.0, r#"{"victim":"Ahri"}"#), marker(2, 1.0, 2.0, "not json")], &[], None);
+    let doc = document(
+        &[
+            marker(1, 1.0, 2.0, r#"{"victim":"Ahri"}"#),
+            marker(2, 1.0, 2.0, "not json"),
+        ],
+        &[],
+        None,
+    );
     assert_eq!(doc.markers[0].payload, json!({ "victim": "Ahri" }));
     assert_eq!(doc.markers[1].payload, Value::Null);
 }
@@ -89,7 +110,9 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
             finished_at: Some(2),
             diagnostics_json: Some(r#"{"device":"SENTINEL-DIAGNOSTICS-MIC"}"#.into()),
             audio_tracks_json: Some(r#"[{"name":"SENTINEL-AUDIO-HEADSET"}]"#.into()),
-            scoreboard_json: Some(r#"{"our_team":"ORDER","players":[{"champion":"Ahri","gold_earned":10}]}"#.into()),
+            scoreboard_json: Some(
+                r#"{"our_team":"ORDER","players":[{"champion":"Ahri","gold_earned":10}]}"#.into(),
+            ),
             ..Default::default()
         })
         .unwrap();
@@ -97,42 +120,101 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
     // that the document works its own out and never reads it.
     db.insert_markers(
         id,
-        &[NewMarker { game_time_s: 60.0, video_time_s: 68.0, kind: "kill".into(), payload_json: "{}".into() }],
+        &[NewMarker {
+            game_time_s: 60.0,
+            video_time_s: 68.0,
+            kind: "kill".into(),
+            payload_json: "{}".into(),
+        }],
     )
     .unwrap();
     let game = db.open_game_for_review(id, 5).unwrap();
-    assert_eq!(db.get_game_review(game).unwrap().unwrap().game.recording_offset_ms, Some(-8_000));
+    assert_eq!(
+        db.get_game_review(game)
+            .unwrap()
+            .unwrap()
+            .game
+            .recording_offset_ms,
+        Some(-8_000)
+    );
     db.delete_markers(id).unwrap();
     db.insert_markers(
         id,
-        &[NewMarker { game_time_s: 12.0, video_time_s: 20.25, kind: "kill".into(), payload_json: r#"{"victim":"Ahri"}"#.into() }],
+        &[NewMarker {
+            game_time_s: 12.0,
+            video_time_s: 20.25,
+            kind: "kill".into(),
+            payload_json: r#"{"victim":"Ahri"}"#.into(),
+        }],
     )
     .unwrap();
     db.insert_samples(
         id,
-        &[NewSample { game_time_s: 12.0, video_time_s: 20.25, our_team: Some("ORDER".into()), gold_diff: Some(5.0), ..Default::default() }],
+        &[NewSample {
+            game_time_s: 12.0,
+            video_time_s: 20.25,
+            our_team: Some("ORDER".into()),
+            gold_diff: Some(5.0),
+            ..Default::default()
+        }],
     )
     .unwrap();
-    db.put_document(id, DocumentKind::Match, r#"{"note":"SENTINEL-ARCHIVE"}"#, 1).unwrap();
-    db.upsert_review(game, &ReviewInput { free_notes: "SENTINEL-NOTES".into(), ..Default::default() }).unwrap();
+    db.put_document(id, DocumentKind::Match, r#"{"note":"SENTINEL-ARCHIVE"}"#, 1)
+        .unwrap();
+    db.upsert_review(
+        game,
+        &ReviewInput {
+            free_notes: "SENTINEL-NOTES".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
 
     let recording = db.get_recording(id).unwrap().unwrap();
-    let doc = document(&db.get_markers(id).unwrap(), &db.get_samples(id).unwrap(), recording.scoreboard_json.as_deref());
+    let doc = document(
+        &db.get_markers(id).unwrap(),
+        &db.get_samples(id).unwrap(),
+        recording.scoreboard_json.as_deref(),
+    );
     let bytes = encode(&doc).unwrap();
     let wire: Value = serde_json::from_slice(&bytes).unwrap();
 
-    assert_eq!(keys(&wire), set(&["schemaVersion", "recordingOffsetMs", "markers", "samples", "scoreboard"]));
+    assert_eq!(
+        keys(&wire),
+        set(&[
+            "schemaVersion",
+            "recordingOffsetMs",
+            "markers",
+            "samples",
+            "scoreboard"
+        ])
+    );
     assert_eq!(wire["schemaVersion"], json!(1));
     assert_eq!(wire["recordingOffsetMs"], json!(-8_250));
-    assert_eq!(keys(&wire["markers"][0]), set(&["kind", "gameTimeS", "videoTimeS", "payload"]));
+    assert_eq!(
+        keys(&wire["markers"][0]),
+        set(&["kind", "gameTimeS", "videoTimeS", "payload"])
+    );
     assert!(wire["markers"][0]["payload"].is_object());
     assert_eq!(
         keys(&wire["samples"][0]),
-        set(&["gameTimeS", "videoTimeS", "ourTeam", "goldDiff", "killDiff", "csDiff", "ourGold", "ourLevel"])
+        set(&[
+            "gameTimeS",
+            "videoTimeS",
+            "ourTeam",
+            "goldDiff",
+            "killDiff",
+            "csDiff",
+            "ourGold",
+            "ourLevel"
+        ])
     );
     // The recorder's own keys, not re-keyed.
     assert_eq!(keys(&wire["scoreboard"]), set(&["our_team", "players"]));
-    assert_eq!(keys(&wire["scoreboard"]["players"][0]), set(&["champion", "gold_earned"]));
+    assert_eq!(
+        keys(&wire["scoreboard"]["players"][0]),
+        set(&["champion", "gold_earned"])
+    );
 
     let text = String::from_utf8(bytes).unwrap();
     assert!(!text.contains("SENTINEL"), "{text}");

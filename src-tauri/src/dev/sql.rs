@@ -134,11 +134,7 @@ pub fn dev_table_page(
 /// Arbitrary SQL against the live library DB. The portal shows the
 /// resolved DB path in its header so there is never doubt about which file
 /// this lands in.
-pub fn dev_sql_query(
-    ctx: &crate::core::Ctx,
-    
-    sql: String,
-) -> Result<QueryResult, String> {
+pub fn dev_sql_query(ctx: &crate::core::Ctx, sql: String) -> Result<QueryResult, String> {
     let result = run_sql(ctx, &sql)?;
     if !result.returned_rows {
         ctx.notify_library_changed();
@@ -209,7 +205,7 @@ pub struct RowValues(pub std::collections::BTreeMap<String, Json>);
 
 pub fn dev_insert_row(
     ctx: &crate::core::Ctx,
-    
+
     table: String,
     values: RowValues,
 ) -> Result<i64, String> {
@@ -246,7 +242,7 @@ pub fn dev_insert_row(
 
 pub fn dev_update_row(
     ctx: &crate::core::Ctx,
-    
+
     table: String,
     id: Json,
     values: RowValues,
@@ -282,7 +278,7 @@ pub fn dev_update_row(
 
 pub fn dev_delete_row(
     ctx: &crate::core::Ctx,
-    
+
     table: String,
     id: Json,
     // `delete_file` only means anything for `recordings`. Without it the
@@ -297,7 +293,9 @@ pub fn dev_delete_row(
     if table == "recordings" && delete_file.unwrap_or(false) {
         let conn = ctx.db.conn();
         let path: Option<String> = conn
-            .query_row("SELECT path FROM recordings WHERE id = ?", [&key], |r| r.get(0))
+            .query_row("SELECT path FROM recordings WHERE id = ?", [&key], |r| {
+                r.get(0)
+            })
             .ok();
         drop(conn);
         if let Some(path) = path {
@@ -331,15 +329,9 @@ pub struct ResetReport {
 /// the DB file — `AppState` holds a live `Arc<Db>` with an open
 /// connection, and swapping that out mid-session is a real hazard for an
 /// identical observable result.
-pub fn dev_reset_db(
-    ctx: &crate::core::Ctx,
-    
-    also_clear_files: bool,
-) -> Result<ResetReport, String> {
+pub fn dev_reset_db(ctx: &crate::core::Ctx, also_clear_files: bool) -> Result<ResetReport, String> {
     let mut files_deleted = 0usize;
-    if also_clear_files
-        && let Ok(entries) = std::fs::read_dir(&ctx.recordings_dir)
-    {
+    if also_clear_files && let Ok(entries) = std::fs::read_dir(&ctx.recordings_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             let is_video = path
@@ -412,11 +404,7 @@ fn checked_table(table: &str) -> Result<&'static str, String> {
 
 /// Column names can't be bound as parameters, so every one that reaches a
 /// format string is first matched against the table's real schema.
-fn checked_column(
-    ctx: &crate::core::Ctx,
-    table: &str,
-    column: &str,
-) -> Result<String, String> {
+fn checked_column(ctx: &crate::core::Ctx, table: &str, column: &str) -> Result<String, String> {
     let conn = ctx.db.conn();
     let mut stmt = conn
         .prepare(&format!("PRAGMA table_info({table})"))
@@ -449,7 +437,9 @@ fn value_ref_to_json(value: ValueRef<'_>) -> Json {
     match value {
         ValueRef::Null => Json::Null,
         ValueRef::Integer(i) => Json::from(i),
-        ValueRef::Real(f) => serde_json::Number::from_f64(f).map(Json::Number).unwrap_or(Json::Null),
+        ValueRef::Real(f) => serde_json::Number::from_f64(f)
+            .map(Json::Number)
+            .unwrap_or(Json::Null),
         ValueRef::Text(t) => Json::String(String::from_utf8_lossy(t).into_owned()),
         ValueRef::Blob(b) => Json::String(format!("<blob {} bytes>", b.len())),
     }

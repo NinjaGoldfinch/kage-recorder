@@ -154,7 +154,8 @@ fn read_packet(capture: &IAudioCaptureClient) -> Result<Option<Raw>, Failure> {
         pcm::to_stereo_f32(raw, SampleFormat::F32, CHANNELS, frames)
     };
     // SAFETY: releases exactly the packet GetBuffer handed out.
-    unsafe { capture.ReleaseBuffer(frames) }.map_err(|e| Failure::call("ReleaseBuffer failed", &e))?;
+    unsafe { capture.ReleaseBuffer(frames) }
+        .map_err(|e| Failure::call("ReleaseBuffer failed", &e))?;
 
     Ok(Some(Raw {
         frames,
@@ -177,14 +178,18 @@ pub struct Failure {
 
 impl Failure {
     fn call(what: &str, e: &windows::core::Error) -> Failure {
-        Failure { reason: format!("{what}: {e}"), hresult: e.code().0 as u32 }
+        Failure {
+            reason: format!("{what}: {e}"),
+            hresult: e.code().0 as u32,
+        }
     }
 }
 
 // The pure module spells the codes out; these are the SDK's own.
 const _: () = {
     use windows::Win32::Media::Audio::{
-        AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_RESOURCES_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING,
+        AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_RESOURCES_INVALIDATED,
+        AUDCLNT_E_SERVICE_NOT_RUNNING,
     };
     assert!(AUDCLNT_E_DEVICE_INVALIDATED.0 as u32 == reattach::DEVICE_INVALIDATED);
     assert!(AUDCLNT_E_SERVICE_NOT_RUNNING.0 as u32 == reattach::SERVICE_NOT_RUNNING);
@@ -332,7 +337,9 @@ impl Source {
     /// waits for it instead, so it is `Ok`, with the gap in `outages`.
     pub fn stop(self) -> Result<Summary, String> {
         self.stop.store(true, Ordering::Release);
-        self.thread.join().map_err(|_| "the audio thread panicked".to_string())?
+        self.thread
+            .join()
+            .map_err(|_| "the audio thread panicked".to_string())?
     }
 }
 
@@ -430,7 +437,12 @@ struct Stream {
 
 impl Stream {
     fn new(capture: Box<dyn Capture>, fresh: bool, max_lead: i64) -> Stream {
-        Stream { capture, stamper: Stamper::new(SAMPLE_RATE, max_lead), decided: false, fresh }
+        Stream {
+            capture,
+            stamper: Stamper::new(SAMPLE_RATE, max_lead),
+            decided: false,
+            fresh,
+        }
     }
 }
 
@@ -645,7 +657,10 @@ fn note_stand_in(name: &str, next: &dyn Capture, summary: &mut Summary) {
         stand_in.used_id
     );
     if summary.stand_in.is_none() {
-        summary.stand_in = Some(Standing { who: stand_in.clone(), at: device::qpc_hns() });
+        summary.stand_in = Some(Standing {
+            who: stand_in.clone(),
+            at: device::qpc_hns(),
+        });
     }
 }
 
@@ -661,7 +676,10 @@ fn reopen(name: &str, target: &Target, stop: &AtomicBool) -> Option<(Box<dyn Cap
                 Ok(capture) => return Some((capture, retry.attempts + 1)),
                 Err(e) => {
                     if retry.attempts == 0 {
-                        info!("recorder", "own backend: {name} is not available yet ({e}); still trying");
+                        info!(
+                            "recorder",
+                            "own backend: {name} is not available yet ({e}); still trying"
+                        );
                     }
                     retry.failed(began.elapsed());
                 }
@@ -711,7 +729,10 @@ fn pump(
             }
             summary.packets += 1;
             summary.silent_packets += u64::from(raw.silent);
-            summary.peak = raw.pcm.iter().fold(summary.peak, |peak, s| peak.max(s.abs()));
+            summary.peak = raw
+                .pcm
+                .iter()
+                .fold(summary.peak, |peak, s| peak.max(s.abs()));
             summary.discontinuities += u64::from(raw.discontinuity);
             let packet = Packet {
                 hns,

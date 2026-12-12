@@ -102,9 +102,7 @@ impl StateMachine {
     fn is_end_of_game_phase(phase: &GameflowPhase) -> bool {
         matches!(
             phase,
-            GameflowPhase::EndOfGame
-                | GameflowPhase::PreEndOfGame
-                | GameflowPhase::WaitingForStats
+            GameflowPhase::EndOfGame | GameflowPhase::PreEndOfGame | GameflowPhase::WaitingForStats
         )
     }
 
@@ -269,7 +267,9 @@ mod tests {
     fn happy_path_full_game_lifecycle() {
         let mut m = StateMachine::new();
 
-        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         assert_eq!(m.state, GameState::ClientRunning);
         assert_eq!(actions, vec![Action::StartGameflowWatch(lockfile_a())]);
 
@@ -300,7 +300,9 @@ mod tests {
     #[test]
     fn client_closing_while_idle_ish_returns_to_idle() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
 
         let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Absent));
         assert_eq!(m.state, GameState::Idle);
@@ -310,22 +312,33 @@ mod tests {
     #[test]
     fn client_restart_with_new_lockfile_repoints_gameflow_watch() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
 
-        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_b())));
+        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_b(),
+        )));
         assert_eq!(m.state, GameState::ClientRunning);
         assert_eq!(
             actions,
-            vec![Action::StopGameflowWatch, Action::StartGameflowWatch(lockfile_b())]
+            vec![
+                Action::StopGameflowWatch,
+                Action::StartGameflowWatch(lockfile_b())
+            ]
         );
     }
 
     #[test]
     fn same_lockfile_reported_again_is_a_no_op() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
 
-        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         assert_eq!(m.state, GameState::ClientRunning);
         assert!(actions.is_empty());
     }
@@ -333,7 +346,9 @@ mod tests {
     #[test]
     fn dodge_returns_to_client_running_without_recording() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress));
         assert_eq!(m.state, GameState::WaitingForGame);
 
@@ -345,7 +360,9 @@ mod tests {
     #[test]
     fn client_crash_while_waiting_for_game_goes_straight_to_idle() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress));
 
         let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Absent));
@@ -357,7 +374,9 @@ mod tests {
     }
 
     fn enter_recording(m: &mut StateMachine) {
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress));
         m.handle(StateEvent::LiveClientUp);
         assert_eq!(m.state, GameState::Recording);
@@ -414,8 +433,14 @@ mod tests {
         assert_eq!(m.state, GameState::Finalizing);
 
         // Client comes back up (relaunched) before we've finished finalizing.
-        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_b())));
-        assert_eq!(m.state, GameState::Finalizing, "must not leave Finalizing early");
+        let actions = m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_b(),
+        )));
+        assert_eq!(
+            m.state,
+            GameState::Finalizing,
+            "must not leave Finalizing early"
+        );
         assert!(actions.is_empty());
 
         let actions = m.handle(StateEvent::FinalizeComplete);
@@ -468,15 +493,27 @@ mod tests {
         let mut m = StateMachine::new();
         enter_recording(&mut m);
         for _ in 0..MAX_CAPTURE_RESTARTS {
-            assert_eq!(m.handle(StateEvent::CaptureLost), vec![Action::StopRecording]);
-            assert_eq!(m.handle(StateEvent::LiveClientUp), vec![Action::StartRecording]);
+            assert_eq!(
+                m.handle(StateEvent::CaptureLost),
+                vec![Action::StopRecording]
+            );
+            assert_eq!(
+                m.handle(StateEvent::LiveClientUp),
+                vec![Action::StartRecording]
+            );
         }
         let actions = m.handle(StateEvent::CaptureLost);
         assert_eq!(m.state, GameState::WaitingForGame);
-        assert_eq!(actions, vec![Action::StopRecording, Action::StopLiveClientPoll]);
+        assert_eq!(
+            actions,
+            vec![Action::StopRecording, Action::StopLiveClientPoll]
+        );
 
         // The game going on reports nothing that moves the state...
-        assert!(m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress)).is_empty());
+        assert!(
+            m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress))
+                .is_empty()
+        );
         assert_eq!(m.state, GameState::WaitingForGame);
         // ...and its end returns to the client as a dodge would.
         let actions = m.handle(StateEvent::GameflowPhase(GameflowPhase::EndOfGame));
@@ -500,7 +537,10 @@ mod tests {
         m.handle(StateEvent::GameflowPhase(GameflowPhase::InProgress));
         m.handle(StateEvent::LiveClientUp);
         assert_eq!(m.state, GameState::Recording);
-        assert_eq!(m.handle(StateEvent::CaptureLost), vec![Action::StopRecording]);
+        assert_eq!(
+            m.handle(StateEvent::CaptureLost),
+            vec![Action::StopRecording]
+        );
     }
 
     /// A loss reported after the recording has already ended some other way
@@ -525,7 +565,9 @@ mod tests {
     #[test]
     fn practice_tool_and_reconnect_both_trigger_waiting_for_game() {
         let mut m = StateMachine::new();
-        m.handle(StateEvent::LockfileChanged(LockfileState::Present(lockfile_a())));
+        m.handle(StateEvent::LockfileChanged(LockfileState::Present(
+            lockfile_a(),
+        )));
         let actions = m.handle(StateEvent::GameflowPhase(GameflowPhase::Reconnect));
         assert_eq!(m.state, GameState::WaitingForGame);
         assert_eq!(actions, vec![Action::StartLiveClientPoll]);

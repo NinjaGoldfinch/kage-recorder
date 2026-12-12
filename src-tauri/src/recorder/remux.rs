@@ -44,7 +44,16 @@ pub fn faststart_args(input: &Path, tmp: &Path, audio_tracks: usize) -> Vec<OsSt
     // makes it permanent. `0:a?` rather than `0` also skips any data/unknown
     // stream without needing `-ignore_unknown`, and the `?` keeps an
     // audio-less file from failing outright.
-    for arg in ["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart"] {
+    for arg in [
+        "-map",
+        "0:v?",
+        "-map",
+        "0:a?",
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+    ] {
         args.push(arg.into());
     }
     // A recording made by an earlier release's backend sets no default
@@ -82,7 +91,10 @@ pub fn remux_faststart(
         Ok(output) => output,
         Err(e) => {
             discard_tmp(&tmp);
-            return Err(format!("failed to launch ffmpeg at {}: {e}", ffmpeg_path.display()));
+            return Err(format!(
+                "failed to launch ffmpeg at {}: {e}",
+                ffmpeg_path.display()
+            ));
         }
     };
 
@@ -131,15 +143,20 @@ pub(crate) mod fixtures {
 
     /// The first `ffmpeg` on `PATH`.
     pub(crate) fn ffmpeg() -> Option<PathBuf> {
-        let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let name = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
         let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file())
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
     }
 
     /// A fresh directory for one test's files.
     pub(crate) fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("kage-media-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kage-media-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -206,7 +223,9 @@ mod tests {
     use super::*;
 
     fn strings(args: &[OsString]) -> Vec<String> {
-        args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
@@ -215,8 +234,21 @@ mod tests {
         assert_eq!(
             strings(&args),
             [
-                "-y", "-i", "in.mp4", "-map", "0:v?", "-map", "0:a?", "-c", "copy",
-                "-movflags", "+faststart", "-disposition:a:0", "default", "-f", "mp4",
+                "-y",
+                "-i",
+                "in.mp4",
+                "-map",
+                "0:v?",
+                "-map",
+                "0:a?",
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                "-disposition:a:0",
+                "default",
+                "-f",
+                "mp4",
                 "out.tmp.mp4",
             ]
         );
@@ -230,15 +262,24 @@ mod tests {
         assert_eq!(
             tail,
             [
-                "-disposition:a:0", "default",
-                "-disposition:a:1", "0",
-                "-disposition:a:2", "0",
-                "-disposition:a:3", "0",
-                "-f", "mp4", "t.mp4",
+                "-disposition:a:0",
+                "default",
+                "-disposition:a:1",
+                "0",
+                "-disposition:a:2",
+                "0",
+                "-disposition:a:3",
+                "0",
+                "-f",
+                "mp4",
+                "t.mp4",
             ]
         );
         assert!(args.windows(2).any(|w| w == ["-map", "0:a?"]));
-        assert!(!args.iter().any(|a| a == "-c:v" || a == "-c:a"), "a stream copy only");
+        assert!(
+            !args.iter().any(|a| a == "-c:v" || a == "-c:a"),
+            "a stream copy only"
+        );
     }
 
     #[test]
@@ -269,7 +310,10 @@ mod tests {
 
         let after = fixtures::summary(&file);
         assert!(!after.mvex, "no longer fragmented");
-        assert!(after.moov_offset < after.first_mdat_offset, "the index is up front");
+        assert!(
+            after.moov_offset < after.first_mdat_offset,
+            "the index is up front"
+        );
         assert_eq!(after.audio_tracks, 2);
         assert!(!tmp_path(&file).exists());
         std::fs::remove_dir_all(&dir).ok();
@@ -289,7 +333,10 @@ mod tests {
         let e = replace_with(&tmp, &video).unwrap_err();
         assert!(e.contains("failed to replace"), "{e}");
         assert!(!tmp.exists(), "the copy is gone");
-        assert!(video.join("in-the-way").exists(), "the destination is untouched");
+        assert!(
+            video.join("in-the-way").exists(),
+            "the destination is untouched"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

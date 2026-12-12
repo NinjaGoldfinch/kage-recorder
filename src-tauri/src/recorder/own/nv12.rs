@@ -68,7 +68,11 @@ pub fn bgra_to_nv12(bgra: &[u8], pitch: usize, width: u32, height: u32) -> Optio
     let (y_plane, uv_plane) = out.split_at_mut(w * h);
     let px = |x: usize, y: usize| {
         let i = y * pitch + x * 4;
-        (i32::from(bgra[i + 2]), i32::from(bgra[i + 1]), i32::from(bgra[i]))
+        (
+            i32::from(bgra[i + 2]),
+            i32::from(bgra[i + 1]),
+            i32::from(bgra[i]),
+        )
     };
     for y in (0..h).step_by(2) {
         for x in (0..w).step_by(2) {
@@ -121,15 +125,22 @@ mod tests {
             ([0, 0, 0], (16, 128, 128)),
             ([255, 255, 255], (235, 128, 128)),
             ([128, 128, 128], (126, 128, 128)),
-            ([0, 0, 255], (63, 102, 240)),  // red
-            ([0, 255, 0], (173, 42, 26)),   // green
-            ([255, 0, 0], (32, 240, 118)),  // blue
+            ([0, 0, 255], (63, 102, 240)), // red
+            ([0, 255, 0], (173, 42, 26)),  // green
+            ([255, 0, 0], (32, 240, 118)), // blue
         ] {
             let (img, pitch) = solid(4, 2, 0, bgr);
             let nv12 = bgra_to_nv12(&img, pitch, 4, 2).unwrap();
             let (y, uv) = planes(&nv12, 4, 2);
-            assert!(y.iter().all(|&v| near(v, want.0)), "{bgr:?}: Y {y:?}, want {}", want.0);
-            assert!(near(uv[0], want.1) && near(uv[1], want.2), "{bgr:?}: UV {uv:?}, want {want:?}");
+            assert!(
+                y.iter().all(|&v| near(v, want.0)),
+                "{bgr:?}: Y {y:?}, want {}",
+                want.0
+            );
+            assert!(
+                near(uv[0], want.1) && near(uv[1], want.2),
+                "{bgr:?}: UV {uv:?}, want {want:?}"
+            );
             assert_eq!(uv[0], uv[2]);
             assert_eq!(uv[1], uv[3]);
         }
@@ -140,7 +151,10 @@ mod tests {
         assert_eq!(frame_len(320, 240), 320 * 240 * 3 / 2);
         assert_eq!(frame_len(1920, 1080), 1920 * 1080 * 3 / 2);
         let (img, pitch) = solid(320, 240, 0, [10, 20, 30]);
-        assert_eq!(bgra_to_nv12(&img, pitch, 320, 240).unwrap().len(), frame_len(320, 240));
+        assert_eq!(
+            bgra_to_nv12(&img, pitch, 320, 240).unwrap().len(),
+            frame_len(320, 240)
+        );
     }
 
     /// A mapped texture's rows are wider than its pixels; the padding is
@@ -180,6 +194,9 @@ mod tests {
         assert!(bgra_to_nv12(&img, pitch, 4, 3).is_none());
         assert!(bgra_to_nv12(&img, pitch, 0, 4).is_none());
         assert!(bgra_to_nv12(&img[..img.len() - 1], pitch, 4, 4).is_none());
-        assert!(bgra_to_nv12(&img, 8, 4, 4).is_none(), "a pitch narrower than a row");
+        assert!(
+            bgra_to_nv12(&img, 8, 4, 4).is_none(),
+            "a pitch narrower than a row"
+        );
     }
 }

@@ -109,7 +109,10 @@ impl RegistryAutostart {
     pub fn refresh_if_enabled(&self) {
         match self.0.is_enabled() {
             Ok(true) => match self.0.enable() {
-                Ok(()) => info!("autostart", "login entry rewritten with the current arguments"),
+                Ok(()) => info!(
+                    "autostart",
+                    "login entry rewritten with the current arguments"
+                ),
                 // Not fatal: the entry keeps whatever it had, which at worst
                 // is the old flag, and the only cost is the window appearing
                 // again at the next login.
@@ -195,6 +198,9 @@ mod tests {
     fn what_the_rewrite_writes_parses_back_to_a_daemon_start() {
         let mode = launch::Launch::from_args(launch::autostart_args());
         assert_eq!(mode, launch::Launch::Daemon);
-        assert!(!mode.creates_window(), "a login start must not open a window");
+        assert!(
+            !mode.creates_window(),
+            "a login start must not open a window"
+        );
     }
 }

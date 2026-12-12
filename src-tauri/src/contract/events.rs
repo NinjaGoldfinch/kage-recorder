@@ -632,7 +632,13 @@ mod tests {
             })
         );
         let back: Event = serde_json::from_value(json).unwrap();
-        assert!(matches!(back, Event::CaptureProblems { recording_id: Some(7), .. }));
+        assert!(matches!(
+            back,
+            Event::CaptureProblems {
+                recording_id: Some(7),
+                ..
+            }
+        ));
     }
 
     /// Payload types are spelled as absolute `crate::` paths so a generator
@@ -683,7 +689,14 @@ mod tests {
             want.sort();
             assert_eq!(got, want, "{v}");
         }
-        const STATUS: [&str; 6] = ["linked", "api_base", "display_name", "plan", "usage", "error"];
+        const STATUS: [&str; 6] = [
+            "linked",
+            "api_base",
+            "display_name",
+            "plan",
+            "usage",
+            "error",
+        ];
 
         let plan = CloudPlan {
             id: "free".into(),
@@ -693,7 +706,11 @@ mod tests {
             retention_days: None,
             max_devices: 1,
         };
-        let usage = CloudUsage { used_bytes: 1, reserved_bytes: 1, vod_count: 1 };
+        let usage = CloudUsage {
+            used_bytes: 1,
+            reserved_bytes: 1,
+            vod_count: 1,
+        };
         let status = CloudStatus {
             linked: true,
             api_base: "https://api.example".into(),
@@ -704,8 +721,21 @@ mod tests {
         };
         let status_json = serde_json::to_value(&status).unwrap();
         exact(&status_json, &STATUS);
-        exact(&status_json["plan"], &["id", "status", "quota_bytes", "max_vod_bytes", "retention_days", "max_devices"]);
-        exact(&status_json["usage"], &["used_bytes", "reserved_bytes", "vod_count"]);
+        exact(
+            &status_json["plan"],
+            &[
+                "id",
+                "status",
+                "quota_bytes",
+                "max_vod_bytes",
+                "retention_days",
+                "max_devices",
+            ],
+        );
+        exact(
+            &status_json["usage"],
+            &["used_bytes", "reserved_bytes", "vod_count"],
+        );
 
         let account = serde_json::to_value(Event::CloudAccountChanged { status }).unwrap();
         exact(&account, &["type", "status"]);
@@ -719,7 +749,10 @@ mod tests {
             source_bytes: 3,
         })
         .unwrap();
-        exact(&changed, &["type", "recordingId", "state", "bytesSent", "sourceBytes"]);
+        exact(
+            &changed,
+            &["type", "recordingId", "state", "bytesSent", "sourceBytes"],
+        );
         assert_eq!(changed["state"], "over_quota");
         let gone = serde_json::to_value(Event::UploadStateChanged {
             recording_id: 1,
@@ -740,7 +773,14 @@ mod tests {
         .unwrap();
         exact(
             &progress,
-            &["type", "recordingId", "bytesSent", "sourceBytes", "bytesPerSecond", "secondsRemaining"],
+            &[
+                "type",
+                "recordingId",
+                "bytesSent",
+                "sourceBytes",
+                "bytesPerSecond",
+                "secondsRemaining",
+            ],
         );
 
         let entry = UploadEntry {
@@ -759,8 +799,16 @@ mod tests {
         exact(
             &entry_json,
             &[
-                "recordingId", "state", "reason", "queuedAt", "sourceBytes", "bytesSent", "attempts",
-                "nextAttemptAt", "lastError", "waiting",
+                "recordingId",
+                "state",
+                "reason",
+                "queuedAt",
+                "sourceBytes",
+                "bytesSent",
+                "attempts",
+                "nextAttemptAt",
+                "lastError",
+                "waiting",
             ],
         );
 
@@ -771,10 +819,19 @@ mod tests {
             (UploadWait::Game, json!({"kind": "game"})),
             (UploadWait::NotSettled, json!({"kind": "notSettled"})),
             (UploadWait::NoDiskSpace, json!({"kind": "noDiskSpace"})),
-            (UploadWait::Backoff { until: 9 }, json!({"kind": "backoff", "until": 9})),
-            (UploadWait::Behind { recording_id: 7 }, json!({"kind": "behind", "recordingId": 7})),
+            (
+                UploadWait::Backoff { until: 9 },
+                json!({"kind": "backoff", "until": 9}),
+            ),
+            (
+                UploadWait::Behind { recording_id: 7 },
+                json!({"kind": "behind", "recordingId": 7}),
+            ),
             (UploadWait::ReadOnly, json!({"kind": "readOnly"})),
-            (UploadWait::AddressChanged, json!({"kind": "addressChanged"})),
+            (
+                UploadWait::AddressChanged,
+                json!({"kind": "addressChanged"}),
+            ),
         ];
         for (wait, want) in waits {
             assert_eq!(serde_json::to_value(&wait).unwrap(), want);
@@ -783,9 +840,18 @@ mod tests {
         }
 
         assert_eq!(serde_json::to_value(Enqueued::New).unwrap(), "new");
-        assert_eq!(serde_json::to_value(Enqueued::Requeued).unwrap(), "requeued");
-        assert_eq!(serde_json::to_value(Enqueued::AlreadyQueued).unwrap(), "alreadyQueued");
-        assert_eq!(serde_json::to_value(UploadReason::Manual).unwrap(), "manual");
+        assert_eq!(
+            serde_json::to_value(Enqueued::Requeued).unwrap(),
+            "requeued"
+        );
+        assert_eq!(
+            serde_json::to_value(Enqueued::AlreadyQueued).unwrap(),
+            "alreadyQueued"
+        );
+        assert_eq!(
+            serde_json::to_value(UploadReason::Manual).unwrap(),
+            "manual"
+        );
         assert_eq!(serde_json::to_value(UploadReason::Auto).unwrap(), "auto");
 
         // The window reads what the daemon wrote.
@@ -794,7 +860,12 @@ mod tests {
             assert_eq!(&serde_json::to_value(&back).unwrap(), event);
         }
         // Nothing carries a token, as a key or a value.
-        for text in [account.to_string(), changed.to_string(), progress.to_string(), entry_json.to_string()] {
+        for text in [
+            account.to_string(),
+            changed.to_string(),
+            progress.to_string(),
+            entry_json.to_string(),
+        ] {
             assert!(!text.to_lowercase().contains("token"), "{text}");
         }
     }

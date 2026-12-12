@@ -9,8 +9,7 @@
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND};
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-    TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -39,14 +38,20 @@ pub fn snapshot() -> Result<Vec<Proc>, String> {
         .map_err(|e| format!("CreateToolhelp32Snapshot failed: {e}"))?;
     let handle = OwnedHandle(handle);
 
-    let mut entry =
-        PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
     let mut procs = Vec::new();
     // SAFETY: `entry` is live with `dwSize` set, which is what both calls
     // require, and the snapshot handle is live.
     let mut more = unsafe { Process32FirstW(handle.0, &mut entry) }.is_ok();
     while more {
-        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
         procs.push(Proc {
             pid: entry.th32ProcessID,
             ppid: entry.th32ParentProcessID,
@@ -66,12 +71,15 @@ fn creation_time(pid: u32) -> Option<u64> {
     // SAFETY: plain call; the handle it returns is owned below.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let handle = OwnedHandle(handle);
-    let (mut created, mut exited, mut kernel, mut user) =
-        (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
     // SAFETY: the handle is live with query rights, and all four
     // out-parameters are live FILETIMEs.
-    unsafe { GetProcessTimes(handle.0, &mut created, &mut exited, &mut kernel, &mut user) }
-        .ok()?;
+    unsafe { GetProcessTimes(handle.0, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
     Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 

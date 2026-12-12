@@ -71,7 +71,10 @@ pub fn params(quality: VideoQuality) -> VideoParams {
         VideoQuality::Standard => 8_000_000,
         VideoQuality::Sharper => 12_000_000,
     };
-    VideoParams { bitrate_bps, gop_frames: GOP_FRAMES }
+    VideoParams {
+        bitrate_bps,
+        gop_frames: GOP_FRAMES,
+    }
 }
 
 #[cfg(test)]
@@ -87,7 +90,10 @@ mod tests {
             assert_eq!(level, VideoQuality::Standard, "{value:?}");
             assert_eq!(params(level).bitrate_bps, 8_000_000);
         }
-        assert_eq!(VideoQuality::parse("standard"), Some(VideoQuality::Standard));
+        assert_eq!(
+            VideoQuality::parse("standard"),
+            Some(VideoQuality::Standard)
+        );
     }
 
     #[test]
@@ -107,7 +113,11 @@ mod tests {
 
     #[test]
     fn only_the_bitrate_changes_between_levels() {
-        for q in [VideoQuality::Smaller, VideoQuality::Standard, VideoQuality::Sharper] {
+        for q in [
+            VideoQuality::Smaller,
+            VideoQuality::Standard,
+            VideoQuality::Sharper,
+        ] {
             assert_eq!(params(q).gop_frames, 120);
         }
     }
@@ -115,7 +125,11 @@ mod tests {
     #[test]
     fn every_level_is_well_inside_the_preflight_bounds() {
         // `cloud/preflight.rs` refuses an average outside 0.5 to 40 Mbps.
-        for q in [VideoQuality::Smaller, VideoQuality::Standard, VideoQuality::Sharper] {
+        for q in [
+            VideoQuality::Smaller,
+            VideoQuality::Standard,
+            VideoQuality::Sharper,
+        ] {
             let bps = params(q).bitrate_bps;
             assert!((1_000_000..=20_000_000).contains(&bps), "{q:?}: {bps}");
         }

@@ -26,10 +26,8 @@ channel = "1.98.1"
 # installed separately — a runner that skipped the install step would otherwise
 # skip the gate and still go green.
 #
-# `rustfmt` is **not** a gate and this tree is not rustfmt-formatted. It is
-# listed because `cargo fmt` should still work when someone reaches for it on a
-# single file, and because leaving it out makes the failure a missing component
-# rather than a diff. **Do not run `cargo fmt` across the tree**: it rewrites
-# 63 of the 76 source files, and no rustfmt configuration comes close to what
-# is committed. See CLAUDE.md, "The Rust tree is not rustfmt-formatted".
+# `rustfmt` is a gate too (`just fmt`), and comes with the toolchain for the
+# same reason. Its output is pinned with the compiler: a toolchain bump that
+# changes formatting carries its reformat in the bump PR, with
+# `.git-blame-ignore-revs` updated there.
 components = ["rustfmt", "clippy"]

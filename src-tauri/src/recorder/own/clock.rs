@@ -368,7 +368,13 @@ impl Aligner {
     /// Counts a packet in, and returns the device clock against QPC at it:
     /// the samples received before it less how far its stamp has moved since
     /// the first packet, in samples. `None` for the first, the reference.
-    fn count(&mut self, frames: u32, position: i64, rel_hns: i64, discontinuity: bool) -> Option<i64> {
+    fn count(
+        &mut self,
+        frames: u32,
+        position: i64,
+        rel_hns: i64,
+        discontinuity: bool,
+    ) -> Option<i64> {
         self.stats.packets += 1;
         self.stats.received += u64::from(frames);
         self.stats.last_rel = rel_hns;
@@ -548,9 +554,17 @@ pub fn check_stamp(stamp_hns: u64, arrival_hns: i64, max_lead: i64) -> Stamp {
 pub fn rejection(lag: i64, max_lead: i64) -> String {
     let ms = |hns: i64| hns as f64 / 10_000.0;
     if lag < 0 {
-        format!("{:.1} ms in the future; at most {} ms allowed", -ms(lag), ms(max_lead))
+        format!(
+            "{:.1} ms in the future; at most {} ms allowed",
+            -ms(lag),
+            ms(max_lead)
+        )
     } else {
-        format!("{:.1} ms old; at most {} ms allowed", ms(lag), ms(STAMP_MAX_LAG))
+        format!(
+            "{:.1} ms old; at most {} ms allowed",
+            ms(lag),
+            ms(STAMP_MAX_LAG)
+        )
     }
 }
 
@@ -581,7 +595,12 @@ pub struct DeviceTimeline {
 
 impl DeviceTimeline {
     pub fn new(rate: u32) -> Self {
-        DeviceTimeline { rate, anchor: None, counted: 0, reanchors: 0 }
+        DeviceTimeline {
+            rate,
+            anchor: None,
+            counted: 0,
+            reanchors: 0,
+        }
     }
 
     fn span(&self, frames: i64) -> i64 {
@@ -872,7 +891,14 @@ mod tests {
         // 200 ms go missing and nothing says so: a hole all the same.
         assert_eq!(a.place(PACKET, hns_of(480 + 9_600), false).silence, 9_600);
         a.place(PACKET, hns_of(480 + 9_600 + 480), false);
-        assert_eq!((a.stats.gaps, a.stats.raw_drift_last, a.stats.raw_drift_worst), (1, 0, 0));
+        assert_eq!(
+            (
+                a.stats.gaps,
+                a.stats.raw_drift_last,
+                a.stats.raw_drift_worst
+            ),
+            (1, 0, 0)
+        );
     }
 
     /// #313: the game's source restarted on a new process mid-recording. The
@@ -897,8 +923,16 @@ mod tests {
             }
             let s = &a.stats;
             assert_eq!(s.slips_dropped + s.slips_repeated, 0, "{offset}: {s:?}");
-            assert_eq!((s.raw_drift_last, s.raw_drift_worst, s.jumps), (0, 0, 0), "{offset}");
-            assert_eq!(s.residual_last, if offset == 10 { -10 } else { 0 }, "{offset}");
+            assert_eq!(
+                (s.raw_drift_last, s.raw_drift_worst, s.jumps),
+                (0, 0, 0),
+                "{offset}"
+            );
+            assert_eq!(
+                s.residual_last,
+                if offset == 10 { -10 } else { 0 },
+                "{offset}"
+            );
             if offset != 10 {
                 assert_eq!(a.written(), (restart + 3_000 * 480) as u64, "{offset}");
             }
@@ -918,9 +952,18 @@ mod tests {
         a.hold(hns_of(48_000 + 4 * 48_000));
         let restart = 48_000 + 4 * 48_000 + 960;
         let p = a.place(PACKET, hns_of(restart), true);
-        assert_eq!(p, Placement { silence: 960, ..Placement::default() });
+        assert_eq!(
+            p,
+            Placement {
+                silence: 960,
+                ..Placement::default()
+            }
+        );
         for i in 1..500i64 {
-            assert_eq!(a.place(PACKET, hns_of(restart + i * 480), false), Placement::default());
+            assert_eq!(
+                a.place(PACKET, hns_of(restart + i * 480), false),
+                Placement::default()
+            );
         }
         assert_eq!(a.stats.slips_dropped + a.stats.slips_repeated, 0);
         assert_eq!(a.stats.raw_drift_worst, 0);
@@ -943,7 +986,10 @@ mod tests {
         assert_eq!((s.jumps, s.gaps, s.overlaps), (1, 1, 0));
         assert_eq!(s.gap_samples, (jump - 2) as u64);
         assert_eq!(s.jump_samples, s.gap_samples);
-        assert_eq!((s.raw_drift_last, s.raw_drift_worst, s.residual_last), (0, 0, 0));
+        assert_eq!(
+            (s.raw_drift_last, s.raw_drift_worst, s.residual_last),
+            (0, 0, 0)
+        );
         assert!((s.residual_worst + jump).abs() <= 1, "{}", s.residual_worst);
         assert_eq!(a.raw_ppm(), Some(0.0));
         assert_eq!(a.written(), (1_800 * 480 + jump) as u64);
@@ -975,7 +1021,10 @@ mod tests {
             a.place(PACKET, hns_of(i * 480 + late), false);
         }
         let s = &a.stats;
-        assert_eq!((s.jumps, s.gaps, s.overlaps, s.slips_repeated), (0, 0, 0, 1));
+        assert_eq!(
+            (s.jumps, s.gaps, s.overlaps, s.slips_repeated),
+            (0, 0, 0, 1)
+        );
         assert_eq!(s.raw_drift_worst, 0);
     }
 
@@ -1022,11 +1071,17 @@ mod tests {
         let mut a = Aligner::new(RATE, AudioClock::Device);
         a.place(PACKET, 0, false);
         // 30 ms late: under the gap threshold, so trusted as it is.
-        assert_eq!(a.place(PACKET, hns_of(480 + 1_440), false), Placement::default());
+        assert_eq!(
+            a.place(PACKET, hns_of(480 + 1_440), false),
+            Placement::default()
+        );
         // 200 ms late: a stream that stopped, filled with silence.
         let p = a.place(PACKET, hns_of(960 + 9_600), true);
         assert_eq!(p.silence, 9_600);
-        assert_eq!((a.stats.gaps, a.stats.slips_dropped + a.stats.slips_repeated), (1, 0));
+        assert_eq!(
+            (a.stats.gaps, a.stats.slips_dropped + a.stats.slips_repeated),
+            (1, 0)
+        );
     }
 
     #[test]
@@ -1046,7 +1101,10 @@ mod tests {
         let p = a.place(PACKET, hns_of(48_000 - 4_800), false);
         assert_eq!(p.skip, PACKET);
         assert_eq!(a.stats.overlaps, 1);
-        assert_eq!((a.stats.holds, a.stats.held_samples), (2, 4_800 + 48_000 - 5_279));
+        assert_eq!(
+            (a.stats.holds, a.stats.held_samples),
+            (2, 4_800 + 48_000 - 5_279)
+        );
     }
 
     #[test]
@@ -1064,15 +1122,25 @@ mod tests {
         );
         assert_eq!(
             check_stamp((now + HNS_PER_SECOND) as u64, now, STAMP_MAX_LEAD),
-            Stamp::Implausible { lag: -HNS_PER_SECOND }
+            Stamp::Implausible {
+                lag: -HNS_PER_SECOND
+            }
         );
         assert_eq!(
             check_stamp((now - 5 * HNS_PER_SECOND) as u64, now, STAMP_MAX_LEAD),
-            Stamp::Implausible { lag: 5 * HNS_PER_SECOND }
+            Stamp::Implausible {
+                lag: 5 * HNS_PER_SECOND
+            }
         );
         // A device position in frames is not a QPC time.
-        assert!(matches!(check_stamp(96_000, now, STAMP_MAX_LEAD), Stamp::Implausible { .. }));
-        assert!(matches!(check_stamp(u64::MAX, now, STAMP_MAX_LEAD), Stamp::Implausible { .. }));
+        assert!(matches!(
+            check_stamp(96_000, now, STAMP_MAX_LEAD),
+            Stamp::Implausible { .. }
+        ));
+        assert!(matches!(
+            check_stamp(u64::MAX, now, STAMP_MAX_LEAD),
+            Stamp::Implausible { .. }
+        ));
     }
 
     #[test]
@@ -1080,22 +1148,34 @@ mod tests {
         // #295's desktop source, from #238's box run: the first packet's
         // stamp was 75,057 units (7.5 ms) after the moment it was taken.
         let (stamp, taken) = (840_066_364_720u64, 840_066_289_663i64);
-        assert_eq!(check_stamp(stamp, taken, STAMP_MAX_LEAD), Stamp::Implausible { lag: -75_057 });
-        assert_eq!(check_stamp(stamp, taken, LOOPBACK_MAX_LEAD), Stamp::Qpc { lag: -75_057 });
+        assert_eq!(
+            check_stamp(stamp, taken, STAMP_MAX_LEAD),
+            Stamp::Implausible { lag: -75_057 }
+        );
+        assert_eq!(
+            check_stamp(stamp, taken, LOOPBACK_MAX_LEAD),
+            Stamp::Qpc { lag: -75_057 }
+        );
         // The lead widens only the future side: old is as old as ever, and
         // a stamp past the loopback lead is still not this counter.
         let now = 1_000 * HNS_PER_SECOND;
         assert_eq!(
             check_stamp((now + LOOPBACK_MAX_LEAD) as u64, now, LOOPBACK_MAX_LEAD),
-            Stamp::Qpc { lag: -LOOPBACK_MAX_LEAD }
+            Stamp::Qpc {
+                lag: -LOOPBACK_MAX_LEAD
+            }
         );
         assert_eq!(
             check_stamp((now + LOOPBACK_MAX_LEAD + 1) as u64, now, LOOPBACK_MAX_LEAD),
-            Stamp::Implausible { lag: -LOOPBACK_MAX_LEAD - 1 }
+            Stamp::Implausible {
+                lag: -LOOPBACK_MAX_LEAD - 1
+            }
         );
         assert_eq!(
             check_stamp((now - STAMP_MAX_LAG - 1) as u64, now, LOOPBACK_MAX_LEAD),
-            Stamp::Implausible { lag: STAMP_MAX_LAG + 1 }
+            Stamp::Implausible {
+                lag: STAMP_MAX_LAG + 1
+            }
         );
     }
 
@@ -1121,8 +1201,14 @@ mod tests {
         let now = 500 * HNS_PER_SECOND;
         let stamp = (now + 75_057) as u64;
         let mut s = Stamper::new(RATE, LOOPBACK_MAX_LEAD);
-        assert_eq!(s.stamp(PACKET, Some(stamp), now), (stamp as i64, false, AudioClock::Qpc));
-        assert_eq!((s.first, s.max_lead()), (Some(Stamp::Qpc { lag: -75_057 }), LOOPBACK_MAX_LEAD));
+        assert_eq!(
+            s.stamp(PACKET, Some(stamp), now),
+            (stamp as i64, false, AudioClock::Qpc)
+        );
+        assert_eq!(
+            (s.first, s.max_lead()),
+            (Some(Stamp::Qpc { lag: -75_057 }), LOOPBACK_MAX_LEAD)
+        );
         // The same stamp on a source held to the 1 ms lead is device time.
         let mut s = Stamper::new(RATE, STAMP_MAX_LEAD);
         assert_eq!(s.stamp(PACKET, Some(stamp), now).2, AudioClock::Device);
@@ -1154,7 +1240,11 @@ mod tests {
             // Arrivals jitter by up to 4 ms, one way only.
             let arrival = origin + hns_of(480 * (i + 1)) + (i % 3) * 20_000;
             let (stamp, hole) = t.stamp(PACKET, arrival);
-            assert_eq!(a.place(PACKET, stamp - origin, hole), Placement::default(), "{i}");
+            assert_eq!(
+                a.place(PACKET, stamp - origin, hole),
+                Placement::default(),
+                "{i}"
+            );
         }
         assert_eq!(a.written(), 100 * 480);
         // Half a second with no packets, then the stream resumes.
@@ -1171,7 +1261,10 @@ mod tests {
         assert_eq!(s.clock(), None);
         let now = 500 * HNS_PER_SECOND;
         let stamp = (now - 150_000) as u64;
-        assert_eq!(s.stamp(PACKET, Some(stamp), now), (stamp as i64, false, AudioClock::Qpc));
+        assert_eq!(
+            s.stamp(PACKET, Some(stamp), now),
+            (stamp as i64, false, AudioClock::Qpc)
+        );
         assert_eq!(s.first, Some(Stamp::Qpc { lag: 150_000 }));
         // One zero stamp later on costs that packet only.
         let later = now + hns_of(480);
@@ -1209,11 +1302,19 @@ mod tests {
         let now = 500 * HNS_PER_SECOND;
         // WASAPI may flag the first packet after a start as a timestamp
         // error: it is placed from its arrival and the question stays open.
-        assert_eq!(s.stamp(PACKET, None, now), (now - hns_of(480), false, AudioClock::Qpc));
+        assert_eq!(
+            s.stamp(PACKET, None, now),
+            (now - hns_of(480), false, AudioClock::Qpc)
+        );
         assert_eq!((s.clock(), s.first, s.substituted), (None, None, 1));
         let later = now + hns_of(480);
         let stamp = (later - hns_of(480) - 20_000) as u64;
         assert_eq!(s.stamp(PACKET, Some(stamp), later).2, AudioClock::Qpc);
-        assert_eq!(s.first, Some(Stamp::Qpc { lag: hns_of(480) + 20_000 }));
+        assert_eq!(
+            s.first,
+            Some(Stamp::Qpc {
+                lag: hns_of(480) + 20_000
+            })
+        );
     }
 }

@@ -118,7 +118,10 @@ At least one output file must be specified
 
     #[test]
     fn zero_duration_is_unknown_not_zero() {
-        assert_eq!(parse_duration_s("  Duration: 00:00:00.00, start: 0.0\n"), None);
+        assert_eq!(
+            parse_duration_s("  Duration: 00:00:00.00, start: 0.0\n"),
+            None
+        );
     }
 
     #[test]

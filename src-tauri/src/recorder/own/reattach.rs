@@ -55,7 +55,10 @@ pub const RESOURCES_INVALIDATED: u32 = 0x8889_0026;
 /// Whether a capture that failed with `hresult` is its device going away,
 /// which is waited out, as against a failure that ends the source.
 pub fn recoverable(hresult: Option<u32>) -> bool {
-    matches!(hresult, Some(DEVICE_INVALIDATED | SERVICE_NOT_RUNNING | RESOURCES_INVALIDATED))
+    matches!(
+        hresult,
+        Some(DEVICE_INVALIDATED | SERVICE_NOT_RUNNING | RESOURCES_INVALIDATED)
+    )
 }
 
 /// The first try comes half a second after the loss: long enough for Windows
@@ -88,7 +91,10 @@ impl Default for Retry {
 
 impl Retry {
     pub fn new() -> Retry {
-        Retry { next: FIRST_TRY, attempts: 0 }
+        Retry {
+            next: FIRST_TRY,
+            attempts: 0,
+        }
     }
 
     /// Whether an attempt is due `since` the loss.
@@ -101,7 +107,11 @@ impl Retry {
     /// one due at once.
     pub fn failed(&mut self, since: Duration) {
         self.attempts += 1;
-        let step = if since < SLOW_AFTER { RETRY } else { SLOW_RETRY };
+        let step = if since < SLOW_AFTER {
+            RETRY
+        } else {
+            SLOW_RETRY
+        };
         self.next = since + step;
     }
 }
@@ -144,13 +154,21 @@ impl Outage {
     /// A loss that began mid-recording.
     #[cfg(test)]
     pub fn new(lost: i64, back: Option<i64>, reason: impl Into<String>) -> Outage {
-        Outage { lost, back, reason: reason.into(), at_start: false, stand_in: false }
+        Outage {
+            lost,
+            back,
+            reason: reason.into(),
+            at_start: false,
+            stand_in: false,
+        }
     }
 
     /// How long the device was away, or `None` while it still is.
     pub fn length(&self) -> Option<Duration> {
         let back = self.back?;
-        Some(Duration::from_nanos(u64::try_from(back - self.lost).unwrap_or(0) * 100))
+        Some(Duration::from_nanos(
+            u64::try_from(back - self.lost).unwrap_or(0) * 100,
+        ))
     }
 }
 
@@ -235,7 +253,10 @@ mod tests {
         let gone = Outage::new(8_000 * MS, None, "x");
         assert_eq!(gone.length(), None);
         // One that never came back counts to the end.
-        assert_eq!(silent_for(&[back.clone(), gone], 30_000 * MS), Duration::from_secs(13 + 22));
+        assert_eq!(
+            silent_for(&[back.clone(), gone], 30_000 * MS),
+            Duration::from_secs(13 + 22)
+        );
         assert_eq!(silent_for(&[back], 0), Duration::from_secs(13));
         assert_eq!(silent_for(&[], 0), Duration::ZERO);
     }

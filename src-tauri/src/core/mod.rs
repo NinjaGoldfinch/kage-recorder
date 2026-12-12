@@ -30,20 +30,18 @@ pub use dispatch::{command_names, dispatch, dispatch_blocking, is_async_command}
 
 mod cloud;
 pub use cloud::{
-    cloud_delete_vod, cloud_link_with_token, cloud_status, cloud_unlink, upload_cancel, upload_enqueue, upload_list,
-    upload_pause_all, upload_resume_all, upload_retry,
+    cloud_delete_vod, cloud_link_with_token, cloud_status, cloud_unlink, upload_cancel,
+    upload_enqueue, upload_list, upload_pause_all, upload_resume_all, upload_retry,
 };
 
 mod review;
 pub use review::{
     add_note, add_takeaway, create_objective, delete_note, delete_takeaway, get_game_review,
-    import_review_rows, list_objectives,
-    merge_blocks, open_game_for_recording, promote_takeaway, save_game_review,
-    set_objective_status, set_objective_ticked, split_block, update_note, update_objective,
-    update_takeaway,
+    import_review_rows, list_objectives, merge_blocks, open_game_for_recording, promote_takeaway,
+    save_game_review, set_objective_status, set_objective_ticked, split_block, update_note,
+    update_objective, update_takeaway,
 };
 
-use crate::{info, warn};
 use crate::db;
 use crate::lcu;
 use crate::recorder::audio::{AudioInputDevice, AudioPreset};
@@ -51,6 +49,7 @@ use crate::recorder::{CaptureStatus, RecordConfig, Recorder};
 use crate::state_machine;
 use crate::update::{self, CheckResult, UpdateRequest, UpdateStatus};
 use crate::{audio_tracks, retention};
+use crate::{info, warn};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -294,7 +293,10 @@ pub fn close_action(ctx: &Ctx) -> CloseAction {
     let prefs = match ctx.db.get_ui_prefs() {
         Ok(prefs) => prefs,
         Err(e) => {
-            warn!("core", "could not read {CLOSE_ACTION_KEY}, using the default: {e}");
+            warn!(
+                "core",
+                "could not read {CLOSE_ACTION_KEY}, using the default: {e}"
+            );
             return CloseAction::default();
         }
     };
@@ -404,7 +406,10 @@ pub fn notification_prefs(ctx: &Ctx) -> NotificationPrefs {
     match ctx.db.get_ui_prefs() {
         Ok(prefs) => NotificationPrefs::from_prefs(&prefs),
         Err(e) => {
-            warn!("core", "could not read notification prefs, using defaults: {e}");
+            warn!(
+                "core",
+                "could not read notification prefs, using defaults: {e}"
+            );
             NotificationPrefs::default()
         }
     }
@@ -545,9 +550,7 @@ impl Drop for CheckFile<'_> {
 /// while the recorder is held. The worker is released afterwards only if the
 /// state is `Idle`, the supervisor's own rule; with the client open it is left
 /// warm for the next game.
-pub async fn capture_check(
-    ctx: &Ctx,
-) -> Result<crate::capture_check::CaptureCheckOutcome, String> {
+pub async fn capture_check(ctx: &Ctx) -> Result<crate::capture_check::CaptureCheckOutcome, String> {
     let dir = ctx
         .check_dir
         .clone()
@@ -576,11 +579,17 @@ fn run_capture_check(
 
     // Read before the lock, so the database is never asked under it.
     let audio = db.get_audio_preset().unwrap_or_else(|e| {
-        warn!("capture-check", "could not read the audio preset ({e}), using the default");
+        warn!(
+            "capture-check",
+            "could not read the audio preset ({e}), using the default"
+        );
         Default::default()
     });
     let quality = db.get_video_quality().unwrap_or_else(|e| {
-        warn!("capture-check", "could not read the video quality ({e}), using the default");
+        warn!(
+            "capture-check",
+            "could not read the video quality ({e}), using the default"
+        );
         Default::default()
     });
     let video = crate::recorder::video::params(quality);
@@ -601,7 +610,10 @@ fn run_capture_check(
         seconds: check::CHECK_SECONDS,
     };
 
-    let _file = CheckFile { path: &path, dir: &own_dir };
+    let _file = CheckFile {
+        path: &path,
+        dir: &own_dir,
+    };
     // Made before the lock, which holds only the state read, `admit` and the
     // recorder's calls; the guard removes it on a refusal too.
     let made = std::fs::create_dir_all(&own_dir)
@@ -663,7 +675,10 @@ fn run_capture_check(
         report.verdict
     );
     for part in &report.parts {
-        info!("capture-check", "  {}: {:?}: {}", part.label, part.state, part.detail);
+        info!(
+            "capture-check",
+            "  {}: {:?}: {}", part.label, part.state, part.detail
+        );
     }
     Ok(CaptureCheckOutcome::Ran { report })
 }
@@ -1039,13 +1054,23 @@ pub fn set_audio_preset(ctx: &Ctx, preset: AudioPreset) -> Result<(), String> {
     // The name and container come from Windows, asked here, never from what the
     // window sent: they are how the microphone is found again when its endpoint
     // id changes. A lookup that fails never fails the save.
-    let looked_up = preset.mic_device_id().and_then(crate::recorder::devices::describe_input);
+    let looked_up = preset
+        .mic_device_id()
+        .and_then(crate::recorder::devices::describe_input);
     let previous = ctx.db.get_audio_preset().unwrap_or_default();
     let preset = preset.remember_mic(looked_up, &previous);
     if let Some(id) = preset.mic_device_id() {
         match &preset {
-            AudioPreset::GameMic { mic_name, mic_container_id, .. }
-            | AudioPreset::GameMicDiscord { mic_name, mic_container_id, .. } => crate::info!(
+            AudioPreset::GameMic {
+                mic_name,
+                mic_container_id,
+                ..
+            }
+            | AudioPreset::GameMicDiscord {
+                mic_name,
+                mic_container_id,
+                ..
+            } => crate::info!(
                 "settings",
                 "saved microphone {id}: name {}, container {}",
                 mic_name.as_deref().unwrap_or("(not read)"),

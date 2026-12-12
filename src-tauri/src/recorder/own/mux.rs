@@ -60,7 +60,9 @@ pub fn to_timescale(hns: i64, timescale: u32) -> u64 {
 /// SEI, as a sample of their own; those are not a frame, and the writer would
 /// refuse one as empty once the parameter sets were dropped from it.
 pub fn has_picture(access_unit: &[u8]) -> bool {
-    annex_b_nals(access_unit).iter().any(|nal| (1..=5).contains(&nal.first().map_or(0, |b| b & 0x1F)))
+    annex_b_nals(access_unit)
+        .iter()
+        .any(|nal| (1..=5).contains(&nal.first().map_or(0, |b| b & 0x1F)))
 }
 
 /// Whether the fragment is closed before a video frame: before every
@@ -128,7 +130,10 @@ impl Mux {
             headers: Vec::new(),
             in_fragment: 0,
             audio_next: vec![None; audio_tracks],
-            stats: MuxStats { audio_frames: vec![0; audio_tracks], ..MuxStats::default() },
+            stats: MuxStats {
+                audio_frames: vec![0; audio_tracks],
+                ..MuxStats::default()
+            },
         })
     }
 
@@ -174,13 +179,22 @@ impl Mux {
         if let Some(previous) = self.video.take() {
             // The gap to this frame; a repeated time keeps the encoder's own.
             let gap = pts.saturating_sub(previous.pts);
-            let duration = if gap == 0 { previous.duration } else { gap.min(u64::from(u32::MAX)) as u32 };
+            let duration = if gap == 0 {
+                previous.duration
+            } else {
+                gap.min(u64::from(u32::MAX)) as u32
+            };
             self.write_video(previous, duration)?;
         }
         if flush_before(keyframe, self.in_fragment) {
             self.flush()?;
         }
-        self.video = Some(PendingVideo { pts, duration: duration as u32, keyframe, bytes });
+        self.video = Some(PendingVideo {
+            pts,
+            duration: duration as u32,
+            keyframe,
+            bytes,
+        });
         Ok(())
     }
 
@@ -188,7 +202,10 @@ impl Mux {
     /// track, the mix), which the encoder stamped `time_hns`.
     pub fn audio(&mut self, track: usize, time_hns: i64, bytes: Vec<u8>) -> io::Result<()> {
         let Some(next) = self.audio_next.get_mut(track) else {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("no audio track {track}")));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no audio track {track}"),
+            ));
         };
         if bytes.is_empty() {
             self.stats.empty += 1;
@@ -252,7 +269,10 @@ impl Mux {
     }
 
     fn write_video(&mut self, frame: PendingVideo, duration: u32) -> io::Result<()> {
-        let writer = self.writer.as_mut().ok_or_else(|| io::Error::other("no file yet"))?;
+        let writer = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| io::Error::other("no file yet"))?;
         writer.write_sample(0, frame.pts, duration.max(1), frame.keyframe, &frame.bytes)?;
         self.in_fragment += 1;
         self.stats.video_frames += 1;
@@ -313,7 +333,11 @@ mod tests {
         // 60 fps on the tick grid is 1500 ticks of 90 kHz every frame, even
         // though a tick is not a whole number of 100 ns units.
         for k in 0..600 {
-            assert_eq!(to_timescale(tick(k), VIDEO_TIMESCALE), k as u64 * 1500, "tick {k}");
+            assert_eq!(
+                to_timescale(tick(k), VIDEO_TIMESCALE),
+                k as u64 * 1500,
+                "tick {k}"
+            );
         }
         assert_eq!(to_timescale(HNS_PER_SECOND, 48_000), 48_000);
         // An AAC frame at 48 kHz is 213 333.3 units of 100 ns.
@@ -321,12 +345,18 @@ mod tests {
         assert_eq!(to_timescale(-5, 90_000), 0);
         assert_eq!(to_timescale(0, 90_000), 0);
         // Hours in, without overflow.
-        assert_eq!(to_timescale(10 * 3600 * HNS_PER_SECOND, VIDEO_TIMESCALE), 10 * 3600 * 90_000);
+        assert_eq!(
+            to_timescale(10 * 3600 * HNS_PER_SECOND, VIDEO_TIMESCALE),
+            10 * 3600 * 90_000
+        );
     }
 
     #[test]
     fn a_fragment_closes_before_every_keyframe_but_the_first() {
-        assert!(!flush_before(true, 0), "the file's first keyframe opens the first fragment");
+        assert!(
+            !flush_before(true, 0),
+            "the file's first keyframe opens the first fragment"
+        );
         assert!(flush_before(true, 1));
         assert!(flush_before(true, 119));
         assert!(!flush_before(false, 1));
@@ -346,10 +376,17 @@ mod tests {
         let frame_hns = i64::from(AAC_FRAME) * HNS_PER_SECOND / 48_000;
         for k in 0..250 {
             let key = k % 120 == 0;
-            mux.video(tick(k), tick(k + 1) - tick(k), key, access_unit(key, k as u8)).unwrap();
+            mux.video(
+                tick(k),
+                tick(k + 1) - tick(k),
+                key,
+                access_unit(key, k as u8),
+            )
+            .unwrap();
             while audio_hns < tick(k + 1) {
                 for track in 0..3 {
-                    mux.audio(track, audio_hns, vec![0x21, track as u8, 3]).unwrap();
+                    mux.audio(track, audio_hns, vec![0x21, track as u8, 3])
+                        .unwrap();
                 }
                 audio_hns += frame_hns;
             }
@@ -359,13 +396,21 @@ mod tests {
         assert_eq!(stats.keyframes, 3);
         assert_eq!(stats.fragments, 3);
         assert_eq!(stats.dropped_before_keyframe, 0);
-        assert!(stats.audio_frames.iter().all(|&n| n == stats.audio_frames[0] && n > 0));
+        assert!(
+            stats
+                .audio_frames
+                .iter()
+                .all(|&n| n == stats.audio_frames[0] && n > 0)
+        );
 
         let summary = mp4::summarize(&mut std::fs::File::open(&path).unwrap()).unwrap();
         assert_eq!(summary.tracks, 4, "{summary:?}");
         assert_eq!(summary.audio_tracks, 3, "{summary:?}");
         assert_eq!(summary.complete_fragments, 3, "{summary:?}");
-        assert!(summary.mfra && summary.structurally_playable(), "{summary:?}");
+        assert!(
+            summary.mfra && summary.structurally_playable(),
+            "{summary:?}"
+        );
         assert_eq!(summary.truncated, None);
         // A finished file needs no repair.
         assert!(mp4::write::repair(&path).unwrap().already_complete);
@@ -380,12 +425,15 @@ mod tests {
         let mut mux = Mux::new(&path, 1, 48_000).unwrap();
         mux.audio(0, 0, vec![1, 2, 3]).unwrap();
         mux.audio(0, 213_333, vec![1, 2, 3]).unwrap();
-        mux.video(tick(0), tick(1), false, access_unit(false, 0)).unwrap();
+        mux.video(tick(0), tick(1), false, access_unit(false, 0))
+            .unwrap();
         assert!(!mux.is_open());
         assert!(!path.exists(), "no file before a keyframe");
-        mux.video(tick(1), tick(2) - tick(1), true, access_unit(true, 1)).unwrap();
+        mux.video(tick(1), tick(2) - tick(1), true, access_unit(true, 1))
+            .unwrap();
         assert!(mux.is_open() && path.exists());
-        mux.video(tick(2), tick(3) - tick(2), false, access_unit(false, 2)).unwrap();
+        mux.video(tick(2), tick(3) - tick(2), false, access_unit(false, 2))
+            .unwrap();
         let stats = mux.finish().unwrap();
         assert_eq!(stats.dropped_before_keyframe, 1);
         assert_eq!(stats.video_frames, 2);
@@ -447,11 +495,21 @@ mod tests {
         let path = scratch("video-only");
         let mut mux = Mux::new(&path, 0, 48_000).unwrap();
         for k in 0..10 {
-            mux.video(tick(k), tick(k + 1) - tick(k), k == 0, access_unit(k == 0, k as u8)).unwrap();
+            mux.video(
+                tick(k),
+                tick(k + 1) - tick(k),
+                k == 0,
+                access_unit(k == 0, k as u8),
+            )
+            .unwrap();
         }
         mux.finish().unwrap();
         let summary = mp4::summarize(&mut std::fs::File::open(&path).unwrap()).unwrap();
-        assert_eq!((summary.tracks, summary.audio_tracks), (1, 0), "{summary:?}");
+        assert_eq!(
+            (summary.tracks, summary.audio_tracks),
+            (1, 0),
+            "{summary:?}"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -463,7 +521,13 @@ mod tests {
         let mut mux = Mux::new(&path, 2, 48_000).unwrap();
         for k in 0..300 {
             let key = k % 120 == 0;
-            mux.video(tick(k), tick(k + 1) - tick(k), key, access_unit(key, k as u8)).unwrap();
+            mux.video(
+                tick(k),
+                tick(k + 1) - tick(k),
+                key,
+                access_unit(key, k as u8),
+            )
+            .unwrap();
             if k % 4 == 0 {
                 mux.audio(0, tick(k), vec![9]).unwrap();
                 mux.audio(1, tick(k), vec![8]).unwrap();
@@ -476,7 +540,10 @@ mod tests {
         let repaired = mp4::write::repair(&path).unwrap();
         assert_eq!(repaired.fragments, 2);
         let summary = mp4::summarize(&mut std::fs::File::open(&path).unwrap()).unwrap();
-        assert!(summary.mfra && summary.structurally_playable(), "{summary:?}");
+        assert!(
+            summary.mfra && summary.structurally_playable(),
+            "{summary:?}"
+        );
         assert_eq!((summary.tracks, summary.audio_tracks), (3, 2));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

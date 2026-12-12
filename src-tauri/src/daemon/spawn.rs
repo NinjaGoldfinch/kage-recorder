@@ -110,7 +110,11 @@ where
         ));
     }
 
-    info!("daemon", "no daemon is listening on {}; starting one", endpoint.display());
+    info!(
+        "daemon",
+        "no daemon is listening on {}; starting one",
+        endpoint.display()
+    );
     let mut child = start()?;
 
     // `Instant` rather than a fixed attempt count: what matters is how long a
@@ -139,7 +143,10 @@ where
         && let Ok(Some(status)) = child.try_wait()
     {
         let log_name = crate::log::Process::Daemon.file_name();
-        warn!("daemon", "the daemon exited immediately ({status}); see {log_name}");
+        warn!(
+            "daemon",
+            "the daemon exited immediately ({status}); see {log_name}"
+        );
         return Err(io::Error::other(format!(
             "the recorder exited straight away ({status}). Its log is in \
              app_data_dir()/logs/{log_name}"
@@ -266,15 +273,19 @@ pub fn start_ui() -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::daemon::rpc::Listener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A unique endpoint per test, for the reason `rpc`'s own tests spell out:
     /// on Windows the namespace is shared with any daemon already running on
     /// the machine.
     fn test_endpoint() -> std::path::PathBuf {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let unique = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let unique = format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
 
         #[cfg(windows)]
         {
@@ -294,7 +305,9 @@ mod tests {
     #[tokio::test]
     async fn a_daemon_that_answers_is_not_started_again() {
         let endpoint = test_endpoint();
-        let _listener = Listener::bind(&endpoint).unwrap().expect("a fresh endpoint is free");
+        let _listener = Listener::bind(&endpoint)
+            .unwrap()
+            .expect("a fresh endpoint is free");
 
         let started = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&started);
@@ -304,8 +317,15 @@ mod tests {
         })
         .await;
 
-        assert!(stream.is_ok(), "an answering daemon should just be connected to");
-        assert_eq!(started.load(Ordering::Relaxed), 0, "nothing should have been started");
+        assert!(
+            stream.is_ok(),
+            "an answering daemon should just be connected to"
+        );
+        assert_eq!(
+            started.load(Ordering::Relaxed),
+            0,
+            "nothing should have been started"
+        );
     }
 
     /// The recovery path: nothing is listening, so one is started and then
@@ -326,8 +346,14 @@ mod tests {
         })
         .await;
 
-        assert!(stream.is_ok(), "the daemon came up and should have been connected to");
-        assert!(held.lock().unwrap().is_some(), "the stand-in daemon bound the endpoint");
+        assert!(
+            stream.is_ok(),
+            "the daemon came up and should have been connected to"
+        );
+        assert!(
+            held.lock().unwrap().is_some(),
+            "the stand-in daemon bound the endpoint"
+        );
     }
 
     /// A spawn that cannot even be launched is reported straight away rather
@@ -339,12 +365,19 @@ mod tests {
         let started = std::time::Instant::now();
 
         let result = connect_or_start_with(&endpoint, Duration::from_secs(30), true, || {
-            Err(io::Error::new(io::ErrorKind::NotFound, "no such executable"))
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no such executable",
+            ))
         })
         .await;
 
         let error = result.err().expect("a failed spawn is an error");
-        assert_eq!(error.kind(), io::ErrorKind::NotFound, "the spawn's own error survives");
+        assert_eq!(
+            error.kind(),
+            io::ErrorKind::NotFound,
+            "the spawn's own error survives"
+        );
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "a failed spawn must not wait out the timeout"
@@ -377,8 +410,14 @@ mod tests {
         })
         .await;
 
-        assert_eq!(result.err().map(|e| e.kind()), Some(io::ErrorKind::NotConnected));
-        assert!(started.elapsed() < Duration::from_secs(5), "it must not wait out the timeout");
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(io::ErrorKind::NotConnected)
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "it must not wait out the timeout"
+        );
     }
 
     /// And a daemon that was started but never came up gives up, rather than

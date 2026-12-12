@@ -4,7 +4,7 @@
 //! existing one is never edited: shipped builds have already run it, and
 //! `user_version` follows from the list's length.
 
-use rusqlite_migration::{Migrations, M};
+use rusqlite_migration::{M, Migrations};
 use std::sync::LazyLock;
 
 /// The migration list, paired with its own length. Bundled rather than

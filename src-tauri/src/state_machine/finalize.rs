@@ -6,7 +6,9 @@
 //! is `Supervisor::stop_recording`, which reads those, calls [`decide`], and
 //! stores the result with `Db::finalize_recording`.
 
-use super::supervisor::{marker_row, sample_row, RecordingDiagnostics, SessionMarker, SessionSample};
+use super::supervisor::{
+    RecordingDiagnostics, SessionMarker, SessionSample, marker_row, sample_row,
+};
 use crate::db::{self, finalize::Finalize};
 use crate::lcu::GameIdentity;
 use crate::live_client::{LiveSummary, Scoreboard};
@@ -81,8 +83,18 @@ pub struct ToStore {
 
 /// The steps a finalized recording owes, from what the finalize knows.
 fn settle_states(remux: StepState, has_samples: bool, has_game: bool) -> States {
-    let pending = |owed| if owed { StepState::Pending } else { StepState::NotNeeded };
-    States { remux, trim: pending(has_samples), summary: pending(has_game) }
+    let pending = |owed| {
+        if owed {
+            StepState::Pending
+        } else {
+            StepState::NotNeeded
+        }
+    };
+    States {
+        remux,
+        trim: pending(has_samples),
+        summary: pending(has_game),
+    }
 }
 
 pub(super) fn decide(
@@ -174,7 +186,9 @@ pub(super) fn decide(
         audio_tracks_json,
         diagnostics_json,
         // Serialization failing costs the scoreboard and nothing else.
-        scoreboard_json: scoreboard.as_ref().and_then(|s| serde_json::to_string(s).ok()),
+        scoreboard_json: scoreboard
+            .as_ref()
+            .and_then(|s| serde_json::to_string(s).ok()),
         cs: scoreboard
             .as_ref()
             .and_then(|s| s.players.iter().find(|p| p.is_us))
@@ -201,7 +215,11 @@ pub(super) fn decide(
         champion: live.champion.clone(),
         matchup: scoreboard.as_ref().and_then(db::review::lane_opponent),
         result: live.win.map(|w| {
-            if w { db::review::GameResult::Win } else { db::review::GameResult::Loss }
+            if w {
+                db::review::GameResult::Win
+            } else {
+                db::review::GameResult::Loss
+            }
         }),
         ended_at: Some(ended_at),
     };
@@ -241,7 +259,10 @@ mod tests {
     fn output() -> RecordingOutput {
         RecordingOutput {
             path: PathBuf::from("out/game.mp4"),
-            audio: AudioLayout { sources: vec![], tracks: vec![] },
+            audio: AudioLayout {
+                sources: vec![],
+                tracks: vec![],
+            },
             problems: vec![],
             duration_s: None,
             remux: StepState::NotNeeded,
@@ -308,39 +329,101 @@ mod tests {
         assert_eq!(s.write.row.finished_at, Some(NOW));
         assert_eq!(s.write.row.size_bytes, 4096);
         assert_eq!(s.write.markers.len(), 1);
-        assert_eq!((s.write.markers[0].kind.as_str(), s.write.markers[0].video_time_s), ("kill", 62.0));
-        assert_eq!((s.write.samples.len(), s.write.samples[0].our_gold), (1, Some(1500.0)));
+        assert_eq!(
+            (
+                s.write.markers[0].kind.as_str(),
+                s.write.markers[0].video_time_s
+            ),
+            ("kill", 62.0)
+        );
+        assert_eq!(
+            (s.write.samples.len(), s.write.samples[0].our_gold),
+            (1, Some(1500.0))
+        );
         assert_eq!(s.session_markers.len(), 1, "kept for last_finalized");
         let d = diagnostics(&s);
         assert_eq!((d.markers, d.samples, d.polls), (1, 1, 40));
-        assert_eq!((d.backend.as_str(), d.alignment_offset_s), ("stub", Some(12.0)));
+        assert_eq!(
+            (d.backend.as_str(), d.alignment_offset_s),
+            ("stub", Some(12.0))
+        );
     }
 
     #[test]
     fn no_session_is_written_by_path_from_now_and_the_supervisors_identity() {
-        let identity = GameIdentity { game_id: Some(99), queue_id: Some(420), is_custom: false };
-        let ctx = Context { pending_game: identity, elapsed_s: None, ..ctx() };
+        let identity = GameIdentity {
+            game_id: Some(99),
+            queue_id: Some(420),
+            is_custom: false,
+        };
+        let ctx = Context {
+            pending_game: identity,
+            elapsed_s: None,
+            ..ctx()
+        };
 
         let s = stored(decide(None, Ok(output()), &ctx));
 
         assert_eq!((s.write.opened, s.write.game_id), (None, None));
         assert_eq!(s.write.row.started_at, NOW);
         assert!(s.write.markers.is_empty() && s.write.samples.is_empty());
-        assert_eq!((s.write.row.game_id, s.write.row.queue), (Some(99), Some(420)));
+        assert_eq!(
+            (s.write.row.game_id, s.write.row.queue),
+            (Some(99), Some(420))
+        );
         let d = diagnostics(&s);
-        assert_eq!((d.polls, d.ever_matched, d.unreadable_at_end), (0, false, None));
+        assert_eq!(
+            (d.polls, d.ever_matched, d.unreadable_at_end),
+            (0, false, None)
+        );
         assert_eq!(s.write.row.duration_s, None);
-        assert_eq!(s.write.facts.ended_at, Some(NOW), "no duration: the end is now");
+        assert_eq!(
+            s.write.facts.ended_at,
+            Some(NOW),
+            "no duration: the end is now"
+        );
     }
 
     #[test]
     fn the_steps_the_recording_owes_follow_its_samples_its_game_and_its_remux() {
-        let game = GameIdentity { game_id: Some(9), queue_id: None, is_custom: false };
+        let game = GameIdentity {
+            game_id: Some(9),
+            queue_id: None,
+            is_custom: false,
+        };
         let cases = [
-            ("samples and a game", true, Some(9), StepState::Done, StepState::Pending, StepState::Pending),
-            ("no samples, nothing to trim by", false, Some(9), StepState::Done, StepState::NotNeeded, StepState::Pending),
-            ("no game, nothing to ask the client", true, None, StepState::Done, StepState::Pending, StepState::NotNeeded),
-            ("neither", false, None, StepState::Failed, StepState::NotNeeded, StepState::NotNeeded),
+            (
+                "samples and a game",
+                true,
+                Some(9),
+                StepState::Done,
+                StepState::Pending,
+                StepState::Pending,
+            ),
+            (
+                "no samples, nothing to trim by",
+                false,
+                Some(9),
+                StepState::Done,
+                StepState::NotNeeded,
+                StepState::Pending,
+            ),
+            (
+                "no game, nothing to ask the client",
+                true,
+                None,
+                StepState::Done,
+                StepState::Pending,
+                StepState::NotNeeded,
+            ),
+            (
+                "neither",
+                false,
+                None,
+                StepState::Failed,
+                StepState::NotNeeded,
+                StepState::NotNeeded,
+            ),
         ];
         for (name, samples, game_id, remux, trim, summary) in cases {
             let mut record = session();
@@ -352,7 +435,15 @@ mod tests {
 
             let s = stored(decide(Some(record), Ok(out), &ctx()));
 
-            assert_eq!(s.write.settle, States { remux, trim, summary }, "{name}");
+            assert_eq!(
+                s.write.settle,
+                States {
+                    remux,
+                    trim,
+                    summary
+                },
+                "{name}"
+            );
         }
     }
 
@@ -370,7 +461,10 @@ mod tests {
 
     #[test]
     fn the_files_own_duration_wins_over_the_time_since_the_start() {
-        let out = RecordingOutput { duration_s: Some(30.0), ..output() };
+        let out = RecordingOutput {
+            duration_s: Some(30.0),
+            ..output()
+        };
 
         let s = stored(decide(Some(session()), Ok(out), &ctx()));
 
@@ -388,7 +482,10 @@ mod tests {
 
     #[test]
     fn the_video_bitrate_is_stored_and_left_out_when_unknown() {
-        let out = RecordingOutput { video_bitrate_bps: Some(5_000_000), ..output() };
+        let out = RecordingOutput {
+            video_bitrate_bps: Some(5_000_000),
+            ..output()
+        };
         let s = stored(decide(Some(session()), Ok(out), &ctx()));
         assert_eq!(diagnostics(&s).video_bitrate_bps, Some(5_000_000));
 
@@ -407,29 +504,65 @@ mod tests {
 
     #[test]
     fn capture_problems_are_carried_and_stored_with_the_windows_build() {
-        let problem = CaptureProblem::NotStarted { reason: "no device".into() };
-        let out = RecordingOutput { problems: vec![problem.clone()], ..output() };
-        let ctx = Context { windows_build: Some(26100), ..ctx() };
+        let problem = CaptureProblem::NotStarted {
+            reason: "no device".into(),
+        };
+        let out = RecordingOutput {
+            problems: vec![problem.clone()],
+            ..output()
+        };
+        let ctx = Context {
+            windows_build: Some(26100),
+            ..ctx()
+        };
 
         let s = stored(decide(Some(session()), Ok(out), &ctx));
 
-        assert_eq!((s.problems.clone(), s.windows_build), (vec![problem.clone()], Some(26100)));
+        assert_eq!(
+            (s.problems.clone(), s.windows_build),
+            (vec![problem.clone()], Some(26100))
+        );
         let d = diagnostics(&s);
-        assert_eq!((d.capture_problems, d.windows_build), (vec![problem], Some(26100)));
+        assert_eq!(
+            (d.capture_problems, d.windows_build),
+            (vec![problem], Some(26100))
+        );
     }
 
     #[test]
     fn the_identities_absorb_each_other_and_an_empty_read_erases_nothing() {
-        let id = |game_id, queue_id| GameIdentity { game_id, queue_id, is_custom: false };
+        let id = |game_id, queue_id| GameIdentity {
+            game_id,
+            queue_id,
+            is_custom: false,
+        };
         let cases = [
-            ("an empty supervisor erases nothing", id(Some(1), Some(420)), id(None, None), id(Some(1), Some(420))),
-            ("the supervisor fills what the session never read", id(Some(1), None), id(None, Some(450)), id(Some(1), Some(450))),
-            ("a newer read replaces", id(Some(1), Some(420)), id(Some(2), Some(450)), id(Some(2), Some(450))),
+            (
+                "an empty supervisor erases nothing",
+                id(Some(1), Some(420)),
+                id(None, None),
+                id(Some(1), Some(420)),
+            ),
+            (
+                "the supervisor fills what the session never read",
+                id(Some(1), None),
+                id(None, Some(450)),
+                id(Some(1), Some(450)),
+            ),
+            (
+                "a newer read replaces",
+                id(Some(1), Some(420)),
+                id(Some(2), Some(450)),
+                id(Some(2), Some(450)),
+            ),
         ];
         for (name, session_game, pending_game, expected) in cases {
             let mut record = session();
             record.game = session_game;
-            let ctx = Context { pending_game, ..ctx() };
+            let ctx = Context {
+                pending_game,
+                ..ctx()
+            };
 
             let s = stored(decide(Some(record), Ok(output()), &ctx));
 
@@ -454,7 +587,10 @@ mod tests {
         };
         let mut record = session();
         record.scoreboard = Some(Scoreboard {
-            players: vec![player("Ahri", "ORDER", true, 187), player("Zed", "CHAOS", false, 150)],
+            players: vec![
+                player("Ahri", "ORDER", true, 187),
+                player("Zed", "CHAOS", false, 150),
+            ],
             our_team: Some("ORDER".into()),
             our_runes: None,
         });
@@ -462,7 +598,14 @@ mod tests {
         let s = stored(decide(Some(record), Ok(output()), &ctx()));
 
         assert_eq!(s.write.row.cs, Some(187));
-        assert!(s.write.row.scoreboard_json.as_ref().unwrap().contains("Zed"));
+        assert!(
+            s.write
+                .row
+                .scoreboard_json
+                .as_ref()
+                .unwrap()
+                .contains("Zed")
+        );
         assert_eq!(s.write.facts.matchup.as_deref(), Some("Zed"));
     }
 
@@ -477,7 +620,11 @@ mod tests {
             let mut record = session();
             record.live = LiveSummary {
                 champion: Some("Ahri".into()),
-                kda: Some(Kda { kills: 4, deaths: 1, assists: 9 }),
+                kda: Some(Kda {
+                    kills: 4,
+                    deaths: 1,
+                    assists: 9,
+                }),
                 win,
                 ..Default::default()
             };

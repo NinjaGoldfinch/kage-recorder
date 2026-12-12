@@ -192,7 +192,12 @@ impl Worker {
         if let Err(e) = reader {
             return Err(worker.bury(&format!("could not start its reader thread: {e}")));
         }
-        match worker.ask(&Request::Hello { protocol: PROTOCOL_VERSION }, HELLO_WAIT)? {
+        match worker.ask(
+            &Request::Hello {
+                protocol: PROTOCOL_VERSION,
+            },
+            HELLO_WAIT,
+        )? {
             Reply::Hello { protocol, .. } if protocol == PROTOCOL_VERSION => Ok(worker),
             other => Err(worker.bury(&format!("answered the handshake with {other:?}"))),
         }
@@ -238,7 +243,8 @@ impl Worker {
         if self.exited.is_none() {
             self.exited = self.child.try_wait().ok().flatten();
         }
-        self.exited.map(|status| format!("capture worker pid {} {}", self.pid(), ended(status)))
+        self.exited
+            .map(|status| format!("capture worker pid {} {}", self.pid(), ended(status)))
     }
 
     /// Whether the worker has gone: its process has exited, or it has closed
@@ -285,7 +291,9 @@ impl Worker {
         if self.exited.is_none() {
             self.wait_or_kill(EXIT_GRACE);
         }
-        let how = self.exited.map_or_else(|| "could not be waited for".to_string(), ended);
+        let how = self
+            .exited
+            .map_or_else(|| "could not be waited for".to_string(), ended);
         format!("capture worker pid {} {what}; it {how}", self.pid())
     }
 
@@ -385,7 +393,11 @@ mod tests {
     fn the_handshake_then_a_clean_shutdown() {
         let script = format!("read l; echo '{HELLO}'; read l; exit 0");
         let worker = spawn(&script).expect("handshake");
-        assert!(worker.shut_down(Duration::from_secs(5)).contains("exited cleanly"));
+        assert!(
+            worker
+                .shut_down(Duration::from_secs(5))
+                .contains("exited cleanly")
+        );
     }
 
     /// `shut_down` sends `Release` itself, before closing the pipe, and waits
@@ -410,13 +422,18 @@ mod tests {
         let started = Instant::now();
         let how = worker.shut_down(Duration::from_millis(200));
         assert!(!how.contains("exited cleanly"), "{how}");
-        assert!(started.elapsed() < Duration::from_secs(10), "waited for the worker");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited for the worker"
+        );
     }
 
     #[test]
     fn a_wrong_protocol_is_refused_at_spawn() {
         let script = r#"read l; echo '{"type":"hello","protocol":99,"pid":1,"version":"x"}'"#;
-        let Err(why) = spawn(script) else { panic!("accepted") };
+        let Err(why) = spawn(script) else {
+            panic!("accepted")
+        };
         assert!(why.contains("handshake"), "{why}");
     }
 
@@ -426,7 +443,9 @@ mod tests {
     fn a_worker_that_dies_is_reported_with_its_exit_code() {
         let script = format!("read l; echo '{HELLO}'; read l; exit 7");
         let mut worker = spawn(&script).expect("handshake");
-        let why = worker.ask(&Request::Stop, Duration::from_secs(5)).unwrap_err();
+        let why = worker
+            .ask(&Request::Stop, Duration::from_secs(5))
+            .unwrap_err();
         assert!(why.contains("closed its pipe"), "{why}");
         assert!(why.contains("code 7"), "{why}");
         assert!(worker.exited().is_some());
@@ -438,9 +457,14 @@ mod tests {
         let script = format!("read l; echo '{HELLO}'; read l; sleep 30");
         let mut worker = spawn(&script).expect("handshake");
         let started = Instant::now();
-        let why = worker.ask(&Request::Prepare, Duration::from_millis(200)).unwrap_err();
+        let why = worker
+            .ask(&Request::Prepare, Duration::from_millis(200))
+            .unwrap_err();
         assert!(why.contains("did not answer"), "{why}");
-        assert!(started.elapsed() < Duration::from_secs(10), "waited for the sleep");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited for the sleep"
+        );
     }
 
     /// A worker that died between calls is noticed before the next one.
@@ -471,7 +495,9 @@ mod tests {
         let script = format!("read l; echo '{HELLO}'; sleep 0.2; exit 1");
         let mut worker = Worker::spawn_command(fake(&script), Some(on_close)).expect("handshake");
         assert_eq!(worker.gone(), None, "gone before it exited");
-        heard.recv_timeout(Duration::from_secs(5)).expect("on_close was never called");
+        heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("on_close was never called");
         let why = worker.gone().expect("closed, so gone");
         assert!(why.contains("code 1"), "{why}");
     }
@@ -489,9 +515,18 @@ mod tests {
         let mut worker = Worker::spawn_command(fake(&script), Some(on_close)).expect("handshake");
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(worker.gone(), None);
-        assert!(heard.try_recv().is_err(), "announced a worker that is still up");
-        assert!(worker.shut_down(Duration::from_secs(5)).contains("exited cleanly"));
-        heard.recv_timeout(Duration::from_secs(5)).expect("on_close after the release");
+        assert!(
+            heard.try_recv().is_err(),
+            "announced a worker that is still up"
+        );
+        assert!(
+            worker
+                .shut_down(Duration::from_secs(5))
+                .contains("exited cleanly")
+        );
+        heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("on_close after the release");
     }
 
     #[test]
@@ -506,7 +541,9 @@ mod tests {
     /// with the software override set to exactly `1`, and exits 5 otherwise.
     fn needs_override() -> Command {
         let var = select::FORCE_SOFTWARE_ENV;
-        fake(&format!(r#"read l; [ "${{{var}:-unset}}" = 1 ] || exit 5; echo '{HELLO}'; read l"#))
+        fake(&format!(
+            r#"read l; [ "${{{var}:-unset}}" = 1 ] || exit 5; echo '{HELLO}'; read l"#
+        ))
     }
 
     /// The daemon's decision reaches the worker process: set when honoured,
@@ -516,7 +553,11 @@ mod tests {
         let mut command = needs_override();
         pass_software_override(&mut command, true);
         let worker = Worker::spawn_command(command, None).expect("the worker saw the override");
-        assert!(worker.shut_down(Duration::from_secs(5)).contains("exited cleanly"));
+        assert!(
+            worker
+                .shut_down(Duration::from_secs(5))
+                .contains("exited cleanly")
+        );
     }
 
     /// And removed when not, so a worker cannot pick up a value its daemon

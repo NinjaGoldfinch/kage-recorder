@@ -63,11 +63,21 @@ pub struct SourceError {
 
 impl SourceError {
     pub fn find(reason: impl Into<String>) -> SourceError {
-        SourceError { stage: Stage::Find, reason: reason.into(), hresult: None, wait: false }
+        SourceError {
+            stage: Stage::Find,
+            reason: reason.into(),
+            hresult: None,
+            wait: false,
+        }
     }
 
     pub fn open(reason: impl Into<String>) -> SourceError {
-        SourceError { stage: Stage::Open, reason: reason.into(), hresult: None, wait: false }
+        SourceError {
+            stage: Stage::Open,
+            reason: reason.into(),
+            hresult: None,
+            wait: false,
+        }
     }
 
     /// The same error, with the HRESULT of the call that failed.
@@ -118,7 +128,11 @@ pub fn not_opened(kind: &AudioSourceKind, error: &SourceError) -> Option<Capture
     is_failure(kind, error.stage).then(|| {
         let source = source_name(kind);
         let explained = explain(&source, &error.reason);
-        CaptureProblem::SourceFailed { source, reason: error.reason.clone(), explained }
+        CaptureProblem::SourceFailed {
+            source,
+            reason: error.reason.clone(),
+            explained,
+        }
     })
 }
 
@@ -178,7 +192,9 @@ pub fn substituted(
         "the configured microphone {saved} was not active ({why}); Windows default, {used_name} \
          ({used_id}), was recorded{from}"
     );
-    let who = saved_name.filter(|n| !n.is_empty()).map_or(String::new(), |n| format!(" {n}"));
+    let who = saved_name
+        .filter(|n| !n.is_empty())
+        .map_or(String::new(), |n| format!(" {n}"));
     CaptureProblem::SourceSubstituted {
         source: "microphone".to_string(),
         reason,
@@ -210,7 +226,11 @@ pub fn explain(source: &str, reason: &str) -> Option<Explained> {
             "microphone" => "the microphone was disconnected",
             _ => "the output device was disconnected",
         };
-        return Some(Explained { text: text.to_string(), fix: None, report: false });
+        return Some(Explained {
+            text: text.to_string(),
+            fix: None,
+            report: false,
+        });
     }
     if source == "microphone" && codes.contains(&ACCESS_DENIED) {
         return Some(Explained {
@@ -231,7 +251,10 @@ fn hresults(reason: &str) -> Vec<u32> {
         .skip(1)
         .filter_map(|rest| {
             let digits = rest.get(..8)?;
-            let next_is_hex = rest[8..].chars().next().is_some_and(|c| c.is_ascii_hexdigit());
+            let next_is_hex = rest[8..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_hexdigit());
             if next_is_hex || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
                 return None;
             }
@@ -264,7 +287,9 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
     let back = last.back.map(at);
     let how = match (last.at_start, &back, last.stand_in) {
         (true, Some(back), false) => {
-            format!("its device was not connected when the recording started, and was captured from {back}")
+            format!(
+                "its device was not connected when the recording started, and was captured from {back}"
+            )
         }
         (true, Some(back), true) => format!(
             "its device was not connected when the recording started, and Windows default was \
@@ -274,7 +299,9 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
             "its device was not connected when the recording started, and never was".to_string()
         }
         (false, Some(back), true) => {
-            format!("its device went away and Windows default was captured in its place from {back}")
+            format!(
+                "its device went away and Windows default was captured in its place from {back}"
+            )
         }
         (false, Some(_), false) => {
             "its device went away and was captured again when it came back".to_string()
@@ -289,15 +316,17 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
         ""
     };
     let reason = format!("silent {spans}: {how}{also} ({})", last.reason);
-    Some(if last.at_start && name == "microphone" && last.reason.contains(NOT_CONNECTED) {
-        CaptureProblem::SourceEnded {
-            source: name.to_string(),
-            reason,
-            explained: Some(not_connected()),
-        }
-    } else {
-        ended(name, &reason)
-    })
+    Some(
+        if last.at_start && name == "microphone" && last.reason.contains(NOT_CONNECTED) {
+            CaptureProblem::SourceEnded {
+                source: name.to_string(),
+                reason,
+                explained: Some(not_connected()),
+            }
+        } else {
+            ended(name, &reason)
+        },
+    )
 }
 
 /// What the daemon heard back from a stop, reduced to what decides whether the
@@ -314,7 +343,10 @@ pub enum StopAnswer<'a> {
     /// No answer: the worker died, with why if the daemon saw it go, and
     /// how far into the recording the file it left reaches, if that could be
     /// read.
-    WorkerGone { why: Option<&'a str>, at_s: Option<f64> },
+    WorkerGone {
+        why: Option<&'a str>,
+        at_s: Option<f64>,
+    },
 }
 
 /// The problem a stop whose file is being kept amounts to, or `None` for a
@@ -334,7 +366,10 @@ pub fn stop_problem(answer: StopAnswer) -> Option<CaptureProblem> {
             None,
         ),
         StopAnswer::WorkerGone { why, at_s } => {
-            let at = at_s.map_or_else(|| "mid-recording".to_string(), |s| format!("at {}", clock(s)));
+            let at = at_s.map_or_else(
+                || "mid-recording".to_string(),
+                |s| format!("at {}", clock(s)),
+            );
             let reason = match why {
                 Some(why) => format!("the capture worker stopped {at}: {why}"),
                 None => format!("the capture worker stopped {at}"),
@@ -356,7 +391,11 @@ pub fn stop_problem(answer: StopAnswer) -> Option<CaptureProblem> {
 pub fn clock(seconds: f64) -> String {
     let whole = seconds.max(0.0) as u64;
     let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
 }
 
 #[cfg(test)]
@@ -366,10 +405,20 @@ mod tests {
     fn every_kind() -> Vec<AudioSourceKind> {
         vec![
             AudioSourceKind::Game,
-            AudioSourceKind::Microphone { device_id: None, name: None, container_id: None },
-            AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()), name: None, container_id: None },
+            AudioSourceKind::Microphone {
+                device_id: None,
+                name: None,
+                container_id: None,
+            },
+            AudioSourceKind::Microphone {
+                device_id: Some("{0.0.1.00000000}.{abc}".into()),
+                name: None,
+                container_id: None,
+            },
             AudioSourceKind::Desktop,
-            AudioSourceKind::Application { exe: "Discord.exe".into() },
+            AudioSourceKind::Application {
+                exe: "Discord.exe".into(),
+            },
         ]
     }
 
@@ -393,19 +442,40 @@ mod tests {
 
     #[test]
     fn discord_not_running_is_said_nowhere_but_the_log() {
-        let discord = AudioSourceKind::Application { exe: "Discord.exe".into() };
-        assert_eq!(not_opened(&discord, &SourceError::find("no Discord.exe process is running")), None);
-        let mic = AudioSourceKind::Microphone { device_id: None, name: None, container_id: None };
+        let discord = AudioSourceKind::Application {
+            exe: "Discord.exe".into(),
+        };
         assert_eq!(
-            not_opened(&mic, &SourceError::find("there is no default microphone: Element not found. (0x80070490)")),
+            not_opened(
+                &discord,
+                &SourceError::find("no Discord.exe process is running")
+            ),
             None
         );
-        assert_eq!(not_opened(&AudioSourceKind::Desktop, &SourceError::find("no output")), None);
+        let mic = AudioSourceKind::Microphone {
+            device_id: None,
+            name: None,
+            container_id: None,
+        };
+        assert_eq!(
+            not_opened(
+                &mic,
+                &SourceError::find(
+                    "there is no default microphone: Element not found. (0x80070490)"
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            not_opened(&AudioSourceKind::Desktop, &SourceError::find("no output")),
+            None
+        );
     }
 
     #[test]
     fn a_refused_process_loopback_is_a_problem_carrying_the_call() {
-        let reason = "process-loopback activation for PID 4242 was refused: Access is denied. (0x80070005)";
+        let reason =
+            "process-loopback activation for PID 4242 was refused: Access is denied. (0x80070005)";
         assert_eq!(
             not_opened(&AudioSourceKind::Game, &SourceError::open(reason)),
             Some(CaptureProblem::SourceFailed {
@@ -414,7 +484,9 @@ mod tests {
                 explained: None
             })
         );
-        let discord = AudioSourceKind::Application { exe: "Discord.exe".into() };
+        let discord = AudioSourceKind::Application {
+            exe: "Discord.exe".into(),
+        };
         let Some(CaptureProblem::SourceFailed { source, .. }) =
             not_opened(&discord, &SourceError::open("x"))
         else {
@@ -501,23 +573,39 @@ mod tests {
         assert!(!desktop.wants_report());
         // Lower case too, and at open as well as mid-recording.
         let at_open = not_opened(
-            &AudioSourceKind::Microphone { device_id: None, name: None, container_id: None },
+            &AudioSourceKind::Microphone {
+                device_id: None,
+                name: None,
+                container_id: None,
+            },
             &SourceError::open("IAudioClient::Initialize failed (0x88890004)"),
         )
         .unwrap();
         assert_eq!(at_open.told(), "the microphone was disconnected");
-        assert_eq!(explain("game", "x (0x88890004)").map(|e| e.report), Some(false));
+        assert_eq!(
+            explain("game", "x (0x88890004)").map(|e| e.report),
+            Some(false)
+        );
     }
 
     /// the microphone blocked in Windows' privacy settings.
     #[test]
     fn a_blocked_microphone_says_where_the_setting_is() {
-        let initialize = "IAudioClient::Initialize (the microphone) failed: Access is denied. (0x80070005)";
-        let mic = AudioSourceKind::Microphone { device_id: Some("{0.0.1.00000000}.{abc}".into()), name: None, container_id: None };
+        let initialize =
+            "IAudioClient::Initialize (the microphone) failed: Access is denied. (0x80070005)";
+        let mic = AudioSourceKind::Microphone {
+            device_id: Some("{0.0.1.00000000}.{abc}".into()),
+            name: None,
+            container_id: None,
+        };
         let Some(problem) = not_opened(&mic, &SourceError::open(initialize)) else {
             panic!("a microphone that is there and refused is a failure");
         };
-        assert_eq!(problem.reason(), initialize, "the stored reason keeps the call and HRESULT");
+        assert_eq!(
+            problem.reason(),
+            initialize,
+            "the stored reason keeps the call and HRESULT"
+        );
         assert_eq!(
             problem.explained(),
             Some(&Explained {
@@ -533,13 +621,18 @@ mod tests {
     }
 
     fn at_start(lost_s: i64, back_s: Option<i64>) -> Outage {
-        Outage { at_start: true, ..outage(lost_s, back_s, "the chosen microphone was not connected: x") }
+        Outage {
+            at_start: true,
+            ..outage(lost_s, back_s, "the chosen microphone was not connected: x")
+        }
     }
 
     /// A microphone that was not there at the start did not "go away".
     #[test]
     fn a_microphone_that_joined_late_was_not_connected_at_the_start() {
-        let Some(problem) = outages("microphone", &[at_start(-1, Some(72))], ORIGIN) else { panic!() };
+        let Some(problem) = outages("microphone", &[at_start(-1, Some(72))], ORIGIN) else {
+            panic!()
+        };
         assert_eq!(
             problem.reason(),
             "silent from 0:00 to 1:12: its device was not connected when the recording started, \
@@ -553,33 +646,67 @@ mod tests {
     #[test]
     fn a_start_outage_followed_by_a_loss_says_both() {
         let outages_list = [at_start(-1, Some(5)), outage(20, Some(30), INVALIDATED)];
-        let Some(problem) = outages("microphone", &outages_list, ORIGIN) else { panic!() };
-        assert!(problem.reason().contains("went away and was captured again"), "{}", problem.reason());
-        assert!(problem.reason().contains("also not connected when the recording started"));
+        let Some(problem) = outages("microphone", &outages_list, ORIGIN) else {
+            panic!()
+        };
+        assert!(
+            problem
+                .reason()
+                .contains("went away and was captured again"),
+            "{}",
+            problem.reason()
+        );
+        assert!(
+            problem
+                .reason()
+                .contains("also not connected when the recording started")
+        );
     }
 
     #[test]
     fn a_default_microphone_that_was_resetting_is_not_told_to_pick_one() {
-        let reset = Outage { at_start: true, ..outage(-1, Some(2), INVALIDATED) };
-        let Some(problem) = outages("microphone", &[reset], ORIGIN) else { panic!() };
+        let reset = Outage {
+            at_start: true,
+            ..outage(-1, Some(2), INVALIDATED)
+        };
+        let Some(problem) = outages("microphone", &[reset], ORIGIN) else {
+            panic!()
+        };
         assert_eq!(problem.explained().and_then(|e| e.fix.as_deref()), None);
     }
 
     #[test]
     fn a_microphone_that_never_joined_says_it_never_was_there() {
-        let Some(problem) = outages("microphone", &[at_start(-1, None)], ORIGIN) else { panic!() };
-        assert!(problem.reason().starts_with("silent from 0:00 on: its device was not connected"));
-        assert!(problem.reason().contains("and never was"), "{}", problem.reason());
+        let Some(problem) = outages("microphone", &[at_start(-1, None)], ORIGIN) else {
+            panic!()
+        };
+        assert!(
+            problem
+                .reason()
+                .starts_with("silent from 0:00 on: its device was not connected")
+        );
+        assert!(
+            problem.reason().contains("and never was"),
+            "{}",
+            problem.reason()
+        );
         assert!(!problem.told().contains("disconnected"));
     }
 
     /// A loss with another device standing in did not leave the source gone.
     #[test]
     fn a_loss_covered_by_a_stand_in_says_so() {
-        let lost = Outage { stand_in: true, ..outage(8, Some(9), INVALIDATED) };
-        let Some(problem) = outages("microphone", &[lost], ORIGIN) else { panic!() };
+        let lost = Outage {
+            stand_in: true,
+            ..outage(8, Some(9), INVALIDATED)
+        };
+        let Some(problem) = outages("microphone", &[lost], ORIGIN) else {
+            panic!()
+        };
         assert!(
-            problem.reason().contains("went away and Windows default was captured in its place from 0:09"),
+            problem
+                .reason()
+                .contains("went away and Windows default was captured in its place from 0:09"),
             "{}",
             problem.reason()
         );
@@ -592,7 +719,10 @@ mod tests {
         assert!(waiting.wait && waiting.reason.contains(NOT_CONNECTED));
         let told = explain("microphone", &waiting.reason).unwrap();
         assert_eq!(told.text, "your microphone was not connected");
-        assert_eq!(told.fix.as_deref(), Some("Pick your microphone again in Settings → Audio."));
+        assert_eq!(
+            told.fix.as_deref(),
+            Some("Pick your microphone again in Settings → Audio.")
+        );
         assert!(!told.report);
         // Only the microphone has this reason.
         assert_eq!(explain("desktop", &waiting.reason), None);
@@ -610,25 +740,42 @@ mod tests {
             "state 4: not present",
             None,
         );
-        let CaptureProblem::SourceSubstituted { reason, .. } = &problem else { panic!() };
-        assert!(reason.contains("Blue Yeti ({0.0.1}.{abc})") && reason.contains("not present"), "{reason}");
+        let CaptureProblem::SourceSubstituted { reason, .. } = &problem else {
+            panic!()
+        };
+        assert!(
+            reason.contains("Blue Yeti ({0.0.1}.{abc})") && reason.contains("not present"),
+            "{reason}"
+        );
         assert_eq!(
             problem.told(),
             "your saved microphone Blue Yeti was not connected, so Windows default (Realtek Mic) was recorded"
         );
         assert!(!problem.wants_report());
         assert!(!problem.told().contains("disconnected"));
-        assert_eq!(problem.explained().unwrap().fix.as_deref(), Some(NOT_CONNECTED_FIX));
+        assert_eq!(
+            problem.explained().unwrap().fix.as_deref(),
+            Some(NOT_CONNECTED_FIX)
+        );
         let late = substituted(None, "id", "Realtek", "id2", "x", Some("0:21"));
-        assert!(late.told().ends_with("was recorded from 0:21"), "{}", late.told());
-        assert!(late.told().starts_with("your saved microphone was not connected"));
+        assert!(
+            late.told().ends_with("was recorded from 0:21"),
+            "{}",
+            late.told()
+        );
+        assert!(
+            late.told()
+                .starts_with("your saved microphone was not connected")
+        );
     }
 
     #[test]
     fn a_device_that_never_came_back_is_silent_to_the_end() {
-        let Some(CaptureProblem::SourceEnded { source, reason, .. }) =
-            outages("desktop", &[outage(8, Some(21), "a"), outage(182, None, INVALIDATED)], ORIGIN)
-        else {
+        let Some(CaptureProblem::SourceEnded { source, reason, .. }) = outages(
+            "desktop",
+            &[outage(8, Some(21), "a"), outage(182, None, INVALIDATED)],
+            ORIGIN,
+        ) else {
             panic!()
         };
         assert_eq!(source, "desktop");
@@ -639,13 +786,18 @@ mod tests {
         );
         let Some(CaptureProblem::SourceEnded { reason, .. }) = outages(
             "microphone",
-            &[outage(1, Some(2), "a"), outage(3, Some(4), "b"), outage(5, Some(9), "c")],
+            &[
+                outage(1, Some(2), "a"),
+                outage(3, Some(4), "b"),
+                outage(5, Some(9), "c"),
+            ],
             ORIGIN,
         ) else {
             panic!()
         };
         assert!(
-            reason.starts_with("silent from 0:01 to 0:02, from 0:03 to 0:04 and from 0:05 to 0:09:"),
+            reason
+                .starts_with("silent from 0:01 to 0:02, from 0:03 to 0:04 and from 0:05 to 0:09:"),
             "{reason}"
         );
         assert!(reason.ends_with("(c)"), "{reason}");
@@ -655,22 +807,31 @@ mod tests {
     /// refused process loopback is the Windows 10 case and stays a report.
     #[test]
     fn anything_else_keeps_its_reason_and_its_report() {
-        let refused = "process-loopback activation for PID 4242 was refused: Access is denied. (0x80070005)";
+        let refused =
+            "process-loopback activation for PID 4242 was refused: Access is denied. (0x80070005)";
         assert_eq!(explain("game", refused), None);
         assert_eq!(explain("Discord.exe", refused), None);
-        assert_eq!(explain("microphone", "IAudioClient::Start failed (0x88890001)"), None);
+        assert_eq!(
+            explain("microphone", "IAudioClient::Start failed (0x88890001)"),
+            None
+        );
         assert_eq!(explain("microphone", "no code at all"), None);
         // Not a prefix of a longer number, and not short of eight digits.
         assert_eq!(explain("microphone", "0x800700051"), None);
         assert_eq!(explain("microphone", "0x8007005"), None);
-        assert_eq!(hresults("a (0x80070005) b 0X88890004 c 0xZZ"), vec![0x8007_0005, 0x8889_0004]);
+        assert_eq!(
+            hresults("a (0x80070005) b 0X88890004 c 0xZZ"),
+            vec![0x8007_0005, 0x8889_0004]
+        );
     }
 
     #[test]
     fn a_stop_that_kept_a_file_early_says_why() {
         assert_eq!(stop_problem(StopAnswer::Clean), None);
         assert_eq!(
-            stop_problem(StopAnswer::EndedEarly("the GPU device was lost (0x887A0005)")),
+            stop_problem(StopAnswer::EndedEarly(
+                "the GPU device was lost (0x887A0005)"
+            )),
             Some(CaptureProblem::EndedEarly {
                 reason: "the GPU device was lost (0x887A0005)".into(),
                 explained: None
@@ -681,7 +842,10 @@ mod tests {
         else {
             panic!()
         };
-        assert!(reason.contains("MF_E_X") && reason.contains("last fragment"), "{reason}");
+        assert!(
+            reason.contains("MF_E_X") && reason.contains("last fragment"),
+            "{reason}"
+        );
         let Some(problem) = stop_problem(StopAnswer::WorkerGone {
             why: Some("capture worker pid 7 exited with code 0xc0000005"),
             at_s: None,
@@ -689,8 +853,17 @@ mod tests {
             panic!()
         };
         assert!(problem.reason().contains("0xc0000005"), "{problem:?}");
-        assert_eq!(problem.told(), "the capture worker stopped unexpectedly mid-recording");
-        assert!(stop_problem(StopAnswer::WorkerGone { why: None, at_s: None }).is_some());
+        assert_eq!(
+            problem.told(),
+            "the capture worker stopped unexpectedly mid-recording"
+        );
+        assert!(
+            stop_problem(StopAnswer::WorkerGone {
+                why: None,
+                at_s: None
+            })
+            .is_some()
+        );
     }
 
     /// A worker that died says where the file it left ends, which is
@@ -709,14 +882,22 @@ mod tests {
             problem.reason(),
             "the capture worker stopped at 2:58: capture worker pid 7 exited with code 1"
         );
-        assert_eq!(problem.told(), "the capture worker stopped unexpectedly at 2:58");
+        assert_eq!(
+            problem.told(),
+            "the capture worker stopped unexpectedly at 2:58"
+        );
         assert!(problem.wants_report());
-        let Some(problem) = stop_problem(StopAnswer::WorkerGone { why: None, at_s: Some(3723.0) })
-        else {
+        let Some(problem) = stop_problem(StopAnswer::WorkerGone {
+            why: None,
+            at_s: Some(3723.0),
+        }) else {
             panic!()
         };
         assert_eq!(problem.reason(), "the capture worker stopped at 1:02:03");
-        assert_eq!(problem.told(), "the capture worker stopped unexpectedly at 1:02:03");
+        assert_eq!(
+            problem.told(),
+            "the capture worker stopped unexpectedly at 1:02:03"
+        );
     }
 
     #[test]
@@ -728,4 +909,3 @@ mod tests {
         assert_eq!(clock(-1.0), "0:00");
     }
 }
-

@@ -13,7 +13,7 @@
 //! and no duration. Only whether the file is fragmented is recorded (`mvex`
 //! and the first `moof`), because the pre-flight refuses one.
 
-use super::read::{read_header, BoxEntry};
+use super::read::{BoxEntry, read_header};
 use std::io::{self, Read, Seek, SeekFrom};
 
 /// Brands read from `ftyp`.
@@ -93,23 +93,35 @@ fn invalid(why: &str) -> io::Error {
 }
 
 fn kind_text(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| if b.is_ascii_graphic() { b as char } else { '?' }).collect()
+    bytes
+        .iter()
+        .map(|&b| if b.is_ascii_graphic() { b as char } else { '?' })
+        .collect()
 }
 
 fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
+    Some(u32::from_be_bytes(
+        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
+    ))
 }
 
 fn be64(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
+    Some(u64::from_be_bytes(
+        b.get(at..at.checked_add(8)?)?.try_into().ok()?,
+    ))
 }
 
 fn be16(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from(u16::from_be_bytes(b.get(at..at.checked_add(2)?)?.try_into().ok()?)))
+    Some(u32::from(u16::from_be_bytes(
+        b.get(at..at.checked_add(2)?)?.try_into().ok()?,
+    )))
 }
 
 /// Up to `N` bytes of the box's payload, and how many there were.
-fn payload_prefix<R: Read + Seek, const N: usize>(r: &mut R, node: &Node) -> io::Result<([u8; N], usize)> {
+fn payload_prefix<R: Read + Seek, const N: usize>(
+    r: &mut R,
+    node: &Node,
+) -> io::Result<([u8; N], usize)> {
     let n = usize::try_from(node.payload_len().min(N as u64)).unwrap_or(N);
     let mut buf = [0u8; N];
     if n > 0 {
@@ -130,7 +142,9 @@ fn kids<R: Read + Seek>(r: &mut R, parent: &Node) -> io::Result<Vec<Node>> {
     let mut out = Vec::new();
     let mut offset = parent.payload_at();
     while out.len() < MAX_CHILDREN {
-        let Some(b) = read_header(r, offset, parent.end)? else { break };
+        let Some(b) = read_header(r, offset, parent.end)? else {
+            break;
+        };
         if b.size < b.header {
             break;
         }
@@ -152,10 +166,15 @@ fn find(nodes: &[Node], kind: &str) -> Option<Node> {
 /// for a file whose boxes contradict themselves.
 pub fn read<R: Read + Seek>(r: &mut R) -> io::Result<Media> {
     let file_len = r.seek(SeekFrom::End(0))?;
-    let mut media = Media { file_len, ..Media::default() };
+    let mut media = Media {
+        file_len,
+        ..Media::default()
+    };
     let mut offset = 0u64;
     for _ in 0..MAX_TOP_LEVEL {
-        let Some(b) = read_header(r, offset, file_len)? else { break };
+        let Some(b) = read_header(r, offset, file_len)? else {
+            break;
+        };
         if b.size < b.header {
             break;
         }
@@ -242,7 +261,9 @@ fn timescale_and_duration(b: &[u8]) -> (u32, u64) {
 
 fn read_trak<R: Read + Seek>(r: &mut R, trak: &Node) -> io::Result<TrackFacts> {
     let mut facts = TrackFacts::default();
-    let Some(mdia) = find(&kids(r, trak)?, "mdia") else { return Ok(facts) };
+    let Some(mdia) = find(&kids(r, trak)?, "mdia") else {
+        return Ok(facts);
+    };
     let mdia_kids = kids(r, &mdia)?;
     if let Some(mdhd) = find(&mdia_kids, "mdhd") {
         let (buf, n) = payload_prefix::<_, 32>(r, &mdhd)?;
@@ -255,8 +276,12 @@ fn read_trak<R: Read + Seek>(r: &mut R, trak: &Node) -> io::Result<TrackFacts> {
             facts.handler = Some(kind_text(&buf[8..12]));
         }
     }
-    let Some(minf) = find(&mdia_kids, "minf") else { return Ok(facts) };
-    let Some(stbl) = find(&kids(r, &minf)?, "stbl") else { return Ok(facts) };
+    let Some(minf) = find(&mdia_kids, "minf") else {
+        return Ok(facts);
+    };
+    let Some(stbl) = find(&kids(r, &minf)?, "stbl") else {
+        return Ok(facts);
+    };
     let stbl_kids = kids(r, &stbl)?;
     if let Some(stsd) = find(&stbl_kids, "stsd") {
         read_stsd(r, &stsd, &mut facts)?;
@@ -277,7 +302,9 @@ fn read_stsd<R: Read + Seek>(r: &mut R, stsd: &Node, facts: &mut TrackFacts) -> 
     let mut buf = vec![0u8; len];
     r.seek(SeekFrom::Start(stsd.payload_at()))?;
     r.read_exact(&mut buf)?;
-    let (Some(size), Some(kind)) = (be32(&buf, 8), buf.get(12..16)) else { return Ok(()) };
+    let (Some(size), Some(kind)) = (be32(&buf, 8), buf.get(12..16)) else {
+        return Ok(());
+    };
     if size < 8 {
         return Ok(());
     }
@@ -301,10 +328,14 @@ fn read_stsz<R: Read + Seek>(r: &mut R, stsz: &Node) -> io::Result<(u64, u64)> {
     let default_size = u64::from(be32(&head, 4).unwrap_or(0));
     let count = u64::from(be32(&head, 8).unwrap_or(0));
     if default_size != 0 {
-        let bytes = default_size.checked_mul(count).ok_or_else(|| invalid("stsz sizes overflow"))?;
+        let bytes = default_size
+            .checked_mul(count)
+            .ok_or_else(|| invalid("stsz sizes overflow"))?;
         return Ok((count, bytes));
     }
-    let table = count.checked_mul(4).ok_or_else(|| invalid("stsz count overflows"))?;
+    let table = count
+        .checked_mul(4)
+        .ok_or_else(|| invalid("stsz count overflows"))?;
     if table > stsz.payload_len().saturating_sub(12) {
         return Err(invalid("stsz declares more samples than it holds"));
     }
@@ -316,7 +347,9 @@ fn read_stsz<R: Read + Seek>(r: &mut R, stsz: &Node) -> io::Result<(u64, u64)> {
         r.read_exact(&mut buf[..take])?;
         for size in buf[..take].as_chunks::<4>().0 {
             let size = u64::from(u32::from_be_bytes(*size));
-            sum = sum.checked_add(size).ok_or_else(|| invalid("stsz sizes overflow"))?;
+            sum = sum
+                .checked_add(size)
+                .ok_or_else(|| invalid("stsz sizes overflow"))?;
         }
         left -= take as u64;
     }
@@ -414,7 +447,10 @@ pub(crate) mod tests {
     #[test]
     fn a_fragmented_file_is_recorded_as_one_and_not_read_for_figures() {
         let mut f = bx("ftyp", b"iso6\0\0\0\0");
-        f.extend(bx("moov", &[mhd("mvhd", 1000, 0), video_trak(), bx("mvex", &[])].concat()));
+        f.extend(bx(
+            "moov",
+            &[mhd("mvhd", 1000, 0), video_trak(), bx("mvex", &[])].concat(),
+        ));
         f.extend(bx("moof", &[0; 32]));
         f.extend(bx("mdat", &[0; 32]));
         let m = media_of(f).unwrap();
@@ -427,9 +463,18 @@ pub(crate) mod tests {
     fn a_default_sample_size_is_counted_not_listed() {
         let mut b = 7u32.to_be_bytes().to_vec();
         b.extend(1_000_000u32.to_be_bytes());
-        let t = trak(b"soun", full("stsz", 0, &[&[0u8; 0][..], &b].concat()), 48_000, 48_000);
-        let m = media_of([bx("ftyp", b"isom\0\0\0\0"), bx("moov", &t), bx("mdat", &[])].concat()).unwrap();
-        assert_eq!((m.tracks[0].sample_count, m.tracks[0].sample_bytes), (1_000_000, 7_000_000));
+        let t = trak(
+            b"soun",
+            full("stsz", 0, &[&[0u8; 0][..], &b].concat()),
+            48_000,
+            48_000,
+        );
+        let m = media_of([bx("ftyp", b"isom\0\0\0\0"), bx("moov", &t), bx("mdat", &[])].concat())
+            .unwrap();
+        assert_eq!(
+            (m.tracks[0].sample_count, m.tracks[0].sample_bytes),
+            (1_000_000, 7_000_000)
+        );
     }
 
     #[test]
@@ -449,7 +494,15 @@ pub(crate) mod tests {
         b.extend(2u32.to_be_bytes());
         b.extend([0xFF; 8]);
         let ok = trak(b"vide", full("stsz", 0, &b), 1, 1);
-        let m = media_of([bx("ftyp", b"isom\0\0\0\0"), bx("moov", &ok), bx("mdat", &[])].concat()).unwrap();
+        let m = media_of(
+            [
+                bx("ftyp", b"isom\0\0\0\0"),
+                bx("moov", &ok),
+                bx("mdat", &[]),
+            ]
+            .concat(),
+        )
+        .unwrap();
         assert_eq!(m.tracks[0].sample_bytes, 2 * u64::from(u32::MAX));
     }
 
@@ -461,7 +514,12 @@ pub(crate) mod tests {
         lie.extend(b"trak");
         lie.extend([0u8; 40]);
         moov.extend(lie);
-        let file = [bx("ftyp", b"isom\0\0\0\0"), bx("moov", &moov), bx("mdat", &[])].concat();
+        let file = [
+            bx("ftyp", b"isom\0\0\0\0"),
+            bx("moov", &moov),
+            bx("mdat", &[]),
+        ]
+        .concat();
         let m = media_of(file).unwrap();
         assert_eq!(m.track_count, 1);
         assert_eq!(m.tracks[0], TrackFacts::default());
@@ -519,7 +577,12 @@ pub(crate) mod tests {
     #[test]
     fn more_than_the_track_cap_are_counted_and_not_read() {
         let traks: Vec<u8> = (0..100).flat_map(|_| video_trak()).collect();
-        let file = [bx("ftyp", b"isom\0\0\0\0"), bx("moov", &traks), bx("mdat", &[])].concat();
+        let file = [
+            bx("ftyp", b"isom\0\0\0\0"),
+            bx("moov", &traks),
+            bx("mdat", &[]),
+        ]
+        .concat();
         let m = media_of(file).unwrap();
         assert_eq!((m.track_count, m.tracks.len()), (100, MAX_TRAKS));
     }
@@ -557,11 +620,18 @@ pub(crate) mod tests {
             let at = usize::try_from(at).unwrap();
             u64::from(u32::from_be_bytes(file[at..at + 4].try_into().unwrap()))
         });
-        let mut counting = Counting { inner: Cursor::new(file), read: 0 };
+        let mut counting = Counting {
+            inner: Cursor::new(file),
+            read: 0,
+        };
         read(&mut counting).unwrap();
         // The moov, at most, and a handful of 16-byte headers.
         let bound = moov + 16 * 64;
-        assert!(counting.read <= bound, "read {} of {total}, bound {bound}", counting.read);
+        assert!(
+            counting.read <= bound,
+            "read {} of {total}, bound {bound}",
+            counting.read
+        );
     }
 
     #[test]

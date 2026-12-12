@@ -16,7 +16,11 @@ impl Env {
         self.events()
             .into_iter()
             .filter_map(|e| match e {
-                Event::UploadStateChanged { recording_id, state, .. } if recording_id == id => Some(state),
+                Event::UploadStateChanged {
+                    recording_id,
+                    state,
+                    ..
+                } if recording_id == id => Some(state),
                 _ => None,
             })
             .collect()
@@ -26,7 +30,11 @@ impl Env {
         self.events()
             .into_iter()
             .filter_map(|e| match e {
-                Event::UploadProgress { bytes_sent, bytes_per_second, .. } => Some((bytes_sent, bytes_per_second)),
+                Event::UploadProgress {
+                    bytes_sent,
+                    bytes_per_second,
+                    ..
+                } => Some((bytes_sent, bytes_per_second)),
                 _ => None,
             })
             .collect()
@@ -58,7 +66,11 @@ fn plan_and_usage() -> (CloudPlan, CloudUsage) {
             retention_days: None,
             max_devices: 2,
         },
-        CloudUsage { used_bytes: 10, reserved_bytes: 5, vod_count: 3 },
+        CloudUsage {
+            used_bytes: 10,
+            reserved_bytes: 5,
+            vod_count: 3,
+        },
     )
 }
 
@@ -80,13 +92,19 @@ async fn an_upload_to_done_publishes_every_state_it_passes_through() {
         ];
         let mut seen = states.iter();
         for want in &order {
-            assert!(seen.any(|s| s == want), "{want:?} is missing from {states:?}");
+            assert!(
+                seen.any(|s| s == want),
+                "{want:?} is missing from {states:?}"
+            );
         }
         // The count in the last event is the whole file.
         let last = env.events().into_iter().rev().find_map(|e| match e {
-            Event::UploadStateChanged { state: Some(UploadState::Done), bytes_sent, source_bytes, .. } => {
-                Some((bytes_sent, source_bytes))
-            }
+            Event::UploadStateChanged {
+                state: Some(UploadState::Done),
+                bytes_sent,
+                source_bytes,
+                ..
+            } => Some((bytes_sent, source_bytes)),
             _ => None,
         });
         assert_eq!(last, Some((2000, 2000)));
@@ -106,7 +124,10 @@ async fn a_row_written_by_the_user_is_published_each_time() {
         assert_eq!(env.states(env.id).len(), 1);
 
         env.handle.cancel(env.id).await.unwrap();
-        assert_eq!(env.states(env.id).last(), Some(&Some(UploadState::Cancelled)));
+        assert_eq!(
+            env.states(env.id).last(),
+            Some(&Some(UploadState::Cancelled))
+        );
         assert_eq!(env.enqueue().await, Enqueued::Requeued);
         assert_eq!(env.states(env.id).last(), Some(&Some(UploadState::Queued)));
     })
@@ -156,7 +177,11 @@ async fn a_failed_attempt_publishes_once_its_backoff_is_set() {
         let states = env.states(env.id);
         assert_eq!(
             states,
-            vec![Some(UploadState::Queued), Some(UploadState::Preparing), Some(UploadState::Preparing)],
+            vec![
+                Some(UploadState::Queued),
+                Some(UploadState::Preparing),
+                Some(UploadState::Preparing)
+            ],
             "the last is the backoff"
         );
         env.settled();
@@ -169,7 +194,13 @@ async fn a_failed_attempt_publishes_once_its_backoff_is_set() {
 #[tokio::test]
 async fn a_row_the_plan_fails_is_published() {
     within(async {
-        let env = Env::with(3000, 1000, Arc::new(Fixed(Err("no reader here".into()))), Duration::from_millis(20)).await;
+        let env = Env::with(
+            3000,
+            1000,
+            Arc::new(Fixed(Err("no reader here".into()))),
+            Duration::from_millis(20),
+        )
+        .await;
         env.enqueue().await;
         env.phase(Lobby);
         env.until_state(env.id, UploadState::Failed).await;
@@ -251,7 +282,10 @@ async fn a_sync_that_changes_the_plan_or_usage_publishes_and_one_that_does_not_i
         });
         env.phase(Lobby);
         until(|| env.accounts().len() == 1).await;
-        assert_eq!(env.accounts()[0].usage.as_ref().map(|u| u.used_bytes), Some(10));
+        assert_eq!(
+            env.accounts()[0].usage.as_ref().map(|u| u.used_bytes),
+            Some(10)
+        );
 
         // The same plan and usage again.
         env.handle.sync_soon();
@@ -262,7 +296,10 @@ async fn a_sync_that_changes_the_plan_or_usage_publishes_and_one_that_does_not_i
         env.tweak(|k| k.me = Some(me(1000, 20, 0)));
         env.handle.sync_soon();
         until(|| env.accounts().len() == 2).await;
-        assert_eq!(env.accounts()[1].usage.as_ref().map(|u| u.used_bytes), Some(20));
+        assert_eq!(
+            env.accounts()[1].usage.as_ref().map(|u| u.used_bytes),
+            Some(20)
+        );
     })
     .await;
 }
@@ -287,8 +324,16 @@ async fn a_cancel_is_written_before_its_delete_and_survives_a_stop_during_it() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let row = env.row(env.id);
         assert_eq!(row.state, UploadState::Cancelled);
-        assert_eq!(row.upload_id.as_deref(), Some("UP1"), "the id is kept for the abort");
-        assert_eq!(env.fake.calls("DELETE", "/v1/uploads/UP1").len(), 1, "nothing sends it again");
+        assert_eq!(
+            row.upload_id.as_deref(),
+            Some("UP1"),
+            "the id is kept for the abort"
+        );
+        assert_eq!(
+            env.fake.calls("DELETE", "/v1/uploads/UP1").len(),
+            1,
+            "nothing sends it again"
+        );
     })
     .await;
 }
@@ -346,7 +391,10 @@ async fn a_sync_that_removes_a_done_row_publishes_a_gone_row() {
         let client = env.row(env.id).client_vod_id;
         env.tweak(|k| {
             k.me = Some(me(1000, 10, 0));
-            k.listing = Some(Pages(vec![(vec![vod("VOD1", &client, "deleting", true)], None)]));
+            k.listing = Some(Pages(vec![(
+                vec![vod("VOD1", &client, "deleting", true)],
+                None,
+            )]));
         });
         env.clock.fetch_add(10_000, Ordering::SeqCst);
         env.handle.sync_soon();
@@ -381,7 +429,11 @@ async fn another_rows_write_does_not_restart_the_meter_from_zero() {
         env.clock.fetch_add(2_000, Ordering::SeqCst);
         env.report.part_stored(&env.db, env.id, &now);
         let last = env.progress().pop().unwrap();
-        assert_eq!(last, (2000, Some(500)), "2000 bytes over four seconds, not a rate from a false zero");
+        assert_eq!(
+            last,
+            (2000, Some(500)),
+            "2000 bytes over four seconds, not a rate from a false zero"
+        );
     })
     .await;
 }

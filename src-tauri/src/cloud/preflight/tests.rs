@@ -97,7 +97,10 @@ fn video_needs_exactly_one_h264_track() {
     assert_eq!(refused(&m, 10.0).0, "video");
     let mut m = passing();
     m.tracks[0].sample_entry = Some("hvc1".into());
-    assert_eq!(refused(&m, 10.0), ("video", "the codec is hvc1, not avc1".into()));
+    assert_eq!(
+        refused(&m, 10.0),
+        ("video", "the codec is hvc1, not avc1".into())
+    );
 }
 
 #[test]
@@ -133,7 +136,10 @@ fn duration_is_within_two_seconds_and_three_hours() {
     for edit in edits {
         let mut m = passing();
         edit(&mut m);
-        assert_eq!(refused(&m, 10.0), ("duration", "the file gives no duration".into()));
+        assert_eq!(
+            refused(&m, 10.0),
+            ("duration", "the file gives no duration".into())
+        );
     }
     let mut m = passing();
     m.movie_duration = 3 * 3600 * 1000;
@@ -176,7 +182,11 @@ fn checks_run_in_the_order_of_the_table() {
     let mut m = passing();
     m.movie_duration = 40_000_000;
     m.tracks[0].width = Some(9999);
-    assert_eq!(refused(&m, 10.0).0, "duration", "over 3 hours breaks the bitrate too");
+    assert_eq!(
+        refused(&m, 10.0).0,
+        "duration",
+        "over 3 hours breaks the bitrate too"
+    );
     let mut m = passing();
     m.brands = vec![];
     m.mvex = true;
@@ -193,7 +203,10 @@ fn a_figure_the_file_does_not_give_is_a_refusal_not_a_guess() {
     assert_eq!(refused(&m, 10.0).0, "averageBitrate");
     let mut m = passing();
     m.tracks[0].sample_count = 0;
-    assert_eq!(refused(&m, 10.0), ("video", "the video gives no frame rate".into()));
+    assert_eq!(
+        refused(&m, 10.0),
+        ("video", "the video gives no frame rate".into())
+    );
 }
 
 #[test]
@@ -278,7 +291,11 @@ fn flat_track(video: bool, id: u32) -> Vec<u8> {
     let mut mdia = mhd("mdhd", timescale, duration);
     mdia.extend(full("hdlr", 0, &hdlr));
     mdia.extend(bx("minf", &bx("stbl", &stbl)));
-    let mut trak = if video { tkhd(id, 1920, 1080) } else { tkhd(id, 0, 0) };
+    let mut trak = if video {
+        tkhd(id, 1920, 1080)
+    } else {
+        tkhd(id, 0, 0)
+    };
     trak.extend(bx("mdia", &mdia));
     bx("trak", &trak)
 }
@@ -291,7 +308,9 @@ fn flat(audio: usize) -> Vec<u8> {
     (0..audio).for_each(|i| moov.extend(flat_track(false, 2 + i as u32)));
     let mut mdat = vec![0u8; VIDEO_FRAMES * VIDEO_SAMPLE + audio * AUDIO_FRAMES * AUDIO_SAMPLE];
     // Not zeros, so nothing about the file is a run of one byte.
-    mdat.iter_mut().enumerate().for_each(|(i, b)| *b = ((i * 7 + i / 251) % 251) as u8);
+    mdat.iter_mut()
+        .enumerate()
+        .for_each(|(i, b)| *b = ((i * 7 + i / 251) % 251) as u8);
     let mut file = bx("ftyp", b"isom\0\0\x02\0isomiso2avc1mp41");
     file.extend(bx("moov", &moov));
     file.extend(bx("mdat", &mdat));
@@ -366,22 +385,27 @@ fn broken(name: &str) -> Vec<u8> {
 /// What the recorder's own writer leaves: a fragmented file.
 fn fragmented() -> Vec<u8> {
     const SPS: [u8; 27] = [
-        0x67, 0x64, 0x00, 0x2a, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00, 0x03,
-        0x00, 0x04, 0x00, 0x00, 0x03, 0x01, 0xe0, 0x3c, 0x60, 0xc6, 0x58,
+        0x67, 0x64, 0x00, 0x2a, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00,
+        0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x01, 0xe0, 0x3c, 0x60, 0xc6, 0x58,
     ];
     const PPS: [u8; 4] = [0x68, 0xeb, 0xe3, 0xcb];
     let dir = std::env::temp_dir().join(format!("kage-preflight-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("fragmented.mp4");
-    let tracks = vec![Track::h264(&SPS, &PPS).unwrap(), Track::aac_lc(48_000, 2).unwrap()];
+    let tracks = vec![
+        Track::h264(&SPS, &PPS).unwrap(),
+        Track::aac_lc(48_000, 2).unwrap(),
+    ];
     let mut w = Writer::create(&path, tracks).unwrap();
     for i in 0..VIDEO_FRAMES {
         let mut sample = vec![0, 0, 0, 1, if i == 0 { 0x65 } else { 0x41 }];
         sample.resize(VIDEO_SAMPLE, 0x5A);
-        w.write_sample(0, i as u64 * 3000, 3000, i == 0, &sample).unwrap();
+        w.write_sample(0, i as u64 * 3000, 3000, i == 0, &sample)
+            .unwrap();
     }
     for i in 0..AUDIO_FRAMES {
-        w.write_sample(1, i as u64 * 1024, 1024, true, &[0x21; AUDIO_SAMPLE]).unwrap();
+        w.write_sample(1, i as u64 * 1024, 1024, true, &[0x21; AUDIO_SAMPLE])
+            .unwrap();
     }
     w.finish().unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -434,7 +458,10 @@ fn the_committed_files_are_what_the_generator_makes_now() {
     let mut expected: Vec<String> = Vec::new();
     for (name, bytes) in made() {
         let committed = std::fs::read(dir().join(format!("{name}.mp4"))).unwrap_or_default();
-        assert!(committed == bytes, "{name}.mp4 differs from what the generator makes: run write_the_fixtures");
+        assert!(
+            committed == bytes,
+            "{name}.mp4 differs from what the generator makes: run write_the_fixtures"
+        );
         expected.push(format!("{name}.mp4"));
     }
     let mut on_disk: Vec<String> = std::fs::read_dir(dir())
@@ -449,11 +476,15 @@ fn the_committed_files_are_what_the_generator_makes_now() {
 
 #[test]
 fn every_case_in_the_table_gives_its_expected_result() {
-    let table: Value = serde_json::from_slice(&std::fs::read(dir().join("cases.json")).unwrap()).unwrap();
+    let table: Value =
+        serde_json::from_slice(&std::fs::read(dir().join("cases.json")).unwrap()).unwrap();
     let cases = table.as_array().unwrap();
     assert!(cases.len() >= 14);
     for case in cases {
-        let (name, file) = (case["case"].as_str().unwrap(), case["file"].as_str().unwrap());
+        let (name, file) = (
+            case["case"].as_str().unwrap(),
+            case["file"].as_str().unwrap(),
+        );
         let bytes = std::fs::read(dir().join(file)).unwrap();
         let declared = case["durationS"].as_f64().unwrap();
         let media = media::read(&mut Cursor::new(bytes)).unwrap();
@@ -473,7 +504,9 @@ fn every_case_in_the_table_gives_its_expected_result() {
                     assert_eq!(want["bitrateKbps"], *kbps, "{name}");
                 }
             }
-            (Value::Object(o), Err(r)) => assert_eq!(o["refused"], r.check, "{name}: {}", r.message()),
+            (Value::Object(o), Err(r)) => {
+                assert_eq!(o["refused"], r.check, "{name}: {}", r.message())
+            }
             (want, got) => panic!("{name}: wanted {want}, got {got:?}"),
         }
     }

@@ -17,11 +17,11 @@ use super::device;
 use super::session::{self, Command, Target};
 use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::plan::CapturePlan;
-use crate::recorder::own::status::Status;
 use crate::recorder::own::stats::Outcome;
+use crate::recorder::own::status::Status;
 use crate::recorder::own::worker::protocol::{CheckRun, SourceCheck, SourceOutcome, Started};
-use crate::recorder::video::VideoParams;
 use crate::recorder::own::worker::serve::{Host, Stopped};
+use crate::recorder::video::VideoParams;
 use crate::warn;
 
 /// The session thread, started on the first request and ended by `release`.
@@ -78,7 +78,10 @@ impl Host for SessionHost {
     ) -> Result<Started, String> {
         self.origin = None;
         // The plan arrived as the layout it describes (`protocol::Request`).
-        let plan = CapturePlan { sources: plan.sources, tracks: plan.tracks };
+        let plan = CapturePlan {
+            sources: plan.sources,
+            tracks: plan.tracks,
+        };
         let (origin, receiver) = channel();
         let started = self.ask(|reply| Command::Start {
             path,
@@ -133,7 +136,10 @@ impl Host for SessionHost {
         seconds: u32,
     ) -> Result<CheckRun, String> {
         self.origin = None;
-        let plan = CapturePlan { sources: plan.sources, tracks: plan.tracks };
+        let plan = CapturePlan {
+            sources: plan.sources,
+            tracks: plan.tracks,
+        };
         // Closed when this returns, on every path, by its drop.
         let window = CheckWindow::open()?;
         let target = Target::Check(window.handle());
@@ -183,7 +189,10 @@ impl Host for SessionHost {
             width: started.size.0,
             height: started.size.1,
             ticks: counted.cadence.ticks,
-            frames: counted.cadence.ticks.saturating_sub(counted.cadence.repeated),
+            frames: counted
+                .cadence
+                .ticks
+                .saturating_sub(counted.cadence.repeated),
             sources,
             audio: started.audio,
             problems,

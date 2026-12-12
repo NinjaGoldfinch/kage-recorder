@@ -87,9 +87,9 @@ use super::{audio, capture, device, encode, output, scale, session};
 use crate::mp4;
 use crate::recorder::audio::{AudioLayout, AudioPreset};
 use crate::recorder::own::fit::Size;
-use crate::recorder::video::VideoParams;
 use crate::recorder::own::select::{self, Choice};
 use crate::recorder::own::{clock, feed, mix};
+use crate::recorder::video::VideoParams;
 
 /// Straight to the process's stderr, past the harness's capture.
 fn report(line: &str) {
@@ -105,7 +105,11 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
 
 enum Outcome {
     Skipped(String),
-    Written { encoder: String, how: String, tracks: String },
+    Written {
+        encoder: String,
+        how: String,
+        tracks: String,
+    },
 }
 
 const W: u32 = 320;
@@ -131,14 +135,9 @@ fn paint(device: &device::Device, slot: &capture::Slot) {
     // SAFETY: the slot is a live default-usage texture of W x H BGRA on this
     // device, and `pixels` is exactly W * H * 4 bytes with that row pitch.
     unsafe {
-        device.context.UpdateSubresource(
-            &slot.texture,
-            0,
-            None,
-            pixels.as_ptr().cast(),
-            W * 4,
-            0,
-        )
+        device
+            .context
+            .UpdateSubresource(&slot.texture, 0, None, pixels.as_ptr().cast(), W * 4, 0)
     };
 }
 
@@ -181,7 +180,9 @@ fn encoder_and_device(
     let names: Vec<&str> = encoders.iter().map(|e| e.name.as_str()).collect();
     if !hardware {
         let Some(software) = encoders.iter().find(|e| !e.hardware) else {
-            return Ok(Err(format!("no software H.264 MFT on this image (offered: {names:?})")));
+            return Ok(Err(format!(
+                "no software H.264 MFT on this image (offered: {names:?})"
+            )));
         };
         return Ok(Ok((software.clone(), device::create_warp_device()?)));
     }
@@ -192,7 +193,9 @@ fn encoder_and_device(
             let device = device::create_device(&adapters[adapter].adapter)?;
             Ok(Ok((encoders[encoder].clone(), device)))
         }
-        other => Ok(Err(format!("no hardware encoder is ranked here ({other:?}; offered {names:?})"))),
+        other => Ok(Err(format!(
+            "no hardware encoder is ranked here ({other:?}; offered {names:?})"
+        ))),
     }
 }
 
@@ -215,7 +218,11 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
 
     let size = Size::new(W, H);
     let tracks = layout.tracks.len();
-    let format = output::VideoFormat { size, fps: session::FPS, params: VideoParams::default() };
+    let format = output::VideoFormat {
+        size,
+        fps: session::FPS,
+        params: VideoParams::default(),
+    };
     let mut output = output::Output::create(out, &device, format, &encoder, slots.len(), tracks)?;
     let loaded = output.loaded().clone();
     let how = output.describe();
@@ -237,11 +244,15 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
         if hardware {
             let due = Duration::from_nanos(t as u64 * 100);
             while started.elapsed() < due {
-                output.poll().map_err(|e| format!("{e} (polling before tick {k})"))?;
+                output
+                    .poll()
+                    .map_err(|e| format!("{e} (polling before tick {k})"))?;
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        output.write(&device, &slots, 0, t, d).map_err(|e| format!("{e} (at tick {k})"))?;
+        output
+            .write(&device, &slots, 0, t, d)
+            .map_err(|e| format!("{e} (at tick {k})"))?;
         let video_end = t + d;
         for (i, queue) in queues.iter_mut().enumerate() {
             while let Some(packet) = queue.pop_front() {
@@ -254,9 +265,13 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
                 mix.push(i, packet);
             }
         }
-        mix.write(video_end, video_end, &mut |track: usize, pcm: &[i16], position: u64| {
-            output.write_audio(track, pcm, position)
-        })?;
+        mix.write(
+            video_end,
+            video_end,
+            &mut |track: usize, pcm: &[i16], position: u64| {
+                output.write_audio(track, pcm, position)
+            },
+        )?;
     }
     let end = clock::tick_time(TICKS, session::FPS);
     let finished = mix.finish(end, &mut |track: usize, pcm: &[i16], position: u64| {
@@ -268,7 +283,10 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
         result.map_err(|e| format!("audio track {t}: {e}"))?;
         let mixer = mix.track(t).mixer();
         if mixer.emitted() != expected {
-            return Err(format!("audio track {t} wrote {} frames, not {expected}", mixer.emitted()));
+            return Err(format!(
+                "audio track {t} wrote {} frames, not {expected}",
+                mixer.emitted()
+            ));
         }
         lines.push(format!(
             "a:{t} {} ({} blocks, {} clipped)",
@@ -277,7 +295,10 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
     }
     let stats = output.finalize()?;
     if stats.video_frames != TICKS {
-        return Err(format!("{} video frames reached the file, not {TICKS}", stats.video_frames));
+        return Err(format!(
+            "{} video frames reached the file, not {TICKS}",
+            stats.video_frames
+        ));
     }
     drop(slots);
     Ok(Outcome::Written {
@@ -292,7 +313,11 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
             stats.keyframes,
             stats.fragments,
             stats.audio_frames,
-            if lines.is_empty() { "no audio".to_string() } else { lines.join(", ") }
+            if lines.is_empty() {
+                "no audio".to_string()
+            } else {
+                lines.join(", ")
+            }
         ),
     })
 }
@@ -301,7 +326,10 @@ fn write_synthetic(out: &Path, layout: &AudioLayout, hardware: bool) -> Result<O
 /// track, fragmented, with an `mfra`.
 #[test]
 fn the_software_encoder_writes_a_video_only_file() {
-    let layout = AudioLayout { sources: vec![], tracks: vec![] };
+    let layout = AudioLayout {
+        sources: vec![],
+        tracks: vec![],
+    };
     encode_test("video-only", &layout, false, false);
 }
 
@@ -315,13 +343,28 @@ fn the_software_encoder_writes_the_game_track() {
 /// audio), which Media Foundation's sink writer could not hold (#239).
 #[test]
 fn the_software_encoder_writes_a_four_track_file() {
-    encode_test("game-mic", &AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout(), false, true);
+    encode_test(
+        "game-mic",
+        &AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout(),
+        false,
+        true,
+    );
 }
 
 /// Game + mic + Discord: the mix and three stems, five tracks.
 #[test]
 fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
-    let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+    let layout = AudioPreset::GameMicDiscord {
+        mic_device_id: None,
+        mic_name: None,
+        mic_container_id: None,
+    }
+    .layout();
     encode_test("game-mic-discord", &layout, false, false);
 }
 
@@ -332,7 +375,12 @@ fn the_software_encoder_writes_every_stem_of_game_mic_discord() {
 #[test]
 #[ignore = "needs a hardware H.264 encoder; run by hand on a Windows box with a GPU"]
 fn hardware_encoder_writes_every_track() {
-    let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+    let layout = AudioPreset::GameMicDiscord {
+        mic_device_id: None,
+        mic_name: None,
+        mic_container_id: None,
+    }
+    .layout();
     encode_test("hardware", &layout, true, false);
 }
 
@@ -355,7 +403,10 @@ fn kept_path(name: &str, keep: bool) -> Option<PathBuf> {
     if out.exists() {
         std::fs::remove_file(&out).expect("remove the recording an earlier run left");
     }
-    report(&format!("writing {} for the job to read back ({name})", out.display()));
+    report(&format!(
+        "writing {} for the job to read back ({name})",
+        out.display()
+    ));
     Some(out)
 }
 
@@ -396,7 +447,11 @@ fn encode_test(name: &str, layout: &AudioLayout, hardware: bool, keep: bool) {
             }
             report(&format!("SKIPPED the encoding test ({name}): {why}"));
         }
-        Ok(Outcome::Written { encoder, how, tracks }) => {
+        Ok(Outcome::Written {
+            encoder,
+            how,
+            tracks,
+        }) => {
             let mut file = File::open(&out).expect("no file was written");
             let summary = mp4::summarize(&mut file).expect("summarize");
             report(&format!(
@@ -410,7 +465,11 @@ fn encode_test(name: &str, layout: &AudioLayout, hardware: bool, keep: bool) {
             assert!(summary.mfra, "no mfra: {summary:?}");
             assert_eq!(summary.truncated, None, "{summary:?}");
             assert_eq!(summary.trailing_garbage, 0, "{summary:?}");
-            assert_eq!(summary.tracks, 1 + audio, "video and {audio} audio: {summary:?}");
+            assert_eq!(
+                summary.tracks,
+                1 + audio,
+                "video and {audio} audio: {summary:?}"
+            );
             assert_eq!(summary.audio_tracks, audio, "{summary:?}");
             // One fragment per GOP: at least the three keyframes of five
             // seconds at GOP 120, if the encoder honoured the GOP.
@@ -443,8 +502,14 @@ fn decode(file: &Path, streams: u32) {
         .output()
         .expect("ffmpeg ran");
     let errors = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && errors.trim().is_empty(), "decode failed: {errors}");
-    report(&format!("decoded all {streams} stream(s) of {} with ffmpeg, cleanly", file.display()));
+    assert!(
+        out.status.success() && errors.trim().is_empty(),
+        "decode failed: {errors}"
+    );
+    report(&format!(
+        "decoded all {streams} stream(s) of {} with ffmpeg, cleanly",
+        file.display()
+    ));
 }
 
 // --- The video processor, on the runner (#240) -----------------------------
@@ -475,7 +540,10 @@ fn read_back(device: &device::Device, texture: &ID3D11Texture2D, size: Size) -> 
         MipLevels: 1,
         ArraySize: 1,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_STAGING,
         BindFlags: 0,
         CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
@@ -483,15 +551,23 @@ fn read_back(device: &device::Device, texture: &ID3D11Texture2D, size: Size) -> 
     };
     let mut staging: Option<ID3D11Texture2D> = None;
     // SAFETY: `desc` is complete; no initial data.
-    unsafe { device.device.CreateTexture2D(&desc, None, Some(&mut staging)) }
-        .expect("staging texture");
+    unsafe {
+        device
+            .device
+            .CreateTexture2D(&desc, None, Some(&mut staging))
+    }
+    .expect("staging texture");
     let staging = staging.expect("staging texture");
     // SAFETY: both live on this device, same size and format.
     unsafe { device.context.CopyResource(&staging, texture) };
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: `staging` is CPU-readable; `mapped` is a live out-parameter.
-    unsafe { device.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
-        .expect("Map");
+    unsafe {
+        device
+            .context
+            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+    }
+    .expect("Map");
     let row = (size.width * 4) as usize;
     let mut out = Vec::with_capacity(row * size.height as usize);
     for y in 0..size.height as usize {
@@ -516,7 +592,11 @@ fn pixel(pixels: &[u8], size: Size, x: u32, y: u32) -> [u8; 4] {
 }
 
 fn assert_near(got: [u8; 4], want: [u8; 4], what: &str) {
-    let close = got.iter().zip(want).take(3).all(|(g, w)| g.abs_diff(w) <= 3);
+    let close = got
+        .iter()
+        .zip(want)
+        .take(3)
+        .all(|(g, w)| g.abs_diff(w) <= 3);
     assert!(close, "{what}: got BGRA {got:?}, wanted about {want:?}");
 }
 
@@ -560,21 +640,42 @@ fn the_video_processor_letterboxes_a_resized_frame() {
         fit_one(&device, Size::new(1280, 720), scale::Fitter::new(OUTPUT)).expect("1280x720");
     assert_eq!(placed, scale::Placed::Scaled);
     for (x, y) in [(2, 2), (1917, 2), (2, 1077), (1917, 1077), (960, 540)] {
-        assert_near(pixel(&px, OUTPUT, x, y), CONTENT, &format!("1280x720 at ({x}, {y})"));
+        assert_near(
+            pixel(&px, OUTPUT, x, y),
+            CONTENT,
+            &format!("1280x720 at ({x}, {y})"),
+        );
     }
 
     // 5:4: 1350x1080 at x = 284, black either side.
     let (placed, px) =
         fit_one(&device, Size::new(1280, 1024), scale::Fitter::new(OUTPUT)).expect("1280x1024");
     assert_eq!(placed, scale::Placed::Scaled);
-    for (x, y) in [(0, 0), (100, 540), (280, 1079), (1640, 0), (1820, 540), (1919, 1079)] {
-        assert_near(pixel(&px, OUTPUT, x, y), BLACK, &format!("bar at ({x}, {y})"));
+    for (x, y) in [
+        (0, 0),
+        (100, 540),
+        (280, 1079),
+        (1640, 0),
+        (1820, 540),
+        (1919, 1079),
+    ] {
+        assert_near(
+            pixel(&px, OUTPUT, x, y),
+            BLACK,
+            &format!("bar at ({x}, {y})"),
+        );
     }
     for (x, y) in [(290, 2), (960, 540), (1628, 1077)] {
-        assert_near(pixel(&px, OUTPUT, x, y), CONTENT, &format!("1280x1024 at ({x}, {y})"));
+        assert_near(
+            pixel(&px, OUTPUT, x, y),
+            CONTENT,
+            &format!("1280x1024 at ({x}, {y})"),
+        );
     }
 
-    report(&format!("RAN the video-processor test on {name}: scaled and letterboxed"));
+    report(&format!(
+        "RAN the video-processor test on {name}: scaled and letterboxed"
+    ));
 }
 
 /// What needs no video processor, on WARP, which the runner always has: the
@@ -594,15 +695,23 @@ fn a_frame_is_copied_or_cropped_over_black_without_a_video_processor() {
     let (placed, px) = fit_one(&device, Size::new(1280, 1024), cropping).expect("1280x1024");
     assert_eq!(placed, scale::Placed::Cropped);
     for (x, y) in [(0, 0), (100, 540), (1279, 1023)] {
-        assert_near(pixel(&px, OUTPUT, x, y), CONTENT, &format!("cropped at ({x}, {y})"));
+        assert_near(
+            pixel(&px, OUTPUT, x, y),
+            CONTENT,
+            &format!("cropped at ({x}, {y})"),
+        );
     }
     // The slot started white: what the frame does not reach is black.
     for (x, y) in [(1280, 0), (1500, 540), (100, 1024), (1919, 1079)] {
-        assert_near(pixel(&px, OUTPUT, x, y), BLACK, &format!("outside the crop at ({x}, {y})"));
+        assert_near(
+            pixel(&px, OUTPUT, x, y),
+            BLACK,
+            &format!("outside the crop at ({x}, {y})"),
+        );
     }
 
-    let slots = capture::create_slots(&device.device, OUTPUT.width, OUTPUT.height, 1)
-        .expect("slot");
+    let slots =
+        capture::create_slots(&device.device, OUTPUT.width, OUTPUT.height, 1).expect("slot");
     fill(&device, &slots[0].texture, OUTPUT, WHITE);
     scale::fill_black(&device, &slots[0].texture).expect("fill_black");
     let px = read_back(&device, &slots[0].texture, OUTPUT);
@@ -621,15 +730,22 @@ fn video_processor_device() -> Result<(device::Device, String), String> {
         vec![("WARP".to_string(), device::create_warp_device())];
     match device::adapters() {
         Ok(adapters) => candidates.extend(
-            adapters.iter().map(|a| (a.info.name.clone(), device::create_device(&a.adapter))),
+            adapters
+                .iter()
+                .map(|a| (a.info.name.clone(), device::create_device(&a.adapter))),
         ),
         Err(e) => candidates.push(("the adapter list".to_string(), Err(e))),
     }
     let mut refused = Vec::new();
     for (name, device) in candidates {
         let probe = device.and_then(|device| {
-            scale::Processor::new(&device, Size::new(1280, 1024), OUTPUT, DXGI_FORMAT_B8G8R8A8_UNORM)
-                .map(|_| device)
+            scale::Processor::new(
+                &device,
+                Size::new(1280, 1024),
+                OUTPUT,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+            )
+            .map(|_| device)
         });
         match probe {
             Ok(device) => return Ok((device, name)),
@@ -669,8 +785,8 @@ fn own_backend_records_a_window() {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
-        PeekMessageW, RegisterClassW, SW_SHOW, ShowWindow, TranslateMessage, WNDCLASSW,
-        WS_OVERLAPPEDWINDOW, WS_EX_LEFT,
+        PeekMessageW, RegisterClassW, SW_SHOW, ShowWindow, TranslateMessage, WNDCLASSW, WS_EX_LEFT,
+        WS_OVERLAPPEDWINDOW,
     };
     use windows::core::{PCWSTR, w};
 
@@ -766,7 +882,11 @@ fn own_backend_records_a_window() {
     recorder.prepare().expect("prepare");
     report(&format!("prepared: {}", recorder.backend_name()));
     let expected = output_dir.join(format!("{file_stem}.mp4"));
-    let config = RecordConfig { output_dir, file_stem, ..Default::default() };
+    let config = RecordConfig {
+        output_dir,
+        file_stem,
+        ..Default::default()
+    };
     recorder.start(config).expect("start");
     // Saved now, asserted after `stop`, so a failed check still leaves a
     // finalised file.
@@ -805,7 +925,9 @@ fn own_backend_records_a_window() {
         );
         assert_eq!(software.as_deref(), Some(select::FORCED_SOFTWARE_REASON));
     } else {
-        report(&format!("the software encoder was not forced; the backend says: {backend}"));
+        report(&format!(
+            "the software encoder was not forced; the backend says: {backend}"
+        ));
     }
 
     decode(&output.path, 1);
@@ -876,7 +998,10 @@ fn endpoints_capture() {
                     summary.clock,
                     summary.silent_packets
                 ));
-                assert!(summary.packets > 0, "{name} delivered nothing in two seconds");
+                assert!(
+                    summary.packets > 0,
+                    "{name} delivered nothing in two seconds"
+                );
             }
             Ok(Err(e)) => panic!("{name} started, then failed: {e}"),
             Err(e) => report(&format!("{name} did not open: {e}")),
@@ -924,18 +1049,33 @@ fn the_capture_check_records_its_own_window() {
         .and_then(|mut f| mp4::summarize(&mut f))
         .map_err(|e| e.to_string());
     let deleted = std::fs::remove_file(&path).map_err(|e| e.to_string());
-    let tracks = run.as_ref().map(|run| run.audio.tracks.len() as u32).unwrap_or(0);
+    let tracks = run
+        .as_ref()
+        .map(|run| run.audio.tracks.len() as u32)
+        .unwrap_or(0);
     let parts = judge(run, file.clone(), deleted.clone());
     for part in &parts {
-        report(&format!("{}: {:?}: {}", part.label, part.state, part.detail));
+        report(&format!(
+            "{}: {:?}: {}",
+            part.label, part.state, part.detail
+        ));
     }
     report(&format!("verdict: {}", verdict(&parts)));
     // The worker the check brought up goes with the release.
     recorder.release();
-    assert_eq!(recorder.worker_running(), Some(false), "a worker is left after release");
+    assert_eq!(
+        recorder.worker_running(),
+        Some(false),
+        "a worker is left after release"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 
-    let state_of = |kind: &PartKind| parts.iter().find(|p| &p.part == kind).map(|p| (p.state, p.detail.clone()));
+    let state_of = |kind: &PartKind| {
+        parts
+            .iter()
+            .find(|p| &p.part == kind)
+            .map(|p| (p.state, p.detail.clone()))
+    };
     let (video, detail) = state_of(&PartKind::Video).expect("a video line");
     assert_eq!(video, PartState::Ok, "video: {detail}");
 
@@ -945,7 +1085,9 @@ fn the_capture_check_records_its_own_window() {
         assert_eq!(encoder, PartState::Problem, "{detail}");
         assert!(detail.contains(select::FORCED_SOFTWARE_REASON), "{detail}");
     } else {
-        report(&format!("the software encoder was not forced: {encoder:?}: {detail}"));
+        report(&format!(
+            "the software encoder was not forced: {encoder:?}: {detail}"
+        ));
     }
 
     let summary = file.expect("the file reads back");

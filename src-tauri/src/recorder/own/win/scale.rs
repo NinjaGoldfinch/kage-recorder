@@ -25,12 +25,12 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEX2D_VPIV,
     D3D11_TEX2D_VPOV, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_VIDEO_COLOR,
     D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
-    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
-    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11RenderTargetView,
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11RenderTargetView,
     ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoContext1, ID3D11VideoDevice,
     ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
     ID3D11VideoProcessorOutputView,
@@ -64,11 +64,19 @@ pub fn fill_black(device: &Device, texture: &ID3D11Texture2D) -> Result<(), Stri
     let mut view: Option<ID3D11RenderTargetView> = None;
     // SAFETY: `texture` is live on this device and is a render target; the
     // default view covers mip 0 in the texture's own format.
-    unsafe { device.device.CreateRenderTargetView(texture, None, Some(&mut view)) }
-        .map_err(|e| format!("CreateRenderTargetView failed: {e}"))?;
+    unsafe {
+        device
+            .device
+            .CreateRenderTargetView(texture, None, Some(&mut view))
+    }
+    .map_err(|e| format!("CreateRenderTargetView failed: {e}"))?;
     let view = view.ok_or("CreateRenderTargetView returned nothing")?;
     // SAFETY: `view` is live on this device's immediate context.
-    unsafe { device.context.ClearRenderTargetView(&view, &[0.0, 0.0, 0.0, 1.0]) };
+    unsafe {
+        device
+            .context
+            .ClearRenderTargetView(&view, &[0.0, 0.0, 0.0, 1.0])
+    };
     Ok(())
 }
 
@@ -116,14 +124,18 @@ impl Processor {
         if input.is_empty() || output.is_empty() {
             return Err(format!("no video processor for {input:?} into {output:?}"));
         }
-        let video_device: ID3D11VideoDevice = device.device.cast().map_err(|e| {
-            format!("the device has no video support (ID3D11VideoDevice): {e}")
-        })?;
+        let video_device: ID3D11VideoDevice = device
+            .device
+            .cast()
+            .map_err(|e| format!("the device has no video support (ID3D11VideoDevice): {e}"))?;
         let context: ID3D11VideoContext = device
             .context
             .cast()
             .map_err(|e| format!("the context has no ID3D11VideoContext: {e}"))?;
-        let rate = DXGI_RATIONAL { Numerator: super::session::FPS, Denominator: 1 };
+        let rate = DXGI_RATIONAL {
+            Numerator: super::session::FPS,
+            Denominator: 1,
+        };
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: rate,
@@ -138,8 +150,16 @@ impl Processor {
         let enumerator = unsafe { video_device.CreateVideoProcessorEnumerator(&desc) }
             .map_err(|e| format!("CreateVideoProcessorEnumerator failed: {e}"))?;
         for (fmt, flag, what) in [
-            (DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT, "read BGRA"),
-            (format, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, "write the output format"),
+            (
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
+                "read BGRA",
+            ),
+            (
+                format,
+                D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT,
+                "write the output format",
+            ),
         ] {
             // SAFETY: `enumerator` is live.
             let support = unsafe { enumerator.CheckVideoProcessorFormat(fmt) }
@@ -170,7 +190,12 @@ impl Processor {
         unsafe { context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false) };
         let black = D3D11_VIDEO_COLOR {
             Anonymous: D3D11_VIDEO_COLOR_0 {
-                RGBA: D3D11_VIDEO_COLOR_RGBA { R: 0.0, G: 0.0, B: 0.0, A: 1.0 },
+                RGBA: D3D11_VIDEO_COLOR_RGBA {
+                    R: 0.0,
+                    G: 0.0,
+                    B: 0.0,
+                    A: 1.0,
+                },
             },
         };
         // SAFETY: as above; `black` is live for the call.
@@ -227,11 +252,13 @@ impl Processor {
         // SAFETY (both): `processor` is live; stream 0; the rectangles lie
         // within the input and output sizes (checked above).
         unsafe {
-            self.context.VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&from))
+            self.context
+                .VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&from))
         };
         // SAFETY: as above.
         unsafe {
-            self.context.VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&to))
+            self.context
+                .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&to))
         };
         let streams = [D3D11_VIDEO_PROCESSOR_STREAM {
             Enable: true.into(),
@@ -240,8 +267,10 @@ impl Processor {
         }];
         // SAFETY: the processor, the output view and the one stream's input
         // view are live on this device; no past or future frames.
-        let result =
-            unsafe { self.context.VideoProcessorBlt(&self.processor, &output, 0, &streams) };
+        let result = unsafe {
+            self.context
+                .VideoProcessorBlt(&self.processor, &output, 0, &streams)
+        };
         // The stream held its own reference to the input view; give it back.
         let [stream] = streams;
         drop(ManuallyDrop::into_inner(stream.pInputSurface));
@@ -259,7 +288,10 @@ impl Processor {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
             Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 },
+                Texture2D: D3D11_TEX2D_VPIV {
+                    MipSlice: 0,
+                    ArraySlice: 0,
+                },
             },
         };
         let mut view: Option<ID3D11VideoProcessorInputView> = None;
@@ -352,7 +384,9 @@ fn set_bt709(context: &ID3D11VideoContext, processor: &ID3D11VideoProcessor) {
     // Usage 0 (playback), RGB_Range 0 (full), for the BGRA input.
     let input = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 };
     // YCbCr_Matrix 1 (BT.709) and Nominal_Range 1 (16-235).
-    let output = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: (1 << 2) | (1 << 4) };
+    let output = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+        _bitfield: (1 << 2) | (1 << 4),
+    };
     // SAFETY (both): as above; each colour space is live for its call.
     unsafe { context.VideoProcessorSetStreamColorSpace(processor, 0, &input) };
     // SAFETY: as above.
@@ -419,7 +453,10 @@ impl Fitter {
     /// reaches on its own.
     #[cfg(test)]
     pub fn cropping(output: Size, why: &str) -> Fitter {
-        Fitter { unavailable: Some(why.to_string()), ..Fitter::new(output) }
+        Fitter {
+            unavailable: Some(why.to_string()),
+            ..Fitter::new(output)
+        }
     }
 
     /// The window frame to take off every frame from now on (see
@@ -499,8 +536,12 @@ impl Fitter {
         unsafe { device.context.CopyResource(&staging, source) };
         if self.processor.as_ref().is_none_or(|p| p.input() != texture) {
             self.processor = None;
-            self.processor =
-                Some(Processor::new(device, texture, self.output, DXGI_FORMAT_B8G8R8A8_UNORM)?);
+            self.processor = Some(Processor::new(
+                device,
+                texture,
+                self.output,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+            )?);
         }
         let processor = self.processor.as_mut().expect("just built");
         processor.blit(&staging, from, slot, to)
@@ -558,7 +599,11 @@ impl Fitter {
              {what}{}",
             content.width,
             content.height,
-            if self.lines == SIZE_LINES { " (further size changes are not logged)" } else { "" }
+            if self.lines == SIZE_LINES {
+                " (further size changes are not logged)"
+            } else {
+                ""
+            }
         );
     }
 }
@@ -584,7 +629,11 @@ fn copy_region(
     // the box lies within both: `fit::place` checked `from` against the
     // source texture, `size` is no larger than `from`, and it is at most the
     // output's, which is the slot's.
-    unsafe { device.context.CopySubresourceRegion(slot, 0, 0, 0, 0, source, 0, Some(&region)) };
+    unsafe {
+        device
+            .context
+            .CopySubresourceRegion(slot, 0, 0, 0, 0, source, 0, Some(&region))
+    };
 }
 
 /// A default-usage BGRA texture the video processor can read and write.
@@ -595,7 +644,10 @@ pub fn create_bgra(device: &Device, size: Size) -> Result<ID3D11Texture2D, Strin
         MipLevels: 1,
         ArraySize: 1,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
         CPUAccessFlags: 0,
@@ -603,7 +655,11 @@ pub fn create_bgra(device: &Device, size: Size) -> Result<ID3D11Texture2D, Strin
     };
     let mut texture: Option<ID3D11Texture2D> = None;
     // SAFETY: `desc` is a live, fully initialised descriptor; no initial data.
-    unsafe { device.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
-        .map_err(|e| format!("CreateTexture2D failed: {e}"))?;
+    unsafe {
+        device
+            .device
+            .CreateTexture2D(&desc, None, Some(&mut texture))
+    }
+    .map_err(|e| format!("CreateTexture2D failed: {e}"))?;
     texture.ok_or_else(|| "CreateTexture2D returned nothing".to_string())
 }

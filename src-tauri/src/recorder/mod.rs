@@ -30,10 +30,10 @@ pub mod stub;
 
 use audio::{AudioLayout, AudioPreset};
 use own::worker::protocol::CheckRun;
-use video::VideoParams;
 pub use problem::{CaptureProblem, Explained};
 use std::path::PathBuf;
 use std::sync::Arc;
+use video::VideoParams;
 
 /// Called by a backend, from whatever thread noticed, when the recording in
 /// flight may have lost its capture: see `Recorder::watch_capture`. Must
@@ -287,7 +287,9 @@ pub trait Recorder: Send {
     /// there is none, and leaves it up: ending it is the caller's decision
     /// (`release`), because only the caller knows whether a game is plausible.
     fn capture_check(&mut self, _config: CheckConfig) -> Result<CheckRun, RecorderError> {
-        Err(RecorderError::Backend("this capture backend has no capture check".to_string()))
+        Err(RecorderError::Backend(
+            "this capture backend has no capture check".to_string(),
+        ))
     }
 }
 

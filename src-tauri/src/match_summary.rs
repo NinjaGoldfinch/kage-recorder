@@ -28,12 +28,12 @@
 //! carries champion, KDA and outcome from the live path — a missing queue
 //! id is not worth interrupting somebody's next game over.
 
+use crate::db::{Db, MatchMetadata, NewSample};
+use crate::lcu::timeline::GoldPoint;
+use crate::lcu::{self, MatchDataError, MatchSummary};
+use crate::live_client::LiveSummary;
 use crate::live_client::{Scoreboard, ScoreboardPlayer, ScoreboardRunes};
 use crate::{debug, info, warn};
-use crate::db::{Db, MatchMetadata, NewSample};
-use crate::lcu::{self, MatchDataError, MatchSummary};
-use crate::lcu::timeline::GoldPoint;
-use crate::live_client::LiveSummary;
 use std::time::Duration;
 
 /// Everything the patch needs, handed over at finalize.
@@ -184,11 +184,7 @@ pub fn disagreements(live: &LiveSummary, summary: &MatchSummary) -> Vec<String> 
 }
 
 fn outcome(win: bool) -> &'static str {
-    if win {
-        "a win"
-    } else {
-        "a loss"
-    }
+    if win { "a win" } else { "a loss" }
 }
 
 /// Gives the live capture's answers back to a rebuilt scoreboard: its
@@ -328,14 +324,20 @@ async fn write_scoreboard(
     let json = match serde_json::to_string(&scoreboard) {
         Ok(json) => json,
         Err(e) => {
-            warn!("match-summary", "could not serialize a scoreboard for {recording_id}: {e}");
+            warn!(
+                "match-summary",
+                "could not serialize a scoreboard for {recording_id}: {e}"
+            );
             return false;
         }
     };
     match db.replace_scoreboard(recording_id, &json, us.and_then(|p| p.cs)) {
         Ok(written) => written,
         Err(e) => {
-            warn!("match-summary", "could not write a scoreboard for {recording_id}: {e}");
+            warn!(
+                "match-summary",
+                "could not write a scoreboard for {recording_id}: {e}"
+            );
             false
         }
     }
@@ -357,7 +359,10 @@ pub(crate) async fn scoreboard_player(
 
 /// A participant as the scoreboard stores them, once their champion has a
 /// name. Pure, and shared with the re-derivation from archived documents.
-pub(crate) fn board_player(participant: &lcu::ParticipantSummary, champion: String) -> ScoreboardPlayer {
+pub(crate) fn board_player(
+    participant: &lcu::ParticipantSummary,
+    champion: String,
+) -> ScoreboardPlayer {
     ScoreboardPlayer {
         champion,
         team: participant.team.clone().unwrap_or_default(),
@@ -411,10 +416,22 @@ pub(crate) async fn archive_lcu_documents(
     use crate::db::documents::DocumentKind;
 
     let fetches = [
-        (DocumentKind::Summoner, "/lol-summoner/v1/current-summoner".to_string()),
-        (DocumentKind::Match, format!("/lol-match-history/v1/games/{game_id}")),
-        (DocumentKind::Timeline, format!("/lol-match-history/v1/game-timelines/{game_id}")),
-        (DocumentKind::Eog, "/lol-end-of-game/v1/eog-stats-block".to_string()),
+        (
+            DocumentKind::Summoner,
+            "/lol-summoner/v1/current-summoner".to_string(),
+        ),
+        (
+            DocumentKind::Match,
+            format!("/lol-match-history/v1/games/{game_id}"),
+        ),
+        (
+            DocumentKind::Timeline,
+            format!("/lol-match-history/v1/game-timelines/{game_id}"),
+        ),
+        (
+            DocumentKind::Eog,
+            "/lol-end-of-game/v1/eog-stats-block".to_string(),
+        ),
     ];
     let mut written = 0;
     let mut match_not_found = false;
@@ -423,22 +440,36 @@ pub(crate) async fn archive_lcu_documents(
             Ok(text) => text,
             Err(e) => {
                 match_not_found |= kind == DocumentKind::Match && e.is_not_found();
-                debug!("documents", "no {} document for game {game_id}: {e}", kind.as_str());
+                debug!(
+                    "documents",
+                    "no {} document for game {game_id}: {e}",
+                    kind.as_str()
+                );
                 continue;
             }
         };
         if kind == DocumentKind::Eog && !is_eog_for(&text, game_id) {
-            debug!("documents", "the end-of-game block is another game's; not kept for {game_id}");
+            debug!(
+                "documents",
+                "the end-of-game block is another game's; not kept for {game_id}"
+            );
             continue;
         }
         match db.put_document(recording_id, kind, &text, now_ms) {
             Ok(true) => written += 1,
             Ok(false) => {}
-            Err(e) => warn!("documents", "could not archive the {} document: {e}", kind.as_str()),
+            Err(e) => warn!(
+                "documents",
+                "could not archive the {} document: {e}",
+                kind.as_str()
+            ),
         }
     }
     if written > 0 {
-        debug!("documents", "archived {written} document(s) for recording {recording_id}");
+        debug!(
+            "documents",
+            "archived {written} document(s) for recording {recording_id}"
+        );
     }
     // The champion names too: the match document names champions by id, and
     // re-deriving it later must not need the client to read them (#349).
@@ -447,7 +478,10 @@ pub(crate) async fn archive_lcu_documents(
     {
         warn!("documents", "could not keep the champion names: {e}");
     }
-    Archived { written, match_not_found }
+    Archived {
+        written,
+        match_not_found,
+    }
 }
 
 /// Whether an end-of-game block is the one for `game_id`. Pure.
@@ -470,7 +504,6 @@ pub(crate) fn runes_of(participant: &lcu::ParticipantSummary) -> Option<Scoreboa
         secondary_tree_id: participant.secondary_tree_id.unwrap_or(0),
     })
 }
-
 
 /// How far back a resume sweep will look.
 ///
@@ -527,7 +560,10 @@ pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) 
     let pending = match db.recordings_awaiting_summary(since) {
         Ok(pending) => pending,
         Err(e) => {
-            warn!("match-summary", "could not look for unfinished patches: {e}");
+            warn!(
+                "match-summary",
+                "could not look for unfinished patches: {e}"
+            );
             return Vec::new();
         }
     };
@@ -538,12 +574,19 @@ pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) 
     let client = match lcu::LcuHttpClient::new(lockfile) {
         Ok(client) => client,
         Err(e) => {
-            warn!("match-summary", "could not build an LCU client to resume: {e}");
+            warn!(
+                "match-summary",
+                "could not build an LCU client to resume: {e}"
+            );
             return Vec::new();
         }
     };
 
-    info!("match-summary", "resuming {} unfinished patch(es)", pending.len());
+    info!(
+        "match-summary",
+        "resuming {} unfinished patch(es)",
+        pending.len()
+    );
     let mut completed = Vec::new();
     for (recording_id, game_id) in pending {
         if resume_one(db, &client, lockfile, recording_id, game_id, now_ms).await {
@@ -552,9 +595,15 @@ pub async fn resume_pending(db: &Db, lockfile: &lcu::LockfileInfo, now_ms: i64) 
         // A summary the first pass left `failed` is `done` once the row is
         // complete. Any other state is left as it is.
         match db.complete_failed_summary(recording_id) {
-            Ok(true) => debug!("match-summary", "recording {recording_id}: summary is now done"),
+            Ok(true) => debug!(
+                "match-summary",
+                "recording {recording_id}: summary is now done"
+            ),
             Ok(false) => {}
-            Err(e) => warn!("match-summary", "could not record recording {recording_id}'s summary: {e}"),
+            Err(e) => warn!(
+                "match-summary",
+                "could not record recording {recording_id}'s summary: {e}"
+            ),
         }
     }
     completed
@@ -595,11 +644,17 @@ async fn resume_one(
     match db.update_match_metadata(recording_id, &to_metadata(&summary, champion)) {
         Ok(0) => false,
         Ok(_) => {
-            info!("match-summary", "resumed recording {recording_id} from game {game_id}");
+            info!(
+                "match-summary",
+                "resumed recording {recording_id} from game {game_id}"
+            );
             true
         }
         Err(e) => {
-            warn!("match-summary", "could not resume recording {recording_id}: {e}");
+            warn!(
+                "match-summary",
+                "could not resume recording {recording_id}: {e}"
+            );
             false
         }
     }
@@ -625,8 +680,9 @@ pub async fn patch(db: &Db, request: &SummaryRequest) -> bool {
             Ok(summary) => break summary,
             Err(e) => {
                 if !worth_retrying(&e) {
-                    warn!("match-summary", "giving up on game {}: {e}",
-                        request.game_id
+                    warn!(
+                        "match-summary",
+                        "giving up on game {}: {e}", request.game_id
                     );
                     return false;
                 }
@@ -665,8 +721,10 @@ pub async fn patch(db: &Db, request: &SummaryRequest) -> bool {
     // id, and one that matched on the clock does not.
     if let Some(name) = champion.as_deref() {
         match db.correct_champion(request.recording_id, name) {
-            Ok(true) => debug!("match-summary",
-                "recording {} champion set from the client's id: {name}", request.recording_id),
+            Ok(true) => debug!(
+                "match-summary",
+                "recording {} champion set from the client's id: {name}", request.recording_id
+            ),
             Ok(false) => {}
             Err(e) => warn!("match-summary", "could not correct the champion: {e}"),
         }
@@ -722,14 +780,16 @@ pub async fn patch(db: &Db, request: &SummaryRequest) -> bool {
         // any point. Nothing went wrong; there is just nothing to say.
         Ok(0) => false,
         Ok(_) => {
-            info!("match-summary", "patched recording {} from game {}",
-                request.recording_id, request.game_id
+            info!(
+                "match-summary",
+                "patched recording {} from game {}", request.recording_id, request.game_id
             );
             true
         }
         Err(e) => {
-            warn!("match-summary", "could not patch recording {}: {e}",
-                request.recording_id
+            warn!(
+                "match-summary",
+                "could not patch recording {}: {e}", request.recording_id
             );
             false
         }
@@ -764,25 +824,27 @@ async fn write_ranked_standing(
         return false;
     };
     if !rank_still_describes(request.game_ended_at_ms, now_ms) {
-        debug!("match-summary",
+        debug!(
+            "match-summary",
             "not reading a rank for recording {}: the game is older than the reading would describe",
             request.recording_id
         );
         return false;
     }
 
-    let stats: lcu::ranked::RankedStats = match client
-        .get_json("/lol-ranked/v1/current-ranked-stats")
-        .await
-    {
-        Ok(stats) => stats,
-        Err(e) => {
-            warn!("match-summary", "could not read the ranked standing: {e}");
-            return false;
-        }
-    };
+    let stats: lcu::ranked::RankedStats =
+        match client.get_json("/lol-ranked/v1/current-ranked-stats").await {
+            Ok(stats) => stats,
+            Err(e) => {
+                warn!("match-summary", "could not read the ranked standing: {e}");
+                return false;
+            }
+        };
     let Some(standing) = stats.standing(queue_type) else {
-        info!("match-summary", "no standing in {queue_type} — unranked, or placements");
+        info!(
+            "match-summary",
+            "no standing in {queue_type} — unranked, or placements"
+        );
         return false;
     };
 
@@ -804,7 +866,9 @@ async fn write_ranked_standing(
         delta,
     ) {
         Ok(true) => {
-            info!("match-summary", "recording {} was played at {} {} ({} LP){}",
+            info!(
+                "match-summary",
+                "recording {} was played at {} {} ({} LP){}",
                 request.recording_id,
                 standing.tier,
                 standing.division.as_deref().unwrap_or(""),
@@ -849,7 +913,10 @@ pub(crate) async fn write_gold_series(
         // the right curve at the wrong times.
         Ok(None) => return false,
         Err(e) => {
-            warn!("match-summary", "no alignment for recording {}: {e}", recording_id);
+            warn!(
+                "match-summary",
+                "no alignment for recording {}: {e}", recording_id
+            );
             return false;
         }
     };
@@ -857,8 +924,9 @@ pub(crate) async fn write_gold_series(
     let sides = match lcu::fetch_sides(client, game_id).await {
         Ok(sides) => sides,
         Err(e) => {
-            warn!("match-summary", "could not tell the sides apart for game {}: {e}",
-                game_id
+            warn!(
+                "match-summary",
+                "could not tell the sides apart for game {}: {e}", game_id
             );
             return false;
         }
@@ -867,7 +935,10 @@ pub(crate) async fn write_gold_series(
     let points = match lcu::fetch_gold_series(client, &sides, game_id).await {
         Ok(points) => points,
         Err(e) => {
-            warn!("match-summary", "no gold timeline for game {}: {e}", game_id);
+            warn!(
+                "match-summary",
+                "no gold timeline for game {}: {e}", game_id
+            );
             return false;
         }
     };
@@ -888,14 +959,18 @@ pub(crate) async fn write_gold_series(
 
     match db.replace_gold_samples(recording_id, &samples) {
         Ok(()) => {
-            info!("match-summary", "wrote {} gold points for recording {}",
-                samples.len(), recording_id
+            info!(
+                "match-summary",
+                "wrote {} gold points for recording {}",
+                samples.len(),
+                recording_id
             );
             true
         }
         Err(e) => {
-            warn!("match-summary", "could not write the gold series for recording {}: {e}",
-                recording_id
+            warn!(
+                "match-summary",
+                "could not write the gold series for recording {}: {e}", recording_id
             );
             false
         }
@@ -975,12 +1050,19 @@ mod tests {
     fn frames(points: &[(f64, f64)]) -> Vec<GoldPoint> {
         points
             .iter()
-            .map(|&(game_time_s, gold_diff)| GoldPoint { game_time_s, gold_diff })
+            .map(|&(game_time_s, gold_diff)| GoldPoint {
+                game_time_s,
+                gold_diff,
+            })
             .collect()
     }
 
     fn placed(game_time_s: f64, video_time_s: f64, gold_diff: f64) -> PlacedGold {
-        PlacedGold { game_time_s, video_time_s, gold_diff }
+        PlacedGold {
+            game_time_s,
+            video_time_s,
+            gold_diff,
+        }
     }
 
     /// The recording from the issue: capture began 0.393 s after the game
@@ -989,7 +1071,10 @@ mod tests {
     #[test]
     fn the_frame_before_the_start_becomes_a_point_at_zero() {
         let offset = -0.393;
-        let got = place_gold_frames(&frames(&[(0.0, 0.0), (60.0, 132.0), (120.0, 400.0)]), offset);
+        let got = place_gold_frames(
+            &frames(&[(0.0, 0.0), (60.0, 132.0), (120.0, 400.0)]),
+            offset,
+        );
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].video_time_s, 0.0);
         assert_eq!(got[0].game_time_s, 0.393);
@@ -1023,7 +1108,13 @@ mod tests {
     #[test]
     fn a_mid_game_start_interpolates_between_the_frames_either_side() {
         let got = place_gold_frames(
-            &frames(&[(0.0, 0.0), (60.0, 500.0), (120.0, 1000.0), (180.0, -200.0), (240.0, 300.0)]),
+            &frames(&[
+                (0.0, 0.0),
+                (60.0, 500.0),
+                (120.0, 1000.0),
+                (180.0, -200.0),
+                (240.0, 300.0),
+            ]),
             -150.0,
         );
         assert_eq!(
@@ -1080,10 +1171,7 @@ mod tests {
 
     #[test]
     fn the_whole_schedule_is_about_a_minute() {
-        let total: u64 = (0..)
-            .map_while(next_delay)
-            .map(|d| d.as_secs())
-            .sum();
+        let total: u64 = (0..).map_while(next_delay).map(|d| d.as_secs()).sum();
         assert_eq!(total, 59);
     }
 
@@ -1104,7 +1192,10 @@ mod tests {
         assert!(!status_is_transient(Some(401)));
         assert!(!status_is_transient(Some(403)));
         assert!(!status_is_transient(Some(400)));
-        assert!(!status_is_transient(None), "no response at all: the client is gone");
+        assert!(
+            !status_is_transient(None),
+            "no response at all: the client is gone"
+        );
     }
 
     #[test]
@@ -1452,12 +1543,17 @@ mod tests {
             our_runes: None,
             players: first,
         };
-        db.replace_scoreboard(id, &serde_json::to_string(&board).unwrap(), None).unwrap();
+        db.replace_scoreboard(id, &serde_json::to_string(&board).unwrap(), None)
+            .unwrap();
 
         // Second rebuild, against the board the first one wrote.
         let mut second = vec![board_player("Viego", "ORDER", Some("Top"))];
         prefer_live_fields(&db, id, &mut second);
-        assert_eq!(second[0].position.as_deref(), Some("Jungle"), "must not decay");
+        assert_eq!(
+            second[0].position.as_deref(),
+            Some("Jungle"),
+            "must not decay"
+        );
     }
 
     /// Team *and* champion, because neither is unique alone — a blind-pick
@@ -1480,7 +1576,11 @@ mod tests {
         ];
         prefer_live_fields(&db, id, &mut rebuilt);
         assert_eq!(rebuilt[0].position.as_deref(), Some("Top"), "the CHAOS one");
-        assert_eq!(rebuilt[1].position.as_deref(), Some("Middle"), "the ORDER one");
+        assert_eq!(
+            rebuilt[1].position.as_deref(),
+            Some("Middle"),
+            "the ORDER one"
+        );
     }
 
     /// An ambiguous match is not a match. Attaching a position to the wrong
@@ -1603,11 +1703,18 @@ mod tests {
         let us = &board.players[0];
         assert_eq!((us.trinket, us.role_item), (None, None));
         assert!(us.runes.is_none());
-        assert_eq!(us.items, vec![6676, 3036, 3340], "items keep their old meaning");
+        assert_eq!(
+            us.items,
+            vec![6676, 3036, 3340],
+            "items keep their old meaning"
+        );
 
         let written = serde_json::to_string(&board).unwrap();
         for key in ["trinket", "role_item", "runes"] {
-            assert!(!written.contains(key), "{key} written with no value: {written}");
+            assert!(
+                !written.contains(key),
+                "{key} written with no value: {written}"
+            );
         }
     }
 
@@ -1615,7 +1722,10 @@ mod tests {
     /// for, so it is only archived when it says it is this one.
     #[test]
     fn an_end_of_game_block_is_kept_only_for_its_own_game() {
-        assert!(is_eog_for(r#"{"gameId": 711444953, "teams": []}"#, 711444953));
+        assert!(is_eog_for(
+            r#"{"gameId": 711444953, "teams": []}"#,
+            711444953
+        ));
         assert!(!is_eog_for(r#"{"gameId": 1, "teams": []}"#, 711444953));
         assert!(!is_eog_for(r#"{"teams": []}"#, 711444953));
         assert!(!is_eog_for("not json", 711444953));

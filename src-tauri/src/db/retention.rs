@@ -19,9 +19,11 @@ impl Db {
     /// they're exempt from retention deletion.
     pub fn total_size_bytes(&self) -> Result<i64, DbError> {
         let conn = self.pool.read();
-        conn.query_row("SELECT COALESCE(SUM(size_bytes), 0) FROM recordings", [], |r| {
-            r.get(0)
-        })
+        conn.query_row(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM recordings",
+            [],
+            |r| r.get(0),
+        )
         .map_err(DbError::from)
     }
 

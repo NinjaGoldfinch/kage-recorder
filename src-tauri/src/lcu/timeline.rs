@@ -145,10 +145,7 @@ pub async fn fetch_gold_series(
     game_id: i64,
 ) -> Result<Vec<GoldPoint>, LcuClientError> {
     let timeline: Timeline = http
-        .get_json(&format!(
-            "/lol-match-history/v1/game-timelines/{}",
-            game_id
-        ))
+        .get_json(&format!("/lol-match-history/v1/game-timelines/{}", game_id))
         .await?;
     Ok(gold_series(sides, &timeline))
 }
@@ -184,8 +181,20 @@ mod tests {
         );
         let series = gold_series(&sides(), &tl);
         assert_eq!(series.len(), 2);
-        assert_eq!(series[0], GoldPoint { game_time_s: 0.0, gold_diff: 0.0 });
-        assert_eq!(series[1], GoldPoint { game_time_s: 60.0, gold_diff: 1300.0 });
+        assert_eq!(
+            series[0],
+            GoldPoint {
+                game_time_s: 0.0,
+                gold_diff: 0.0
+            }
+        );
+        assert_eq!(
+            series[1],
+            GoldPoint {
+                game_time_s: 60.0,
+                gold_diff: 1300.0
+            }
+        );
     }
 
     /// The sign is the whole point. Getting it backwards would tell

@@ -63,9 +63,14 @@ pub struct RecordingReport {
 /// origin is genuinely ambiguous are listed — a panel that annotated
 /// `size_bytes` would be noise.
 pub fn provenance_of(row: &RecordingRow) -> Vec<Provenance> {
-    let live_or_patch = |present: bool, empty: &'static str| -> (Option<&'static str>, &'static str) {
+    let live_or_patch = |present: bool,
+                         empty: &'static str|
+     -> (Option<&'static str>, &'static str) {
         if present {
-            (Some("live capture, possibly corrected by the LCU patch"), "Written at finalize from Live Client Data, then overwritten by the deferred patch if the LCU disagreed.")
+            (
+                Some("live capture, possibly corrected by the LCU patch"),
+                "Written at finalize from Live Client Data, then overwritten by the deferred patch if the LCU disagreed.",
+            )
         } else {
             (None, empty)
         }
@@ -81,8 +86,16 @@ pub fn provenance_of(row: &RecordingRow) -> Vec<Provenance> {
     );
 
     vec![
-        Provenance { field: "champion", source: champion_src, note: champion_note },
-        Provenance { field: "win", source: win_src, note: win_note },
+        Provenance {
+            field: "champion",
+            source: champion_src,
+            note: champion_note,
+        },
+        Provenance {
+            field: "win",
+            source: win_src,
+            note: win_note,
+        },
         Provenance {
             field: "role",
             source: row.role.is_some().then_some("LCU match history"),
@@ -95,7 +108,10 @@ pub fn provenance_of(row: &RecordingRow) -> Vec<Provenance> {
         },
         Provenance {
             field: "queue",
-            source: row.queue.is_some().then_some("gameflow session, confirmed by the LCU"),
+            source: row
+                .queue
+                .is_some()
+                .then_some("gameflow session, confirmed by the LCU"),
             note: "Read when the game started. Empty is normal for Practice Tool and customs, which have no queue.",
         },
         Provenance {
@@ -105,12 +121,18 @@ pub fn provenance_of(row: &RecordingRow) -> Vec<Provenance> {
         },
         Provenance {
             field: "scoreboard_json",
-            source: row.scoreboard_json.is_some().then_some("live capture, replaced by the LCU when it answered"),
+            source: row
+                .scoreboard_json
+                .is_some()
+                .then_some("live capture, replaced by the LCU when it answered"),
             note: "The LCU's version wins where it exists: champion ids rather than display names, and settled numbers (#127).",
         },
         Provenance {
             field: "cs",
-            source: row.cs.is_some().then_some("live capture, superseded by the LCU"),
+            source: row
+                .cs
+                .is_some()
+                .then_some("live capture, superseded by the LCU"),
             note: "The live figure is the last poll before the endpoint went away; the LCU's is final.",
         },
         Provenance {
@@ -251,9 +273,9 @@ pub async fn dev_recording_vs_lcu(
     // Without one there is nothing to ask about, and that is a finding in
     // itself rather than an error to paper over: a row with no `game_id` was
     // never matched to a game, so no amount of asking will describe it.
-    let game_id = row
-        .game_id
-        .ok_or_else(|| "this recording has no game id, so there is nothing to ask the client about".to_string())?;
+    let game_id = row.game_id.ok_or_else(|| {
+        "this recording has no game id, so there is nothing to ask the client about".to_string()
+    })?;
 
     let lockfile = crate::lcu::lockfile::discover()
         .map_err(|e| e.to_string())?
@@ -272,8 +294,15 @@ pub async fn dev_recording_vs_lcu(
     };
 
     let fields = compare_with_summary(&row, &summary, champion);
-    let differing = fields.iter().filter(|f| f.verdict == Verdict::Differ).count();
-    Ok(LcuComparison { game_id, fields, differing })
+    let differing = fields
+        .iter()
+        .filter(|f| f.verdict == Verdict::Differ)
+        .count();
+    Ok(LcuComparison {
+        game_id,
+        fields,
+        differing,
+    })
 }
 
 /// Assembles the report. Thin: every hard question is answered by a query or
@@ -404,7 +433,10 @@ mod tests {
     }
 
     fn find<'a>(fields: &'a [FieldComparison], name: &str) -> &'a FieldComparison {
-        fields.iter().find(|f| f.field == name).expect("field is compared")
+        fields
+            .iter()
+            .find(|f| f.field == name)
+            .expect("field is compared")
     }
 
     /// The finding the whole thing exists for: two sources that both answered

@@ -13,10 +13,10 @@
 //! migration 15.
 
 use super::{Db, DbError};
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
@@ -38,7 +38,13 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
-    pub const ALL: [DocumentKind; 5] = [Self::Match, Self::Timeline, Self::Eog, Self::Summoner, Self::Live];
+    pub const ALL: [DocumentKind; 5] = [
+        Self::Match,
+        Self::Timeline,
+        Self::Eog,
+        Self::Summoner,
+        Self::Live,
+    ];
 
     /// Whether a scoreboard is derived from this kind (`derive::Sources`).
     pub fn feeds_the_scoreboard(self) -> bool {
@@ -83,7 +89,9 @@ impl ArchiveOutcome {
 pub fn compress(text: &str) -> Vec<u8> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     // Writing into a Vec cannot fail.
-    encoder.write_all(text.as_bytes()).expect("gzip into memory");
+    encoder
+        .write_all(text.as_bytes())
+        .expect("gzip into memory");
     encoder.finish().expect("gzip into memory")
 }
 
@@ -122,14 +130,21 @@ impl Db {
         // code over incomplete data, and the match document arriving later
         // must re-derive it (`derive::rederive_outdated`).
         if written > 0 && kind.feeds_the_scoreboard() {
-            tx.execute("UPDATE recordings SET scoreboard_version = NULL WHERE id = ?1", [recording_id])?;
+            tx.execute(
+                "UPDATE recordings SET scoreboard_version = NULL WHERE id = ?1",
+                [recording_id],
+            )?;
         }
         tx.commit()?;
         Ok(written > 0)
     }
 
     /// A recording's document of one kind, as the text it was received as.
-    pub fn get_document(&self, recording_id: i64, kind: DocumentKind) -> Result<Option<String>, DbError> {
+    pub fn get_document(
+        &self,
+        recording_id: i64,
+        kind: DocumentKind,
+    ) -> Result<Option<String>, DbError> {
         let body: Option<Vec<u8>> = self
             .pool
             .read()
@@ -297,7 +312,12 @@ mod tests {
         ));
         let packed = compress(text);
         assert_eq!(decompress(&packed).as_deref(), Some(text));
-        assert!(packed.len() * 4 < text.len(), "{} of {} bytes", packed.len(), text.len());
+        assert!(
+            packed.len() * 4 < text.len(),
+            "{} of {} bytes",
+            packed.len(),
+            text.len()
+        );
     }
 
     fn a_finished_game(db: &Db, path: &str, game_id: Option<i64>) -> i64 {
@@ -315,20 +335,26 @@ mod tests {
     fn recordings_missing_a_platform_are_those_with_a_match_document_to_read() {
         let db = Db::open_temporary().unwrap();
         let listed = a_finished_game(&db, "/a.mp4", Some(7));
-        db.put_document(listed, DocumentKind::Match, "{}", 0).unwrap();
+        db.put_document(listed, DocumentKind::Match, "{}", 0)
+            .unwrap();
         // A game id and no match document.
         a_finished_game(&db, "/b.mp4", Some(8));
         let custom = a_finished_game(&db, "/c.mp4", None);
-        db.put_document(custom, DocumentKind::Match, "{}", 0).unwrap();
+        db.put_document(custom, DocumentKind::Match, "{}", 0)
+            .unwrap();
         let has_platform = a_finished_game(&db, "/d.mp4", Some(9));
-        db.put_document(has_platform, DocumentKind::Match, "{}", 0).unwrap();
+        db.put_document(has_platform, DocumentKind::Match, "{}", 0)
+            .unwrap();
         db.fill_platform(has_platform, "OC1").unwrap();
         // Still recording, with a game id and a document: only `finished_at`
         // keeps it out.
         let open = db.begin_recording("/e.mp4", 3000, None).unwrap();
         db.update_match_metadata(
             open,
-            &crate::db::MatchMetadata { game_id: Some(10), ..Default::default() },
+            &crate::db::MatchMetadata {
+                game_id: Some(10),
+                ..Default::default()
+            },
         )
         .unwrap();
         db.put_document(open, DocumentKind::Match, "{}", 0).unwrap();
@@ -342,7 +368,10 @@ mod tests {
         let id = a_finished_game(&db, "/a.mp4", Some(7));
         assert!(db.fill_platform(id, "OC1").unwrap());
         assert!(!db.fill_platform(id, "EUW1").unwrap());
-        assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
+        assert_eq!(
+            db.get_recording(id).unwrap().unwrap().platform.as_deref(),
+            Some("OC1")
+        );
     }
 
     #[test]
@@ -355,9 +384,18 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let id = recording(&db);
         assert!(!db.has_document(id, DocumentKind::Match).unwrap());
-        assert!(db.put_document(id, DocumentKind::Match, r#"{"gameId":1}"#, 10).unwrap());
-        assert!(db.put_document(id, DocumentKind::Match, r#"{"gameId":2}"#, 20).unwrap());
-        assert_eq!(db.get_document(id, DocumentKind::Match).unwrap().as_deref(), Some(r#"{"gameId":2}"#));
+        assert!(
+            db.put_document(id, DocumentKind::Match, r#"{"gameId":1}"#, 10)
+                .unwrap()
+        );
+        assert!(
+            db.put_document(id, DocumentKind::Match, r#"{"gameId":2}"#, 20)
+                .unwrap()
+        );
+        assert_eq!(
+            db.get_document(id, DocumentKind::Match).unwrap().as_deref(),
+            Some(r#"{"gameId":2}"#)
+        );
         assert!(db.has_document(id, DocumentKind::Match).unwrap());
         assert_eq!(db.get_document(id, DocumentKind::Live).unwrap(), None);
     }
@@ -367,8 +405,14 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         let id = recording(&db);
         for kind in DocumentKind::ALL {
-            assert!(db.put_document(id, kind, kind.as_str(), 0).unwrap(), "{kind:?}");
-            assert_eq!(db.get_document(id, kind).unwrap().as_deref(), Some(kind.as_str()));
+            assert!(
+                db.put_document(id, kind, kind.as_str(), 0).unwrap(),
+                "{kind:?}"
+            );
+            assert_eq!(
+                db.get_document(id, kind).unwrap().as_deref(),
+                Some(kind.as_str())
+            );
         }
     }
 
