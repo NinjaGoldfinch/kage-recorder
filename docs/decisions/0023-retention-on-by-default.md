@@ -1,6 +1,6 @@
 # 0023. Retention is on by default
 
-Status: accepted
+Status: accepted; amended by 0030
 
 Origin: the old design guide, §6, at the base commit. No issue is recorded there.
 

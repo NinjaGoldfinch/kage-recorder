@@ -9,7 +9,7 @@ These are Kage's own records, written from this repository's history. Issue numb
 ```markdown
 # NNNN. The decision, stated as a sentence
 
-Status: accepted | superseded by NNNN
+Status: accepted | accepted; amended by NNNN | superseded by NNNN
 
 Origin: the ninja-recorder issue (`ninja-recorder#N`), and the date only if it is known.
 
@@ -42,7 +42,7 @@ Optional.
 | [0006](0006-windows-build-19041-floor.md) | Windows 10 build 19041 is the floor | accepted | §2.4 |
 | [0007](0007-a-resize-scales.md) | A window resize scales the frame; it does not crop | accepted | §2.2 |
 | [0008](0008-window-close-does-not-end-recording.md) | The game window closing does not end the recording | accepted | §2.2 |
-| [0009](0009-capture-worker-only-while-league-runs.md) | Capture runs in a separate worker, only while League runs | accepted | §2.2, §12 |
+| [0009](0009-capture-worker-only-while-league-runs.md) | Capture runs in a separate worker, only while League runs | accepted; amended by 0031 | §2.2, §12 |
 | [0010](0010-media-foundation-delay-loaded.md) | Media Foundation is delay-loaded | accepted | §2.2 |
 | [0011](0011-failure-shown-absence-not.md) | A capture failure is shown to the user; an absence is not | accepted | §2.6 |
 | [0012](0012-end-of-game-block-and-account-key.md) | Read the end-of-game block before match history, and join by account key | accepted | §3.1 |
@@ -63,3 +63,5 @@ Optional.
 | [0027](0027-review-belongs-to-a-game.md) | A review belongs to a game, and notes are in game time | accepted | §20 |
 | [0028](0028-keep-raw-league-documents.md) | Keep each game's raw League documents and re-derive from them | accepted | §21 |
 | [0029](0029-chosen-microphone-found-stood-in-or-waited-for.md) | A chosen microphone is found again, stood in for, or waited for | accepted | the saved-microphone bug |
+| [0030](0030-free-space-floor-follows-video-level.md) | The free-space floor is one hour of recording at the chosen level | accepted | §6 |
+| [0031](0031-capture-check-records-its-own-window.md) | The capture check records a window of its own, in the capture worker, with no game | accepted | R2-08 |

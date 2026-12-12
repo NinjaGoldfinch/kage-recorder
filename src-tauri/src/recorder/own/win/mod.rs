@@ -37,6 +37,7 @@
 mod aac;
 mod audio;
 mod capture;
+mod check_window;
 mod convert;
 mod device;
 mod encode;
@@ -56,10 +57,11 @@ use super::{plan, select, stats};
 use super::status::Status;
 use super::worker::client::{OnClose, Worker};
 use super::worker::lifetime::{Action, Call, Lifetime};
-use super::worker::protocol::{Reply, Request, Started};
+use super::worker::protocol::{CheckRun, Reply, Request, Started};
 use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::{
-    CaptureProblem, CaptureWatch, RecordConfig, Recorder, RecorderError, RecordingOutput,
+    CaptureProblem, CaptureWatch, CheckConfig, RecordConfig, Recorder, RecorderError,
+    RecordingOutput,
 };
 use crate::{info, warn};
 
@@ -94,7 +96,8 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(30);
 /// over the worker's stdin and stdout and waits on for each answer. So a
 /// driver fault inside an encoder takes down the worker, not the daemon.
 ///
-/// The worker exists only while League does (`worker::lifetime`): `prepare`
+/// The worker exists only while League does, or for a capture check
+/// (`worker::lifetime`): `prepare`
 /// spawns it, `release` ends it once nothing is recording, and a worker that
 /// dies mid-recording leaves a file that `stop` hands over anyway. That death
 /// is announced as it happens (`watch_capture`, `capture_lost`), so the
@@ -375,6 +378,49 @@ impl Recorder for OwnRecorder {
             video_bitrate_bps: config.video.bitrate_bps,
         });
         Ok(())
+    }
+
+    /// The capture check: the worker opens a window of its own and records it
+    /// for `config.seconds` (`SessionHost::check`), then this returns what it
+    /// counted. The worker is brought up if there is none and **left up**:
+    /// the caller releases it when no game is plausible, which is the
+    /// supervisor's own rule, so a client that is open keeps a warm worker for
+    /// its next game. The only way this ends a worker is `ask`'s own failure
+    /// path, which buries one that did not answer.
+    ///
+    /// `status` and `software` are not touched, so the backend line in
+    /// Advanced says what a game would use, not what the last check did.
+    fn capture_check(&mut self, config: CheckConfig) -> Result<CheckRun, RecorderError> {
+        if self.active.is_some() {
+            return Err(RecorderError::AlreadyRecording);
+        }
+        let layout = select::audio_layout(&config.audio).map_err(RecorderError::Backend)?;
+        let plan = plan::plan(&layout, plan::TRACKS_WRITTEN);
+        let action = self.decide(Call::Start);
+        self.spawn_for(action)?;
+        let request = Request::Check {
+            path: config.path,
+            plan: plan.layout(),
+            video: config.video,
+            seconds: config.seconds,
+        };
+        // The worker's own start wait, the recording, and the stop's.
+        let wait = START_WAIT + Duration::from_secs(u64::from(config.seconds)) + STOP_WAIT;
+        match self.ask(request, wait)? {
+            Reply::Checked { result } => {
+                let run = result.map_err(RecorderError::Backend)?;
+                for problem in &run.problems {
+                    warn!(
+                        "recorder",
+                        "own backend capture check: {}: {}",
+                        problem.headline(),
+                        problem.reason()
+                    );
+                }
+                Ok(run)
+            }
+            other => Err(self.out_of_step(other)),
+        }
     }
 
     /// Finalizes the recording in the worker, and remuxes it.

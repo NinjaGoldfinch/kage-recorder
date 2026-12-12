@@ -10,7 +10,7 @@ Every D3D11, Media Foundation and WinRT object lives on one thread
 command sent there and an answer waited on. The supervisor holds the recorder in
 a `Mutex<Box<dyn Recorder>>` and calls it from whatever thread it is on, which a
 `Send` handle survives and an apartment-bound COM pointer does not. That thread runs in the **capture worker**, a separate process spawned only
-while League runs, so a driver fault in an encoder ends the worker and not the
+while League runs, or for a capture check ([below](#the-capture-check)), so a driver fault in an encoder ends the worker and not the
 daemon; `OwnRecorder` is the worker's client, and the channel's far end is the
 worker's pipe loop ([daemon.md](daemon.md#the-capture-worker)). `prepare` is the same
 pre-warm ([0009](decisions/0009-capture-worker-only-while-league-runs.md)): COM, `MFStartup`, the adapters and encoders,
@@ -450,3 +450,76 @@ runs `mp4::write::repair` first, and the same line says so before the
 remux result: `repaired first (<n> whole fragments kept, <b> torn bytes
 cut), then ok in <ms> ms`, or `not repaired (<why>), then …`.
 
+## The capture check
+
+Settings → Capture → "Capture check" runs `capture_check`: about ten seconds of
+a test window recorded with the encoder, the video level and the audio sources
+the current settings would use for a game, with no game running. It is what the
+release checklist's first step runs ([windows-verification.md](windows-verification.md)).
+
+**Who opens the window.** The capture worker, not the window process and not
+the daemon: the daemon owns capture, the window never links it. `Request::Check`
+(protocol 3) gives the worker the file's path, the audio plan, the video
+parameters and the seconds; `win/host.rs::check` opens the window
+(`win/check_window.rs`, class `KageCaptureCheck`, a 640 x 360 overlapped window shown
+without activation, repainted at about 30 Hz so WGC keeps sending frames),
+starts a recording with `Target::Check(hwnd)`, reads the performance counter for
+the origin itself, sleeps, stops, and answers `Reply::Checked` with what it
+counted. Nothing looks for a game in a check: a window that is lost is a video
+problem, and the audio is never restarted on another process. The check's
+"game" audio source captures the worker's own process, which is what
+`process_loopback_activates` does.
+
+**The worker's lifetime.** With no client open the daemon brings a worker up for
+the check and, if the state is `Idle` afterwards, releases it, by the
+supervisor's own rule (`Supervisor::with_recorder_and_state`); with the League
+client open the worker is left warm for the next game. `OwnRecorder::capture_check`
+never ends a worker itself, except through `Worker::ask`'s failure path, which
+kills and reaps one that did not answer.
+
+**What waits.** The command holds the recorder lock for its whole length, about
+fifteen seconds. A game whose start lands in that time starts when the check
+ends. `sync_capture_backend` takes the recorder at the end of every dispatch, so
+the lockfile watch, the gameflow watch and the Live Client poll each park on
+their first event; `is_recording`, `get_capture_status`, the dev health view, the
+update gate, `quit_recorder` and the release at exit wait too, so a quit or an
+install during a check waits for it. The daemon's RPC serves one connection's
+requests in order and forwards no event while one is answered, so the window's
+other calls and events wait as they do for `backfill_match_metadata`.
+
+**The refusal.** `capture_check::admit` decides it while the recorder is held:
+allowed only in `Idle` and `ClientRunning` with nothing recording. A game that is
+starting or being recorded is refused as an answer (`Refused { reason }`), not an
+error, and nothing is touched.
+
+**What "signal" means.** An endpoint source (the microphone, the desktop) with no
+packets in the ten seconds is a problem; with a peak of at least 0.001 of full
+scale (-60 dBFS) it is "signal present"; anything else is **Quiet**, working but
+nothing was playing or said, and never a problem. The −60 dBFS figure is a
+choice, not a measurement. A process-loopback source (the game, an application)
+that opened is OK on activation alone: nothing in a check plays sound. A source
+that is not there (the application is not running, no microphone is connected)
+and a chosen microphone that is waited for are **Absent**, not a problem. A
+microphone that another device stood in for is a note.
+
+**The file.** `%TEMP%/<identifier>-capture-check/check-<ms>.mp4`, this build's own
+folder (`kage` and `kage-dev` differ), never under the recordings folder, so
+reconcile, adoption, retention and uploads never see it. A guard removes the
+file and then the folder on every path, a panic included, after the recorder's
+call has returned (a worker killed on a timeout is reaped by then). The daemon
+also clears the folder's `check-*.mp4` files once at start, which covers a
+daemon killed mid-check. The summary of the file is read with `mp4::read`, then
+the file is deleted, then `judge` reports it. A check adds no recording row, no
+upload row and no retention entry, and changes no setting: a microphone found
+again under another id is reported and not saved.
+
+**What is stored.** The last report, as JSON in `settings_kv` under `captureCheck`,
+written by the daemon only, with the app version, the level and bitrate and the
+audio preset; `get_capture_check` reads it, the card shows it on every visit and
+the daemon writes a summary to `daemon.log`. No table changes.
+
+**What it does not prove.** The game's own window and its size, the recordings
+folder, and that a game is recorded. A real game is still the release check's
+second step. On the hosted runner it also cannot show any audio source opening
+or the hardware encoder; `the_capture_check_records_its_own_window` runs in its
+own CI step with the software encoder forced.

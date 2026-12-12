@@ -1,7 +1,9 @@
 //! When the capture worker exists: the pure half of `OwnRecorder`'s
 //! lifetime rules, so each one is a unit test rather than a Windows run.
 //!
-//! The rules (#241):
+//! The rules (#241). A capture check the user starts brings a worker up the
+//! way `start` does (`Call::Start`) and the caller releases it afterwards
+//! when no game is plausible; the check adds no rule of its own here.
 //!
 //! - **`prepare` spawns it**, because the supervisor calls `prepare` when the
 //!   League client opens, and that is §2.2's pre-warm. `start` spawns it too

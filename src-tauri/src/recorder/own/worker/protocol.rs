@@ -41,7 +41,10 @@ use crate::recorder::video::VideoParams;
 ///
 /// Version 2: `Start` carries the video parameters. A worker that ignored them
 /// would record at its own bitrate and the diagnostics would name another.
-pub const PROTOCOL_VERSION: u32 = 2;
+///
+/// Version 3: `Check` and `Checked`, the capture check's one round trip. An
+/// older worker would answer it as garbage and be buried as out of step.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Daemon to worker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +73,12 @@ pub enum Request {
     /// Finalize anything in flight, tear down and exit. No answer: the
     /// worker's exit is the answer.
     Release,
+    /// The capture check: record a window of the worker's own to `path` for
+    /// `seconds`, with the sources `plan` names and the encoder `video` asks
+    /// for, then stop. One request, one [`Reply::Checked`]; the worker reads
+    /// the performance counter itself for the origin, because nothing waits
+    /// on the daemon in between.
+    Check { path: PathBuf, plan: AudioLayout, video: VideoParams, seconds: u32 },
 }
 
 /// Worker to daemon.
@@ -100,6 +109,8 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         problems: Vec<CaptureProblem>,
     },
+    /// What the capture check saw, or why it could not run.
+    Checked { result: Result<CheckRun, String> },
     /// A line the worker could not act on: not JSON, the wrong version, or a
     /// message out of order. The daemon treats it as a broken worker.
     Refused { reason: String },
@@ -127,6 +138,54 @@ pub struct Started {
     /// an older daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub found_microphone: Option<MicIdentity>,
+}
+
+/// What a capture check measured, as plain data. Integers only: `Request` and
+/// `Reply` derive `Eq`, so the peak is millionths of full scale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckRun {
+    /// The encoder that loaded.
+    pub status: Status,
+    /// The picture's size.
+    pub width: u32,
+    pub height: u32,
+    /// Ticks written, and how many of them showed a new frame from WGC.
+    pub ticks: u64,
+    pub frames: u64,
+    /// Each planned source, by what became of it and what it delivered.
+    pub sources: Vec<SourceCheck>,
+    /// The layout the file holds.
+    pub audio: AudioLayout,
+    /// What the start and the stop reported as lost or substituted.
+    pub problems: Vec<CaptureProblem>,
+    /// The stop's answer: `Ok(None)` for a clean finalize.
+    pub finalized: Result<Option<String>, String>,
+}
+
+/// One audio source of a check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCheck {
+    /// `game`, `microphone`, `desktop` or the application's name.
+    pub name: String,
+    /// Captured by process loopback (the game, an application) rather than
+    /// from an endpoint.
+    pub process: bool,
+    pub outcome: SourceOutcome,
+    pub packets: u64,
+    pub silent_packets: u64,
+    /// The largest absolute sample, in millionths of full scale.
+    pub peak_millionths: u32,
+    pub ended_early: bool,
+}
+
+/// `own::stats::Outcome`, as plain data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "what", rename_all = "snake_case")]
+pub enum SourceOutcome {
+    Opened(String),
+    Absent(String),
+    Failed(String),
+    Waiting(String),
 }
 
 /// Writes one message and flushes it: the other side is waiting on the line.
@@ -210,6 +269,12 @@ mod tests {
     fn every_request_round_trips() {
         for request in [
             Request::Hello { protocol: PROTOCOL_VERSION },
+            Request::Check {
+                path: "c.mp4".into(),
+                plan: discord(),
+                video: params(VideoQuality::Smaller),
+                seconds: 3,
+            },
             Request::Prepare,
             Request::Start {
                 path: PathBuf::from(r"C:\Users\a b\recordings\x.mp4"),
@@ -239,6 +304,28 @@ mod tests {
             Reply::Prepared { result: Ok(Status::Ready { encoder: "NVENC [VEN_10DE]".into() }) },
             Reply::Prepared { result: Ok(software.clone()) },
             Reply::Prepared { result: Ok(Status::Idle) },
+            Reply::Checked { result: Err("no window".into()) },
+            Reply::Checked {
+                result: Ok(CheckRun {
+                    status: software.clone(),
+                    width: 640,
+                    height: 360,
+                    ticks: 600,
+                    frames: 300,
+                    sources: vec![SourceCheck {
+                        name: "microphone".into(),
+                        process: false,
+                        outcome: SourceOutcome::Waiting("Yeti ({0.0.1})".into()),
+                        packets: 0,
+                        silent_packets: 0,
+                        peak_millionths: 1500,
+                        ended_early: false,
+                    }],
+                    audio: discord(),
+                    problems: vec![refused(), ended()],
+                    finalized: Ok(None),
+                }),
+            },
             Reply::Prepared { result: Ok(Status::Unavailable { reason: "x".into() }) },
             Reply::Prepared { result: Err("MFStartup failed".into()) },
             Reply::Started {

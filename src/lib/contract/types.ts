@@ -48,6 +48,44 @@ gold_filled: number,
  */
 scoreboards: number, };
 
+export type CaptureCheckOutcome = { "outcome": "ran", report: CaptureCheckReport, } | { "outcome": "refused", reason: string, };
+
+export type CaptureCheckReport = { 
+/**
+ * When it ran, in milliseconds since the epoch.
+ */
+ran_at_ms: number, 
+/**
+ * The app's version, so a report in a bug report names its build.
+ */
+app_version: string, windows_build: number | null, 
+/**
+ * The video level the check used: `smaller`, `standard` or `sharper`.
+ */
+level: string, bitrate_bps: number, 
+/**
+ * The audio preset's name, as stored.
+ */
+audio_preset: string, 
+/**
+ * How long it was meant to record.
+ */
+seconds: number, 
+/**
+ * One line: `No problems` or `1 problem: the encoder fell back to software`.
+ */
+verdict: string, parts: Array<CheckPart>, };
+
+export type CheckPart = { part: PartKind, 
+/**
+ * The line's name: `Video capture`, `Encoder`, `Game audio`, `Written file`.
+ */
+label: string, state: PartState, detail: string, };
+
+export type PartKind = { "kind": "video" } | { "kind": "encoder" } | { "kind": "audio", source: string, } | { "kind": "file" };
+
+export type PartState = "ok" | "quiet" | "absent" | "not_reached" | "problem";
+
 export type CloudPlan = { id: string, status: string, quota_bytes: number, max_vod_bytes: number, retention_days: number | null, max_devices: number, };
 
 export type CloudStatus = { 

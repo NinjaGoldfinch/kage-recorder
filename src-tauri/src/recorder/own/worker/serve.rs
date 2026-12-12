@@ -20,7 +20,7 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use super::protocol::{self, Line, PROTOCOL_VERSION, Reply, Request, Started};
+use super::protocol::{self, CheckRun, Line, PROTOCOL_VERSION, Reply, Request, Started};
 use crate::recorder::CaptureProblem;
 use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::status::Status;
@@ -44,6 +44,15 @@ pub trait Host {
     /// How the stop went, the stop summary line if a recording was
     /// finalized, and the sources that stopped early (`Reply::Stopped`).
     fn stop(&mut self) -> Stopped;
+    /// The capture check: records a window of the worker's own for `seconds`
+    /// and reports what it saw. Nothing else is in flight while it runs.
+    fn check(
+        &mut self,
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+        seconds: u32,
+    ) -> Result<CheckRun, String>;
     /// Finalize anything in flight and tear down. Returns once every capture
     /// resource is released.
     fn release(&mut self);
@@ -161,6 +170,9 @@ fn run(reader: &mut impl BufRead, writer: &mut impl Write, host: &mut impl Host)
                 let Stopped { result, summary, problems } = host.stop();
                 Reply::Stopped { result, summary, problems }
             }
+            Request::Check { path, plan, video, seconds } => {
+                Reply::Checked { result: host.check(path, plan, video, seconds) }
+            }
             Request::Release => return Exit::Released,
         };
         if protocol::write_line(writer, &reply).is_err() {
@@ -193,6 +205,16 @@ impl Host for Refusing {
 
     fn stop(&mut self) -> Stopped {
         Stopped::failed("not recording")
+    }
+
+    fn check(
+        &mut self,
+        _path: PathBuf,
+        _plan: AudioLayout,
+        _video: VideoParams,
+        _seconds: u32,
+    ) -> Result<CheckRun, String> {
+        Err("the own capture backend records on Windows only".to_string())
     }
 
     fn release(&mut self) {}
@@ -244,6 +266,30 @@ mod tests {
             } else {
                 Stopped::failed("not recording")
             }
+        }
+
+        fn check(
+            &mut self,
+            path: PathBuf,
+            _plan: AudioLayout,
+            _video: VideoParams,
+            seconds: u32,
+        ) -> Result<CheckRun, String> {
+            self.calls.push(format!("check {} {seconds}", path.display()));
+            if path.as_os_str() == "refuse" {
+                return Err("no window".into());
+            }
+            Ok(CheckRun {
+                status: Status::Ready { encoder: "fake".into() },
+                width: 640,
+                height: 360,
+                ticks: 60,
+                frames: 30,
+                sources: Vec::new(),
+                audio: AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+                problems: Vec::new(),
+                finalized: Ok(None),
+            })
         }
 
         fn release(&mut self) {
@@ -303,6 +349,33 @@ mod tests {
         let mut host = Fake::default();
         serve(&input[..], &mut output, &mut host);
         assert_eq!(host.videos, vec![sharper]);
+    }
+
+    #[test]
+    fn a_check_is_one_request_and_one_answer() {
+        let input = lines(&[
+            hello(),
+            Request::Check {
+                path: "c.mp4".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+                seconds: 2,
+            },
+            Request::Check {
+                path: "refuse".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+                seconds: 2,
+            },
+            Request::Release,
+        ]);
+        let mut output = Vec::new();
+        let mut host = Fake::default();
+        assert_eq!(serve(&input[..], &mut output, &mut host), Exit::Released);
+        assert_eq!(host.calls, ["check c.mp4 2", "check refuse 2", "release"].map(String::from));
+        let replies = replies(&output);
+        assert!(matches!(&replies[1], Reply::Checked { result: Ok(run) } if run.frames == 30));
+        assert_eq!(replies[2], Reply::Checked { result: Err("no window".into()) });
     }
 
     #[test]

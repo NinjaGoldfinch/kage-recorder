@@ -298,7 +298,9 @@ method that does. None takes a supervisor lock when called.
 
 **Outside `supervisor.rs`**, no code holds the recorder lock across a call into
 the supervisor. `core` (`is_recording`, `start_recording`, `stop_recording`,
-`get_capture_status`), `dev/info.rs`, `update.rs`, `lib.rs` and
+`get_capture_status`, and `capture_check` through
+`Supervisor::with_recorder_and_state`, which holds the recorder for the length of
+a check and takes `machine` under it, in the documented order), `dev/info.rs`, `update.rs`, `lib.rs` and
 `release_before_exit` each take it alone. It must stay so: `dispatch`,
 `finalize_for_shutdown` and anything that starts or stops a recording take the
 recorder themselves, and the lock is not re-entrant.
@@ -385,7 +387,7 @@ single-instance lock, builds no tray, opens no database and binds no pipe. It
 writes `worker.log` (`worker-devtools.log` in a devtools build) beside the
 other two.
 
-**Only while League runs.** The worker is spawned when needed and is never permanently running. So it follows the pre-warm exactly (`recorder::own::worker::lifetime`, pure and
+**Only while League runs, or for a capture check.** The worker is spawned when needed and is never permanently running. So it follows the pre-warm exactly (`recorder::own::worker::lifetime`, pure and
 unit-tested):
 
 - `prepare`, which the supervisor calls when the League client opens, spawns
@@ -394,7 +396,9 @@ unit-tested):
   a recording the release is remembered and carried out after `stop` has
   finalized. A `prepare` or `start` in between (the client came back) forgets
   it.
-- With no League client there is no worker, and idle RAM is what it was.
+- With no League client there is no worker, and idle RAM is what it was. A
+  capture check the user starts brings one up for its length and releases it
+  afterwards if the state is `Idle` ([decision 0031](decisions/0031-capture-check-records-its-own-window.md)); with the client open it is left warm.
 
 **The protocol** is the session thread's own `Command`s and their answers, one
 JSON value per line on the worker's stdin and stdout, after a `Hello` that

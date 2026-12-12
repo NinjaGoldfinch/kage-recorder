@@ -12,11 +12,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
-use super::session::{self, Command};
+use super::check_window::CheckWindow;
+use super::device;
+use super::session::{self, Command, Target};
 use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::plan::CapturePlan;
 use crate::recorder::own::status::Status;
-use crate::recorder::own::worker::protocol::Started;
+use crate::recorder::own::stats::Outcome;
+use crate::recorder::own::worker::protocol::{CheckRun, SourceCheck, SourceOutcome, Started};
 use crate::recorder::video::VideoParams;
 use crate::recorder::own::worker::serve::{Host, Stopped};
 use crate::warn;
@@ -77,7 +80,14 @@ impl Host for SessionHost {
         // The plan arrived as the layout it describes (`protocol::Request`).
         let plan = CapturePlan { sources: plan.sources, tracks: plan.tracks };
         let (origin, receiver) = channel();
-        let started = self.ask(|reply| Command::Start { path, plan, video, reply, origin: receiver })??;
+        let started = self.ask(|reply| Command::Start {
+            path,
+            plan,
+            video,
+            target: Target::Game,
+            reply,
+            origin: receiver,
+        })??;
         self.origin = Some(origin);
         let summary = Some(started.summary);
         let problems = started.problems;
@@ -109,6 +119,76 @@ impl Host for SessionHost {
             },
             Err(e) => Stopped::failed(e),
         }
+    }
+
+    /// The capture check: opens a window of this process's own, records it
+    /// for `seconds` with the sources `plan` names, and reports what was
+    /// counted. The origin is read here, the instant the start has answered,
+    /// because nothing else is waiting on it.
+    fn check(
+        &mut self,
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+        seconds: u32,
+    ) -> Result<CheckRun, String> {
+        self.origin = None;
+        let plan = CapturePlan { sources: plan.sources, tracks: plan.tracks };
+        // Closed when this returns, on every path, by its drop.
+        let window = CheckWindow::open()?;
+        let target = Target::Check(window.handle());
+        let (origin, receiver) = channel();
+        let started = self.ask(|reply| Command::Start {
+            path,
+            plan,
+            video,
+            target,
+            reply,
+            origin: receiver,
+        })??;
+        let _ = origin.send(device::qpc_hns());
+        std::thread::sleep(std::time::Duration::from_secs(u64::from(seconds)));
+        let stopped = self.ask(Command::Stop)?;
+        drop(window);
+
+        let counted = &stopped.counted;
+        let sources = started
+            .opened
+            .iter()
+            .map(|opened| {
+                let stop = counted
+                    .audio
+                    .as_ref()
+                    .and_then(|audio| audio.sources.iter().find(|s| s.name == opened.name));
+                SourceCheck {
+                    name: opened.name.clone(),
+                    process: !matches!(opened.name.as_str(), "microphone" | "desktop"),
+                    outcome: match &opened.outcome {
+                        Outcome::Opened(what) => SourceOutcome::Opened(what.clone()),
+                        Outcome::Absent(why) => SourceOutcome::Absent(why.clone()),
+                        Outcome::Failed(why) => SourceOutcome::Failed(why.clone()),
+                        Outcome::Waiting(who) => SourceOutcome::Waiting(who.clone()),
+                    },
+                    packets: stop.map_or(0, |s| s.packets),
+                    silent_packets: stop.map_or(0, |s| s.silent_packets),
+                    peak_millionths: stop.map_or(0, |s| s.peak_millionths),
+                    ended_early: stop.is_some_and(|s| s.ended_early),
+                }
+            })
+            .collect();
+        let mut problems = started.problems;
+        problems.extend(stopped.problems);
+        Ok(CheckRun {
+            status: started.status,
+            width: started.size.0,
+            height: started.size.1,
+            ticks: counted.cadence.ticks,
+            frames: counted.cadence.ticks.saturating_sub(counted.cadence.repeated),
+            sources,
+            audio: started.audio,
+            problems,
+            finalized: stopped.result,
+        })
     }
 
     /// Ends the session thread, finalizing anything it is still recording,

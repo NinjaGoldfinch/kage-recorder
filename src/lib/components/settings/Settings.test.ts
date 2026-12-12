@@ -311,15 +311,18 @@ describe("the section list", () => {
     "Advanced",
     "About",
   ];
-  // Capture's one card is headed "Video".
+  // Capture's first card is headed "Video"; a second, "Capture check", follows
+  // it inside one wrapper, which is a level the other panels do not have.
   const CARDS: Record<string, string> = { Capture: "Video" };
   const items = (el: HTMLElement) => [
     ...el.querySelectorAll<HTMLButtonElement>('nav[aria-label="Settings sections"] button'),
   ];
-  const panel = (el: HTMLElement, title: string) =>
-    [...el.querySelectorAll("section")]
+  const panel = (el: HTMLElement, title: string) => {
+    const wrapper = [...el.querySelectorAll("section")]
       .find((s) => s.querySelector("h3")?.textContent?.trim() === (CARDS[title] ?? title))
       ?.closest<HTMLElement>("div[hidden], div");
+    return title === "Capture" ? wrapper?.parentElement : wrapper;
+  };
 
   it("lists the eight sections in order, with Appearance shown", async () => {
     const el = render();

@@ -2012,3 +2012,26 @@ fn the_shared_patch_still_cannot_rename_a_champion() {
     assert_eq!(row.champion.as_deref(), Some("Viego"), "the backfill's path must not rename");
     assert_eq!(row.win, Some(true), "while still patching what it may");
 }
+
+
+#[test]
+fn the_capture_check_report_round_trips_and_a_garbled_one_reads_as_none() {
+    use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
+    let db = Db::open_temporary().unwrap();
+    assert_eq!(db.get_capture_check().unwrap(), None);
+    let report = CaptureCheckReport {
+        ran_at_ms: 1_700_000_000_000,
+        app_version: "2.0.0".into(),
+        windows_build: Some(26100),
+        level: "standard".into(),
+        bitrate_bps: 8_000_000,
+        audio_preset: "game".into(),
+        seconds: 10,
+        verdict: "No problems".into(),
+        parts: Vec::new(),
+    };
+    db.set_capture_check(&report).unwrap();
+    assert_eq!(db.get_capture_check().unwrap(), Some(report));
+    db.set_ui_pref(CAPTURE_CHECK_KEY, "{not json").unwrap();
+    assert_eq!(db.get_capture_check().unwrap(), None);
+}

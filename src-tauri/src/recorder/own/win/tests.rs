@@ -64,8 +64,11 @@
 //! microphone and the desktop in loopback.
 //!
 //! **Three tests no hosted runner can run**, `hardware_encoder_writes_every_track`,
-//! `process_loopback_activates` and `endpoints_capture`, are checks to run by
-//! hand before a release: `docs/windows-verification.md`.
+//! `process_loopback_activates` and `endpoints_capture`, are for narrowing down
+//! a problem the app's capture check reports (`docs/windows-verification.md`,
+//! `docs/capture.md`): the check is the release step, these say which part of
+//! it to look at. `the_capture_check_records_its_own_window` is the check's own
+//! test and runs in CI.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -880,4 +883,76 @@ fn endpoints_capture() {
         }
     }
     assert!(opened > 0, "neither endpoint opened");
+}
+
+/// The capture check, end to end through a real capture worker: the worker
+/// opens its own window (`check_window.rs`, the same code the command uses, so
+/// this proves its style), records it for two seconds, and the pure `judge`
+/// reads what the worker really sent. Needs a desktop session for WGC, so it
+/// stays `#[ignore]`d; CI runs it in its own required step after the window
+/// step, with `KAGE_FORCE_SOFTWARE_ENCODER=1`; by hand,
+/// `cargo test the_capture_check_records_its_own_window -- --ignored`.
+///
+/// Asserts the video line is OK, the encoder line is a problem carrying the
+/// forced reason (when forced), the file plays with the realised track count,
+/// the file is gone, and no worker is left after `release`. The audio lines
+/// are reported, not asserted: a hosted runner has no audio engine.
+#[test]
+#[ignore = "needs a desktop session; CI runs it in its own step, by hand `cargo test the_capture_check_records_its_own_window -- --ignored`"]
+fn the_capture_check_records_its_own_window() {
+    use crate::capture_check::{PartKind, PartState, judge, verdict};
+    use crate::recorder::audio::AudioPreset;
+    use crate::recorder::video::VideoParams;
+    use crate::recorder::{CheckConfig, Recorder};
+
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|harness| Some(harness.parent()?.parent()?.join("kage.exe")))
+        .filter(|exe| exe.exists())
+        .expect("no kage.exe beside the test harness: a `cargo test` that includes the integration tests builds it");
+    let dir = scratch_dir("check");
+    let path = dir.join("check-test.mp4");
+    let mut recorder = super::OwnRecorder::with_worker(Some(exe), None);
+    let config = CheckConfig {
+        path: path.clone(),
+        audio: AudioPreset::Game,
+        video: VideoParams::default(),
+        seconds: 2,
+    };
+    let run = recorder.capture_check(config).map_err(|e| e.to_string());
+    let file = std::fs::File::open(&path)
+        .and_then(|mut f| mp4::summarize(&mut f))
+        .map_err(|e| e.to_string());
+    let deleted = std::fs::remove_file(&path).map_err(|e| e.to_string());
+    let tracks = run.as_ref().map(|run| run.audio.tracks.len() as u32).unwrap_or(0);
+    let parts = judge(run, file.clone(), deleted.clone());
+    for part in &parts {
+        report(&format!("{}: {:?}: {}", part.label, part.state, part.detail));
+    }
+    report(&format!("verdict: {}", verdict(&parts)));
+    // The worker the check brought up goes with the release.
+    recorder.release();
+    assert_eq!(recorder.worker_running(), Some(false), "a worker is left after release");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let state_of = |kind: &PartKind| parts.iter().find(|p| &p.part == kind).map(|p| (p.state, p.detail.clone()));
+    let (video, detail) = state_of(&PartKind::Video).expect("a video line");
+    assert_eq!(video, PartState::Ok, "video: {detail}");
+
+    let (encoder, detail) = state_of(&PartKind::Encoder).expect("an encoder line");
+    let forced = select::software_forced_in_this_build(|name| std::env::var(name).ok());
+    if forced {
+        assert_eq!(encoder, PartState::Problem, "{detail}");
+        assert!(detail.contains(select::FORCED_SOFTWARE_REASON), "{detail}");
+    } else {
+        report(&format!("the software encoder was not forced: {encoder:?}: {detail}"));
+    }
+
+    let summary = file.expect("the file reads back");
+    assert!(summary.structurally_playable(), "{summary:?}");
+    assert_eq!(summary.tracks, 1 + tracks, "{summary:?}");
+    assert!(deleted.is_ok(), "{deleted:?}");
+    assert!(!path.exists(), "the file is gone");
+    let (file_state, detail) = state_of(&PartKind::File).expect("a file line");
+    assert_eq!(file_state, PartState::Ok, "{detail}");
 }

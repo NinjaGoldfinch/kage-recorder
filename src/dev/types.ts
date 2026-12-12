@@ -76,6 +76,7 @@ export interface DevHealth {
   recorder: DevRecorderView;
   total_bytes: number;
   free_bytes: number;
+  record_floor_bytes: number;
   counts: { recordings: number; markers: number; samples: number };
   policy: RetentionPolicy;
   replay_running: boolean;

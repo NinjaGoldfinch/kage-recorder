@@ -29,6 +29,7 @@ pub mod video;
 pub mod stub;
 
 use audio::{AudioLayout, AudioPreset};
+use own::worker::protocol::CheckRun;
 use video::VideoParams;
 pub use problem::{CaptureProblem, Explained};
 use std::path::PathBuf;
@@ -276,6 +277,28 @@ pub trait Recorder: Send {
     /// Infallible and best-effort, like `release`: it must never be the
     /// reason a recording stops. Default no-op.
     fn collect_output(&mut self) {}
+
+    /// The capture check: records a window of the backend's own for a few
+    /// seconds, with the encoder and the audio sources a game would use, and
+    /// says what it saw. Writes only the file `config` names; the caller
+    /// reads it back and deletes it.
+    ///
+    /// Refuses while a recording is in flight. Brings the capture worker up if
+    /// there is none, and leaves it up: ending it is the caller's decision
+    /// (`release`), because only the caller knows whether a game is plausible.
+    fn capture_check(&mut self, _config: CheckConfig) -> Result<CheckRun, RecorderError> {
+        Err(RecorderError::Backend("this capture backend has no capture check".to_string()))
+    }
+}
+
+/// What a capture check records.
+#[derive(Debug, Clone)]
+pub struct CheckConfig {
+    /// The file to write; outside the recordings folder.
+    pub path: PathBuf,
+    pub audio: AudioPreset,
+    pub video: VideoParams,
+    pub seconds: u32,
 }
 
 /// What Settings shows about capture: the backend that is live, and anything
@@ -330,5 +353,9 @@ impl Recorder for FailedRecorder {
 
     fn unavailable(&self) -> Option<String> {
         Some(self.0.clone())
+    }
+
+    fn capture_check(&mut self, _config: CheckConfig) -> Result<CheckRun, RecorderError> {
+        Err(RecorderError::Backend(self.0.clone()))
     }
 }

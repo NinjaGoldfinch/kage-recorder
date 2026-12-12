@@ -1,6 +1,7 @@
 //! The `settings_kv` store: UI preferences and the audio preset.
 
 use super::{Db, DbError};
+use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
 use crate::recorder::audio::AudioPreset;
 use crate::recorder::video::{VideoQuality, VIDEO_QUALITY_KEY};
 use crate::warn;
@@ -94,6 +95,31 @@ impl Db {
             );
             VideoQuality::default()
         }))
+    }
+
+    /// The last capture check's report, or `None` when none has run or the
+    /// stored value cannot be read (with a warning: a newer build's report is
+    /// not worth failing the card for).
+    pub fn get_capture_check(&self) -> Result<Option<CaptureCheckReport>, DbError> {
+        let conn = self.pool.read();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings_kv WHERE key = ?1",
+                [CAPTURE_CHECK_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw.filter(|v| !v.is_empty()).and_then(|json| {
+            serde_json::from_str(&json)
+                .map_err(|e| warn!("db", "unreadable {CAPTURE_CHECK_KEY} value ({e}), ignoring it"))
+                .ok()
+        }))
+    }
+
+    /// Keeps `report` as the last capture check. The daemon only.
+    pub fn set_capture_check(&self, report: &CaptureCheckReport) -> Result<(), DbError> {
+        let json = serde_json::to_string(report).map_err(|e| DbError::Encode(e.to_string()))?;
+        self.set_ui_pref(CAPTURE_CHECK_KEY, &json)
     }
 
     pub fn set_audio_preset(&self, preset: &AudioPreset) -> Result<(), DbError> {

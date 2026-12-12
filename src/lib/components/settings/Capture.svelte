@@ -3,10 +3,12 @@
 <script lang="ts">
 import { thirtyMinuteGb, VIDEO_LEVELS } from "../../settings/video";
 import { setPref, settings } from "../../stores/settings.svelte";
+import CaptureCheck from "./CaptureCheck.svelte";
 import SettingRow from "./SettingRow.svelte";
 import SettingsSection from "./SettingsSection.svelte";
 </script>
 
+<div class="flex flex-col gap-4">
 <SettingsSection title="Video">
   <SettingRow
     label="Video quality"
@@ -53,3 +55,6 @@ import SettingsSection from "./SettingsSection.svelte";
     </table>
   </div>
 </SettingsSection>
+
+<CaptureCheck />
+</div>

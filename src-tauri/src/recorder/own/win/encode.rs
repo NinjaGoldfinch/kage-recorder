@@ -32,6 +32,9 @@ use crate::recorder::own::status::Loaded;
 /// accepts 12 000, 16 000, 20 000 and 24 000; this is 20 000.
 pub const AAC_BYTES_PER_SECOND: u32 = 20_000;
 
+// `retention::AUDIO_BITS_PER_SECOND` sizes the free-space floor from this.
+const _: () = assert!(AAC_BYTES_PER_SECOND * 8 == 160_000);
+
 // --- Attributes and media types ----------------------------------------------
 
 pub(super) fn string_attribute(attributes: &IMFAttributes, key: &GUID) -> Option<String> {

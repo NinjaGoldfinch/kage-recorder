@@ -142,6 +142,7 @@ pub struct AudioStart {
 fn target(
     kind: &AudioSourceKind,
     hwnd: HWND,
+    game_pid: Option<u32>,
     procs: &mut Option<Vec<Proc>>,
 ) -> Result<(Target, String), SourceError> {
     let mut snapshot = || -> Result<Vec<Proc>, SourceError> {
@@ -151,6 +152,12 @@ fn target(
         Ok(procs.clone().unwrap_or_default())
     };
     match kind {
+        // The capture check's window belongs to the worker, so its "game" is
+        // the worker's own process, as `process_loopback_activates` uses.
+        AudioSourceKind::Game if game_pid.is_some() => {
+            let pid = game_pid.unwrap_or_default();
+            Ok((Target::Process(pid), format!("PID {pid} (this process, for a check)")))
+        }
         AudioSourceKind::Game => {
             let root = root::game_root(&snapshot()?, process::window_owner(hwnd))
                 .map_err(SourceError::find)?;
@@ -175,12 +182,14 @@ fn target(
 }
 
 impl AudioTracks {
-    /// Opens every source `plan` names, for the game window `hwnd`. Returns
+    /// Opens every source `plan` names, for the game window `hwnd`; with
+    /// `game_pid` the game source captures that process instead of finding
+    /// the game's (the capture check). Returns
     /// the tracks, or `None` if no source opened; the layout the file will
     /// hold, `plan`'s less whatever did not open; what became of each
     /// source, for the start line (`own::stats`); and the ones whose failure
     /// the user should hear about (`problem::not_opened`).
-    pub fn start(hwnd: HWND, plan: &CapturePlan) -> AudioStart {
+    pub fn start(hwnd: HWND, plan: &CapturePlan, game_pid: Option<u32>) -> AudioStart {
         let mut procs = None;
         let mut inputs = Vec::new();
         let mut opened = Vec::with_capacity(plan.sources.len());
@@ -191,7 +200,7 @@ impl AudioTracks {
         for kind in &plan.sources {
             let name = source_name(kind);
             let (tx, packets) = channel();
-            let source = target(kind, hwnd, &mut procs).and_then(|(target, what)| {
+            let source = target(kind, hwnd, game_pid, &mut procs).and_then(|(target, what)| {
                 let pid = match target {
                     Target::Process(pid) => Some(pid),
                     _ => None,
@@ -344,7 +353,7 @@ impl AudioTracks {
     /// source that stopped part-way.
     pub fn restart_game(&mut self, hwnd: HWND) -> Option<String> {
         let i = self.inputs.iter().position(|input| input.game)?;
-        let (target, what) = match target(&AudioSourceKind::Game, hwnd, &mut None) {
+        let (target, what) = match target(&AudioSourceKind::Game, hwnd, None, &mut None) {
             Ok(found) => found,
             Err(e) => return Some(format!("its audio was not found ({e}); the game track stays silent")),
         };
@@ -499,7 +508,13 @@ impl AudioTracks {
                 Some(Ok(summary)) => summary.outages.last().is_some_and(|o| o.back.is_none()),
                 None => false,
             };
-            sources.push(SourceStop::from_aligner(&input.name, mixdown.feed(lane).aligner(), failed));
+            let mut stop = SourceStop::from_aligner(&input.name, mixdown.feed(lane).aligner(), failed);
+            if let Some(Ok(summary)) = &input.summary {
+                stop.packets = summary.packets;
+                stop.silent_packets = summary.silent_packets;
+                stop.peak_millionths = (summary.peak.clamp(0.0, 1.0) * 1_000_000.0) as u32;
+            }
+            sources.push(stop);
             let (late, missing) = (mixdown.mixer().late(lane), mixdown.mixer().missing(lane));
             log_source(input, mixdown.feed(lane), pad, late, missing);
         }

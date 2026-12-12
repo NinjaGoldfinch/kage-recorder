@@ -29,6 +29,15 @@ pub enum VideoQuality {
 }
 
 impl VideoQuality {
+    /// The stored word: `parse`'s inverse.
+    pub fn word(self) -> &'static str {
+        match self {
+            VideoQuality::Smaller => "smaller",
+            VideoQuality::Standard => "standard",
+            VideoQuality::Sharper => "sharper",
+        }
+    }
+
     /// The stored word. Exactly `smaller`, `standard` or `sharper`.
     pub fn parse(value: &str) -> Option<VideoQuality> {
         match value {
@@ -71,7 +80,8 @@ mod tests {
 
     #[test]
     fn an_unrecognised_value_parses_to_nothing_and_so_reads_as_standard() {
-        // `Db::get_video_quality` takes `unwrap_or_default` of this.
+        // `Db::get_video_quality` falls back to the default, with a warning,
+        // when this gives `None` for a value that is there.
         for value in ["", "Standard", "high", "8"] {
             let level = VideoQuality::parse(value).unwrap_or_default();
             assert_eq!(level, VideoQuality::Standard, "{value:?}");

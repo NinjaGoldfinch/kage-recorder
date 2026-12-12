@@ -5,10 +5,11 @@ What a person has to do before an alpha build is promoted. Everything a test now
 ## Every alpha, before it is promoted
 
 - [ ] Install it over the last alpha, with the League client open. The install finishes without an Abort/Retry/Ignore box.
-- [ ] Run the app's capture check. **R2-08 has not built it yet**; this line applies once it lands, and until then it cannot be ticked.
+- [ ] Run the app's capture check (Settings → Capture → Check capture), once with the hardware encoder and once with `KAGE_FORCE_SOFTWARE_ENCODER=1` in `kage-dev`. The verdict is "No problems" for the first, and "1 problem: the encoder fell back to software" for the second. Run it once with no microphone connected (the microphone line is Not there, not a problem), and once while a game records (it is refused).
 - [ ] Record one real game.
 - [ ] Confirm it reports no capture problem (no strip above the views, no "recorded without" line on the recording) and that it plays and scrubs in the review player.
-- [ ] Run the tests no hosted runner can run, from `src-tauri` on a Windows box with a GPU, speakers and a microphone: `cargo test hardware_encoder_writes_every_track -- --ignored`, `cargo test process_loopback_activates -- --ignored` and `cargo test endpoints_capture -- --ignored`. Each passes, and its `[own backend test]` lines say what ran. This line stays until R2-08's check replaces it.
+
+When the capture check reports a problem, narrow it down from `src-tauri` on a Windows box with a GPU, speakers and a microphone: `cargo test hardware_encoder_writes_every_track -- --ignored`, `cargo test process_loopback_activates -- --ignored` and `cargo test endpoints_capture -- --ignored`. Each passes, and its `[own backend test]` lines say what ran. They are not part of the every-alpha list.
 
 ## The first build only
 

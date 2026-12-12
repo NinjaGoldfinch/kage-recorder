@@ -28,6 +28,7 @@ import type {
   UpdateStatus,
 } from "../../types";
 import type {
+  CaptureCheckReport,
   CaptureStatus,
   CloudPlan,
   CloudStatus,
@@ -292,7 +293,57 @@ const FIXTURE_SAMPLES: SampleRow[] = [
   }),
 ];
 
+/**
+ * A capture check with one problem: the encoder fell back to software. The
+ * time is fixed, so the card's muted line is the same on every run.
+ */
+export const CAPTURE_CHECK_FIXTURE: CaptureCheckReport = {
+  ran_at_ms: Date.parse("2025-08-20T11:58:00Z"),
+  app_version: "2.0.0",
+  windows_build: 26100,
+  level: "standard",
+  bitrate_bps: 8_000_000,
+  audio_preset: "game_mic",
+  seconds: 10,
+  verdict: "1 problem: the encoder fell back to software",
+  parts: [
+    {
+      part: { kind: "video" },
+      label: "Video capture",
+      state: "ok",
+      detail: "298 new frames in 10 s, 640x360",
+    },
+    {
+      part: { kind: "encoder" },
+      label: "Encoder",
+      state: "problem",
+      detail: "H264 Encoder MFT: fell back to software because no hardware encoder was found",
+    },
+    {
+      part: { kind: "audio", source: "game" },
+      label: "Game audio",
+      state: "ok",
+      detail:
+        "Activated (PID 4120, this process, for a check); nothing plays during a check, so no signal is expected.",
+    },
+    {
+      part: { kind: "audio", source: "microphone" },
+      label: "Microphone",
+      state: "quiet",
+      detail: "Working, but silent in these seconds; nothing was playing or said (Blue Yeti).",
+    },
+    {
+      part: { kind: "file" },
+      label: "Written file",
+      state: "ok",
+      detail: "Playable: 3 track(s), 5 fragments, 9437184 bytes; deleted",
+    },
+  ],
+};
+
 const MOCKS: Record<string, unknown> = {
+  get_capture_check: null,
+  capture_check: { outcome: "ran", report: CAPTURE_CHECK_FIXTURE },
   get_recording_markers: FIXTURE_MARKERS,
   get_recording_samples: FIXTURE_SAMPLES,
   get_retention_policy: { max_total_bytes: 53_687_091_200, max_age_days: 30 },

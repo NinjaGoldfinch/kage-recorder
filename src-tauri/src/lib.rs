@@ -1,4 +1,5 @@
 mod audio_tracks;
+mod capture_check;
 mod backfill;
 mod catch_up;
 mod cloud;

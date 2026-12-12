@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::MediaFoundation::{MFSTARTUP_FULL, MFShutdown, MFStartup};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -77,6 +78,10 @@ pub struct Started {
     /// The chosen microphone, when it was found again under another endpoint
     /// id: the daemon saves it as the microphone.
     pub found_microphone: Option<MicIdentity>,
+    /// What became of each planned source, as the start line reports it.
+    pub opened: Vec<stats::Opened>,
+    /// The recorded picture's size.
+    pub size: (u32, u32),
 }
 
 /// What a stop answers with.
@@ -90,12 +95,31 @@ pub struct Stopped {
     /// The sources that stopped before the recording did
     /// (`own::problem::ended`).
     pub problems: Vec<CaptureProblem>,
+    /// The counters the stop line is made from, for the capture check.
+    pub counted: stats::Stop,
 }
 
 impl Stopped {
     fn not_recording() -> Stopped {
-        Stopped { result: Err("not recording".to_string()), summary: None, problems: Vec::new() }
+        Stopped {
+            result: Err("not recording".to_string()),
+            summary: None,
+            problems: Vec::new(),
+            counted: stats::Stop::default(),
+        }
     }
+}
+
+/// What a recording captures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The game's window, found by its class.
+    Game,
+    /// The capture check's own window, by handle (as an integer, so the
+    /// command stays `Send`). Nothing else is ever looked for: a check whose
+    /// window closes is a video problem, not a reason to capture whatever
+    /// window is there.
+    Check(isize),
 }
 
 /// What `OwnRecorder` asks of the session thread. Every variant that expects
@@ -113,6 +137,8 @@ pub enum Command {
         plan: CapturePlan,
         /// The video encoder's parameters for this recording.
         video: VideoParams,
+        /// The window to capture.
+        target: Target,
         reply: Sender<Result<Started, String>>,
         origin: Receiver<i64>,
     },
@@ -201,9 +227,9 @@ impl Session {
                 Command::Prepare(reply) => {
                     let _ = reply.send(self.warm_up().map(status_of));
                 }
-                Command::Start { path, plan, video, reply, origin } => {
+                Command::Start { path, plan, video, target, reply, origin } => {
                     self.ended = None;
-                    if self.record(path, &plan, video, reply, origin, commands) {
+                    if self.record(path, &plan, video, target, reply, origin, commands) {
                         return;
                     }
                 }
@@ -308,11 +334,13 @@ impl Session {
 
     /// One recording, from `Start` to the command that ends it. Returns true
     /// if the thread should exit.
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         path: PathBuf,
         plan: &CapturePlan,
         video: VideoParams,
+        target: Target,
         reply: Sender<Result<Started, String>>,
         origin: Receiver<i64>,
         commands: &Receiver<Command>,
@@ -324,7 +352,7 @@ impl Session {
                 return false;
             }
         };
-        let mut recording = match Recording::begin(warm, &path, plan, video) {
+        let mut recording = match Recording::begin(warm, &path, plan, video, target) {
             Ok(recording) => recording,
             Err(e) => {
                 let _ = reply.send(Err(e));
@@ -337,6 +365,8 @@ impl Session {
             summary: recording.started.clone(),
             problems: std::mem::take(&mut recording.problems),
             found_microphone: recording.found_microphone.take(),
+            opened: std::mem::take(&mut recording.opened),
+            size: recording.size,
         };
         if reply.send(Ok(started)).is_err() {
             // `start`'s caller has gone. Nothing will ever stop this, so do
@@ -362,6 +392,7 @@ impl Session {
         unsafe { timeEndPeriod(1) };
 
         let (finalized, summary, problems) = recording.finish();
+        let summary_counts = summary.clone();
         let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
         let line = stats::render_stop(&path, FPS, &summary, &finalized, bytes);
         info!("recorder", "{line}");
@@ -374,7 +405,12 @@ impl Session {
         }
         match ended {
             Ended::Stop(reply) => {
-                let _ = reply.send(Stopped { result: finalized.map(|()| None), summary, problems });
+                let _ = reply.send(Stopped {
+                    result: finalized.map(|()| None),
+                    summary,
+                    problems,
+                    counted: summary_counts,
+                });
                 false
             }
             Ended::Exit => {
@@ -389,7 +425,7 @@ impl Session {
                     Ok(()) => Ok(Some(problem)),
                     Err(e) => Err(format!("{problem}; then {e}")),
                 };
-                self.ended = Some(Stopped { result, summary, problems });
+                self.ended = Some(Stopped { result, summary, problems, counted: summary_counts });
                 false
             }
         }
@@ -514,6 +550,12 @@ struct Recording {
     problems: Vec<CaptureProblem>,
     /// The microphone found again, for `Started`.
     found_microphone: Option<MicIdentity>,
+    /// What became of each planned source, for `Started`.
+    opened: Vec<stats::Opened>,
+    /// The picture's size, for `Started`.
+    size: (u32, u32),
+    /// This recording is the capture check's: nothing looks for a game window.
+    check: bool,
 }
 
 impl Recording {
@@ -525,20 +567,31 @@ impl Recording {
         path: &std::path::Path,
         plan: &CapturePlan,
         video: VideoParams,
+        target: Target,
     ) -> Result<Recording, String> {
         let deadline = Instant::now() + START_WAIT;
         let hwnd = loop {
-            if let Some(hwnd) = window::find_by_class()
+            let found = match target {
+                Target::Game => window::find_by_class(),
+                Target::Check(raw) => Some(HWND(raw as *mut std::ffi::c_void)),
+            };
+            if let Some(hwnd) = found
                 && window::client_size(hwnd).is_some()
             {
                 break hwnd;
             }
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "no League game window with a real size within {} s (class {})",
-                    START_WAIT.as_secs(),
-                    window::WINDOW_CLASS
-                ));
+                return Err(match target {
+                    Target::Game => format!(
+                        "no League game window with a real size within {} s (class {})",
+                        START_WAIT.as_secs(),
+                        window::WINDOW_CLASS
+                    ),
+                    Target::Check(_) => format!(
+                        "the test window had no real size within {} s",
+                        START_WAIT.as_secs()
+                    ),
+                });
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -598,7 +651,13 @@ impl Recording {
         // source that fails costs itself (and any stem it alone fed), not the
         // recording, and the reported layout says which it was.
         let AudioStart { tracks: audio, layout, opened, problems, found_microphone } =
-            AudioTracks::start(hwnd, plan);
+            AudioTracks::start(
+                hwnd,
+                plan,
+                // The check's window is the worker's own, so its "game" is
+                // this process.
+                matches!(target, Target::Check(_)).then(std::process::id),
+            );
         if audio.is_none() && !plan.sources.is_empty() {
             warn!("recorder", "own backend: no audio source opened, recording video only");
         }
@@ -653,6 +712,9 @@ impl Recording {
             started,
             problems,
             found_microphone,
+            opened,
+            size: (width, height),
+            check: matches!(target, Target::Check(_)),
         })
     }
 
@@ -828,6 +890,11 @@ impl Recording {
     /// `begin` used, and captures it if `watch` says to: the black ends at
     /// its first frame, and the game's audio moves to its process.
     fn search(&mut self, device: &Device, now: Instant) {
+        // A check never looks for a game: its window is its own, and one that
+        // is lost stays lost, which the report says as a video problem.
+        if self.check {
+            return;
+        }
         let Some(hwnd) = window::find_by_class() else {
             return;
         };

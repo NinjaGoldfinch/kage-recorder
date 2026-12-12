@@ -55,3 +55,53 @@ describe("video quality", () => {
     expect(text.match(/default/g)?.length).toBe(1);
   });
 });
+
+describe("the capture check", () => {
+  const checkButton = () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      /Check capture|Checking/.test(b.textContent ?? ""),
+    );
+
+  it("says it has not run when nothing is kept", () => {
+    expect(host.textContent).toContain("Capture check");
+    expect(host.textContent).toContain("Not run yet.");
+    expect(checkButton()?.disabled).toBe(false);
+  });
+
+  it("shows the verdict, the muted line and one line per part after a run", async () => {
+    const { CAPTURE_CHECK_FIXTURE } = await import("../../transport/mock");
+    call.mockImplementation((name: string) =>
+      Promise.resolve(
+        name === "capture_check" ? { outcome: "ran", report: CAPTURE_CHECK_FIXTURE } : undefined,
+      ),
+    );
+    checkButton()?.click();
+    await settle();
+    expect(call).toHaveBeenCalledWith("capture_check");
+    const text = host.textContent ?? "";
+    expect(text).toContain("1 problem: the encoder fell back to software");
+    expect(text).toContain("Kage 2.0.0");
+    for (const label of ["Video capture", "Encoder", "Game audio", "Microphone", "Written file"]) {
+      expect(text).toContain(label);
+    }
+    expect(text).toContain("Quiet");
+  });
+
+  it("shows a refusal in place and disables the button while it runs", async () => {
+    let answer: (v: unknown) => void = () => {};
+    call.mockImplementation((name: string) =>
+      name === "capture_check" ? new Promise((r) => (answer = r)) : Promise.resolve(undefined),
+    );
+    checkButton()?.click();
+    await settle();
+    expect(checkButton()?.disabled).toBe(true);
+    expect(checkButton()?.textContent).toContain("Checking…");
+    answer({
+      outcome: "refused",
+      reason: "A game is being recorded. Try again once it has been saved.",
+    });
+    await settle();
+    expect(host.textContent).toContain("A game is being recorded.");
+    expect(checkButton()?.disabled).toBe(false);
+  });
+});

@@ -10,6 +10,7 @@
 
 use crate::{error, warn};
 use crate::db::{Db, DbError, RecordingRow, RetentionPolicy};
+use crate::recorder::video::{self, VideoQuality};
 use serde::Serialize;
 use std::path::Path;
 
@@ -181,18 +182,26 @@ pub fn free_space_bytes(dir: &Path) -> std::io::Result<u64> {
     fs2::available_space(probe)
 }
 
-/// Minimum free space required to start a new recording. DEVELOPMENT.md
-/// §6: 1080p60@8Mbps ≈ 3.5 GB/hour, so 1 GiB is a deliberately
-/// conservative floor (under 20 minutes of headroom) — retention's job is
-/// to keep well above this in normal operation, this is the last-resort
-/// refusal so capture doesn't run the disk dry mid-game.
-pub const MIN_FREE_BYTES_TO_RECORD: u64 = 1024 * 1024 * 1024;
+/// One audio track's bitrate, in bits per second. One AAC track, which is
+/// what `own/win/encode.rs` writes per source.
+pub const AUDIO_BITS_PER_SECOND: u64 = 160_000;
+
+/// Minimum free space required to start a recording at `quality`: one hour
+/// of it, counting the video at the level's bitrate and one audio track. The
+/// refusal is the last resort so capture does not run the disk dry mid-game;
+/// retention's job is to keep well above it. The caller reads the level once
+/// per recording and uses the same value for the encoder's bitrate, so the
+/// floor and the bitrate agree.
+pub fn min_free_bytes_to_record(quality: VideoQuality) -> u64 {
+    // `bitrate_bps` is a `u32`; the product with 3600 does not fit one.
+    (u64::from(video::params(quality).bitrate_bps) + AUDIO_BITS_PER_SECOND) * 3600 / 8
+}
 
 /// Fails open (returns `true`) on a stat error rather than block
 /// recording over a free-space check we couldn't even perform.
-pub fn has_room_to_record(dir: &Path) -> bool {
+pub fn has_room_to_record(dir: &Path, quality: VideoQuality) -> bool {
     match free_space_bytes(dir) {
-        Ok(free) => free >= MIN_FREE_BYTES_TO_RECORD,
+        Ok(free) => free >= min_free_bytes_to_record(quality),
         Err(e) => {
             warn!("retention", "failed to check free space for {}: {e}",
                 dir.display()
@@ -205,6 +214,28 @@ pub fn has_room_to_record(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floor_is_an_hour_at_each_level() {
+        assert_eq!(min_free_bytes_to_record(VideoQuality::Smaller), 2_322_000_000);
+        assert_eq!(min_free_bytes_to_record(VideoQuality::Standard), 3_672_000_000);
+        assert_eq!(min_free_bytes_to_record(VideoQuality::Sharper), 5_472_000_000);
+    }
+
+    #[test]
+    fn a_missing_or_unrecognised_level_has_the_standard_floor() {
+        for value in ["", "high", "Standard"] {
+            let level = VideoQuality::parse(value).unwrap_or_default();
+            assert_eq!(min_free_bytes_to_record(level), 3_672_000_000, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn every_floor_is_above_the_old_gibibyte() {
+        for level in [VideoQuality::Smaller, VideoQuality::Standard, VideoQuality::Sharper] {
+            assert!(min_free_bytes_to_record(level) > 1024 * 1024 * 1024);
+        }
+    }
 
     fn row(id: i64, started_at: i64, size_bytes: i64, pinned: bool) -> RecordingRow {
         RecordingRow {

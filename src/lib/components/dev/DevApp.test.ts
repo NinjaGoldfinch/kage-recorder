@@ -36,6 +36,7 @@ const ANSWERS: Record<string, unknown> = {
     policy: { max_total_bytes: null, max_age_days: null },
     total_bytes: 0,
     free_bytes: 500 * 1024 ** 3,
+    record_floor_bytes: 3_672_000_000,
     is_recording: false,
     recorder: {
       backend: "stub",

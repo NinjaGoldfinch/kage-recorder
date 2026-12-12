@@ -399,6 +399,10 @@ dispatch_table! {
     ctx_result  set_audio_preset(preset: crate::recorder::audio::AudioPreset) -> ();
     /// The capture backend actually live, why it is encoding video in software if it is, and why nothing will be recorded if it cannot run here.
     ctx_result  get_capture_status() -> crate::recorder::CaptureStatus;
+    /// Records about ten seconds of a test window with the encoder and the audio sources a game would use, reads the file back, deletes it and answers with what each part did. Holds the recorder for about fifteen seconds, so a game that starts meanwhile waits and the window's other calls wait too. Refused (as an answer) while a game is starting or being recorded.
+    ctx_async   capture_check() -> crate::capture_check::CaptureCheckOutcome;
+    /// The last capture check's report, or null when none has run. Written by the daemon only.
+    ctx_result  get_capture_check() -> Option<crate::capture_check::CaptureCheckReport>;
     /// Audio input devices for the microphone picker, default first. Empty off Windows.
     bare_result list_audio_inputs() -> Vec<crate::recorder::audio::AudioInputDevice>;
     /// Extracts one audio stem to a cached sidecar so the review player can play it. Rejects track 0, which plays from the video itself.
@@ -614,6 +618,174 @@ mod tests {
 
             assert_eq!(quit_recorder(&ctx, false), Ok(QuitOutcome::RecordingInFlight));
             assert_eq!(asks.load(Ordering::SeqCst), 0, "a refusal must not have stopped anything");
+        }
+    }
+
+    /// The capture check: what is worth pinning is that the file and its
+    /// folder are gone on every path, nothing reaches the library, the report
+    /// is kept, and a busy recorder is never asked.
+    mod capture_check {
+        use super::*;
+        use crate::capture_check::{CaptureCheckOutcome, PartState};
+        use crate::core::capture_check;
+        use crate::recorder::own::status::Status;
+        use crate::recorder::own::worker::protocol::CheckRun;
+        use crate::recorder::{CheckConfig, RecordConfig, RecorderError, RecordingOutput};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mode {
+            Writes,
+            Fails,
+            Busy,
+        }
+
+        struct Fake {
+            mode: Mode,
+            asked: Arc<AtomicUsize>,
+            released: Arc<AtomicUsize>,
+        }
+
+        impl Recorder for Fake {
+            fn start(&mut self, _config: RecordConfig) -> Result<(), RecorderError> {
+                unreachable!()
+            }
+            fn stop(&mut self) -> Result<RecordingOutput, RecorderError> {
+                unreachable!()
+            }
+            fn is_recording(&self) -> bool {
+                self.mode == Mode::Busy
+            }
+            fn backend_name(&self) -> String {
+                "fake".into()
+            }
+            fn release(&mut self) {
+                self.released.fetch_add(1, Ordering::SeqCst);
+            }
+            fn capture_check(&mut self, config: CheckConfig) -> Result<CheckRun, RecorderError> {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                if self.mode == Mode::Writes {
+                    // Long enough for a second check to queue behind this one.
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    std::fs::write(&config.path, b"not an mp4").unwrap();
+                    return Ok(CheckRun {
+                        status: Status::Software { encoder: "MS".into(), reason: "forced".into() },
+                        width: 640,
+                        height: 360,
+                        ticks: 600,
+                        frames: 300,
+                        sources: Vec::new(),
+                        audio: crate::recorder::audio::AudioLayout {
+                            sources: Vec::new(),
+                            tracks: Vec::new(),
+                        },
+                        problems: Vec::new(),
+                        finalized: Ok(None),
+                    });
+                }
+                Err(RecorderError::Backend("no window".into()))
+            }
+        }
+
+        struct Rig {
+            ctx: Ctx,
+            dir: std::path::PathBuf,
+            asked: Arc<AtomicUsize>,
+            released: Arc<AtomicUsize>,
+        }
+
+        fn rig(mode: Mode, name: &str) -> Rig {
+            let asked = Arc::new(AtomicUsize::new(0));
+            let released = Arc::new(AtomicUsize::new(0));
+            let mut ctx = ctx();
+            *ctx.recorder.lock().unwrap() =
+                Box::new(Fake { mode, asked: asked.clone(), released: released.clone() });
+            let dir = std::env::temp_dir()
+                .join(format!("kage-check-test-{}-{name}", std::process::id()));
+            ctx.set_check_dir(dir.clone());
+            Rig { ctx, dir, asked, released }
+        }
+
+        /// Every path under the shared folder; empty when it has nothing in it.
+        fn left_over(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+            let mut out = Vec::new();
+            let mut todo = vec![dir.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    out.push(e.path());
+                    if e.path().is_dir() {
+                        todo.push(e.path());
+                    }
+                }
+            }
+            out
+        }
+
+        #[tokio::test]
+        async fn two_overlapping_checks_both_run_and_leave_nothing() {
+            let rig = rig(Mode::Writes, "overlap");
+            let (a, b) = tokio::join!(capture_check(&rig.ctx), capture_check(&rig.ctx));
+            assert!(matches!(a.unwrap(), CaptureCheckOutcome::Ran { .. }));
+            assert!(matches!(b.unwrap(), CaptureCheckOutcome::Ran { .. }));
+            assert_eq!(rig.asked.load(Ordering::SeqCst), 2);
+            assert!(left_over(&rig.dir).is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_check_deletes_its_file_keeps_the_report_and_adds_no_row() {
+            let rig = rig(Mode::Writes, "writes");
+            let CaptureCheckOutcome::Ran { report } = capture_check(&rig.ctx).await.unwrap() else {
+                panic!("refused");
+            };
+            assert!(left_over(&rig.dir).is_empty(), "the file and its folder are gone");
+            assert_eq!(rig.ctx.db.get_capture_check().unwrap(), Some(report.clone()));
+            assert!(rig.ctx.db.list_recordings().unwrap().is_empty());
+            assert_eq!(report.level, "standard");
+            assert_eq!(report.bitrate_bps, 8_000_000);
+            let encoder = report.parts.iter().find(|p| p.label == "Encoder").unwrap();
+            assert_eq!(encoder.state, PartState::Problem);
+            assert!(report.verdict.starts_with("2 problems"), "{}", report.verdict);
+            // Idle: the worker the check brought up is released.
+            assert_eq!(rig.released.load(Ordering::SeqCst), 1);
+        }
+
+        #[tokio::test]
+        async fn a_failed_check_is_reported_and_leaves_nothing() {
+            let rig = rig(Mode::Fails, "fails");
+            let CaptureCheckOutcome::Ran { report } = capture_check(&rig.ctx).await.unwrap() else {
+                panic!("refused");
+            };
+            assert!(left_over(&rig.dir).is_empty());
+            assert_eq!(report.parts[0].state, PartState::Problem);
+            assert!(report.parts[0].detail.contains("no window"));
+        }
+
+        #[tokio::test]
+        async fn a_busy_recorder_is_refused_without_being_asked() {
+            let rig = rig(Mode::Busy, "busy");
+            let out = capture_check(&rig.ctx).await.unwrap();
+            assert!(matches!(out, CaptureCheckOutcome::Refused { .. }), "{out:?}");
+            assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
+            assert_eq!(rig.ctx.db.get_capture_check().unwrap(), None);
+            assert!(left_over(&rig.dir).is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_process_with_no_folder_has_no_check() {
+            let err = capture_check(&ctx()).await.unwrap_err();
+            assert!(err.contains("cannot run a capture check"));
+        }
+
+        #[test]
+        fn clearing_removes_only_the_checks_own_files() {
+            let dir = std::env::temp_dir().join(format!("kage-check-clear-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("check-1.mp4"), b"x").unwrap();
+            std::fs::write(dir.join("keep.txt"), b"x").unwrap();
+            crate::core::clear_check_dir(&dir);
+            assert!(!dir.join("check-1.mp4").exists());
+            assert!(dir.join("keep.txt").exists(), "something else is never removed");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
     }
 
