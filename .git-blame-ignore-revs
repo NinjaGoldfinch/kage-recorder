@@ -10,3 +10,6 @@
 # Only add a commit here if it is genuinely behaviour-free. A commit that
 # reformatted *and* fixed something makes the fix invisible to blame forever,
 # which is worse than the noise it was meant to remove.
+
+# R0-03: format the Rust tree with rustfmt
+1c9c70ca95c86f50cd7d1e95c525e30466ec0c86ff6501ae6e07c8a3aaf502b5

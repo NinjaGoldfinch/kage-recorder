@@ -6,8 +6,9 @@ is the tree after libobs was removed from it, and does three things in order:
 makes the repository Kage and gives it a gate the factory can run, restyles the
 window from
 [`ninja-design`](https://github.com/NinjaGoldfinch/ninja-design), and reworks the
-parts of the daemon that cloud upload will lean on. The cloud work itself is the
-last section.
+parts of the daemon that cloud upload will lean on. The cloud work itself comes
+next, and the last section holds what the first upload left: fixes the owner met
+in real use, gaps the K1 reviews found, and the status bar.
 
 **Most of the recorder is kept.** Capture, the MP4 writer, the state machine, the
 game event parsing, the daemon and its RPC, the generated contract and the
@@ -45,7 +46,7 @@ this file.
 - **The seed commit**, and the decisions it depended on. The repository is
   public and MIT. libobs was removed in `ninja-recorder` before the seed, so
   this repository's history never held it. The names are in `CLAUDE.md`.
-- Tagging `ninja-design` (`v0.1.0` does not exist yet), and deciding what it
+- Tagging `ninja-design` (the window pins `v0.2.0`), and deciding what it
   leaves open: an icon set, the title bar, a focus style, motion, a video player
   and a timeline. R1 tasks propose a treatment where one is missing; the owner
   accepts it at the plan gate and records it in `ninja-design`.
@@ -64,9 +65,9 @@ this file.
   existing installs where Kage is. Their update address is built in and points at
   the old repository.
 - The planning repository's spikes, and `kage-api` itself.
-- Adopting `rustfmt` across the tree. The old repository decided against it and
-  left the choice to the owner. A new repository with no history to disturb is
-  the cheapest moment to change that; R0-03 exists only if the owner says yes.
+- Adopting `rustfmt` across the tree. The owner said yes on 2026-12-12 and
+  R0-03 did it. Listing the format commit in `.git-blame-ignore-revs` is the
+  owner's own commit, because it needs the commit's id on `main`.
 
 ## Not scheduled
 
@@ -116,10 +117,10 @@ Only if the owner has decided to adopt `rustfmt` (see "Not for an agent").
 Read: `CLAUDE.md` ("The gates"), `src-tauri/rust-toolchain.toml`. After: R0-01.
 Checked by: the gate.
 
-- [ ] One commit that runs `cargo fmt` over the tree and changes nothing else.
+- [x] One commit that runs `cargo fmt` over the tree and changes nothing else.
 - [x] A `rustfmt.toml` stating the chosen settings, and `cargo fmt --check` in
       `just check`.
-- [ ] The commit is listed in `.git-blame-ignore-revs`.
+- [x] The commit is listed in `.git-blame-ignore-revs`.
 - [x] `CLAUDE.md` no longer says not to run `cargo fmt`.
 
 ## R0-04 Rename to Kage
@@ -788,3 +789,124 @@ by: the gate.
       codec and bitrate of each audio track. K1-24 left these as a seam with
       nothing behind it, so until this box no upload can start. A figure the
       file does not give fails the upload; none is guessed.
+
+---
+
+# R3: what the first upload left
+
+Defects the owner met on their PC, gaps the K1 reviews found, and the status bar
+from the owner's drafts of the window. Nothing here needs `kage-api` to change.
+
+## R3-01 A trim that comes off a rounding error long
+
+`trim::removal_is_plausible` refuses a removal that is longer than asked,
+however small the excess. The removal is worked out from two probed durations,
+which carry frame and packet rounding, so a cut that lands exactly where it was
+asked to is refused about half the time, and the recording keeps its loading
+screen. Seen on the owner's PC on 2026-12-08: "asked ffmpeg to skip 16.7s but
+16.7s came off". A recording already marked trim `failed` is left as it is.
+
+Read: `src-tauri/src/trim.rs`, `docs/recording-pipeline.md`. After: R0-03.
+Checked by: the gate.
+
+- [x] A removal longer than asked by no more than a small tolerance is accepted,
+      and anything past it is still refused. The plan proposes the tolerance
+      and says why.
+- [x] `removal_is_plausible` stays pure. Its cases include 16.7 s asked with a
+      few milliseconds more removed (accepted) and the existing 18.0 asked,
+      18.5 removed (refused).
+
+## R3-02 The note editor closes with the review
+
+Leaving the review resets the player but not the note editor, and the review
+page stays mounted, so an editor left open survives Back and sits over the next
+recording with the old recording's time. It came with the seed.
+
+Read: `src/lib/components/review/Review.svelte` (`teardown`),
+`src/lib/review/player.svelte.ts` (`reset`), `src/lib/review/composer.svelte.ts`.
+After: R0-03. Checked by: the gate.
+
+- [ ] Every way out of the review closes the note editor. A note that was not
+      saved is discarded, as Cancel discards it.
+- [ ] A test opens the editor, leaves the review, opens another recording and
+      finds no editor.
+
+## R3-03 The review player and the trim
+
+The window opens any recording, whatever its settle state. The trim replaces
+the file by renaming, and the asset protocol opens the path again for every
+range request. A review opened in the seconds between the row appearing and the
+trim's swap reads a different file part way through and fails with
+`PIPELINE_ERROR_READ`. Seen on the owner's PC on 2026-12-08: the row appeared at
+09:05:11 and the trim swapped the file at 09:05:15.
+
+Read: `src-tauri/src/trim.rs`, `src-tauri/src/settle/`,
+`docs/recording-pipeline.md`, `src/lib/review/player.svelte.ts`. After: R3-01.
+Checked by: the gate, then the owner's PC.
+
+- [ ] The plan proposes how the window avoids reading a file the trim is about
+      to replace, and says whether Chromium keeps serving old bytes for an
+      unchanged asset address (unverified today).
+- [ ] A review opened before the trim lands never fails because of it, and ends
+      up playing the trimmed file.
+- [ ] What decides is a pure function with tests.
+- [ ] The pull request lists what the owner should try: open a recording the
+      moment it appears after a game.
+
+## R3-04 The queue's pause, reported
+
+"Pause all" is a flag in the queue's memory: false at every start, and reported
+by no command. The Uploads view guesses it from the rows that wait
+`pausedByUser`, so a paused queue with no such row reads "Pause all", and a
+daemon restart forgets it. The status bar (R3-05) needs it.
+
+Read: `src-tauri/src/cloud/queue/mod.rs`, `docs/cloud.md` ("Contract additions",
+"What the window shows"). After: R0-03. Checked by: the gate.
+
+- [ ] The daemon reports whether the user paused uploads, in an existing
+      command's answer, and an existing event carries a change. The plan says
+      which and why.
+- [ ] "Pause all" survives a daemon restart: it is stored in `settings_kv`.
+- [ ] The Uploads view reads the reported flag, and `docs/cloud.md` says so.
+- [ ] The contract is regenerated, and the mock transport answers with the flag.
+
+## R3-05 The status bar
+
+A bar along the bottom of every view, from the owner's drafts of the window
+(2026-12-11). They are not in this repository; the task prompt describes them.
+
+Read: `node_modules/ninja-design/DESIGN.md`, `docs/cloud.md` ("What the window
+shows"), `src/lib/components/shell/`, `src/lib/cloud/words.ts`. After: R3-04,
+K1-28. Checked by: the gate.
+
+- [ ] On the left, what the recorder is doing, moved from the app bar. The app
+      bar keeps the player's Riot ID.
+- [ ] In the middle, one line about uploads for each state the queue can be
+      in: nothing to do, uploading, paused for a game, retrying, failed,
+      storage full, not linked and paused by the user. It reads a row's wait
+      before its state, with the Uploads view's words.
+- [ ] Pressing the line opens a short list of the queue, with Pause all or
+      Resume all and a way to the Uploads view.
+- [ ] On the right, free disk space and, while linked, cloud storage used of
+      the plan's quota.
+- [ ] A recorder that was never linked and has no upload rows shows no upload
+      line.
+- [ ] Each state is in the screenshot suite, and the layout tests cover a
+      960 px window.
+
+## R3-06 The cloud notifications
+
+`docs/cloud.md` says the daemon raises one notification when the first upload
+finishes, one for "storage is full" and one for "this PC was unlinked". Only the
+last exists.
+
+Read: `src-tauri/src/daemon/notify.rs`, `src-tauri/src/core/mod.rs`
+(`NotifyKind`, `NotificationPrefs`), `src-tauri/src/cloud/queue/`,
+`docs/cloud.md`. After: R0-03. Checked by: the gate, then Windows CI.
+
+- [ ] One notification when the first upload finishes, and none for later
+      ones. The plan proposes what "first" counts from and where that is kept.
+- [ ] One "storage is full" notification when an upload is refused for quota,
+      and not again until an upload has finished since.
+- [ ] When to raise each is decided by a pure function with tests, and each
+      follows the notification settings.
