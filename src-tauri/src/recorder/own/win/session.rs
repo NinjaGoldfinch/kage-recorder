@@ -334,6 +334,7 @@ impl Session {
 
     /// One recording, from `Start` to the command that ends it. Returns true
     /// if the thread should exit.
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         path: PathBuf,
@@ -712,7 +713,7 @@ impl Recording {
             problems,
             found_microphone,
             opened,
-            size: (width as u32, height as u32),
+            size: (width, height),
             check: matches!(target, Target::Check(_)),
         })
     }
