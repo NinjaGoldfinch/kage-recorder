@@ -24,8 +24,10 @@ import { laneOpponent, selfPlayer } from "../../library/scoreboard";
 import { reviewFacts } from "../../review/facts";
 import { placeNotes } from "../../review/notes";
 import { Player } from "../../review/player.svelte";
+import { fileReady, settledRow } from "../../review/settling";
 import { closeReview, gameReview, openReviewForRecording } from "../../stores/gameReview.svelte";
-import { closeRecording, review } from "../../stores/review.svelte";
+import { library } from "../../stores/library.svelte";
+import { closeRecording, openRecording, review } from "../../stores/review.svelte";
 import { type MetricKey, ourSide } from "../../timeline/graph";
 import NoteEditor from "./NoteEditor.svelte";
 import PlayerControls from "./PlayerControls.svelte";
@@ -109,23 +111,44 @@ $effect(() =>
   }),
 );
 
-/**
- * Loads whichever recording the store says is open.
- *
- * Re-runs when the open recording or the element changes, and nothing the
- * load reads may re-run it: reloading the file because the speed, the volume
- * or the mute changed would send the video back to the start. So the load is
- * untracked, and it writes the review store too.
- */
+// The open recording's id. The row object changes when the file settles and the
+// recording is opened again, and the game review is already open by then.
+const openId = $derived(review.recording?.id ?? null);
+
+// Opens the game review for whichever recording is open. The row is read
+// untracked: nothing but the id may re-run this.
 $effect(() => {
-  const row = review.recording;
-  if (!row || !player.video) return;
+  if (openId === null) return;
   untrack(() => {
+    const row = review.recording;
+    if (!row) return;
     void openReviewForRecording(row.id, {
       deaths: row.kda_d ?? selfPlayer(row)?.deaths ?? null,
     });
-    player.load(row);
   });
+});
+
+/**
+ * Loads the open recording's file, once the daemon has finished with it.
+ *
+ * Re-runs when the open row or the element changes, and nothing the load reads
+ * may re-run it: reloading the file because the speed, the volume or the mute
+ * changed would send the video back to the start. So the load is untracked.
+ */
+$effect(() => {
+  const row = review.recording;
+  if (!row || !player.video || !fileReady(row)) return;
+  untrack(() => player.load(row));
+});
+
+// A recording opened while its remux or trim was owed is opened again when the
+// library says it is final: the row has a new length and size, and the markers
+// and samples were rebased by the trim.
+$effect(() => {
+  const open = review.recording;
+  if (!open) return;
+  const fresh = settledRow(open, library.rows);
+  if (fresh) untrack(() => void openRecording(fresh));
 });
 
 $effect(() => player.listen(document));
@@ -190,6 +213,15 @@ $effect(() => player.listen(document));
             ontimeupdate={player.stopAtWindowEnd}
             onratechange={player.onRateChange}
           ></video>
+
+          {#if review.recording && !fileReady(review.recording)}
+            <div
+              class="video-finishing absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-bg/95 p-6 text-center text-text"
+            >
+              <p class="m-0">This recording is still being finished.</p>
+              <p class="m-0 text-text-2">It opens here on its own in a few seconds.</p>
+            </div>
+          {/if}
 
           {#if player.videoError}
             <div

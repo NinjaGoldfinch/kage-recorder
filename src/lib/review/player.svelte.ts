@@ -209,7 +209,9 @@ export class Player {
    *  "+ Note" button. Nothing happens, the video included, until the game's
    *  review has loaded. */
   noteAtPlayhead = () => {
-    if (!this.video || !gameReview.current) return;
+    // No `src` is a file still being finished: its times are about to be
+    // rebased, so a note placed now would land in the wrong place.
+    if (!this.video?.getAttribute("src") || !gameReview.current) return;
     this.video.pause();
     this.composer.openAt(this.video.currentTime);
   };

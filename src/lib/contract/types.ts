@@ -317,7 +317,17 @@ lp_delta: number | null,
  * The match document's `platformId`, as the client spells it. `None`
  * until match history answers, and always `None` for a custom game.
  */
-platform: string | null, };
+platform: string | null, 
+/**
+ * Whether the daemon still owes this recording's file a remux or a trim,
+ * each of which renames a new file onto `path`. Derived from
+ * `remux_state` and `trim_state` by `settle::file_may_change`.
+ *
+ * **The window must not open the file while this is true**: the asset
+ * protocol opens the path again for every range request, so a player
+ * holding the old file's length and `moov` reads the new one's bytes.
+ */
+file_pending: boolean, };
 
 export type RetentionPolicy = { max_total_bytes: number | null, max_age_days: number | null, };
 

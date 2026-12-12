@@ -1040,6 +1040,20 @@ is recorded from whether the row now has everything the summary fills in
 no client) nothing is asked and the state is recorded from the row at once. So
 every pass ends, and no pass waits for a client.
 
+**The window waits for the file.** The remux and the trim each rename a new
+file onto the recording's path, and the asset protocol (Tauri 2.11.6) opens the
+path again for every range request, so a player that began on the old file
+reads the new one's bytes at the old file's offsets. The row therefore carries
+`file_pending`, derived by `settle::file_may_change` from `remux_state` and
+`trim_state` (true while either is `pending`), and the review page loads no
+file while it is true. The pass publishes `libraryChanged` after it stores a
+remux or a trim state, whatever the outcome (done, not needed, failed, or no
+ffmpeg), so the window learns that the file is final; the summary step sends
+none. The page waits on this and not on `recordingSettled`, which follows the
+summary and can be a minute later. Whether WebView2 would serve old bytes for
+an unchanged asset address is still unverified, and this design does not depend
+on it: no address is opened before the file is final.
+
 **What `failed` means on the summary** is that the first pass ended without a
 complete summary. It is the one state that can still change: the connect sweep
 (`match_summary::resume_pending`) turns it into `done` when a later client
