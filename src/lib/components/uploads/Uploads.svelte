@@ -32,7 +32,11 @@ const loaded = $derived(uploads.entries !== null);
 
 <section class="card mb-6 p-4" aria-label="Plan and storage">
   {#if uploads.status === null}
-    <p class="m-0 text-sm text-muted">Reading the account…</p>
+    {#if uploads.statusError}
+      <p class="m-0 text-sm text-warn">Couldn't read the account: {uploads.statusError}</p>
+    {:else}
+      <p class="m-0 text-sm text-muted">Reading the account…</p>
+    {/if}
   {:else if !uploads.status.linked}
     <p class="m-0 text-sm text-muted">This PC is not linked. Link it in Settings → Cloud to upload.</p>
   {:else}

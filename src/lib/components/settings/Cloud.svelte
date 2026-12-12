@@ -63,7 +63,11 @@ $effect(() => () => clearTimeout(armTimer));
 <div class="flex flex-col gap-4">
 {#if status === null}
   <SettingsSection title="Cloud">
-    <p class="m-0 py-3 text-sm text-muted">Reading the account…</p>
+    {#if uploads.statusError}
+      <p class="m-0 py-3 text-sm text-warn">Couldn't read the account: {uploads.statusError}</p>
+    {:else}
+      <p class="m-0 py-3 text-sm text-muted">Reading the account…</p>
+    {/if}
   </SettingsSection>
 {:else if status.linked}
     <SettingsSection title="Account">
@@ -129,6 +133,7 @@ $effect(() => () => clearTimeout(armTimer));
             aria-invalid={error ? "true" : undefined}
             aria-describedby={error ? errorId : undefined}
             bind:value={token}
+            oninput={() => (shapeError = null)}
           />
           <button type="submit" class="btn btn-primary" disabled={uploads.linking || uploads.offline}>Link</button>
         </div>

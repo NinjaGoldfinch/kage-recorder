@@ -95,6 +95,21 @@ describe("before the first answer", () => {
   });
 });
 
+describe("when the account cannot be read", () => {
+  it("says so instead of reading for ever", async () => {
+    overrides.set("cloud_status", () => {
+      throw new Error("could not load the stored token");
+    });
+    await refreshCloudStatus();
+    instance = mount(Cloud, { target: host });
+    await settle();
+    expect(host.textContent).toContain(
+      "Couldn't read the account: could not load the stored token",
+    );
+    expect(host.textContent).not.toContain("Reading the account…");
+  });
+});
+
 describe("not linked", () => {
   it("has the link card with the owner's words, and a plan card that waits", async () => {
     await render(UNLINKED);
@@ -117,6 +132,16 @@ describe("not linked", () => {
     );
     expect(field().getAttribute("aria-describedby")).toBe("cloud-token-error");
     expect(field().value).toBe("");
+  });
+
+  it("takes the shape error away once the person types again", async () => {
+    await render(UNLINKED);
+    await typeAndLink("nope");
+    expect(host.querySelector(".cloud-token-error")).not.toBeNull();
+    field().value = "k";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    expect(host.querySelector(".cloud-token-error")).toBeNull();
   });
 
   it("clears the field after a link, and sends the token once", async () => {
