@@ -9,12 +9,12 @@
 //! bottom, run by the Windows CI job, is what proves it.
 
 use super::store::{DeviceToken, StoreError, StoredLink, TokenStore};
-use windows::core::{HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Security::Credentials::{
-    CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
-    CRED_TYPE_GENERIC,
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
 };
+use windows::core::{HRESULT, PCWSTR, PWSTR};
 
 pub struct CredentialStore {
     /// The target name, NUL-terminated UTF-16.
@@ -27,7 +27,9 @@ impl CredentialStore {
     }
 
     pub fn with_target(target: &str) -> Self {
-        Self { target: target.encode_utf16().chain(std::iter::once(0)).collect() }
+        Self {
+            target: target.encode_utf16().chain(std::iter::once(0)).collect(),
+        }
     }
 
     fn target(&self) -> PCWSTR {
@@ -84,12 +86,19 @@ impl TokenStore for CredentialStore {
         if token.is_empty() {
             return Err(StoreError::new("the stored device token is empty"));
         }
-        Ok(Some(StoredLink { api_base, token: DeviceToken::new(token) }))
+        Ok(Some(StoredLink {
+            api_base,
+            token: DeviceToken::new(token),
+        }))
     }
 
     fn save(&self, link: &StoredLink) -> Result<(), StoreError> {
         let mut blob = link.token.expose().as_bytes().to_vec();
-        let mut user: Vec<u16> = link.api_base.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut user: Vec<u16> = link
+            .api_base
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut target = self.target.clone();
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -144,7 +153,10 @@ mod tests {
     }
 
     fn link(token: &str, base: &str) -> StoredLink {
-        StoredLink { api_base: base.into(), token: DeviceToken::new(token.into()) }
+        StoredLink {
+            api_base: base.into(),
+            token: DeviceToken::new(token.into()),
+        }
     }
 
     /// The check for the real store: the whole life of one credential.
@@ -155,11 +167,21 @@ mod tests {
 
         assert_eq!(store.load().unwrap(), None, "nothing is stored yet");
 
-        store.save(&link("kgd_first", "https://api.example")).unwrap();
-        assert_eq!(store.load().unwrap(), Some(link("kgd_first", "https://api.example")));
+        store
+            .save(&link("kgd_first", "https://api.example"))
+            .unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            Some(link("kgd_first", "https://api.example"))
+        );
 
-        store.save(&link("kgd_second", "http://127.0.0.1:8080")).unwrap();
-        assert_eq!(store.load().unwrap(), Some(link("kgd_second", "http://127.0.0.1:8080")));
+        store
+            .save(&link("kgd_second", "http://127.0.0.1:8080"))
+            .unwrap();
+        assert_eq!(
+            store.load().unwrap(),
+            Some(link("kgd_second", "http://127.0.0.1:8080"))
+        );
 
         store.delete().unwrap();
         assert_eq!(store.load().unwrap(), None);

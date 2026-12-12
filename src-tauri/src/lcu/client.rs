@@ -93,9 +93,6 @@ mod tests {
     #[test]
     fn basic_auth_header_is_base64_of_riot_colon_password() {
         // "riot:hunter2" base64-encoded, verified against a known-good encoder.
-        assert_eq!(
-            basic_auth_header("hunter2"),
-            "Basic cmlvdDpodW50ZXIy"
-        );
+        assert_eq!(basic_auth_header("hunter2"), "Basic cmlvdDpodW50ZXIy");
     }
 }

@@ -64,7 +64,11 @@ pub enum Request {
     ///
     /// `video` is what the encoder is asked for, read by the daemon from the
     /// setting at this recording's start (`recorder::video`).
-    Start { path: PathBuf, plan: AudioLayout, video: VideoParams },
+    Start {
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+    },
     /// The file's t = 0, in QPC 100 ns units, read by the daemon as the last
     /// thing its `start` does. No answer.
     Origin { qpc_hns: i64 },
@@ -78,7 +82,12 @@ pub enum Request {
     /// for, then stop. One request, one [`Reply::Checked`]; the worker reads
     /// the performance counter itself for the origin, because nothing waits
     /// on the daemon in between.
-    Check { path: PathBuf, plan: AudioLayout, video: VideoParams, seconds: u32 },
+    Check {
+        path: PathBuf,
+        plan: AudioLayout,
+        video: VideoParams,
+        seconds: u32,
+    },
 }
 
 /// Worker to daemon.
@@ -86,7 +95,11 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     /// The worker's side of the handshake.
-    Hello { protocol: u32, pid: u32, version: String },
+    Hello {
+        protocol: u32,
+        pid: u32,
+        version: String,
+    },
     /// The ranked status, or why nothing could be brought up.
     Prepared { result: Result<Status, String> },
     /// The capture is up and waiting for its origin, or why it is not.
@@ -234,7 +247,11 @@ mod tests {
     {
         let mut bytes = Vec::new();
         write_line(&mut bytes, &message).unwrap();
-        assert_eq!(bytes.iter().filter(|&&b| b == b'\n').count(), 1, "one line per message");
+        assert_eq!(
+            bytes.iter().filter(|&&b| b == b'\n').count(),
+            1,
+            "one line per message"
+        );
         assert_eq!(*bytes.last().unwrap(), b'\n');
         match read_line::<T>(&mut &bytes[..]) {
             Line::Message(back) => assert_eq!(back, message),
@@ -261,14 +278,20 @@ mod tests {
     use crate::recorder::video::{VideoQuality, params};
 
     fn discord() -> AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: Some("{0.0.1}".into()), mic_name: None, mic_container_id: None }
-            .layout()
+        crate::recorder::audio::AudioPreset::GameMicDiscord {
+            mic_device_id: Some("{0.0.1}".into()),
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout()
     }
 
     #[test]
     fn every_request_round_trips() {
         for request in [
-            Request::Hello { protocol: PROTOCOL_VERSION },
+            Request::Hello {
+                protocol: PROTOCOL_VERSION,
+            },
             Request::Check {
                 path: "c.mp4".into(),
                 plan: discord(),
@@ -283,10 +306,15 @@ mod tests {
             },
             Request::Start {
                 path: "y.mp4".into(),
-                plan: AudioLayout { sources: Vec::new(), tracks: Vec::new() },
+                plan: AudioLayout {
+                    sources: Vec::new(),
+                    tracks: Vec::new(),
+                },
                 video: params(VideoQuality::Sharper),
             },
-            Request::Origin { qpc_hns: i64::MAX - 1 },
+            Request::Origin {
+                qpc_hns: i64::MAX - 1,
+            },
             Request::Origin { qpc_hns: -5 },
             Request::Stop,
             Request::Release,
@@ -297,14 +325,30 @@ mod tests {
 
     #[test]
     fn every_reply_round_trips() {
-        let software =
-            Status::Software { encoder: "MS".into(), reason: "no hardware\nencoder".into() };
+        let software = Status::Software {
+            encoder: "MS".into(),
+            reason: "no hardware\nencoder".into(),
+        };
         for reply in [
-            Reply::Hello { protocol: 1, pid: 42, version: "0.8.0".into() },
-            Reply::Prepared { result: Ok(Status::Ready { encoder: "NVENC [VEN_10DE]".into() }) },
-            Reply::Prepared { result: Ok(software.clone()) },
-            Reply::Prepared { result: Ok(Status::Idle) },
-            Reply::Checked { result: Err("no window".into()) },
+            Reply::Hello {
+                protocol: 1,
+                pid: 42,
+                version: "0.8.0".into(),
+            },
+            Reply::Prepared {
+                result: Ok(Status::Ready {
+                    encoder: "NVENC [VEN_10DE]".into(),
+                }),
+            },
+            Reply::Prepared {
+                result: Ok(software.clone()),
+            },
+            Reply::Prepared {
+                result: Ok(Status::Idle),
+            },
+            Reply::Checked {
+                result: Err("no window".into()),
+            },
             Reply::Checked {
                 result: Ok(CheckRun {
                     status: software.clone(),
@@ -326,8 +370,12 @@ mod tests {
                     finalized: Ok(None),
                 }),
             },
-            Reply::Prepared { result: Ok(Status::Unavailable { reason: "x".into() }) },
-            Reply::Prepared { result: Err("MFStartup failed".into()) },
+            Reply::Prepared {
+                result: Ok(Status::Unavailable { reason: "x".into() }),
+            },
+            Reply::Prepared {
+                result: Err("MFStartup failed".into()),
+            },
             Reply::Started {
                 result: Ok(Started {
                     status: software.clone(),
@@ -350,8 +398,14 @@ mod tests {
                     }),
                 }),
             },
-            Reply::Started { result: Err("no game window".into()) },
-            Reply::Stopped { result: Ok(None), summary: None, problems: Vec::new() },
+            Reply::Started {
+                result: Err("no game window".into()),
+            },
+            Reply::Stopped {
+                result: Ok(None),
+                summary: None,
+                problems: Vec::new(),
+            },
             Reply::Stopped {
                 result: Ok(Some("the game window closed".into())),
                 summary: Some("own: stopped x.mp4: 0.000 s, no ticks written".into()),
@@ -362,7 +416,9 @@ mod tests {
                 summary: None,
                 problems: Vec::new(),
             },
-            Reply::Refused { reason: "what".into() },
+            Reply::Refused {
+                reason: "what".into(),
+            },
         ] {
             round_trip(reply);
         }
@@ -372,7 +428,9 @@ mod tests {
     /// framing would split it in two.
     #[test]
     fn a_newline_inside_a_message_does_not_end_the_line() {
-        let reply = Reply::Refused { reason: "one\ntwo\r\nthree".into() };
+        let reply = Reply::Refused {
+            reason: "one\ntwo\r\nthree".into(),
+        };
         let mut bytes = Vec::new();
         write_line(&mut bytes, &reply).unwrap();
         assert_eq!(bytes.iter().filter(|&&b| b == b'\n').count(), 1);
@@ -384,7 +442,10 @@ mod tests {
     fn the_wire_shape_is_tagged_snake_case() {
         let hello = serde_json::to_string(&Request::Hello { protocol: 2 }).unwrap();
         assert_eq!(hello, r#"{"type":"hello","protocol":2}"#);
-        assert_eq!(serde_json::to_string(&Request::Release).unwrap(), r#"{"type":"release"}"#);
+        assert_eq!(
+            serde_json::to_string(&Request::Release).unwrap(),
+            r#"{"type":"release"}"#
+        );
         let stopped = serde_json::to_string(&Reply::Stopped {
             result: Ok(None),
             summary: None,
@@ -402,11 +463,20 @@ mod tests {
     fn optional_fields_read_both_ways() {
         let old = r#"{"type":"stopped","result":{"Ok":null}}"#;
         let old: Reply = serde_json::from_str(old).unwrap();
-        assert_eq!(old, Reply::Stopped { result: Ok(None), summary: None, problems: Vec::new() });
+        assert_eq!(
+            old,
+            Reply::Stopped {
+                result: Ok(None),
+                summary: None,
+                problems: Vec::new()
+            }
+        );
         #[derive(Deserialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         enum OldReply {
-            Stopped { result: Result<Option<String>, String> },
+            Stopped {
+                result: Result<Option<String>, String>,
+            },
         }
         let new = serde_json::to_string(&Reply::Stopped {
             result: Ok(None),
@@ -424,21 +494,27 @@ mod tests {
     /// has them.
     #[test]
     fn start_problems_read_both_ways() {
-        let status = Status::Ready { encoder: "e".into() };
-        let without =
-            Started {
-                status: status.clone(),
-                audio: discord(),
-                summary: None,
-                problems: Vec::new(),
-                found_microphone: None,
-            };
+        let status = Status::Ready {
+            encoder: "e".into(),
+        };
+        let without = Started {
+            status: status.clone(),
+            audio: discord(),
+            summary: None,
+            problems: Vec::new(),
+            found_microphone: None,
+        };
         let old = serde_json::json!({
             "type": "started",
             "result": {"Ok": {"status": status, "audio": discord()}}
         });
         let old: Reply = serde_json::from_value(old).unwrap();
-        assert_eq!(old, Reply::Started { result: Ok(without.clone()) });
+        assert_eq!(
+            old,
+            Reply::Started {
+                result: Ok(without.clone())
+            }
+        );
         // Empty is left out, so an old daemon reads exactly the old shape.
         let empty = serde_json::to_value(&without).unwrap();
         assert!(empty.get("problems").is_none(), "{empty}");
@@ -449,22 +525,38 @@ mod tests {
             status: Status,
             audio: AudioLayout,
         }
-        let found = MicIdentity { id: "{0.0.1}.{new}".into(), name: None, container_id: None };
-        let with =
-            Started { problems: vec![refused()], found_microphone: Some(found.clone()), ..without };
+        let found = MicIdentity {
+            id: "{0.0.1}.{new}".into(),
+            name: None,
+            container_id: None,
+        };
+        let with = Started {
+            problems: vec![refused()],
+            found_microphone: Some(found.clone()),
+            ..without
+        };
         let line = serde_json::to_string(&with).unwrap();
         assert!(line.contains("found_microphone"), "{line}");
         let back: Started = serde_json::from_str(&line).unwrap();
         assert_eq!(back.found_microphone, Some(found));
-        assert!(line.contains("sourceFailed") && line.contains("0x80070005"), "{line}");
-        let OldStarted { status: read, audio } = serde_json::from_str(&line).unwrap();
+        assert!(
+            line.contains("sourceFailed") && line.contains("0x80070005"),
+            "{line}"
+        );
+        let OldStarted {
+            status: read,
+            audio,
+        } = serde_json::from_str(&line).unwrap();
         assert_eq!((read, audio), (status, discord()));
     }
 
     #[test]
     fn a_closed_stream_is_eof_and_garbage_is_garbled() {
         assert!(matches!(read_line::<Request>(&mut &b""[..]), Line::Eof));
-        assert!(matches!(read_line::<Request>(&mut &b"not json\n"[..]), Line::Garbled(_)));
+        assert!(matches!(
+            read_line::<Request>(&mut &b"not json\n"[..]),
+            Line::Garbled(_)
+        ));
         assert!(matches!(
             read_line::<Request>(&mut &br#"{"type":"launch_missiles"}"#[..]),
             Line::Garbled(_)

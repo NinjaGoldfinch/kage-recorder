@@ -11,7 +11,13 @@ impl Env {
     /// A queue that is not ready until a phase is heard, so a test can set
     /// what the server lists first.
     async fn syncing(size: usize, part: usize) -> Env {
-        Env::with(size, part, Arc::new(Fixed(Ok((video(), audio())))), Duration::from_secs(3600)).await
+        Env::with(
+            size,
+            part,
+            Arc::new(Fixed(Ok((video(), audio())))),
+            Duration::from_secs(3600),
+        )
+        .await
     }
 
     /// What `GET /v1/me` and the one page of `GET /v1/vods` answer.
@@ -58,7 +64,9 @@ impl Env {
         self.handle.enqueue(id).await.unwrap();
         self.db.upload_created(id, "VOD1", "UP1", 1000).unwrap();
         self.db.upload_set_state(id, state).unwrap();
-        self.db.upload_record_failure(id, 1, NOW + 100 * HOUR_MS, "later").unwrap();
+        self.db
+            .upload_record_failure(id, 1, NOW + 100 * HOUR_MS, "later")
+            .unwrap();
     }
 }
 
@@ -90,7 +98,10 @@ async fn a_sync_runs_at_the_start_and_again_every_thirty_minutes() {
         assert_eq!(env.listings(), 2);
         // The queue's own timer, not only a nudge: it wakes by itself.
         let cache = env.handle.cached_account().await.unwrap();
-        assert_eq!(cache.map(|(plan, usage)| (plan.quota_bytes, usage.used_bytes)), Some((1000, 0)));
+        assert_eq!(
+            cache.map(|(plan, usage)| (plan.quota_bytes, usage.used_bytes)),
+            Some((1000, 0))
+        );
     })
     .await;
 }
@@ -105,7 +116,11 @@ async fn a_completed_upload_asks_for_a_sync() {
         env.until_state(env.id, UploadState::Done).await;
         until(|| env.listings() >= 2).await;
         env.quiet().await;
-        assert_eq!(env.listings(), 2, "the start-up one and the one after the upload, no clock moved");
+        assert_eq!(
+            env.listings(),
+            2,
+            "the start-up one and the one after the upload, no clock moved"
+        );
     })
     .await;
 }
@@ -174,12 +189,19 @@ async fn a_429_on_the_listing_holds_the_next_sync_until_the_later_of_the_wait_an
         env.phase(Lobby);
         until(|| env.listings() == 1).await;
         env.quiet().await;
-        assert!(env.handle.cached_account().await.unwrap().is_none(), "an incomplete listing caches nothing");
+        assert!(
+            env.handle.cached_account().await.unwrap().is_none(),
+            "an incomplete listing caches nothing"
+        );
 
         env.tweak(|k| k.listing_error = None);
         env.after(31);
         env.quiet().await;
-        assert_eq!(env.listings(), 1, "the timer is up but the server asked for an hour");
+        assert_eq!(
+            env.listings(),
+            1,
+            "the timer is up but the server asked for an hour"
+        );
         env.after(29);
         until(|| env.listings() == 2).await;
     })
@@ -236,7 +258,11 @@ async fn linking_does_not_start_a_sync_and_the_first_one_is_a_period_later() {
         env.phase(Lobby);
         env.after(300);
         env.quiet().await;
-        assert_eq!(env.requests(), 0, "unlinked: no sync, and the start-up one is not kept");
+        assert_eq!(
+            env.requests(),
+            0,
+            "unlinked: no sync, and the start-up one is not kept"
+        );
 
         env.account.link_for_test(&env.fake.base, TOKEN);
         env.handle.account_changed(None);
@@ -280,17 +306,27 @@ async fn a_row_the_cloud_lists_ready_is_done_and_its_review_sent(state: UploadSt
     env.until_state(env.id, UploadState::Done).await;
     until(|| env.reviews().len() == 1).await;
     assert_eq!(env.creates(), 0);
-    assert!(env.fake.calls("POST", "/v1/uploads/UP1/complete").is_empty());
+    assert!(
+        env.fake
+            .calls("POST", "/v1/uploads/UP1/complete")
+            .is_empty()
+    );
 }
 
 #[tokio::test]
 async fn an_uploading_row_the_cloud_lists_ready_is_done_and_its_review_sent() {
-    within(a_row_the_cloud_lists_ready_is_done_and_its_review_sent(UploadState::Uploading)).await;
+    within(a_row_the_cloud_lists_ready_is_done_and_its_review_sent(
+        UploadState::Uploading,
+    ))
+    .await;
 }
 
 #[tokio::test]
 async fn a_completing_row_the_cloud_lists_ready_is_done_and_its_review_sent() {
-    within(a_row_the_cloud_lists_ready_is_done_and_its_review_sent(UploadState::Completing)).await;
+    within(a_row_the_cloud_lists_ready_is_done_and_its_review_sent(
+        UploadState::Completing,
+    ))
+    .await;
 }
 
 #[tokio::test]
@@ -298,7 +334,12 @@ async fn a_row_the_cloud_lists_as_another_vod_is_left_alone() {
     within(async {
         let env = Env::syncing(1000, 1000).await;
         env.stuck(env.id, UploadState::Completing).await;
-        env.serve(1000, 0, 0, vec![vod("VOD7", &env.client(env.id), "ready", false)]);
+        env.serve(
+            1000,
+            0,
+            0,
+            vec![vod("VOD7", &env.client(env.id), "ready", false)],
+        );
         env.phase(Lobby);
         until(|| env.listings() == 1).await;
         env.quiet().await;
@@ -317,7 +358,11 @@ async fn a_done_row_whose_review_is_null_is_sent_it() {
         env.until_state(env.id, UploadState::Done).await;
         until(|| env.reviews().len() == 1).await;
         env.quiet().await;
-        assert_eq!(env.reviews().len(), 1, "the review is set in the cloud: nothing to send");
+        assert_eq!(
+            env.reviews().len(),
+            1,
+            "the review is set in the cloud: nothing to send"
+        );
 
         env.serve(1000, 0, 0, listing_of(&env, "ready", false));
         env.after(31);
@@ -334,7 +379,11 @@ async fn a_done_row_the_cloud_no_longer_lists_is_removed_with_its_parts_and_not_
         env.uploaded().await;
         until(|| env.listings() >= 2).await;
         env.quiet().await;
-        assert_eq!(env.state(env.id), UploadState::Done, "done at the moment the listing began: kept");
+        assert_eq!(
+            env.state(env.id),
+            UploadState::Done,
+            "done at the moment the listing began: kept"
+        );
 
         env.after(31);
         until(|| env.db.upload_row(env.id).unwrap().is_none()).await;
@@ -399,7 +448,9 @@ async fn an_over_quota_row_is_queued_again_when_there_is_room() {
     within(async {
         let env = Env::syncing(3000, 1000).await;
         env.enqueue().await;
-        env.db.upload_refused(env.id, UploadState::OverQuota, "no room").unwrap();
+        env.db
+            .upload_refused(env.id, UploadState::OverQuota, "no room")
+            .unwrap();
         env.serve(10_000, 6_000, 1_000, vec![]); // 3000 of room
         env.phase(Lobby);
         env.until_state(env.id, UploadState::Done).await;
@@ -412,7 +463,9 @@ async fn an_over_quota_row_with_no_room_or_over_the_vod_limit_stays() {
     within(async {
         let env = Env::syncing(3000, 1000).await;
         env.enqueue().await;
-        env.db.upload_refused(env.id, UploadState::OverQuota, "no room").unwrap();
+        env.db
+            .upload_refused(env.id, UploadState::OverQuota, "no room")
+            .unwrap();
         env.serve(10_000, 8_000, 0, vec![]);
         env.phase(Lobby);
         until(|| env.listings() == 1).await;
@@ -422,7 +475,9 @@ async fn an_over_quota_row_with_no_room_or_over_the_vod_limit_stays() {
         // Room in plenty, but the file is larger than a VOD may be.
         let big = Env::syncing(600_000, 100_000).await;
         big.enqueue().await;
-        big.db.upload_refused(big.id, UploadState::OverQuota, "too large").unwrap();
+        big.db
+            .upload_refused(big.id, UploadState::OverQuota, "too large")
+            .unwrap();
         big.serve(100_000_000, 0, 0, vec![]);
         big.phase(Lobby);
         until(|| big.listings() == 1).await;
@@ -448,7 +503,12 @@ fn snapshot(env: &Env, ids: &[i64]) -> Vec<(PathBuf, Option<Vec<u8>>, String)> {
 async fn sync_never_deletes_or_moves_a_local_file() {
     within(async {
         let env = Env::syncing(3000, 1000).await;
-        let (gone, listed, over, stuck) = (env.id, env.recording(3000), env.recording(3000), env.recording(3000));
+        let (gone, listed, over, stuck) = (
+            env.id,
+            env.recording(3000),
+            env.recording(3000),
+            env.recording(3000),
+        );
         env.serve(100_000, 0, 0, vec![]);
         env.phase(Lobby);
         for id in [gone, listed] {
@@ -460,13 +520,26 @@ async fn sync_never_deletes_or_moves_a_local_file() {
         for id in [over, stuck] {
             let path = env.path(id);
             env.db
-                .upload_enqueue(id, &format!("client-{id}"), &path.to_string_lossy(), 3000, UploadReason::Manual, NOW)
+                .upload_enqueue(
+                    id,
+                    &format!("client-{id}"),
+                    &path.to_string_lossy(),
+                    3000,
+                    UploadReason::Manual,
+                    NOW,
+                )
                 .unwrap();
         }
-        env.db.upload_refused(over, UploadState::OverQuota, "no room").unwrap();
+        env.db
+            .upload_refused(over, UploadState::OverQuota, "no room")
+            .unwrap();
         env.db.upload_created(stuck, "VOD1", "UP1", 1000).unwrap();
-        env.db.upload_set_state(stuck, UploadState::Completing).unwrap();
-        env.db.upload_record_failure(stuck, 1, NOW + 100 * HOUR_MS, "later").unwrap();
+        env.db
+            .upload_set_state(stuck, UploadState::Completing)
+            .unwrap();
+        env.db
+            .upload_record_failure(stuck, 1, NOW + 100 * HOUR_MS, "later")
+            .unwrap();
 
         env.quiet().await;
         let ids = [gone, listed, over, stuck];
@@ -519,10 +592,18 @@ async fn deleting_a_recording_makes_no_call() {
         env.quiet().await;
 
         let all = env.fake.requests();
-        assert!(all.iter().all(|r| r.method != "DELETE"), "a DELETE was sent");
+        assert!(
+            all.iter().all(|r| r.method != "DELETE"),
+            "a DELETE was sent"
+        );
         for call in &all[calls..] {
             let path = call.path.split('?').next().unwrap();
-            assert!(call.method == "GET" && matches!(path, "/v1/me" | "/v1/vods"), "{} {}", call.method, call.path);
+            assert!(
+                call.method == "GET" && matches!(path, "/v1/me" | "/v1/vods"),
+                "{} {}",
+                call.method,
+                call.path
+            );
         }
         assert_eq!(env.requests_but_sync(), calls - env.syncs_before(calls));
     })
@@ -536,7 +617,9 @@ impl Env {
             .requests()
             .iter()
             .take(n)
-            .filter(|r| r.method == "GET" && matches!(r.path.split('?').next(), Some("/v1/me" | "/v1/vods")))
+            .filter(|r| {
+                r.method == "GET" && matches!(r.path.split('?').next(), Some("/v1/me" | "/v1/vods"))
+            })
             .count()
     }
 }

@@ -19,10 +19,15 @@ use kage_lib::gen_contract;
 
 fn main() -> ExitCode {
     let check = std::env::args().skip(1).any(|a| a == "--check");
-    let unknown: Vec<String> =
-        std::env::args().skip(1).filter(|a| a != "--check").collect();
+    let unknown: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| a != "--check")
+        .collect();
     if !unknown.is_empty() {
-        eprintln!("gen-contract: unrecognised argument(s): {}", unknown.join(", "));
+        eprintln!(
+            "gen-contract: unrecognised argument(s): {}",
+            unknown.join(", ")
+        );
         eprintln!("usage: gen-contract [--check]");
         // 2 rather than 1, so "you called it wrong" is distinguishable from
         // "the contract is stale" by a script.
@@ -43,7 +48,10 @@ fn main() -> ExitCode {
             }
         }
         if stale.is_empty() {
-            println!("gen-contract: the committed contract is current ({} files)", files.len());
+            println!(
+                "gen-contract: the committed contract is current ({} files)",
+                files.len()
+            );
             return ExitCode::SUCCESS;
         }
         eprintln!("gen-contract: the committed TypeScript does not match the Rust declaration.");
@@ -51,7 +59,9 @@ fn main() -> ExitCode {
             eprintln!("  {line}");
         }
         eprintln!();
-        eprintln!("Run `cargo run --features contract-gen --bin gen-contract` from src-tauri/ and commit the result.");
+        eprintln!(
+            "Run `cargo run --features contract-gen --bin gen-contract` from src-tauri/ and commit the result."
+        );
         return ExitCode::FAILURE;
     }
 

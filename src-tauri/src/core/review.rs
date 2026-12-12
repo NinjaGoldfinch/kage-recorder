@@ -16,7 +16,9 @@ fn now_millis() -> i64 {
 }
 
 pub fn open_game_for_recording(ctx: &Ctx, recording_id: i64) -> Result<i64, String> {
-    ctx.db.open_game_for_review(recording_id, now_millis()).map_err(|e| e.to_string())
+    ctx.db
+        .open_game_for_review(recording_id, now_millis())
+        .map_err(|e| e.to_string())
 }
 
 pub fn get_game_review(ctx: &Ctx, game_id: i64) -> Result<Option<GameReview>, String> {
@@ -24,7 +26,9 @@ pub fn get_game_review(ctx: &Ctx, game_id: i64) -> Result<Option<GameReview>, St
 }
 
 pub fn save_game_review(ctx: &Ctx, game_id: i64, review: ReviewInput) -> Result<(), String> {
-    ctx.db.upsert_review(game_id, &review).map_err(|e| e.to_string())
+    ctx.db
+        .upsert_review(game_id, &review)
+        .map_err(|e| e.to_string())
 }
 
 pub fn set_objective_ticked(
@@ -33,7 +37,9 @@ pub fn set_objective_ticked(
     objective_id: i64,
     ticked: bool,
 ) -> Result<(), String> {
-    ctx.db.set_objective_ticked(game_id, objective_id, ticked).map_err(|e| e.to_string())
+    ctx.db
+        .set_objective_ticked(game_id, objective_id, ticked)
+        .map_err(|e| e.to_string())
 }
 
 pub fn list_objectives(
@@ -48,7 +54,9 @@ pub fn create_objective(
     body: String,
     category: ObjectiveCategory,
 ) -> Result<Objective, String> {
-    ctx.db.create_objective(&body, category, now_millis()).map_err(|e| e.to_string())
+    ctx.db
+        .create_objective(&body, category, now_millis())
+        .map_err(|e| e.to_string())
 }
 
 pub fn update_objective(
@@ -57,7 +65,9 @@ pub fn update_objective(
     body: String,
     category: ObjectiveCategory,
 ) -> Result<Objective, String> {
-    ctx.db.update_objective(objective_id, &body, category).map_err(|e| e.to_string())
+    ctx.db
+        .update_objective(objective_id, &body, category)
+        .map_err(|e| e.to_string())
 }
 
 pub fn set_objective_status(
@@ -71,15 +81,21 @@ pub fn set_objective_status(
 }
 
 pub fn add_takeaway(ctx: &Ctx, owner: TakeawayOwner, body: String) -> Result<Takeaway, String> {
-    ctx.db.add_takeaway(owner, &body, now_millis()).map_err(|e| e.to_string())
+    ctx.db
+        .add_takeaway(owner, &body, now_millis())
+        .map_err(|e| e.to_string())
 }
 
 pub fn update_takeaway(ctx: &Ctx, takeaway_id: i64, body: String) -> Result<Takeaway, String> {
-    ctx.db.update_takeaway(takeaway_id, &body).map_err(|e| e.to_string())
+    ctx.db
+        .update_takeaway(takeaway_id, &body)
+        .map_err(|e| e.to_string())
 }
 
 pub fn delete_takeaway(ctx: &Ctx, takeaway_id: i64) -> Result<(), String> {
-    ctx.db.delete_takeaway(takeaway_id).map_err(|e| e.to_string())
+    ctx.db
+        .delete_takeaway(takeaway_id)
+        .map_err(|e| e.to_string())
 }
 
 pub fn add_note(
@@ -89,11 +105,15 @@ pub fn add_note(
     kind: NoteKind,
     body: String,
 ) -> Result<Note, String> {
-    ctx.db.add_note(game_id, ts_ms, kind, &body, now_millis()).map_err(|e| e.to_string())
+    ctx.db
+        .add_note(game_id, ts_ms, kind, &body, now_millis())
+        .map_err(|e| e.to_string())
 }
 
 pub fn update_note(ctx: &Ctx, note_id: i64, kind: NoteKind, body: String) -> Result<Note, String> {
-    ctx.db.update_note(note_id, kind, &body).map_err(|e| e.to_string())
+    ctx.db
+        .update_note(note_id, kind, &body)
+        .map_err(|e| e.to_string())
 }
 
 pub fn delete_note(ctx: &Ctx, note_id: i64) -> Result<(), String> {
@@ -122,5 +142,7 @@ pub fn import_review_rows(
 }
 
 pub fn merge_blocks(ctx: &Ctx, into_block_id: i64, from_block_id: i64) -> Result<(), String> {
-    ctx.db.merge_blocks(into_block_id, from_block_id).map_err(|e| e.to_string())
+    ctx.db
+        .merge_blocks(into_block_id, from_block_id)
+        .map_err(|e| e.to_string())
 }

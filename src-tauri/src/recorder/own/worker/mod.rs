@@ -66,7 +66,9 @@ pub fn run() -> i32 {
         "Kage {} capture worker, pid {}, logging to {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
-        log_file.as_deref().map_or("nowhere".into(), |p| p.display().to_string())
+        log_file
+            .as_deref()
+            .map_or("nowhere".into(), |p| p.display().to_string())
     );
 
     #[cfg(target_os = "windows")]

@@ -132,13 +132,17 @@ impl Mixer {
         let hole_from = l.end.max(emitted);
         let hole_to = position.max(emitted);
         if hole_to > hole_from {
-            l.pending.extend(std::iter::repeat_n(0.0, ((hole_to - hole_from) * 2) as usize));
+            l.pending.extend(std::iter::repeat_n(
+                0.0,
+                ((hole_to - hole_from) * 2) as usize,
+            ));
         }
         let fresh = position.max(l.end);
         let keep_from = fresh.max(emitted);
         l.late += keep_from.min(end) - fresh;
         if end > keep_from {
-            l.pending.extend(&pcm[((keep_from - position) * 2) as usize..(frames * 2) as usize]);
+            l.pending
+                .extend(&pcm[((keep_from - position) * 2) as usize..(frames * 2) as usize]);
         }
         l.end = end;
     }
@@ -147,7 +151,12 @@ impl Mixer {
     /// written so far, and that either every source has delivered or the
     /// watermark `watermark_rel` has passed. Both are relative to the origin.
     /// Returns the frames written.
-    pub fn mix<W>(&mut self, limit_rel: i64, watermark_rel: i64, write: &mut W) -> Result<u64, String>
+    pub fn mix<W>(
+        &mut self,
+        limit_rel: i64,
+        watermark_rel: i64,
+        write: &mut W,
+    ) -> Result<u64, String>
     where
         W: FnMut(&[i16], u64) -> Result<(), String>,
     {
@@ -255,7 +264,12 @@ impl Mixdown {
     ///
     /// The watermark is `now - LATENCY`, but never past the video: a video
     /// loop that has fallen behind holds the audio back with it.
-    pub fn write<W>(&mut self, video_end_rel: i64, now_rel: i64, write: &mut W) -> Result<(), String>
+    pub fn write<W>(
+        &mut self,
+        video_end_rel: i64,
+        now_rel: i64,
+        write: &mut W,
+    ) -> Result<(), String>
     where
         W: FnMut(&[i16], u64) -> Result<(), String>,
     {
@@ -317,9 +331,16 @@ impl TrackMix {
     /// performance counter.
     pub fn new(rate: u32, origin: i64, layout: &AudioLayout) -> Self {
         let sums: Vec<Vec<usize>> = layout.tracks.iter().map(|t| t.sources.clone()).collect();
-        let mixdowns = sums.iter().map(|s| Mixdown::new(rate, origin, s.len())).collect();
+        let mixdowns = sums
+            .iter()
+            .map(|s| Mixdown::new(rate, origin, s.len()))
+            .collect();
         let restarted = vec![false; layout.sources.len()];
-        TrackMix { sums, mixdowns, restarted }
+        TrackMix {
+            sums,
+            mixdowns,
+            restarted,
+        }
     }
 
     /// Source `source` has been restarted on a new capture: a reconnected
@@ -378,7 +399,12 @@ impl TrackMix {
 
     /// One pass over every track ([`Mixdown::write`]), writing as
     /// `write(track, pcm, position)`.
-    pub fn write<W>(&mut self, video_end_rel: i64, now_rel: i64, write: &mut W) -> Result<(), String>
+    pub fn write<W>(
+        &mut self,
+        video_end_rel: i64,
+        now_rel: i64,
+        write: &mut W,
+    ) -> Result<(), String>
     where
         W: FnMut(usize, &[i16], u64) -> Result<(), String>,
     {
@@ -401,7 +427,9 @@ impl TrackMix {
             .iter_mut()
             .enumerate()
             .map(|(t, mixdown)| {
-                mixdown.finish(end_rel, &mut |pcm: &[i16], position: u64| write(t, pcm, position))
+                mixdown.finish(end_rel, &mut |pcm: &[i16], position: u64| {
+                    write(t, pcm, position)
+                })
             })
             .collect()
     }
@@ -461,10 +489,21 @@ mod tests {
         m.push(0, &constant(960, 0.25), 0);
         m.push(1, &constant(960, 0.125), 0);
         // Both have delivered 20 ms: two blocks go now, with no watermark.
-        assert_eq!(m.mix(hns_of(4_800), -HNS_PER_SECOND, &mut out.writer()).unwrap(), 960);
+        assert_eq!(
+            m.mix(hns_of(4_800), -HNS_PER_SECOND, &mut out.writer())
+                .unwrap(),
+            960
+        );
         assert_eq!(out.writes, vec![480, 480]);
-        assert!(out.samples.iter().all(|&s| s == level(0.375)), "{:?}", &out.samples[..4]);
-        assert_eq!((m.stats.blocks, m.stats.released, m.stats.clipped), (2, 0, 0));
+        assert!(
+            out.samples.iter().all(|&s| s == level(0.375)),
+            "{:?}",
+            &out.samples[..4]
+        );
+        assert_eq!(
+            (m.stats.blocks, m.stats.released, m.stats.clipped),
+            (2, 0, 0)
+        );
         // Left and right are summed separately.
         let mut m = Mixer::new(RATE, 2);
         let mut out = Out::default();
@@ -483,7 +522,11 @@ mod tests {
             m.push(lane, &constant(BLOCK, 0.6), 0);
         }
         m.mix(hns_of(BLOCK), 0, &mut out.writer()).unwrap();
-        assert!(out.samples.iter().all(|&s| s == i16::MAX), "{:?}", &out.samples[..2]);
+        assert!(
+            out.samples.iter().all(|&s| s == i16::MAX),
+            "{:?}",
+            &out.samples[..2]
+        );
         assert_eq!(m.stats.clipped, BLOCK * 2);
         // And downwards.
         let mut m = Mixer::new(RATE, 2);
@@ -504,16 +547,31 @@ mod tests {
         m.push(0, &constant(4_800, 0.5), 0);
         // The video is at 100 ms, the watermark not yet at 0: nothing, because
         // source 1 has delivered nothing.
-        assert_eq!(m.mix(hns_of(4_800), hns_of(0), &mut out.writer()).unwrap(), 0);
+        assert_eq!(
+            m.mix(hns_of(4_800), hns_of(0), &mut out.writer()).unwrap(),
+            0
+        );
         // The watermark at 45 ms releases four whole blocks, no more.
-        assert_eq!(m.mix(hns_of(4_800), hns_of(2_160), &mut out.writer()).unwrap(), 1_920);
+        assert_eq!(
+            m.mix(hns_of(4_800), hns_of(2_160), &mut out.writer())
+                .unwrap(),
+            1_920
+        );
         assert_eq!(m.stats.released, 4);
         assert_eq!(m.missing(1), 1_920);
         assert!(out.samples.iter().all(|&s| s == level(0.5)));
         // It never mixes past the video, whatever the watermark says.
-        assert_eq!(m.mix(hns_of(4_800), hns_of(48_000), &mut out.writer()).unwrap(), 2_880);
+        assert_eq!(
+            m.mix(hns_of(4_800), hns_of(48_000), &mut out.writer())
+                .unwrap(),
+            2_880
+        );
         assert_eq!(out.frames(), 4_800);
-        assert_eq!(m.mix(hns_of(4_900), hns_of(48_000), &mut out.writer()).unwrap(), 0);
+        assert_eq!(
+            m.mix(hns_of(4_900), hns_of(48_000), &mut out.writer())
+                .unwrap(),
+            0
+        );
     }
 
     /// A source that joins late (the microphone's first packet, a Discord
@@ -524,19 +582,24 @@ mod tests {
         let mut m = Mixer::new(RATE, 2);
         let mut out = Out::default();
         m.push(0, &constant(9_600, 0.25), 0);
-        m.mix(hns_of(9_600), hns_of(4_800), &mut out.writer()).unwrap();
+        m.mix(hns_of(9_600), hns_of(4_800), &mut out.writer())
+            .unwrap();
         assert_eq!(out.frames(), 4_800);
         // Source 1's feed writes its lead silence and then its first packet
         // at 150 ms, contiguously from 0 as a feed does.
         m.push(1, &constant(7_200, 0.0), 0);
         m.push(1, &constant(2_400, 0.5), 7_200);
         assert_eq!(m.late(1), 4_800, "the part already mixed is late");
-        m.mix(hns_of(9_600), hns_of(4_800), &mut out.writer()).unwrap();
+        m.mix(hns_of(9_600), hns_of(4_800), &mut out.writer())
+            .unwrap();
         assert_eq!(out.frames(), 9_600);
         assert_eq!(out.at(4_799), level(0.25));
         assert_eq!(out.at(7_199), level(0.25));
         assert_eq!(out.at(7_200), level(0.75));
-        assert_eq!(m.stats.released, 10, "only the first 100 ms waited on the watermark");
+        assert_eq!(
+            m.stats.released, 10,
+            "only the first 100 ms waited on the watermark"
+        );
     }
 
     /// A microphone unplugged mid-game: its packets stop, the mix carries on
@@ -557,7 +620,11 @@ mod tests {
             let watermark = hns_of(now) - LATENCY;
             m.mix(hns_of(now), watermark, &mut out.writer()).unwrap();
             // Never further behind the video than the watermark.
-            assert!(out.frames() + 7_200 >= now, "stalled at {} of {now}", out.frames());
+            assert!(
+                out.frames() + 7_200 >= now,
+                "stalled at {} of {now}",
+                out.frames()
+            );
         }
         assert_eq!(out.at(24_000 - 1), level(0.75));
         assert_eq!(out.at(24_000), level(0.25));
@@ -590,7 +657,10 @@ mod tests {
         m.push(0, &constant(480, 1.0), 480);
         assert_eq!(m.late(0), 0);
         m.mix(hns_of(960), 0, &mut out.writer()).unwrap();
-        assert_eq!((out.at(239), out.at(240), out.at(480)), (level(0.5), 0, level(0.25)));
+        assert_eq!(
+            (out.at(239), out.at(240), out.at(480)),
+            (level(0.5), 0, level(0.25))
+        );
         // A lane given nothing at all, and a lane that does not exist.
         m.push(3, &constant(10, 1.0), 0);
         assert_eq!((m.late(3), m.missing(3)), (0, 0));
@@ -633,7 +703,9 @@ mod tests {
             while (next + 1) * BLOCK <= now {
                 push(&mut mixdown, &mut next);
             }
-            mixdown.write(video_end, video_end, &mut out.writer()).unwrap();
+            mixdown
+                .write(video_end, video_end, &mut out.writer())
+                .unwrap();
             assert!(out.frames() <= now, "past the video at tick {k}");
             assert!(out.frames() + 7_200 + BLOCK >= now, "stalled at tick {k}");
         }
@@ -643,7 +715,10 @@ mod tests {
         push(&mut mixdown, &mut next);
         let pads = mixdown.finish(end, &mut out.writer()).unwrap();
         assert_eq!(out.frames(), 95_200);
-        assert_eq!(pads[0], 0, "source 0's last packet was cut to the end, not padded");
+        assert_eq!(
+            pads[0], 0,
+            "source 0's last packet was cut to the end, not padded"
+        );
         assert!(pads[1] > 0, "source 1 was padded");
         assert_eq!(out.at(24_000 - 1), level(0.25));
         assert_eq!(out.at(24_000), level(0.75));
@@ -656,7 +731,11 @@ mod tests {
         assert!(joined.holds > 0 && joined.lead_silence > 0, "{joined:?}");
         assert_eq!((joined.gaps, joined.residual_worst), (1, 0), "{joined:?}");
         for source in 0..2 {
-            assert_eq!(mixdown.feed(source).aligner().written(), 95_200, "source {source}");
+            assert_eq!(
+                mixdown.feed(source).aligner().written(),
+                95_200,
+                "source {source}"
+            );
             assert_eq!(mixdown.mixer().late(source), 0, "source {source}");
         }
         assert_eq!(mixdown.mixer().emitted(), 95_200);
@@ -669,10 +748,19 @@ mod tests {
         let mut out = Out::default();
         mixdown.push(0, packet(0, 480, 0.5));
         mixdown.push(0, packet(480, 480, -0.25));
-        mixdown.write(hns_of(960), hns_of(960), &mut out.writer()).unwrap();
-        assert_eq!(out.frames(), 960, "no watermark wait when every source is in");
+        mixdown
+            .write(hns_of(960), hns_of(960), &mut out.writer())
+            .unwrap();
+        assert_eq!(
+            out.frames(),
+            960,
+            "no watermark wait when every source is in"
+        );
         mixdown.finish(hns_of(1_000), &mut out.writer()).unwrap();
-        assert_eq!((out.at(0), out.at(480), out.at(999)), (level(0.5), level(-0.25), 0));
+        assert_eq!(
+            (out.at(0), out.at(480), out.at(999)),
+            (level(0.5), level(-0.25), 0)
+        );
         assert_eq!(mixdown.mixer().stats.released, 0);
     }
 
@@ -681,7 +769,12 @@ mod tests {
     /// into the mix, and every track ends with the video.
     #[test]
     fn every_track_of_a_layout_is_mixed_from_its_own_sources() {
-        let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
         assert_eq!(tracks.tracks(), 4);
         let mut outs: Vec<Out> = (0..4).map(|_| Out::default()).collect();
@@ -705,11 +798,27 @@ mod tests {
         }
         let early = 10 * BLOCK;
         let late = 80 * BLOCK;
-        assert_eq!(outs[0].at(early), level(0.375), "the mix before Discord speaks");
+        assert_eq!(
+            outs[0].at(early),
+            level(0.375),
+            "the mix before Discord speaks"
+        );
         assert_eq!(outs[0].at(late), level(0.4375), "the mix once it does");
-        assert_eq!((outs[1].at(early), outs[1].at(late)), (level(0.25), level(0.25)), "game");
-        assert_eq!((outs[2].at(early), outs[2].at(late)), (level(0.125), level(0.125)), "mic");
-        assert_eq!((outs[3].at(early), outs[3].at(late)), (0, level(0.0625)), "Discord");
+        assert_eq!(
+            (outs[1].at(early), outs[1].at(late)),
+            (level(0.25), level(0.25)),
+            "game"
+        );
+        assert_eq!(
+            (outs[2].at(early), outs[2].at(late)),
+            (level(0.125), level(0.125)),
+            "mic"
+        );
+        assert_eq!(
+            (outs[3].at(early), outs[3].at(late)),
+            (0, level(0.0625)),
+            "Discord"
+        );
         // Each source's story is read from the mix, where every one appears.
         assert_eq!(tracks.first_lane(0), Some((0, 0)));
         assert_eq!(tracks.first_lane(2), Some((0, 2)));
@@ -739,14 +848,26 @@ mod tests {
         }
         let end = hns_of(resumed + 500 * BLOCK);
         let mut out = Out::default();
-        tracks.write(end, end, &mut |_, pcm: &[i16], position: u64| out.writer()(pcm, position))
+        tracks
+            .write(end, end, &mut |_, pcm: &[i16], position: u64| {
+                out.writer()(pcm, position)
+            })
             .unwrap();
         let s = &tracks.feed(0).unwrap().aligner().stats;
-        assert_eq!(s.discontinuities, 1, "the flag went to the first real stamp");
+        assert_eq!(
+            s.discontinuities, 1,
+            "the flag went to the first real stamp"
+        );
         assert_eq!(s.slips_dropped + s.slips_repeated + s.jumps, 0, "{s:?}");
-        assert_eq!((s.raw_drift_last, s.raw_drift_worst, s.residual_last), (0, 0, 0));
+        assert_eq!(
+            (s.raw_drift_last, s.raw_drift_worst, s.residual_last),
+            (0, 0, 0)
+        );
         assert_eq!(out.frames(), resumed + 500 * BLOCK);
-        assert_eq!((out.at(resumed), out.at(resumed + 3 * BLOCK)), (0, level(0.5)));
+        assert_eq!(
+            (out.at(resumed), out.at(resumed + 3 * BLOCK)),
+            (0, level(0.5))
+        );
     }
 
     /// The Desktop preset: the game feeds only its stem, and the mix is the
@@ -761,8 +882,16 @@ mod tests {
         let end = hns_of(BLOCK);
         let mut write = |t: usize, pcm: &[i16], position: u64| outs[t].writer()(pcm, position);
         tracks.write(end, end, &mut write).unwrap();
-        assert_eq!(outs[0].at(0), level(0.5), "System audio is the desktop alone");
-        assert_eq!(outs[1].at(0), level(0.25), "the Game stem is the game alone");
+        assert_eq!(
+            outs[0].at(0),
+            level(0.5),
+            "System audio is the desktop alone"
+        );
+        assert_eq!(
+            outs[1].at(0),
+            level(0.25),
+            "the Game stem is the game alone"
+        );
         assert_eq!(tracks.first_lane(1), Some((1, 0)));
     }
 
@@ -771,7 +900,12 @@ mod tests {
     /// every track ends with the video.
     #[test]
     fn a_microphone_that_joins_late_is_silent_before_it_and_in_place_after() {
-        let layout = AudioPreset::GameMic { mic_device_id: Some("m".into()), mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMic {
+            mic_device_id: Some("m".into()),
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
         assert_eq!(tracks.tracks(), 3);
         let mut outs: Vec<Out> = (0..3).map(|_| Out::default()).collect();
@@ -789,19 +923,40 @@ mod tests {
         let finished = tracks.finish(end, &mut write);
         assert!(finished.iter().all(Result::is_ok), "{finished:?}");
         for (t, out) in outs.iter().enumerate() {
-            assert_eq!(out.frames(), 100 * BLOCK, "track {t} is written from 0 to the end of the video");
+            assert_eq!(
+                out.frames(),
+                100 * BLOCK,
+                "track {t} is written from 0 to the end of the video"
+            );
         }
         let (before, after) = (10 * BLOCK, 80 * BLOCK);
-        assert_eq!((outs[2].at(before), outs[2].at(after)), (0, level(0.125)), "the Mic stem");
-        assert_eq!((outs[0].at(before), outs[0].at(after)), (level(0.25), level(0.375)), "the mix");
-        assert_eq!((outs[1].at(before), outs[1].at(after)), (level(0.25), level(0.25)), "the game");
+        assert_eq!(
+            (outs[2].at(before), outs[2].at(after)),
+            (0, level(0.125)),
+            "the Mic stem"
+        );
+        assert_eq!(
+            (outs[0].at(before), outs[0].at(after)),
+            (level(0.25), level(0.375)),
+            "the mix"
+        );
+        assert_eq!(
+            (outs[1].at(before), outs[1].at(after)),
+            (level(0.25), level(0.25)),
+            "the game"
+        );
     }
 
     /// A chosen microphone that never joins: the three tracks are still full
     /// length, and its stem is silence.
     #[test]
     fn a_microphone_that_never_joins_leaves_a_silent_stem_of_full_length() {
-        let layout = AudioPreset::GameMic { mic_device_id: Some("m".into()), mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMic {
+            mic_device_id: Some("m".into()),
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let mut tracks = TrackMix::new(RATE, ORIGIN, &layout);
         let mut outs: Vec<Out> = (0..3).map(|_| Out::default()).collect();
         for block in 0..100u64 {
@@ -815,7 +970,18 @@ mod tests {
         for (t, out) in outs.iter().enumerate() {
             assert_eq!(out.frames(), 100 * BLOCK, "track {t}");
         }
-        assert_eq!((outs[2].at(0), outs[2].at(50 * BLOCK), outs[2].at(100 * BLOCK - 1)), (0, 0, 0));
-        assert_eq!(outs[0].at(50 * BLOCK), level(0.25), "the mix is the game alone");
+        assert_eq!(
+            (
+                outs[2].at(0),
+                outs[2].at(50 * BLOCK),
+                outs[2].at(100 * BLOCK - 1)
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            outs[0].at(50 * BLOCK),
+            level(0.25),
+            "the mix is the game alone"
+        );
     }
 }

@@ -84,7 +84,9 @@ pub async fn cloud_delete_vod(ctx: &Ctx, recording_id: i64) -> Result<(), String
     if row.state != UploadState::Done {
         return Err("the upload has not finished; cancel it instead".to_string());
     }
-    let vod_id = row.vod_id.ok_or("the upload holds no VOD id, so the cloud copy cannot be named")?;
+    let vod_id = row
+        .vod_id
+        .ok_or("the upload holds no VOD id, so the cloud copy cannot be named")?;
     ctx.cloud.delete_vod(&ctx.db, &vod_id).await?;
     uploads.sync_soon();
     Ok(())
@@ -96,10 +98,10 @@ mod tests {
     use crate::cloud::account::API_BASE_KEY;
     use crate::cloud::queue::{self, Fixed, Timing};
     use crate::cloud::report::Report;
-    use crate::cloud::transfer::fake::{me, reply, vod, Fake, Pages, Reply, Req};
+    use crate::cloud::transfer::fake::{Fake, Pages, Reply, Req, me, reply, vod};
     use crate::contract::events::Event;
     use crate::db::{Db, NewRecording, UploadReason};
-    use crate::recorder::{stub::StubRecorder, Recorder};
+    use crate::recorder::{Recorder, stub::StubRecorder};
     use crate::state_machine;
     use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -136,10 +138,16 @@ mod tests {
             match (req.method.as_str(), path.as_str()) {
                 ("GET", "/v1/me") => reply(200, &me(1000, 10, 0).to_string()),
                 ("GET", "/v1/vods") => {
-                    let status = if knobs.deleting.load(Ordering::SeqCst) { "deleting" } else { "ready" };
+                    let status = if knobs.deleting.load(Ordering::SeqCst) {
+                        "deleting"
+                    } else {
+                        "ready"
+                    };
                     Pages(vec![(vec![vod("VOD1", "c1", status, true)], None)]).answer(req)
                 }
-                ("DELETE", "/v1/vods/VOD1") => reply(knobs.delete_status.load(Ordering::SeqCst), ""),
+                ("DELETE", "/v1/vods/VOD1") => {
+                    reply(knobs.delete_status.load(Ordering::SeqCst), "")
+                }
                 _ => reply(404, "{}"),
             }
         }
@@ -159,10 +167,19 @@ mod tests {
         let served = Arc::clone(&knobs);
         let fake = Fake::start(move |_base| handler(served)).await;
 
-        let recorder: Arc<Mutex<Box<dyn Recorder>>> = Arc::new(Mutex::new(Box::new(StubRecorder::new())));
+        let recorder: Arc<Mutex<Box<dyn Recorder>>> =
+            Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let supervisor = state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        let ctx = Arc::new(Ctx::new(recorder, supervisor, Arc::clone(&db), dir.clone(), dir.join("art"), None));
+        let supervisor =
+            state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
+        let ctx = Arc::new(Ctx::new(
+            recorder,
+            supervisor,
+            Arc::clone(&db),
+            dir.clone(),
+            dir.join("art"),
+            None,
+        ));
         db.set_ui_pref(API_BASE_KEY, &fake.base).unwrap();
         ctx.cloud.link_for_test(&fake.base, TOKEN);
 
@@ -176,14 +193,25 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        db.upload_enqueue(id, "c1", &file.to_string_lossy(), 1000, UploadReason::Manual, 1).unwrap();
+        db.upload_enqueue(
+            id,
+            "c1",
+            &file.to_string_lossy(),
+            1000,
+            UploadReason::Manual,
+            1,
+        )
+        .unwrap();
         db.upload_created(id, "VOD1", "UP1", 1000).unwrap();
         db.upload_mark_done(id, 2).unwrap();
 
         let events: Arc<Mutex<Vec<Event>>> = Arc::default();
         let sink = Arc::clone(&events);
         let report = Arc::new(Report::new(Arc::new(move |e| sink.lock().unwrap().push(e))));
-        let timing = Timing { start_grace, ..Timing::default() };
+        let timing = Timing {
+            start_grace,
+            ..Timing::default()
+        };
         let (handle, task) = queue::spawn(
             Arc::clone(&db),
             Arc::clone(&ctx.cloud),
@@ -195,11 +223,20 @@ mod tests {
         );
         std::mem::forget(task);
         assert!(ctx.uploads.set(handle).is_ok());
-        Setup { ctx, fake, knobs, events, dir, id }
+        Setup {
+            ctx,
+            fake,
+            knobs,
+            events,
+            dir,
+            id,
+        }
     }
 
     async fn within<T>(work: impl std::future::Future<Output = T>) -> T {
-        tokio::time::timeout(Duration::from_secs(30), work).await.expect("timed out")
+        tokio::time::timeout(Duration::from_secs(30), work)
+            .await
+            .expect("timed out")
     }
 
     fn calls(s: &Setup, method: &str, path: &str) -> usize {
@@ -243,11 +280,7 @@ mod tests {
         within(async {
             let s = setup(Duration::from_secs(3600)).await;
             let before = s.ctx.db.upload_row(s.id).unwrap().unwrap();
-            for (status, text) in [
-                (404, "no such copy"),
-                (403, "has not finished"),
-                (500, ""),
-            ] {
+            for (status, text) in [(404, "no such copy"), (403, "has not finished"), (500, "")] {
                 s.knobs.delete_status.store(status, Ordering::SeqCst);
                 let err = cloud_delete_vod(&s.ctx, s.id).await.unwrap_err();
                 assert!(err.contains(text), "{status}: {err}");
@@ -277,12 +310,37 @@ mod tests {
                     ..Default::default()
                 })
                 .unwrap();
-            s.ctx.db.upload_enqueue(other, "c2", &file.to_string_lossy(), 10, UploadReason::Manual, 1).unwrap();
-            assert!(cloud_delete_vod(&s.ctx, other).await.unwrap_err().contains("not finished"));
+            s.ctx
+                .db
+                .upload_enqueue(
+                    other,
+                    "c2",
+                    &file.to_string_lossy(),
+                    10,
+                    UploadReason::Manual,
+                    1,
+                )
+                .unwrap();
+            assert!(
+                cloud_delete_vod(&s.ctx, other)
+                    .await
+                    .unwrap_err()
+                    .contains("not finished")
+            );
             // Done, as a ready create leaves it, with no VOD id.
             s.ctx.db.upload_mark_done(other, 2).unwrap();
-            assert!(cloud_delete_vod(&s.ctx, other).await.unwrap_err().contains("no VOD id"));
-            assert!(cloud_delete_vod(&s.ctx, 9999).await.unwrap_err().contains("no upload"));
+            assert!(
+                cloud_delete_vod(&s.ctx, other)
+                    .await
+                    .unwrap_err()
+                    .contains("no VOD id")
+            );
+            assert!(
+                cloud_delete_vod(&s.ctx, 9999)
+                    .await
+                    .unwrap_err()
+                    .contains("no upload")
+            );
             assert_eq!(s.fake.requests().len(), 0);
         })
         .await;
@@ -290,10 +348,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_commands_refuse_when_no_queue_is_running() {
-        let (recorder, db): (Arc<Mutex<Box<dyn Recorder>>>, _) =
-            (Arc::new(Mutex::new(Box::new(StubRecorder::new()))), Arc::new(Db::open_temporary().unwrap()));
+        let (recorder, db): (Arc<Mutex<Box<dyn Recorder>>>, _) = (
+            Arc::new(Mutex::new(Box::new(StubRecorder::new()))),
+            Arc::new(Db::open_temporary().unwrap()),
+        );
         let dir = std::env::temp_dir();
-        let supervisor = state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
+        let supervisor =
+            state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
         let ctx = Ctx::new(recorder, supervisor, db, dir.clone(), dir, None);
         for result in [
             upload_enqueue(&ctx, 1).await.map(|_| ()),
@@ -314,9 +375,17 @@ mod tests {
             let s = setup(Duration::from_secs(3600)).await;
             let first = cloud_status(&s.ctx).await.unwrap();
             assert!(first.linked && first.plan.is_some());
-            assert_eq!(calls(&s, "GET", "/v1/me"), 1, "nothing cached: the server was asked");
+            assert_eq!(
+                calls(&s, "GET", "/v1/me"),
+                1,
+                "nothing cached: the server was asked"
+            );
 
-            s.ctx.uploads.get().unwrap().account_changed(first.plan.clone().zip(first.usage.clone()));
+            s.ctx
+                .uploads
+                .get()
+                .unwrap()
+                .account_changed(first.plan.clone().zip(first.usage.clone()));
             let second = cloud_status(&s.ctx).await.unwrap();
             assert_eq!(second.plan, first.plan);
             assert_eq!(second.display_name, first.display_name);
@@ -347,7 +416,9 @@ mod tests {
             assert_eq!(accounts(&s).len(), 1);
             assert!(!accounts(&s)[0].linked);
 
-            let linked = cloud_link_with_token(&s.ctx, TOKEN.to_string()).await.unwrap();
+            let linked = cloud_link_with_token(&s.ctx, TOKEN.to_string())
+                .await
+                .unwrap();
             s.ctx.uploads.get().unwrap().list().await.unwrap();
             assert_eq!(accounts(&s).len(), 2);
             assert_eq!(accounts(&s)[1].plan, linked.plan);
@@ -359,11 +430,28 @@ mod tests {
             assert_eq!(calls(&s, "GET", "/v1/me"), me_calls);
 
             // Already linked: refused, nothing published, the cache stays.
-            assert!(cloud_link_with_token(&s.ctx, TOKEN.to_string()).await.is_err());
-            assert!(cloud_link_with_token(&s.ctx, "not-a-token".to_string()).await.is_err());
+            assert!(
+                cloud_link_with_token(&s.ctx, TOKEN.to_string())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                cloud_link_with_token(&s.ctx, "not-a-token".to_string())
+                    .await
+                    .is_err()
+            );
             s.ctx.uploads.get().unwrap().list().await.unwrap();
             assert_eq!(accounts(&s).len(), 2);
-            assert!(s.ctx.uploads.get().unwrap().cached_account().await.unwrap().is_some());
+            assert!(
+                s.ctx
+                    .uploads
+                    .get()
+                    .unwrap()
+                    .cached_account()
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
         })
         .await;
     }

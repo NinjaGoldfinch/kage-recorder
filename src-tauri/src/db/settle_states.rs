@@ -1,7 +1,7 @@
 //! The settle step states of a recording, and the summary-completeness rule.
 
 use super::{Db, DbError};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// The rule for "the post-game summary has not fully landed", written once for
 /// `recordings_awaiting_summary` and `summary_complete`. A fragment over the
@@ -38,7 +38,12 @@ pub(crate) fn set_settle_states_in(
     conn.execute(
         "UPDATE recordings SET remux_state = ?2, trim_state = ?3, summary_state = ?4
           WHERE id = ?1",
-        params![id, states.remux.as_str(), states.trim.as_str(), states.summary.as_str()],
+        params![
+            id,
+            states.remux.as_str(),
+            states.trim.as_str(),
+            states.summary.as_str()
+        ],
     )?;
     Ok(())
 }
@@ -125,9 +130,7 @@ impl Db {
     pub fn summary_complete(&self, id: i64) -> Result<bool, DbError> {
         let conn = self.pool.read();
         conn.query_row(
-            &format!(
-                "SELECT NOT ({SUMMARY_INCOMPLETE_SQL}) FROM recordings WHERE id = ?1"
-            ),
+            &format!("SELECT NOT ({SUMMARY_INCOMPLETE_SQL}) FROM recordings WHERE id = ?1"),
             [id],
             |row| row.get(0),
         )
@@ -202,10 +205,7 @@ impl Db {
     ///   `patch` swallows a timeline failure and writes the metadata anyway,
     ///   because the timeline is the slower half and can lag the summary.
     ///   That row has its `patch` and no curve, and only this finds it.
-    pub fn recordings_awaiting_summary(
-        &self,
-        since_ms: i64,
-    ) -> Result<Vec<(i64, i64)>, DbError> {
+    pub fn recordings_awaiting_summary(&self, since_ms: i64) -> Result<Vec<(i64, i64)>, DbError> {
         let conn = self.pool.read();
         // `'pending' NOT IN (...)`: a recording whose first pass is still
         // running is that pass's, so the sweep never races its trim.

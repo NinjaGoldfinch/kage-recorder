@@ -129,7 +129,10 @@ pub fn dev_fixture_read(path: String) -> Result<String, String> {
 /// editor, an IDE or a browser. Naming an application would mean guessing one
 /// per platform and being wrong on somebody's machine.
 #[tauri::command]
-pub fn dev_open_fixture(path: String, which: super::recording_actions::Reveal) -> Result<(), String> {
+pub fn dev_open_fixture(
+    path: String,
+    which: super::recording_actions::Reveal,
+) -> Result<(), String> {
     let path = checked_path(&path)?;
     match which {
         super::recording_actions::Reveal::Play => {
@@ -160,9 +163,12 @@ pub fn dev_shape_report() -> Result<ShapeReport, String> {
     let mut scanned = 0usize;
     let mut unreadable = Vec::new();
 
-    for dir in [crate::fixtures::base_dir(), super::info::repo_fixtures_dir()]
-        .into_iter()
-        .flatten()
+    for dir in [
+        crate::fixtures::base_dir(),
+        super::info::repo_fixtures_dir(),
+    ]
+    .into_iter()
+    .flatten()
     {
         let mut entries = Vec::new();
         collect(&dir, "", &mut entries);
@@ -266,7 +272,10 @@ fn checked_path(path: &str) -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|e| format!("{path}: {e}"))?;
 
-    let roots = [crate::fixtures::base_dir(), super::info::repo_fixtures_dir()];
+    let roots = [
+        crate::fixtures::base_dir(),
+        super::info::repo_fixtures_dir(),
+    ];
     let allowed = roots
         .iter()
         .flatten()
@@ -288,7 +297,10 @@ mod tests {
 
     #[test]
     fn sanitize_matches_the_fixtures_module_rule() {
-        assert_eq!(sanitize("/liveclientdata/allgamedata"), "liveclientdata_allgamedata");
+        assert_eq!(
+            sanitize("/liveclientdata/allgamedata"),
+            "liveclientdata_allgamedata"
+        );
         assert_eq!(sanitize("live-client"), "live-client");
         assert_eq!(sanitize("../../etc"), "______etc");
         assert_eq!(sanitize(""), "root");

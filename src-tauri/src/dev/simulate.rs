@@ -8,9 +8,9 @@
 //! path: no mocks, no dry runs. Dispatching `GameflowPhase(InProgress)`
 //! really does start the recorder.
 
+use crate::lcu;
 use crate::live_client::AllGameData;
 use crate::state_machine::{DevSessionView, StateEvent, SupervisorStatus};
-use crate::{lcu};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,7 +55,9 @@ impl DevStateEvent {
                     protocol: "https".to_string(),
                 }))
             }
-            DevStateEvent::LockfileAbsent => StateEvent::LockfileChanged(lcu::LockfileState::Absent),
+            DevStateEvent::LockfileAbsent => {
+                StateEvent::LockfileChanged(lcu::LockfileState::Absent)
+            }
             DevStateEvent::GameflowPhase { phase } => {
                 StateEvent::GameflowPhase(lcu::GameflowPhase::from(phase.as_str()))
             }
@@ -78,7 +80,7 @@ pub struct DispatchReport {
 /// result — a dispatch that changes nothing is the interesting case.
 pub fn dev_dispatch_state_event(
     ctx: &crate::core::Ctx,
-    
+
     event: DevStateEvent,
 ) -> Result<DispatchReport, String> {
     let before = ctx.supervisor.status();
@@ -237,11 +239,11 @@ impl Drop for ReplayHandle {
 /// uses — so the `MarkerTracker`'s cross-poll de-duplication (each real
 /// poll returns the *entire* event history, not just new events) is
 /// exercised too, not bypassed.
-pub fn dev_replay_start(
-    ctx: &crate::core::Ctx,
-    spec: ReplaySpec,
-) -> Result<(), String> {
-    let mut slot = super::dev_state().replay.lock().map_err(|e| e.to_string())?;
+pub fn dev_replay_start(ctx: &crate::core::Ctx, spec: ReplaySpec) -> Result<(), String> {
+    let mut slot = super::dev_state()
+        .replay
+        .lock()
+        .map_err(|e| e.to_string())?;
     if slot.is_some() {
         return Err("a replay is already running — stop it first".to_string());
     }
@@ -364,12 +366,19 @@ pub fn dev_replay_start(
 
 pub fn dev_replay_stop() -> Result<(), String> {
     // `ReplayHandle::drop` aborts the task.
-    super::dev_state().replay.lock().map_err(|e| e.to_string())?.take();
+    super::dev_state()
+        .replay
+        .lock()
+        .map_err(|e| e.to_string())?
+        .take();
     Ok(())
 }
 
 pub fn dev_replay_status() -> Result<ReplayStatus, String> {
-    let slot = super::dev_state().replay.lock().map_err(|e| e.to_string())?;
+    let slot = super::dev_state()
+        .replay
+        .lock()
+        .map_err(|e| e.to_string())?;
     Ok(match slot.as_ref() {
         Some(handle) => handle.status.lock().map_err(|e| e.to_string())?.clone(),
         None => ReplayStatus::default(),

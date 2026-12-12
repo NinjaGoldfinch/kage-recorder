@@ -8,17 +8,17 @@
 //! instead of hanging the gate, and every wait is on a condition (what the
 //! fake was asked, what a row says), never a fixed sleep.
 
-use super::describe::fixed::{audio, video, Fixed};
+use super::describe::fixed::{Fixed, audio, video};
 use super::*;
 use crate::cloud::account::API_BASE_KEY;
-use crate::cloud::transfer::fake::{me, reply, vod, Fake, Pages, Reply, Req};
+use crate::cloud::transfer::fake::{Fake, Pages, Reply, Req, me, reply, vod};
 use crate::db::NewRecording;
 use crate::settle::{Step, StepState};
 use md5::{Digest, Md5};
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 const TOKEN: &str = "kgd_queue_test_token";
 const NOW: i64 = 1_700_000_000_000;
@@ -84,8 +84,11 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
     match (req.method.as_str(), path.as_str()) {
         ("POST", "/v1/uploads") => {
             let wanted = req.json()["clientVodId"].as_str().unwrap_or("").to_string();
-            if let Some(row) =
-                db.upload_queue_rows().unwrap().into_iter().find(|r| r.upload.client_vod_id == wanted)
+            if let Some(row) = db
+                .upload_queue_rows()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.upload.client_vod_id == wanted)
             {
                 k.create_states.push(row.upload.state);
             }
@@ -109,7 +112,9 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
             let parts: Vec<_> = k
                 .stored
                 .iter()
-                .map(|(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }))
+                .map(
+                    |(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }),
+                )
                 .collect();
             json(
                 200,
@@ -125,14 +130,20 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
                 .iter()
                 .map(|n| json!({ "partNumber": n, "url": format!("{base}/store/{n}?sig=SIG") }))
                 .collect();
-            json(200, json!({ "urls": urls, "expiresAt": clock.load(Ordering::SeqCst) + HOUR_MS }))
+            json(
+                200,
+                json!({ "urls": urls, "expiresAt": clock.load(Ordering::SeqCst) + HOUR_MS }),
+            )
         }
         ("POST", "/v1/uploads/UP1/complete") => {
             if !k.complete.is_empty() {
                 let (status, body) = k.complete.remove(0);
                 return reply(status, &body);
             }
-            json(200, json!({ "vodId": "VOD1", "status": "ready", "verification": "pending" }))
+            json(
+                200,
+                json!({ "vodId": "VOD1", "status": "ready", "verification": "pending" }),
+            )
         }
         ("DELETE", p) if p.starts_with("/v1/uploads/") => {
             let answer = reply(k.abort_status, "");
@@ -224,7 +235,10 @@ fn timing(start_grace: Duration) -> Timing {
         stop_grace: Duration::from_millis(400),
         start_grace,
         sync_every: Duration::from_secs(30 * 60),
-        transfer: TransferTiming { part_timeout: Duration::from_secs(10), url_margin_ms: 5 * 60 * 1000 },
+        transfer: TransferTiming {
+            part_timeout: Duration::from_secs(10),
+            url_margin_ms: 5 * 60 * 1000,
+        },
     }
 }
 
@@ -234,10 +248,21 @@ fn pattern(len: usize) -> Vec<u8> {
 
 impl Env {
     async fn new(size: usize, part: usize) -> Env {
-        Env::with(size, part, Arc::new(Fixed(Ok((video(), audio())))), Duration::from_millis(20)).await
+        Env::with(
+            size,
+            part,
+            Arc::new(Fixed(Ok((video(), audio())))),
+            Duration::from_millis(20),
+        )
+        .await
     }
 
-    async fn with(size: usize, part: usize, describe: Arc<dyn Describe>, start_grace: Duration) -> Env {
+    async fn with(
+        size: usize,
+        part: usize,
+        describe: Arc<dyn Describe>,
+        start_grace: Duration,
+    ) -> Env {
         let dir = std::env::temp_dir().join(format!(
             "kage-queue-{}-{}",
             std::process::id(),
@@ -277,7 +302,9 @@ impl Env {
 
         let events: Arc<Mutex<Vec<Event>>> = Arc::default();
         let sink = Arc::clone(&events);
-        let report = Arc::new(Report::new(Arc::new(move |event| sink.lock().unwrap().push(event))));
+        let report = Arc::new(Report::new(Arc::new(move |event| {
+            sink.lock().unwrap().push(event)
+        })));
         let mut env = Env {
             events,
             report,
@@ -288,7 +315,9 @@ impl Env {
             clock,
             dir,
             id: 0,
-            handle: Handle { tx: mpsc::unbounded_channel().0 },
+            handle: Handle {
+                tx: mpsc::unbounded_channel().0,
+            },
             task: tokio::spawn(async {}),
             timing: timing(start_grace),
             describe,
@@ -363,22 +392,32 @@ impl Env {
         loop {
             match self.handle.enqueue(self.id).await {
                 Ok(result) => return result,
-                Err(e) if e.contains("still being sent") => tokio::time::sleep(Duration::from_millis(10)).await,
+                Err(e) if e.contains("still being sent") => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
                 Err(e) => panic!("{e}"),
             }
         }
     }
 
     fn phase(&self, phase: GameflowPhase) {
-        self.handle.on_event(&Event::LcuPhase { phase: Some(phase), client_present: true });
+        self.handle.on_event(&Event::LcuPhase {
+            phase: Some(phase),
+            client_present: true,
+        });
     }
 
     fn idle(&self) {
-        self.handle.on_event(&Event::StateChanged { state: GameState::Idle, since_ms: 0 });
+        self.handle.on_event(&Event::StateChanged {
+            state: GameState::Idle,
+            since_ms: 0,
+        });
     }
 
     fn settled(&self) {
-        self.handle.on_event(&Event::RecordingSettled { recording_id: self.id });
+        self.handle.on_event(&Event::RecordingSettled {
+            recording_id: self.id,
+        });
     }
 
     /// Everything sent before this has been handled when it returns.
@@ -400,7 +439,10 @@ impl Env {
         self.fake
             .requests()
             .iter()
-            .filter(|r| !(r.method == "GET" && matches!(r.path.split('?').next(), Some("/v1/me" | "/v1/vods"))))
+            .filter(|r| {
+                !(r.method == "GET"
+                    && matches!(r.path.split('?').next(), Some("/v1/me" | "/v1/vods")))
+            })
             .count()
     }
 
@@ -445,10 +487,16 @@ async fn an_enqueued_recording_is_prepared_before_the_create_and_ends_done() {
         env.phase(GameflowPhase::Lobby);
         env.until_state(env.id, UploadState::Done).await;
 
-        assert_eq!(env.knobs.lock().unwrap().create_states, vec![UploadState::Preparing]);
+        assert_eq!(
+            env.knobs.lock().unwrap().create_states,
+            vec![UploadState::Preparing]
+        );
         assert_eq!(env.fake.puts().len(), 3);
         let row = env.row(env.id);
-        assert_eq!((row.vod_id.as_deref(), row.upload_id.as_deref()), (Some("VOD1"), Some("UP1")));
+        assert_eq!(
+            (row.vod_id.as_deref(), row.upload_id.as_deref()),
+            (Some("VOD1"), Some("UP1"))
+        );
         let body = env.fake.calls("POST", "/v1/uploads")[0].json();
         assert_eq!(body["sizeBytes"], json!(3000));
         assert_eq!(body["durationS"], json!(1806.4));
@@ -466,7 +514,11 @@ async fn enqueue_refuses_a_missing_or_unfinished_recording() {
         // A recording still being recorded has no `finished_at`.
         let open = env
             .db
-            .insert_recording(&NewRecording { path: "open.mp4".into(), started_at: 1, ..Default::default() })
+            .insert_recording(&NewRecording {
+                path: "open.mp4".into(),
+                started_at: 1,
+                ..Default::default()
+            })
             .unwrap();
         let why = env.handle.enqueue(open).await.unwrap_err();
         assert!(why.contains("still being recorded"), "{why}");
@@ -491,8 +543,19 @@ async fn a_create_that_keeps_failing_is_failed_after_ten_attempts() {
         env.until_state(env.id, UploadState::Failed).await;
         assert_eq!(env.creates(), 10);
         let row = env.row(env.id);
-        assert!(row.last_error.unwrap().contains("gave up after 10 failed attempts"));
-        assert!(env.knobs.lock().unwrap().create_states.iter().all(|s| *s == UploadState::Preparing));
+        assert!(
+            row.last_error
+                .unwrap()
+                .contains("gave up after 10 failed attempts")
+        );
+        assert!(
+            env.knobs
+                .lock()
+                .unwrap()
+                .create_states
+                .iter()
+                .all(|s| *s == UploadState::Preparing)
+        );
     })
     .await;
 }
@@ -571,7 +634,10 @@ async fn a_stopped_watch_is_not_the_end_of_a_game() {
 
         // What a finalize publishes while the game may still be on.
         let before = env.requests();
-        env.handle.on_event(&Event::LcuPhase { phase: None, client_present: false });
+        env.handle.on_event(&Event::LcuPhase {
+            phase: None,
+            client_present: false,
+        });
         env.barrier().await;
         assert_eq!(env.state(env.id), UploadState::Paused);
         // The watch starting again, in a game phase.
@@ -615,7 +681,9 @@ async fn a_changed_address_is_held_until_the_account_changes() {
     within(async {
         let env = Env::new(3000, 1000).await;
         let right = env.fake.base.clone();
-        env.db.set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9").unwrap();
+        env.db
+            .set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9")
+            .unwrap();
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         env.until_waiting(UploadWait::AddressChanged).await;
@@ -634,7 +702,8 @@ impl Env {
     /// Polls the list until the first row says this.
     async fn until_waiting(&self, waiting: UploadWait) {
         loop {
-            if self.barrier().await.first().and_then(|e| e.waiting.clone()) == Some(waiting.clone()) {
+            if self.barrier().await.first().and_then(|e| e.waiting.clone()) == Some(waiting.clone())
+            {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -675,8 +744,12 @@ async fn an_expired_upload_is_started_over_once() {
         env.until_state(env.id, UploadState::Done).await;
         assert_eq!(env.creates(), 2);
         // The same `clientVodId` both times.
-        let ids: Vec<_> =
-            env.fake.calls("POST", "/v1/uploads").iter().map(|r| r.json()["clientVodId"].clone()).collect();
+        let ids: Vec<_> = env
+            .fake
+            .calls("POST", "/v1/uploads")
+            .iter()
+            .map(|r| r.json()["clientVodId"].clone())
+            .collect();
         assert_eq!(ids[0], ids[1]);
     })
     .await;
@@ -687,13 +760,21 @@ async fn an_upload_that_expires_again_is_failed() {
     within(async {
         let env = Env::new(3000, 1000).await;
         env.tweak(|k| {
-            k.complete = vec![(410, envelope("UPLOAD_EXPIRED")), (410, envelope("UPLOAD_EXPIRED"))]
+            k.complete = vec![
+                (410, envelope("UPLOAD_EXPIRED")),
+                (410, envelope("UPLOAD_EXPIRED")),
+            ]
         });
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         env.until_state(env.id, UploadState::Failed).await;
         assert_eq!(env.creates(), 2);
-        assert!(env.row(env.id).last_error.unwrap().contains("expired again"));
+        assert!(
+            env.row(env.id)
+                .last_error
+                .unwrap()
+                .contains("expired again")
+        );
     })
     .await;
 }
@@ -770,7 +851,16 @@ async fn a_game_stops_the_row_in_flight_while_a_delete_is_stalled() {
         env.tweak(|k| k.abort_delay = Some(Duration::from_secs(20)));
         // A second recording whose upload is paused, and which the user cancels.
         let other = env.recording(1000);
-        env.db.upload_enqueue(other, "other-client", &env.path(other).to_string_lossy(), 1000, UploadReason::Manual, NOW + 1).unwrap();
+        env.db
+            .upload_enqueue(
+                other,
+                "other-client",
+                &env.path(other).to_string_lossy(),
+                1000,
+                UploadReason::Manual,
+                NOW + 1,
+            )
+            .unwrap();
         env.db.upload_created(other, "VOD2", "UP2", 1000).unwrap();
         env.db.upload_mark_paused(other).unwrap();
 
@@ -781,7 +871,11 @@ async fn a_game_stops_the_row_in_flight_while_a_delete_is_stalled() {
         env.phase(GameflowPhase::InProgress);
         env.until_state(env.id, UploadState::Paused).await;
         // Written before the delete went out, and still being sent.
-        assert_eq!(env.state(other), UploadState::Cancelled, "the delete is still out");
+        assert_eq!(
+            env.state(other),
+            UploadState::Cancelled,
+            "the delete is still out"
+        );
     })
     .await;
 }
@@ -802,7 +896,12 @@ async fn a_restart_over_the_same_database_sends_only_the_missing_parts() {
         env.until_state(env.id, UploadState::Done).await;
         let puts = env.fake.puts();
         assert_eq!(puts.len(), 4, "only part 3 is sent again");
-        assert_eq!(puts.iter().filter(|r| r.path.starts_with("/store/1")).count(), 1);
+        assert_eq!(
+            puts.iter()
+                .filter(|r| r.path.starts_with("/store/1"))
+                .count(),
+            1
+        );
         assert_eq!(env.creates(), 1);
     })
     .await;
@@ -812,14 +911,18 @@ async fn a_restart_over_the_same_database_sends_only_the_missing_parts() {
 async fn an_unsettled_recording_waits_until_it_settles() {
     within(async {
         let env = Env::new(3000, 1000).await;
-        env.db.record_settle_step(env.id, Step::Trim, StepState::Pending).unwrap();
+        env.db
+            .record_settle_step(env.id, Step::Trim, StepState::Pending)
+            .unwrap();
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         let list = env.barrier().await;
         assert_eq!(list[0].waiting, Some(UploadWait::NotSettled));
         assert_eq!(env.requests_but_sync(), 0);
 
-        env.db.record_settle_step(env.id, Step::Trim, StepState::Done).unwrap();
+        env.db
+            .record_settle_step(env.id, Step::Trim, StepState::Done)
+            .unwrap();
         env.settled();
         env.until_state(env.id, UploadState::Done).await;
     })
@@ -831,7 +934,10 @@ async fn a_ready_create_on_a_row_with_no_ids_is_done_without_a_vod_id() {
     within(async {
         let env = Env::new(3000, 1000).await;
         env.tweak(|k| {
-            k.create = Some((200, json!({ "vodId": "V", "uploadId": "U", "status": "ready" }).to_string()));
+            k.create = Some((
+                200,
+                json!({ "vodId": "V", "uploadId": "U", "status": "ready" }).to_string(),
+            ));
         });
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
@@ -855,7 +961,10 @@ async fn nothing_is_sent_before_a_phase_is_heard_or_the_start_grace_ends() {
         .await;
         env.enqueue().await;
         env.settled();
-        env.handle.on_event(&Event::LcuPhase { phase: None, client_present: false });
+        env.handle.on_event(&Event::LcuPhase {
+            phase: None,
+            client_present: false,
+        });
         env.barrier().await;
         assert_eq!(env.requests(), 0);
         assert_eq!(env.state(env.id), UploadState::Queued);
@@ -896,7 +1005,10 @@ async fn a_recording_that_cannot_be_described_is_failed_and_nothing_is_sent() {
         env.enqueue().await;
         env.phase(GameflowPhase::Lobby);
         env.until_state(env.id, UploadState::Failed).await;
-        assert_eq!(env.row(env.id).last_error.as_deref(), Some("no reader here"));
+        assert_eq!(
+            env.row(env.id).last_error.as_deref(),
+            Some("no reader here")
+        );
         assert_eq!(env.requests_but_sync(), 0);
     })
     .await;
@@ -1020,13 +1132,28 @@ fn only_the_three_events_the_queue_acts_on_are_passed_on() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let handle = Handle { tx };
     handle.on_event(&Event::Lagged { dropped: 1 });
-    handle.on_event(&Event::LcuPhase { phase: None, client_present: false });
-    handle.on_event(&Event::StateChanged { state: GameState::ClientRunning, since_ms: 0 });
+    handle.on_event(&Event::LcuPhase {
+        phase: None,
+        client_present: false,
+    });
+    handle.on_event(&Event::StateChanged {
+        state: GameState::ClientRunning,
+        since_ms: 0,
+    });
     assert!(rx.try_recv().is_err());
-    handle.on_event(&Event::LcuPhase { phase: Some(GameflowPhase::Lobby), client_present: true });
-    handle.on_event(&Event::StateChanged { state: GameState::Idle, since_ms: 0 });
+    handle.on_event(&Event::LcuPhase {
+        phase: Some(GameflowPhase::Lobby),
+        client_present: true,
+    });
+    handle.on_event(&Event::StateChanged {
+        state: GameState::Idle,
+        since_ms: 0,
+    });
     handle.on_event(&Event::RecordingSettled { recording_id: 1 });
-    assert!(matches!(rx.try_recv(), Ok(Msg::Phase(GameflowPhase::Lobby))));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Msg::Phase(GameflowPhase::Lobby))
+    ));
     assert!(matches!(rx.try_recv(), Ok(Msg::Idle)));
     assert!(matches!(rx.try_recv(), Ok(Msg::Settled)));
     assert!(rx.try_recv().is_err());
@@ -1106,7 +1233,11 @@ async fn review_changed_sends_again_for_a_done_row_and_never_for_one_not_done() 
 
         env.handle.review_changed(vec![other]);
         env.barrier().await;
-        assert_eq!(env.reviews().len(), 1, "a recording with no upload sends nothing");
+        assert_eq!(
+            env.reviews().len(),
+            1,
+            "a recording with no upload sends nothing"
+        );
 
         env.handle.review_changed(vec![env.id]);
         until(|| env.reviews().len() == 2).await;

@@ -81,7 +81,6 @@ pub async fn check(ctx: &Arc<Ctx>) -> CheckResult {
 
 /// One check against a named endpoint, which is the half a test can drive.
 async fn check_endpoint(endpoint: &str) -> CheckResult {
-
     let client = match reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build() {
         Ok(client) => client,
         Err(e) => return CheckResult::Failed(format!("Could not check for updates: {e}")),
@@ -311,7 +310,10 @@ async fn download(url: &str) -> Result<Vec<u8>, String> {
         .await
         .map_err(|e| format!("Could not download the update: {e}"))?;
     if !response.status().is_success() {
-        return Err(format!("Could not download the update: the server answered {}", response.status()));
+        return Err(format!(
+            "Could not download the update: the server answered {}",
+            response.status()
+        ));
     }
     response
         .bytes()
@@ -344,7 +346,8 @@ fn write_installer(url: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String
     // write the same file and an installer left behind by a failed attempt is
     // findable rather than anonymous.
     let dir = std::env::temp_dir().join(format!("kage-update-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not prepare {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not prepare {}: {e}", dir.display()))?;
 
     // The URL is ours, from our own manifest, but only its final component is
     // used and only if it looks like an executable. Windows runs a file by its
@@ -442,7 +445,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kage-update-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        Arc::new(Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None))
+        Arc::new(Ctx::new(
+            recorder,
+            supervisor,
+            db,
+            dir.clone(),
+            dir.join("ddragon"),
+            None,
+        ))
     }
 
     /// Serves one response and returns the URL it is at.
@@ -474,7 +484,9 @@ mod tests {
         );
         let url = serve_once("200 OK", body).await;
 
-        let platform = fetch_platform(&url).await.expect("the manifest names this platform");
+        let platform = fetch_platform(&url)
+            .await
+            .expect("the manifest names this platform");
         assert_eq!(platform.url, "u");
     }
 
@@ -507,12 +519,20 @@ mod tests {
     #[test]
     fn the_channel_preference_chooses_the_endpoint() {
         let ctx = ctx();
-        assert_eq!(endpoint_for_channel(&ctx), update::STABLE_ENDPOINT, "default is stable");
+        assert_eq!(
+            endpoint_for_channel(&ctx),
+            update::STABLE_ENDPOINT,
+            "default is stable"
+        );
 
-        ctx.db.set_ui_pref(update::CHANNEL_PREF_KEY, "alpha").unwrap();
+        ctx.db
+            .set_ui_pref(update::CHANNEL_PREF_KEY, "alpha")
+            .unwrap();
         assert_eq!(endpoint_for_channel(&ctx), update::ALPHA_ENDPOINT);
 
-        ctx.db.set_ui_pref(update::CHANNEL_PREF_KEY, "nonsense").unwrap();
+        ctx.db
+            .set_ui_pref(update::CHANNEL_PREF_KEY, "nonsense")
+            .unwrap();
         assert_eq!(
             endpoint_for_channel(&ctx),
             update::STABLE_ENDPOINT,

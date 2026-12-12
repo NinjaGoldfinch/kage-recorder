@@ -55,7 +55,13 @@ impl Settler {
         ffmpeg: Option<PathBuf>,
         runtime: Handle,
     ) -> Arc<Self> {
-        Arc::new(Self { db, publish, ffmpeg, runtime, on_review_data_changed: OnceLock::new() })
+        Arc::new(Self {
+            db,
+            publish,
+            ffmpeg,
+            runtime,
+            on_review_data_changed: OnceLock::new(),
+        })
     }
 
     /// Where `client_connected` reports the recordings whose review data it
@@ -75,7 +81,8 @@ impl Settler {
     /// A recording was just written. Returns immediately.
     pub fn finalized(self: &Arc<Self>, recording_id: i64, summary: Option<SummaryRequest>) {
         let settler = Arc::clone(self);
-        self.runtime.spawn(async move { settler.settle(recording_id, summary).await });
+        self.runtime
+            .spawn(async move { settler.settle(recording_id, summary).await });
     }
 
     /// Settles every finished recording that still owes a step, one task each.
@@ -111,7 +118,9 @@ impl Settler {
             let resumed = match_summary::resume_pending(&settler.db, &lockfile, now_ms()).await;
             if !resumed.is_empty() {
                 settler.review_data_changed(resumed);
-                (settler.publish)(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
+                (settler.publish)(Event::LibraryChanged {
+                    reason: LibraryChangeReason::Edited,
+                });
             }
             // Then the recordings from before the document archive (#349),
             // fetched a few seconds apart, and only while no game is on: the
@@ -127,7 +136,9 @@ impl Settler {
             .await;
             settler.review_data_changed(changed.scoreboards);
             if changed.changed > 0 {
-                (settler.publish)(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
+                (settler.publish)(Event::LibraryChanged {
+                    reason: LibraryChangeReason::Edited,
+                });
             }
         });
     }
@@ -140,7 +151,9 @@ impl Settler {
     /// written ends the pass without publishing, leaving the row pending for
     /// the next start.
     pub async fn settle(&self, id: i64, mut live: Option<SummaryRequest>) {
-        let facts = Facts { ffmpeg: self.ffmpeg.is_some() };
+        let facts = Facts {
+            ffmpeg: self.ffmpeg.is_some(),
+        };
         let mut did_work = false;
         loop {
             let row = match self.db.settle_row(id) {
@@ -166,7 +179,10 @@ impl Settler {
             };
             did_work = true;
             if let Err(e) = self.db.record_settle_step(id, step, state) {
-                return warn!("settle", "could not record {step:?} for recording {id}: {e}");
+                return warn!(
+                    "settle",
+                    "could not record {step:?} for recording {id}: {e}"
+                );
             }
         }
     }
@@ -174,14 +190,14 @@ impl Settler {
     /// Only reached for a row set to pending by hand: the remux is recorded
     /// where it runs and is never pending otherwise.
     async fn run_remux(&self, row: &crate::db::SettleRow) -> StepState {
-        let Some(ffmpeg) = self.ffmpeg.clone() else { return StepState::Failed };
+        let Some(ffmpeg) = self.ffmpeg.clone() else {
+            return StepState::Failed;
+        };
         let path = PathBuf::from(&row.path);
         let tracks = trim::audio_track_count(row.audio_tracks_json.as_deref());
         let result = self
             .runtime
-            .spawn_blocking(move || {
-                crate::recorder::remux::remux_faststart(&ffmpeg, &path, tracks)
-            })
+            .spawn_blocking(move || crate::recorder::remux::remux_faststart(&ffmpeg, &path, tracks))
             .await
             .unwrap_or_else(|e| Err(format!("the remux task failed: {e}")));
         if let Err(e) = &result {
@@ -191,7 +207,9 @@ impl Settler {
     }
 
     async fn run_trim(&self, id: i64) -> StepState {
-        let Some(ffmpeg) = self.ffmpeg.clone() else { return StepState::Failed };
+        let Some(ffmpeg) = self.ffmpeg.clone() else {
+            return StepState::Failed;
+        };
         let db = Arc::clone(&self.db);
         let result = self
             .runtime
@@ -219,7 +237,9 @@ impl Settler {
                     report.tail_removed_s
                 );
                 // The card's length and size both changed.
-                (self.publish)(Event::LibraryChanged { reason: LibraryChangeReason::Finalized });
+                (self.publish)(Event::LibraryChanged {
+                    reason: LibraryChangeReason::Finalized,
+                });
             }
             // The ordinary "nothing to cut", which is what a reconnect and a
             // client that reported the game late look like.
@@ -296,13 +316,22 @@ mod tests {
     }
 
     fn owing(remux: StepState, trim: StepState, summary: StepState) -> States {
-        States { remux, trim, summary }
+        States {
+            remux,
+            trim,
+            summary,
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_pass_with_no_ffmpeg_and_no_request_ends_and_publishes_once() {
         let db = Arc::new(Db::open_temporary().unwrap());
-        let id = row(&db, "/a.mp4", 1, owing(StepState::Done, StepState::Pending, StepState::Pending));
+        let id = row(
+            &db,
+            "/a.mp4",
+            1,
+            owing(StepState::Done, StepState::Pending, StepState::Pending),
+        );
         let (publish, seen) = collector();
         let settler = Settler::new(Arc::clone(&db), publish, None, Handle::current());
 
@@ -310,7 +339,11 @@ mod tests {
 
         let states = db.settle_row(id).unwrap().unwrap().states;
         assert_eq!(states.trim, StepState::Failed, "no ffmpeg to cut with");
-        assert_eq!(states.summary, StepState::Failed, "no request and no summary on the row");
+        assert_eq!(
+            states.summary,
+            StepState::Failed,
+            "no request and no summary on the row"
+        );
         assert_eq!(settled_ids(&seen), vec![id]);
         assert!(db.unsettled_recordings().unwrap().is_empty());
     }
@@ -318,10 +351,18 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_complete_summary_is_recorded_as_done() {
         let db = Arc::new(Db::open_temporary().unwrap());
-        let id = row(&db, "/a.mp4", 1, owing(StepState::Done, StepState::NotNeeded, StepState::Pending));
+        let id = row(
+            &db,
+            "/a.mp4",
+            1,
+            owing(StepState::Done, StepState::NotNeeded, StepState::Pending),
+        );
         db.update_match_metadata(
             id,
-            &crate::db::MatchMetadata { patch: Some("14.1".into()), ..Default::default() },
+            &crate::db::MatchMetadata {
+                patch: Some("14.1".into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         let (publish, seen) = collector();
@@ -329,7 +370,10 @@ mod tests {
 
         settler.settle(id, None).await;
 
-        assert_eq!(db.settle_row(id).unwrap().unwrap().states.summary, StepState::Done);
+        assert_eq!(
+            db.settle_row(id).unwrap().unwrap().states.summary,
+            StepState::Done
+        );
         assert_eq!(settled_ids(&seen), vec![id]);
     }
 
@@ -349,7 +393,11 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_start_pickup_settles_every_unsettled_recording_once_each() {
         let db = Arc::new(Db::open_temporary().unwrap());
-        let owed = owing(StepState::NotNeeded, StepState::NotNeeded, StepState::Pending);
+        let owed = owing(
+            StepState::NotNeeded,
+            StepState::NotNeeded,
+            StepState::Pending,
+        );
         let a = row(&db, "/a.mp4", 1, owed);
         let b = row(&db, "/b.mp4", 2, owed);
         let _settled = row(&db, "/c.mp4", 3, States::SETTLED);
@@ -389,7 +437,11 @@ mod tests {
             &db,
             &file.display().to_string(),
             1,
-            owing(StepState::Pending, StepState::NotNeeded, StepState::NotNeeded),
+            owing(
+                StepState::Pending,
+                StepState::NotNeeded,
+                StepState::NotNeeded,
+            ),
         );
         let (publish, seen) = collector();
         let settler = Settler::new(Arc::clone(&db), publish, Some(ffmpeg), Handle::current());
@@ -398,7 +450,10 @@ mod tests {
 
         let after = fixtures::summary(&file);
         assert!(!after.mvex && after.moov_offset < after.first_mdat_offset);
-        assert_eq!(db.settle_row(id).unwrap().unwrap().states.remux, StepState::Done);
+        assert_eq!(
+            db.settle_row(id).unwrap().unwrap().states.remux,
+            StepState::Done
+        );
         assert_eq!(settled_ids(&seen), vec![id]);
         std::fs::remove_dir_all(&dir).ok();
     }

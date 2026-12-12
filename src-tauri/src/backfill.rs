@@ -239,7 +239,10 @@ pub async fn run_one(db: &Db, recording_id: i64) -> Result<BackfillReport, Strin
 
 /// The pass itself. One request for the history covers every candidate given.
 /// The ids are the recordings whose gold curve or scoreboard it wrote.
-async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport, Vec<i64>), String> {
+async fn run_for(
+    db: &Db,
+    candidates: Vec<Candidate>,
+) -> Result<(BackfillReport, Vec<i64>), String> {
     let mut report = BackfillReport {
         scanned: candidates.len(),
         ..Default::default()
@@ -251,7 +254,9 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport,
 
     let lockfile = lcu::lockfile::discover()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "League Client not running — the backfill reads its match history".to_string())?;
+        .ok_or_else(|| {
+            "League Client not running — the backfill reads its match history".to_string()
+        })?;
     let client = lcu::LcuHttpClient::new(&lockfile).map_err(|e| e.to_string())?;
 
     let games = lcu::fetch_recent_games(&client, HISTORY_DEPTH)
@@ -264,8 +269,9 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport,
             Match::One(game_id) => game_id,
             Match::Ambiguous => {
                 report.ambiguous += 1;
-                warn!("backfill", "recording {} overlaps more than one game; leaving it alone",
-                    candidate.id
+                warn!(
+                    "backfill",
+                    "recording {} overlaps more than one game; leaving it alone", candidate.id
                 );
                 continue;
             }
@@ -303,7 +309,10 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport,
             // normal, and not something to count as a failure.
             Ok(0) => {}
             Ok(_) => report.patched += 1,
-            Err(e) => warn!("backfill", "could not patch recording {}: {e}", candidate.id),
+            Err(e) => warn!(
+                "backfill",
+                "could not patch recording {}: {e}", candidate.id
+            ),
         }
 
         if fill_scoreboard(db, &client, &lockfile, candidate.id, game).await {
@@ -314,7 +323,8 @@ async fn run_for(db: &Db, candidates: Vec<Candidate>) -> Result<(BackfillReport,
         }
     }
 
-    info!("backfill",
+    info!(
+        "backfill",
         "{} of {} unlabelled recordings matched against {} games; {} written, \
          {} scoreboards rebuilt, {} ambiguous",
         report.matched,
@@ -359,7 +369,10 @@ async fn fill_scoreboard(
     let json = match serde_json::to_string(&scoreboard) {
         Ok(json) => json,
         Err(e) => {
-            warn!("backfill", "could not serialize a scoreboard for {recording_id}: {e}");
+            warn!(
+                "backfill",
+                "could not serialize a scoreboard for {recording_id}: {e}"
+            );
             return false;
         }
     };
@@ -367,12 +380,14 @@ async fn fill_scoreboard(
     match db.fill_scoreboard(recording_id, &json, us.and_then(|p| p.cs)) {
         Ok(written) => written,
         Err(e) => {
-            warn!("backfill", "could not write a scoreboard for {recording_id}: {e}");
+            warn!(
+                "backfill",
+                "could not write a scoreboard for {recording_id}: {e}"
+            );
             false
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -468,11 +483,11 @@ mod tests {
     /// the other's recording, and the pass must label both.
     #[test]
     fn consecutive_games_do_not_shadow_each_other() {
-        let games = [
-            game(1, 0, 1800),
-            game(2, 40 * MINUTE, 1800),
-        ];
-        assert_eq!(match_recording(&recording(0, Some(1800.0)), &games), Match::One(1));
+        let games = [game(1, 0, 1800), game(2, 40 * MINUTE, 1800)];
+        assert_eq!(
+            match_recording(&recording(0, Some(1800.0)), &games),
+            Match::One(1)
+        );
         assert_eq!(
             match_recording(&recording(40 * MINUTE, Some(1800.0)), &games),
             Match::One(2)

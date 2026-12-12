@@ -122,7 +122,8 @@ impl CaptureProblem {
     /// The reason as a person is told it: the explanation when there is one,
     /// the technical reason when there is not.
     pub fn told(&self) -> &str {
-        self.explained().map_or_else(|| self.reason(), |e| e.text.as_str())
+        self.explained()
+            .map_or_else(|| self.reason(), |e| e.text.as_str())
     }
 
     /// Whether this is worth asking for a bug report about: anything not
@@ -133,7 +134,10 @@ impl CaptureProblem {
 
     /// Whether the recording itself is gone, as against missing a part.
     pub fn is_whole(&self) -> bool {
-        matches!(self, CaptureProblem::NotStarted { .. } | CaptureProblem::NotSaved { .. })
+        matches!(
+            self,
+            CaptureProblem::NotStarted { .. } | CaptureProblem::NotSaved { .. }
+        )
     }
 
     /// One sentence for a person, without the reason: `No game audio`, `The
@@ -145,7 +149,10 @@ impl CaptureProblem {
                 format!("{} stopped part-way", capitalise(&source_label(source)))
             }
             CaptureProblem::SourceSubstituted { source, .. } => {
-                format!("{} was recorded from another device", capitalise(&source_label(source)))
+                format!(
+                    "{} was recorded from another device",
+                    capitalise(&source_label(source))
+                )
             }
             CaptureProblem::EndedEarly { .. } => "The recording ended early".to_string(),
             CaptureProblem::NotStarted { .. } => "The game was not recorded".to_string(),
@@ -216,15 +223,17 @@ pub fn notification(
     let missing: Vec<String> = problems
         .iter()
         .filter_map(|p| match p {
-            CaptureProblem::SourceFailed { source, .. } | CaptureProblem::SourceEnded { source, .. } => {
-                Some(source_label(source))
-            }
+            CaptureProblem::SourceFailed { source, .. }
+            | CaptureProblem::SourceEnded { source, .. } => Some(source_label(source)),
             _ => None,
         })
         .collect();
-    let ended = problems.iter().any(|p| matches!(p, CaptureProblem::EndedEarly { .. }));
-    let only_substituted =
-        problems.iter().all(|p| matches!(p, CaptureProblem::SourceSubstituted { .. }));
+    let ended = problems
+        .iter()
+        .any(|p| matches!(p, CaptureProblem::EndedEarly { .. }));
+    let only_substituted = problems
+        .iter()
+        .all(|p| matches!(p, CaptureProblem::SourceSubstituted { .. }));
     let title = match (missing.is_empty(), ended) {
         (true, false) if only_substituted => "Recording saved with another microphone".to_string(),
         (true, _) => "Recording ended early".to_string(),
@@ -253,7 +262,10 @@ pub fn notification(
 /// Every problem's fix, each said once, in the order the problems came.
 fn fixes(problems: &[CaptureProblem]) -> Vec<&str> {
     let mut fixes: Vec<&str> = Vec::new();
-    for fix in problems.iter().filter_map(|p| p.explained()?.fix.as_deref()) {
+    for fix in problems
+        .iter()
+        .filter_map(|p| p.explained()?.fix.as_deref())
+    {
         if !fixes.contains(&fix) {
             fixes.push(fix);
         }
@@ -264,7 +276,11 @@ fn fixes(problems: &[CaptureProblem]) -> Vec<&str> {
 /// The message for a start the backend refused, for the existing "Recording
 /// problem" notification: the error and the build it happened on.
 pub fn refused_message(error: &str, windows_build: Option<u32>) -> String {
-    format!("The recording could not be started: {} ({}).", trim_stop(error), build_phrase(windows_build))
+    format!(
+        "The recording could not be started: {} ({}).",
+        trim_stop(error),
+        build_phrase(windows_build)
+    )
 }
 
 /// `a`, `a and b`, `a, b and c`.
@@ -287,19 +303,34 @@ mod tests {
     use super::*;
 
     fn failed(source: &str, reason: &str) -> CaptureProblem {
-        CaptureProblem::SourceFailed { source: source.into(), reason: reason.into(), explained: None }
+        CaptureProblem::SourceFailed {
+            source: source.into(),
+            reason: reason.into(),
+            explained: None,
+        }
     }
 
     fn ended(source: &str, reason: &str) -> CaptureProblem {
-        CaptureProblem::SourceEnded { source: source.into(), reason: reason.into(), explained: None }
+        CaptureProblem::SourceEnded {
+            source: source.into(),
+            reason: reason.into(),
+            explained: None,
+        }
     }
 
     fn early(reason: &str) -> CaptureProblem {
-        CaptureProblem::EndedEarly { reason: reason.into(), explained: None }
+        CaptureProblem::EndedEarly {
+            reason: reason.into(),
+            explained: None,
+        }
     }
 
     fn explained(text: &str, fix: Option<&str>, report: bool) -> Option<Explained> {
-        Some(Explained { text: text.into(), fix: fix.map(Into::into), report })
+        Some(Explained {
+            text: text.into(),
+            fix: fix.map(Into::into),
+            report,
+        })
     }
 
     #[test]
@@ -322,12 +353,16 @@ mod tests {
             reason: "x".into(),
             explained: explained("your saved microphone was not connected", None, false),
         };
-        assert_eq!(swapped.headline(), "Microphone audio was recorded from another device");
+        assert_eq!(
+            swapped.headline(),
+            "Microphone audio was recorded from another device"
+        );
         let (title, body) = notification("rec", &[swapped.clone()], None).unwrap();
         assert_eq!(title, "Recording saved with another microphone");
         assert!(!body.contains("report"), "{body}");
         // Beside a loss it is left out of the list of what is missing.
-        let (title, _) = notification("rec", &[swapped.clone(), failed("game", "x")], None).unwrap();
+        let (title, _) =
+            notification("rec", &[swapped.clone(), failed("game", "x")], None).unwrap();
         assert_eq!(title, "Recording saved without game audio");
         let (title, _) = notification("rec", &[swapped, early("x")], None).unwrap();
         assert_eq!(title, "Recording ended early");
@@ -368,9 +403,18 @@ mod tests {
             ended("Discord.exe", "gone."),
         ];
         let (title, body) = notification("r", &problems, None).unwrap();
-        assert_eq!(title, "Recording saved without game audio and Discord audio");
-        assert!(body.contains("No game audio: refused (0x80070005)."), "{body}");
-        assert!(body.contains("Discord audio stopped part-way: gone."), "{body}");
+        assert_eq!(
+            title,
+            "Recording saved without game audio and Discord audio"
+        );
+        assert!(
+            body.contains("No game audio: refused (0x80070005)."),
+            "{body}"
+        );
+        assert!(
+            body.contains("Discord audio stopped part-way: gone."),
+            "{body}"
+        );
         assert!(!body.contains(".."), "one full stop per sentence: {body}");
         assert!(body.ends_with("(an unknown Windows build)."), "{body}");
     }
@@ -392,8 +436,9 @@ mod tests {
         let fix = "Turn on \"Let desktop apps access your microphone\" in Settings.";
         let mic = CaptureProblem::SourceFailed {
             source: "microphone".into(),
-            reason: "IAudioClient::Initialize (the microphone) failed: Access is denied. (0x80070005)"
-                .into(),
+            reason:
+                "IAudioClient::Initialize (the microphone) failed: Access is denied. (0x80070005)"
+                    .into(),
             explained: explained("Windows is blocking microphone access", Some(fix), false),
         };
         let (title, body) = notification("r", std::slice::from_ref(&mic), Some(26_200)).unwrap();
@@ -405,7 +450,10 @@ mod tests {
         );
         assert!(!mic.wants_report());
         assert_eq!(mic.told(), "Windows is blocking microphone access");
-        assert!(mic.reason().contains("0x80070005"), "the reason keeps the HRESULT");
+        assert!(
+            mic.reason().contains("0x80070005"),
+            "the reason keeps the HRESULT"
+        );
 
         // The fix is said once however many problems it covers, and anything
         // unexplained beside them still asks for a report.
@@ -418,7 +466,11 @@ mod tests {
         assert_eq!(body.matches(fix).count(), 1, "{body}");
         assert!(!body.contains("report"), "{body}");
         let (_, body) = notification("r", &[mic, gone, failed("game", "z")], None).unwrap();
-        assert!(body.ends_with("Please report this with your Windows version (an unknown Windows build)."));
+        assert!(
+            body.ends_with(
+                "Please report this with your Windows version (an unknown Windows build)."
+            )
+        );
     }
 
     /// An explanation can still ask for a report: a worker crash is told in
@@ -426,8 +478,13 @@ mod tests {
     #[test]
     fn an_explained_bug_still_asks_for_a_report() {
         let worker = CaptureProblem::EndedEarly {
-            reason: "the capture worker stopped at 2:58: capture worker pid 7 exited with code 1".into(),
-            explained: explained("the capture worker stopped unexpectedly at 2:58", None, true),
+            reason: "the capture worker stopped at 2:58: capture worker pid 7 exited with code 1"
+                .into(),
+            explained: explained(
+                "the capture worker stopped unexpectedly at 2:58",
+                None,
+                true,
+            ),
         };
         let (_, body) = notification("r", &[worker], Some(1)).unwrap();
         assert_eq!(
@@ -465,9 +522,15 @@ mod tests {
     #[test]
     fn the_wire_shape_is_tagged_camel_case() {
         let json = serde_json::to_value(failed("game", "r")).unwrap();
-        assert_eq!(json, serde_json::json!({"kind": "sourceFailed", "source": "game", "reason": "r"}));
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "sourceFailed", "source": "game", "reason": "r"})
+        );
         let json = serde_json::to_value(early("r")).unwrap();
-        assert_eq!(json, serde_json::json!({"kind": "endedEarly", "reason": "r"}));
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "endedEarly", "reason": "r"})
+        );
         for problem in [
             failed("Discord.exe", "a\nb"),
             ended("microphone", "c"),

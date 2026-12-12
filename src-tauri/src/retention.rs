@@ -8,9 +8,9 @@
 //! Also home to the record-start free-space preflight check, since it's
 //! the same "don't let capture run the disk dry" concern.
 
-use crate::{error, warn};
 use crate::db::{Db, DbError, RecordingRow, RetentionPolicy};
 use crate::recorder::video::{self, VideoQuality};
+use crate::{error, warn};
 use serde::Serialize;
 use std::path::Path;
 
@@ -94,7 +94,7 @@ pub fn delete_recording_and_file(db: &Db, row: &RecordingRow) -> Result<(), Dele
             return Err(DeleteError::Io {
                 path: row.path.clone(),
                 source: e,
-            })
+            });
         }
     }
     // Any audio stems extracted from this recording for the review player
@@ -129,7 +129,11 @@ pub fn preview(db: &Db, policy: &RetentionPolicy) -> Result<EnforcementReport, D
 /// Applies `select_for_deletion` against the real DB + filesystem: removes
 /// each selected recording's file (best-effort — a file already gone
 /// doesn't stop its DB row from being removed too) and its DB row.
-pub fn enforce(db: &Db, policy: &RetentionPolicy, now_millis: i64) -> Result<EnforcementReport, DbError> {
+pub fn enforce(
+    db: &Db,
+    policy: &RetentionPolicy,
+    now_millis: i64,
+) -> Result<EnforcementReport, DbError> {
     let rows = db.list_recordings()?;
     let ids = select_for_deletion(&rows, policy, now_millis);
 
@@ -203,7 +207,9 @@ pub fn has_room_to_record(dir: &Path, quality: VideoQuality) -> bool {
     match free_space_bytes(dir) {
         Ok(free) => free >= min_free_bytes_to_record(quality),
         Err(e) => {
-            warn!("retention", "failed to check free space for {}: {e}",
+            warn!(
+                "retention",
+                "failed to check free space for {}: {e}",
                 dir.display()
             );
             true
@@ -217,9 +223,18 @@ mod tests {
 
     #[test]
     fn the_floor_is_an_hour_at_each_level() {
-        assert_eq!(min_free_bytes_to_record(VideoQuality::Smaller), 2_322_000_000);
-        assert_eq!(min_free_bytes_to_record(VideoQuality::Standard), 3_672_000_000);
-        assert_eq!(min_free_bytes_to_record(VideoQuality::Sharper), 5_472_000_000);
+        assert_eq!(
+            min_free_bytes_to_record(VideoQuality::Smaller),
+            2_322_000_000
+        );
+        assert_eq!(
+            min_free_bytes_to_record(VideoQuality::Standard),
+            3_672_000_000
+        );
+        assert_eq!(
+            min_free_bytes_to_record(VideoQuality::Sharper),
+            5_472_000_000
+        );
     }
 
     #[test]
@@ -232,7 +247,11 @@ mod tests {
 
     #[test]
     fn every_floor_is_above_the_old_gibibyte() {
-        for level in [VideoQuality::Smaller, VideoQuality::Standard, VideoQuality::Sharper] {
+        for level in [
+            VideoQuality::Smaller,
+            VideoQuality::Standard,
+            VideoQuality::Sharper,
+        ] {
             assert!(min_free_bytes_to_record(level) > 1024 * 1024 * 1024);
         }
     }
@@ -298,9 +317,9 @@ mod tests {
     #[test]
     fn size_limit_deletes_oldest_non_pinned_first() {
         let rows = vec![
-            row(1, 0, 500, false),   // oldest
+            row(1, 0, 500, false), // oldest
             row(2, 10, 500, false),
-            row(3, 20, 500, false),  // newest
+            row(3, 20, 500, false), // newest
         ];
         let policy = RetentionPolicy {
             max_total_bytes: Some(700), // must drop below 700 total (1500 now)
@@ -314,7 +333,7 @@ mod tests {
     #[test]
     fn size_limit_skips_pinned_even_if_it_is_oldest() {
         let rows = vec![
-            row(1, 0, 500, true),  // oldest, but pinned
+            row(1, 0, 500, true), // oldest, but pinned
             row(2, 10, 500, false),
         ];
         let policy = RetentionPolicy {

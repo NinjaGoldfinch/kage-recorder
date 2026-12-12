@@ -17,7 +17,7 @@ pub use supervisor::{Supervisor, SupervisorEvent, SupervisorStatus};
 // reach these via `super::`.
 #[allow(unused_imports)]
 pub use machine::{Action, GameState, StateEvent, StateMachine};
-#[allow(unused_imports)]
-pub use supervisor::{FinalizedRecording, SessionMarker};
 #[cfg(feature = "devtools")]
 pub use supervisor::DevSessionView;
+#[allow(unused_imports)]
+pub use supervisor::{FinalizedRecording, SessionMarker};

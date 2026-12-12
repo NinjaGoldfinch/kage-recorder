@@ -16,16 +16,16 @@
 //! takes elapsed time as an argument rather than reading the clock so a
 //! whole game's poll sequence can be replayed in a test.
 
-use crate::{debug, error, info, warn};
 use super::finalize;
 use super::machine::{Action, GameState, StateEvent, StateMachine};
 use crate::db::{self, Db};
 use crate::lcu;
+use crate::live_client::team_diff;
 use crate::live_client::{
     self, AlignmentTracker, AllGameData, LiveSummary, Marker, MarkerTracker, TimeAlignment,
 };
-use crate::live_client::team_diff;
 use crate::recorder::{RecordConfig, Recorder};
+use crate::{debug, error, info, warn};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -494,8 +494,11 @@ impl RecordingSession {
             live_client::poll_trace(snapshot, elapsed_s, alignment, fresh.len())
         );
         let first_new = self.markers.len();
-        self.markers
-            .extend(fresh.into_iter().map(|marker| PendingMarker { marker, alignment }));
+        self.markers.extend(
+            fresh
+                .into_iter()
+                .map(|marker| PendingMarker { marker, alignment }),
+        );
         let fallback = self.align.fallback();
         let added: Vec<SessionMarker> = self.markers[first_new..]
             .iter()
@@ -919,13 +922,22 @@ impl Supervisor {
         f: impl FnOnce(&mut dyn Recorder, &dyn Fn() -> GameState) -> R,
     ) -> R {
         let mut recorder = self.lock(Lock::Recorder, &self.recorder);
-        let state = || self.lock(Lock::Machine, &self.machine).machine.state.clone();
+        let state = || {
+            self.lock(Lock::Machine, &self.machine)
+                .machine
+                .state
+                .clone()
+        };
         f(recorder.as_mut(), &state)
     }
 
     pub fn status(&self) -> SupervisorStatus {
         SupervisorStatus {
-            state: self.lock(Lock::Machine, &self.machine).machine.state.clone(),
+            state: self
+                .lock(Lock::Machine, &self.machine)
+                .machine
+                .state
+                .clone(),
             last_finalized: self.lock(Lock::LastFinalized, &self.last_finalized).clone(),
             recording_elapsed_s: self
                 .lock(Lock::Session, &self.session)
@@ -1151,7 +1163,10 @@ impl Supervisor {
         let client = match lcu::LcuHttpClient::new(&lockfile) {
             Ok(c) => c,
             Err(e) => {
-                warn!("state_machine", "could not build an LCU client to identify the game: {e}");
+                warn!(
+                    "state_machine",
+                    "could not build an LCU client to identify the game: {e}"
+                );
                 return;
             }
         };
@@ -1165,35 +1180,41 @@ impl Supervisor {
                 info!(
                     "state_machine",
                     "game identified: id={:?} queue={:?} custom={}",
-                    identity.game_id, identity.queue_id, identity.is_custom
+                    identity.game_id,
+                    identity.queue_id,
+                    identity.is_custom
                 );
                 // The ladder this game starts from, if it has one. Best
                 // effort and after the identity is stored: a standing that
                 // cannot be read costs a delta, while the identity it is
                 // keyed by is what the whole row depends on.
-                if let Some(queue_type) = identity
-                    .queue_id
-                    .and_then(lcu::ranked::queue_type_for)
-                {
+                if let Some(queue_type) = identity.queue_id.and_then(lcu::ranked::queue_type_for) {
                     match client
-                        .get_json::<lcu::ranked::RankedStats>(
-                            "/lol-ranked/v1/current-ranked-stats",
-                        )
+                        .get_json::<lcu::ranked::RankedStats>("/lol-ranked/v1/current-ranked-stats")
                         .await
                     {
                         Ok(stats) => {
                             let standing = stats.standing(queue_type);
-                            info!("state_machine", "starting from {}",
+                            info!(
+                                "state_machine",
+                                "starting from {}",
                                 match &standing {
-                                    Some(s) => format!("{} {} ({} LP)",
-                                        s.tier, s.division.as_deref().unwrap_or(""), s.league_points),
-                                    None => "no standing in this queue — unranked, or placements".into(),
+                                    Some(s) => format!(
+                                        "{} {} ({} LP)",
+                                        s.tier,
+                                        s.division.as_deref().unwrap_or(""),
+                                        s.league_points
+                                    ),
+                                    None =>
+                                        "no standing in this queue — unranked, or placements".into(),
                                 }
                             );
                             *self.lock(Lock::RankBefore, &self.rank_before) = standing;
                         }
-                        Err(e) => warn!("state_machine",
-                            "could not read the ladder this game starts from: {e}"),
+                        Err(e) => warn!(
+                            "state_machine",
+                            "could not read the ladder this game starts from: {e}"
+                        ),
                     }
                 }
                 *self.lock(Lock::PendingGame, &self.pending_game) = identity;
@@ -1217,7 +1238,10 @@ impl Supervisor {
             let client = match live_client::LiveClientDataClient::new() {
                 Ok(c) => c,
                 Err(e) => {
-                    error!("state_machine", "failed to build Live Client Data client: {e}");
+                    error!(
+                        "state_machine",
+                        "failed to build Live Client Data client: {e}"
+                    );
                     return;
                 }
             };
@@ -1256,7 +1280,10 @@ impl Supervisor {
     }
 
     fn stop_live_client_poll(&self) {
-        if let Some(handle) = self.lock(Lock::LiveClientTask, &self.live_client_task).take() {
+        if let Some(handle) = self
+            .lock(Lock::LiveClientTask, &self.live_client_task)
+            .take()
+        {
             handle.abort();
         }
     }
@@ -1298,7 +1325,9 @@ impl Supervisor {
         // first polls, so it is picked up here rather than at `start`, and
         // absorbed rather than assigned: a client that drops out later must
         // not be able to hand back an id this recording already read.
-        session.game.absorb(*self.lock(Lock::PendingGame, &self.pending_game));
+        session
+            .game
+            .absorb(*self.lock(Lock::PendingGame, &self.pending_game));
         // Last-good, like the scoreboard: the polls after `GameEnd` carry no
         // players and must not replace the one that did (#349).
         if let Some(raw) = raw.filter(|_| !snapshot.all_players.is_empty()) {
@@ -1476,7 +1505,10 @@ impl Supervisor {
         // Read once, at this recording's start: the floor and the encoder's
         // bitrate come from the same level, so they always agree.
         let quality = self.db.get_video_quality().unwrap_or_else(|e| {
-            warn!("state_machine", "could not read the video quality ({e}), using the default");
+            warn!(
+                "state_machine",
+                "could not read the video quality ({e}), using the default"
+            );
             Default::default()
         });
         if !crate::retention::has_room_to_record(&self.recordings_dir, quality) {
@@ -1509,7 +1541,10 @@ impl Supervisor {
             output_dir: self.recordings_dir.clone(),
             file_stem: config_file_stem.clone(),
             audio: self.db.get_audio_preset().unwrap_or_else(|e| {
-                warn!("state_machine", "could not read the audio preset ({e}), using the default");
+                warn!(
+                    "state_machine",
+                    "could not read the audio preset ({e}), using the default"
+                );
                 Default::default()
             }),
             // Per recording too: a level chosen during a game is the next
@@ -1533,11 +1568,13 @@ impl Supervisor {
             // Before every start rather than once: the box can be replaced
             // with another backend between games (`daemon::backends`).
             recorder.watch_capture(self.capture_watch());
-            recorder
-                .start(config)
-                .map(|()| {
-                    (recorder.backend_name(), recorder.current_audio(), recorder.found_microphone())
-                })
+            recorder.start(config).map(|()| {
+                (
+                    recorder.backend_name(),
+                    recorder.current_audio(),
+                    recorder.found_microphone(),
+                )
+            })
         };
         match started {
             Ok((backend, audio, found_microphone)) => {
@@ -1550,8 +1587,11 @@ impl Supervisor {
                 // Said here as well as by the backend, so the log names what
                 // recorded this game without depending on the backend's own
                 // output reaching a file (#221).
-                info!("state_machine", "recording started: backend {backend}, file {}",
-                    expected_path.display());
+                info!(
+                    "state_machine",
+                    "recording started: backend {backend}, file {}",
+                    expected_path.display()
+                );
                 // The row goes in now, unfinished, so that markers have
                 // somewhere to go for the rest of the game (#150). Before
                 // this, every marker lived in the `markers` vec below until
@@ -1571,7 +1611,10 @@ impl Supervisor {
                 let audio_tracks_json = audio.and_then(|layout| {
                     serde_json::to_string(&layout)
                         .inspect_err(|e| {
-                            warn!("state_machine", "could not encode the audio track layout: {e}")
+                            warn!(
+                                "state_machine",
+                                "could not encode the audio track layout: {e}"
+                            )
                         })
                         .ok()
                 });
@@ -1678,7 +1721,10 @@ impl Supervisor {
         let saved = match self.db.get_audio_preset() {
             Ok(saved) => saved,
             Err(e) => {
-                warn!("state_machine", "could not read the audio preset to save the microphone found again ({e})");
+                warn!(
+                    "state_machine",
+                    "could not read the audio preset to save the microphone found again ({e})"
+                );
                 return;
             }
         };
@@ -1691,7 +1737,10 @@ impl Supervisor {
                 "the chosen microphone {old_id} was found again as {}; saved as the microphone",
                 crate::recorder::own::mic::label(found.name.as_deref(), &found.id)
             ),
-            Err(e) => warn!("state_machine", "could not save the microphone found again ({e})"),
+            Err(e) => warn!(
+                "state_machine",
+                "could not save the microphone found again ({e})"
+            ),
         }
     }
 
@@ -1711,7 +1760,9 @@ impl Supervisor {
     fn capture_watch(self: &Arc<Self>) -> crate::recorder::CaptureWatch {
         let supervisor = Arc::downgrade(self);
         Arc::new(move || {
-            let Some(supervisor) = supervisor.upgrade() else { return };
+            let Some(supervisor) = supervisor.upgrade() else {
+                return;
+            };
             tauri::async_runtime::spawn_blocking(move || supervisor.check_capture_lost(true));
         })
     }
@@ -1742,13 +1793,22 @@ impl Supervisor {
         self.dispatch(StateEvent::CaptureLost);
         // Said either way, so a run that does not resume shows why in the log
         // rather than simply going quiet.
-        let state = self.lock(Lock::Machine, &self.machine).machine.state.clone();
-        info!("state_machine", "{}", resume_note(&state, self.is_polling()));
+        let state = self
+            .lock(Lock::Machine, &self.machine)
+            .machine
+            .state
+            .clone();
+        info!(
+            "state_machine",
+            "{}",
+            resume_note(&state, self.is_polling())
+        );
     }
 
     /// Whether the Live Client poll is running, for the log line above.
     fn is_polling(&self) -> bool {
-        self.lock(Lock::LiveClientTask, &self.live_client_task).is_some()
+        self.lock(Lock::LiveClientTask, &self.live_client_task)
+            .is_some()
     }
 
     /// Executes `Action::StopRecording`: stops the recorder, decides what to
@@ -1764,7 +1824,9 @@ impl Supervisor {
         // Read before the stop: stopping runs the recorder's shutdown and
         // ffmpeg remux, which takes seconds on a long game, and every one of
         // them would be counted as footage the library claims the file has.
-        let elapsed_s = session.as_ref().map(|s| s.record_started_at.elapsed().as_secs_f64());
+        let elapsed_s = session
+            .as_ref()
+            .map(|s| s.record_started_at.elapsed().as_secs_f64());
         let session = session.map(RecordingSession::into_record);
 
         // Held to the end of the function, as it always was. Why that is safe
@@ -1812,7 +1874,10 @@ impl Supervisor {
         let id = match self.db.finalize_recording(&store.write) {
             Ok(id) => id,
             Err(e) => {
-                error!("state_machine", "failed to store the finished recording: {e}");
+                error!(
+                    "state_machine",
+                    "failed to store the finished recording: {e}"
+                );
                 return None;
             }
         };
@@ -1846,7 +1911,10 @@ impl Supervisor {
         // the notifier runs.
         let finalized = self.lock(Lock::LastFinalized, &self.last_finalized).clone();
         if let Some(finalized) = finalized {
-            self.emit(SupervisorEvent::Finalized(finalized, store.problems.clone()));
+            self.emit(SupervisorEvent::Finalized(
+                finalized,
+                store.problems.clone(),
+            ));
         }
         self.publish(crate::contract::events::Event::RecordingStopped {
             recording_id,
@@ -1874,7 +1942,9 @@ impl Supervisor {
     /// window closed, and this is the one thing they cannot otherwise
     /// discover.
     fn publish_not_saved(&self, problem: crate::recorder::CaptureProblem, ctx: &finalize::Context) {
-        let crate::recorder::CaptureProblem::NotSaved { reason } = &problem else { return };
+        let crate::recorder::CaptureProblem::NotSaved { reason } = &problem else {
+            return;
+        };
         error!("state_machine", "failed to stop recording: {reason}");
         self.emit(SupervisorEvent::RecordingFailed(format!(
             "the recording could not be finished: {reason}"
@@ -1937,31 +2007,38 @@ impl Supervisor {
         game: lcu::GameIdentity,
         live: &LiveSummary,
     ) {
-        let Some(recording_id) = recording_id else { return };
+        let Some(recording_id) = recording_id else {
+            return;
+        };
         // Stashed when the gameflow watch started, and deliberately not
         // cleared by `stop_gameflow_watch`: the client is still running and
         // this is exactly when it is needed.
         let lockfile = self.lock(Lock::Lockfile, &self.lockfile).clone();
         let summary = match (game.game_id, lockfile) {
-            (Some(game_id), Some(lockfile)) => Some(Box::new(crate::match_summary::SummaryRequest {
-                recording_id,
-                game_id,
-                is_custom: game.is_custom,
-                queue_id: game.queue_id,
-                // Now, because this runs from the finalize: the game has just
-                // ended, which is the whole reason a rank read here is about
-                // this game and the same read tomorrow would not be.
-                standing_before: self.lock(Lock::RankBefore, &self.rank_before).clone(),
-                game_ended_at_ms: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0),
-                lockfile,
-                live: live.clone(),
-            })),
+            (Some(game_id), Some(lockfile)) => {
+                Some(Box::new(crate::match_summary::SummaryRequest {
+                    recording_id,
+                    game_id,
+                    is_custom: game.is_custom,
+                    queue_id: game.queue_id,
+                    // Now, because this runs from the finalize: the game has just
+                    // ended, which is the whole reason a rank read here is about
+                    // this game and the same read tomorrow would not be.
+                    standing_before: self.lock(Lock::RankBefore, &self.rank_before).clone(),
+                    game_ended_at_ms: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0),
+                    lockfile,
+                    live: live.clone(),
+                }))
+            }
             _ => None,
         };
-        self.request_settle_work(SettleRequest::Finalized { recording_id, summary });
+        self.request_settle_work(SettleRequest::Finalized {
+            recording_id,
+            summary,
+        });
     }
 }
 
@@ -2104,12 +2181,12 @@ mod tests {
     // Aliased: `Event` alone would read as something this module owns, and
     // the tests below are specifically about what crosses the boundary.
     use crate::contract::events::{Event as ContractEvent, LibraryChangeReason};
+    use crate::db::Db;
     use crate::lcu::gameflow::GameflowPhase;
     use crate::lcu::lockfile::{LockfileInfo, LockfileState};
-    use crate::db::Db;
     use crate::live_client::MarkerKind;
-    use crate::recorder::stub::StubRecorder;
     use crate::recorder::RecorderError;
+    use crate::recorder::stub::StubRecorder;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Counts `prepare`/`release` so the capture-backend lifecycle can be
@@ -2171,10 +2248,7 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(CountingRecorder(counts.clone()))));
         let db = Arc::new(Db::open_temporary().unwrap());
-        (
-            Supervisor::new(recorder, std::env::temp_dir(), db),
-            counts,
-        )
+        (Supervisor::new(recorder, std::env::temp_dir(), db), counts)
     }
 
     // --- The event sink (WS2.3) -------------------------------------------
@@ -2191,8 +2265,7 @@ mod tests {
     ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, PathBuf) {
         let seen: Arc<Mutex<Vec<ContractEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        callbacks.on_contract_event =
-            Some(Box::new(move |event| sink.lock().unwrap().push(event)));
+        callbacks.on_contract_event = Some(Box::new(move |event| sink.lock().unwrap().push(event)));
         let (sup, dir) = test_supervisor_with(callbacks);
         (sup, seen, dir)
     }
@@ -2407,7 +2480,11 @@ mod tests {
         for second in 0..11 {
             sup.on_snapshot(snapshot(60.0 + f64::from(second), &[]), None);
         }
-        assert_eq!(counts.collected.load(Ordering::Relaxed), 3, "polls 1, 6 and 11");
+        assert_eq!(
+            counts.collected.load(Ordering::Relaxed),
+            3,
+            "polls 1, 6 and 11"
+        );
     }
 
     #[test]
@@ -2442,7 +2519,10 @@ mod tests {
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         let db = Arc::new(Db::open_temporary().unwrap());
-        (Supervisor::with_callbacks(recorder, dir.clone(), db, |_| callbacks), dir)
+        (
+            Supervisor::with_callbacks(recorder, dir.clone(), db, |_| callbacks),
+            dir,
+        )
     }
 
     // --- Time alignment across a real poll sequence ----------------------
@@ -2462,7 +2542,9 @@ mod tests {
         ));
         let mut data: AllGameData = serde_json::from_str(json).unwrap();
         data.game_data.game_time = game_time_s;
-        data.events.events.retain(|e| event_ids.contains(&e.event_id));
+        data.events
+            .events
+            .retain(|e| event_ids.contains(&e.event_id));
         data
     }
 
@@ -2612,7 +2694,10 @@ mod tests {
         // One frozen-clock sample, then one per advancing poll.
         assert_eq!(samples.len(), 3);
         assert_eq!(samples[0].game_time_s, 0.0);
-        assert_eq!(samples[0].video_time_s, 9.0, "fallback: first proven offset");
+        assert_eq!(
+            samples[0].video_time_s, 9.0,
+            "fallback: first proven offset"
+        );
         assert_eq!(samples[2].game_time_s, 2.0);
         assert_eq!(samples[2].video_time_s, 11.0);
     }
@@ -2663,7 +2748,10 @@ mod tests {
             .status()
             .last_finalized
             .expect("stop_recording should set last_finalized");
-        assert!(finalized.recording_id.is_some(), "DB write should have succeeded");
+        assert!(
+            finalized.recording_id.is_some(),
+            "DB write should have succeeded"
+        );
         assert_eq!(finalized.markers.len(), 1);
 
         // Samples must land alongside the markers, signs intact — a
@@ -2750,7 +2838,10 @@ mod tests {
             std::fs::write(&path, b"not really an mp4")?;
             Ok(crate::recorder::RecordingOutput {
                 path,
-                audio: crate::recorder::audio::AudioLayout { sources: vec![], tracks: vec![] },
+                audio: crate::recorder::audio::AudioLayout {
+                    sources: vec![],
+                    tracks: vec![],
+                },
                 problems: vec![refused_game_audio()],
                 duration_s: None,
                 remux: crate::settle::StepState::NotNeeded,
@@ -2769,7 +2860,11 @@ mod tests {
 
     fn supervisor_recording_with(
         recorder: Box<dyn Recorder>,
-    ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, Arc<Mutex<Vec<SupervisorEvent>>>) {
+    ) -> (
+        Arc<Supervisor>,
+        Arc<Mutex<Vec<ContractEvent>>>,
+        Arc<Mutex<Vec<SupervisorEvent>>>,
+    ) {
         supervisor_recording_with_settler(recorder, None)
     }
 
@@ -2778,7 +2873,11 @@ mod tests {
     fn supervisor_recording_with_settler(
         recorder: Box<dyn Recorder>,
         settle_requester: Option<SettleRequester>,
-    ) -> (Arc<Supervisor>, Arc<Mutex<Vec<ContractEvent>>>, Arc<Mutex<Vec<SupervisorEvent>>>) {
+    ) -> (
+        Arc<Supervisor>,
+        Arc<Mutex<Vec<ContractEvent>>>,
+        Arc<Mutex<Vec<SupervisorEvent>>>,
+    ) {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> = Arc::new(Mutex::new(recorder));
         let db = Arc::new(Db::open_temporary().unwrap());
         let seen: Arc<Mutex<Vec<ContractEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -2842,7 +2941,11 @@ mod tests {
         sup.start_recording();
         let saved = sup.db.get_audio_preset().unwrap();
         assert_eq!(saved.mic_device_id(), Some("new"));
-        let crate::recorder::audio::AudioPreset::GameMic { mic_name, mic_container_id, .. } = saved
+        let crate::recorder::audio::AudioPreset::GameMic {
+            mic_name,
+            mic_container_id,
+            ..
+        } = saved
         else {
             panic!("the preset kind is kept");
         };
@@ -2854,14 +2957,19 @@ mod tests {
     #[test]
     fn a_microphone_found_again_does_not_overwrite_a_changed_setting() {
         let (sup, _, _) = supervisor_recording_with(Box::new(FindingRecorder { started: false }));
-        sup.db.set_audio_preset(&mic_preset("chosen-since")).unwrap();
+        sup.db
+            .set_audio_preset(&mic_preset("chosen-since"))
+            .unwrap();
         let found = crate::recorder::audio::MicIdentity {
             id: "new".into(),
             name: None,
             container_id: None,
         };
         sup.save_found_microphone(&mic_preset("old"), &found);
-        assert_eq!(sup.db.get_audio_preset().unwrap().mic_device_id(), Some("chosen-since"));
+        assert_eq!(
+            sup.db.get_audio_preset().unwrap().mic_device_id(),
+            Some("chosen-since")
+        );
     }
 
     /// A recorder that keeps the `video` of every `start`.
@@ -2922,8 +3030,10 @@ mod tests {
     #[test]
     fn a_recording_that_lost_a_source_stores_publishes_and_tells_it_once() {
         let dir = std::env::temp_dir().join(format!("kage-lossy-{}", timestamp_millis()));
-        let (sup, seen, told) =
-            supervisor_recording_with(Box::new(LossyRecorder { dir: dir.clone(), recording: false }));
+        let (sup, seen, told) = supervisor_recording_with(Box::new(LossyRecorder {
+            dir: dir.clone(),
+            recording: false,
+        }));
         sup.start_recording();
         sup.stop_recording();
 
@@ -2934,14 +3044,29 @@ mod tests {
         let id = sup.db.list_recordings().unwrap()[0].id;
         let published = capture_problems(&seen);
         assert_eq!(published.len(), 1, "once per recording");
-        let ContractEvent::CaptureProblems { recording_id, problems, .. } = &published[0] else {
+        let ContractEvent::CaptureProblems {
+            recording_id,
+            problems,
+            ..
+        } = &published[0]
+        else {
             unreachable!()
         };
-        assert_eq!((*recording_id, problems.clone()), (Some(id), vec![refused_game_audio()]));
+        assert_eq!(
+            (*recording_id, problems.clone()),
+            (Some(id), vec![refused_game_audio()])
+        );
         let events = seen.lock().unwrap();
-        let stopped = events.iter().position(|e| matches!(e, ContractEvent::RecordingStopped { .. }));
-        let problem = events.iter().position(|e| matches!(e, ContractEvent::CaptureProblems { .. }));
-        assert!(stopped < problem, "the stop first, so the id is already known");
+        let stopped = events
+            .iter()
+            .position(|e| matches!(e, ContractEvent::RecordingStopped { .. }));
+        let problem = events
+            .iter()
+            .position(|e| matches!(e, ContractEvent::CaptureProblems { .. }));
+        assert!(
+            stopped < problem,
+            "the stop first, so the id is already known"
+        );
         drop(events);
 
         let told = told.lock().unwrap();
@@ -2969,10 +3094,12 @@ mod tests {
             assert!(!note.contains("not resuming"), "{note}");
         }
         assert!(resume_note(&GameState::WaitingForGame, true).starts_with("resuming"));
-        assert!(
-            resume_note(&GameState::WaitingForGame, false).contains("restarts are spent")
-        );
-        for state in [GameState::Finalizing, GameState::ClientRunning, GameState::Idle] {
+        assert!(resume_note(&GameState::WaitingForGame, false).contains("restarts are spent"));
+        for state in [
+            GameState::Finalizing,
+            GameState::ClientRunning,
+            GameState::Idle,
+        ] {
             let note = resume_note(&state, true);
             assert!(note.starts_with("not resuming"), "{note}");
         }
@@ -3014,13 +3141,18 @@ mod tests {
 
         fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, RecorderError> {
             self.recording = false;
-            let path = self.dir.join(format!("dying-{}.mp4", self.starts.lock().unwrap()));
+            let path = self
+                .dir
+                .join(format!("dying-{}.mp4", self.starts.lock().unwrap()));
             std::fs::create_dir_all(&self.dir)?;
             std::fs::write(&path, b"not really an mp4")?;
             let lost = self.lost.swap(false, std::sync::atomic::Ordering::SeqCst);
             Ok(crate::recorder::RecordingOutput {
                 path,
-                audio: crate::recorder::audio::AudioLayout { sources: vec![], tracks: vec![] },
+                audio: crate::recorder::audio::AudioLayout {
+                    sources: vec![],
+                    tracks: vec![],
+                },
                 problems: if lost { vec![worker_died()] } else { vec![] },
                 duration_s: lost.then_some(FILE_LENGTH_S),
                 remux: crate::settle::StepState::NotNeeded,
@@ -3077,7 +3209,9 @@ mod tests {
         let settles = Arc::new(Mutex::new(Vec::new()));
         // This thread stands in for the daemon's watcher tasks, which run on
         // the runtime; the capture check's thread gets no such help from it.
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let _on_the_runtime = runtime.enter();
         let requester: SettleRequester = {
             let settles = Arc::clone(&settles);
@@ -3110,21 +3244,41 @@ mod tests {
 
         // The worker dies, and its reply thread calls the watch.
         lost.store(true, std::sync::atomic::Ordering::SeqCst);
-        let installed = watch.lock().unwrap().clone().expect("start installed the watch");
+        let installed = watch
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("start installed the watch");
         installed();
 
         // The whole finalize, to the settle it asks for last, ran on a thread
         // with a runtime.
         eventually(|| settles.lock().unwrap().as_slice() == [opened]);
-        assert!(told.lock().unwrap().iter().any(|e| matches!(e, SupervisorEvent::Finalized(..))));
-        assert!(!sup.recorder.is_poisoned(), "the finalize panicked under the recorder lock");
-        assert_eq!(sup.status().state, GameState::WaitingForGame, "no longer Recording");
+        assert!(
+            told.lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, SupervisorEvent::Finalized(..)))
+        );
+        assert!(
+            !sup.recorder.is_poisoned(),
+            "the finalize panicked under the recorder lock"
+        );
+        assert_eq!(
+            sup.status().state,
+            GameState::WaitingForGame,
+            "no longer Recording"
+        );
         assert!(sup.current_recording().is_none());
 
         let rows = sup.db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, opened, "finished by id");
-        assert_eq!(rows[0].duration_s, Some(FILE_LENGTH_S), "the file's length, not the clock's");
+        assert_eq!(
+            rows[0].duration_s,
+            Some(FILE_LENGTH_S),
+            "the file's length, not the clock's"
+        );
         assert_eq!(diagnostics_of(&sup).capture_problems, vec![worker_died()]);
         assert_eq!(capture_problems(&seen).len(), 1);
 
@@ -3138,7 +3292,11 @@ mod tests {
         assert_eq!(*starts.lock().unwrap(), 2);
         sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::EndOfGame));
         let rows = sup.db.list_recordings().unwrap();
-        assert_eq!(rows.len(), 2, "the rest of the game is a recording of its own");
+        assert_eq!(
+            rows.len(),
+            2,
+            "the rest of the game is a recording of its own"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3150,7 +3308,10 @@ mod tests {
         sup.start_recording();
         sup.stop_recording();
         assert!(capture_problems(&seen).is_empty());
-        let json = sup.db.list_recordings().unwrap()[0].diagnostics_json.clone().unwrap();
+        let json = sup.db.list_recordings().unwrap()[0]
+            .diagnostics_json
+            .clone()
+            .unwrap();
         assert!(!json.contains("capture_problems"), "{json}");
         assert!(diagnostics_of(&sup).capture_problems.is_empty());
     }
@@ -3178,14 +3339,19 @@ mod tests {
     /// `NotStarted` problem in the window, not only a line in the log.
     #[test]
     fn a_refused_start_is_told_and_published() {
-        let (sup, seen, told) = supervisor_recording_with(Box::new(crate::recorder::FailedRecorder(
-            "no frame from WGC for the game window".into(),
-        )));
+        let (sup, seen, told) = supervisor_recording_with(Box::new(
+            crate::recorder::FailedRecorder("no frame from WGC for the game window".into()),
+        ));
         sup.start_recording();
 
         let published = capture_problems(&seen);
         assert_eq!(published.len(), 1);
-        let ContractEvent::CaptureProblems { recording_id: None, problems, .. } = &published[0] else {
+        let ContractEvent::CaptureProblems {
+            recording_id: None,
+            problems,
+            ..
+        } = &published[0]
+        else {
             panic!("{published:?}")
         };
         let [crate::recorder::CaptureProblem::NotStarted { reason }] = problems.as_slice() else {
@@ -3202,7 +3368,10 @@ mod tests {
             })
             .expect("a refused start is a notification");
         assert!(message.contains("no frame from WGC"), "{message}");
-        assert!(message.contains("Windows build"), "the build is in it: {message}");
+        assert!(
+            message.contains("Windows build"),
+            "the build is in it: {message}"
+        );
     }
 
     /// The end-to-end shape of the live metadata path: polls arrive, the
@@ -3322,7 +3491,11 @@ mod tests {
         assert_eq!(open.len(), 1, "the recording opened a row when it started");
 
         let markers = sup.db.get_markers(open[0].id).unwrap();
-        assert_eq!(markers.len(), 1, "written as it arrived, not held for a finalize");
+        assert_eq!(
+            markers.len(),
+            1,
+            "written as it arrived, not held for a finalize"
+        );
         assert_eq!(markers[0].game_time_s, 210.5);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -3355,11 +3528,21 @@ mod tests {
     }
 
     fn with_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout()
     }
 
     fn without_discord() -> crate::recorder::audio::AudioLayout {
-        crate::recorder::audio::AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout()
+        crate::recorder::audio::AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout()
     }
 
     impl Recorder for ShrinkingRecorder {
@@ -3406,14 +3589,19 @@ mod tests {
     #[test]
     fn a_killed_daemon_leaves_the_audio_layout_on_the_row() {
         let dir = std::env::temp_dir().join(format!("kage-shrinking-{}", timestamp_millis()));
-        let (sup, _, _) =
-            supervisor_recording_with(Box::new(ShrinkingRecorder { dir: dir.clone(), recording: false }));
+        let (sup, _, _) = supervisor_recording_with(Box::new(ShrinkingRecorder {
+            dir: dir.clone(),
+            recording: false,
+        }));
         sup.start_recording();
 
         // The daemon dies here. No finalize, ever.
 
         let open = sup.db.unfinished_recordings().unwrap();
-        assert_eq!(layout_of(open[0].audio_tracks_json.as_deref()), with_discord());
+        assert_eq!(
+            layout_of(open[0].audio_tracks_json.as_deref()),
+            with_discord()
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3423,13 +3611,18 @@ mod tests {
     #[test]
     fn the_finalize_rewrites_the_audio_layout_the_start_stored() {
         let dir = std::env::temp_dir().join(format!("kage-shrinking-fin-{}", timestamp_millis()));
-        let (sup, _, _) =
-            supervisor_recording_with(Box::new(ShrinkingRecorder { dir: dir.clone(), recording: false }));
+        let (sup, _, _) = supervisor_recording_with(Box::new(ShrinkingRecorder {
+            dir: dir.clone(),
+            recording: false,
+        }));
         sup.start_recording();
         sup.stop_recording();
 
         let rows = sup.db.list_recordings().unwrap();
-        assert_eq!(layout_of(rows[0].audio_tracks_json.as_deref()), without_discord());
+        assert_eq!(
+            layout_of(rows[0].audio_tracks_json.as_deref()),
+            without_discord()
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3500,7 +3693,10 @@ mod tests {
         sup.on_snapshot(snapshot(0.0, &[3]), None);
         let id = sup.db.unfinished_recordings().unwrap()[0].id;
         let live = sup.db.get_markers(id).unwrap()[0].video_time_s;
-        assert_eq!(live, 210.5, "the 1:1 fallback, which is all there is to go on");
+        assert_eq!(
+            live, 210.5,
+            "the 1:1 fallback, which is all there is to go on"
+        );
 
         // Now the clock jumps to 30s while barely any capture time has
         // passed, which proves an offset of about -30.
@@ -3617,7 +3813,10 @@ mod tests {
         sup.on_snapshot(snapshot(210.5, &[3]), None);
         let id = sup.db.unfinished_recordings().unwrap()[0].id;
         let live = sup.db.get_samples(id).unwrap()[0].video_time_s;
-        assert_eq!(live, 210.5, "the 1:1 fallback, which is all there is to go on");
+        assert_eq!(
+            live, 210.5,
+            "the 1:1 fallback, which is all there is to go on"
+        );
 
         // The clock advances while capture has barely run, which proves that
         // game second 211.5 is the start of this video rather than 211 seconds
@@ -3690,7 +3889,11 @@ mod tests {
         sup.on_snapshot(snapshot(1500.5, &later), None);
 
         let live = sup.db.get_markers(id).unwrap();
-        assert_eq!(live.len(), 1, "only the event this recording saw happen: {live:?}");
+        assert_eq!(
+            live.len(),
+            1,
+            "only the event this recording saw happen: {live:?}"
+        );
         assert_eq!(live[0].kind, "baron");
         // Game time 1500 is 0.5s before the poll that landed 900s into
         // capture. Within a second because `elapsed_s` is a real clock.
@@ -3784,7 +3987,10 @@ mod tests {
         assert_eq!(open[0].kda_k, Some(3));
         assert_eq!(open[0].kda_d, Some(1));
         assert_eq!(open[0].kda_a, Some(2));
-        assert_eq!(open[0].win, None, "the game had not ended, so it is not a loss");
+        assert_eq!(
+            open[0].win, None,
+            "the game had not ended, so it is not a loss"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3811,8 +4017,15 @@ mod tests {
             live_client::scoreboard(&fixture_snapshot("mid-game")).as_ref(),
             "the whole scoreboard the poll produced, not a summary of it"
         );
-        let us = board.players.iter().find(|p| p.is_us).expect("we are on it");
-        assert!(!us.items.is_empty(), "items are what the recovered card was missing");
+        let us = board
+            .players
+            .iter()
+            .find(|p| p.is_us)
+            .expect("we are on it");
+        assert!(
+            !us.items.is_empty(),
+            "items are what the recovered card was missing"
+        );
         assert_eq!(open[0].cs, Some(us.cs), "the column and the blob agree");
 
         std::fs::remove_dir_all(&dir).ok();
@@ -3837,8 +4050,15 @@ mod tests {
         sup.on_snapshot(snapshot, Some(Arc::clone(&raw)));
 
         let id = sup.db.unfinished_recordings().unwrap()[0].id;
-        let kept = sup.db.get_document(id, db::documents::DocumentKind::Live).unwrap();
-        assert_eq!(kept.as_deref(), Some(&*raw), "byte for byte, not re-serialised");
+        let kept = sup
+            .db
+            .get_document(id, db::documents::DocumentKind::Live)
+            .unwrap();
+        assert_eq!(
+            kept.as_deref(),
+            Some(&*raw),
+            "byte for byte, not re-serialised"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3852,7 +4072,10 @@ mod tests {
         let (snapshot, raw) = paired_live();
         sup.on_snapshot(snapshot, Some(Arc::clone(&raw)));
         let (empty, _) = paired_live();
-        let empty = AllGameData { all_players: Vec::new(), ..empty };
+        let empty = AllGameData {
+            all_players: Vec::new(),
+            ..empty
+        };
         sup.on_snapshot(empty, Some(Arc::from("{\"allPlayers\": []}")));
 
         let guard = sup.session.lock().unwrap();
@@ -3871,12 +4094,16 @@ mod tests {
         let (sup, dir) = test_supervisor();
         sup.start_recording();
         sup.on_snapshot(fixture_snapshot("mid-game"), None);
-        let before = sup.db.unfinished_recordings().unwrap()[0].scoreboard_json.clone();
+        let before = sup.db.unfinished_recordings().unwrap()[0]
+            .scoreboard_json
+            .clone();
         assert!(before.is_some());
 
         sup.on_snapshot(fixture_snapshot("unmatched"), None);
 
-        let after = sup.db.unfinished_recordings().unwrap()[0].scoreboard_json.clone();
+        let after = sup.db.unfinished_recordings().unwrap()[0]
+            .scoreboard_json
+            .clone();
         assert_eq!(after, before);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -3916,7 +4143,11 @@ mod tests {
         assert_eq!(first.champion.as_deref(), Some("Ahri"));
 
         session.ingest(&fixture_snapshot("mid-game"), 2.0);
-        assert_eq!(session.live_row(), first, "the same payload, so nothing to write");
+        assert_eq!(
+            session.live_row(),
+            first,
+            "the same payload, so nothing to write"
+        );
 
         session.ingest(&fixture_snapshot("won"), 3.0);
         assert_ne!(session.live_row(), first, "the outcome arrived");
@@ -4003,7 +4234,11 @@ mod tests {
 
         sup.stop_recording();
         let rows = sup.db.list_recordings().unwrap();
-        assert_eq!(rows[0].game_id, Some(5147823901), "and so does the finalize");
+        assert_eq!(
+            rows[0].game_id,
+            Some(5147823901),
+            "and so does the finalize"
+        );
         assert_eq!(rows[0].queue, Some(420));
 
         std::fs::remove_dir_all(&dir).ok();
@@ -4027,7 +4262,11 @@ mod tests {
 
         let rows = sup.db.list_recordings().unwrap();
         assert_eq!(rows[0].game_id, Some(7));
-        assert_eq!(rows[0].queue, Some(0), "a custom game's queue id is zero, not absent");
+        assert_eq!(
+            rows[0].queue,
+            Some(0),
+            "a custom game's queue id is zero, not absent"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -4194,7 +4433,11 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
         let requester: SettleRequester = Box::new(move |request| {
-            if let SettleRequest::Finalized { recording_id, summary } = request {
+            if let SettleRequest::Finalized {
+                recording_id,
+                summary,
+            } = request
+            {
                 sink.lock().unwrap().push((recording_id, summary));
             }
         });
@@ -4357,8 +4600,14 @@ mod tests {
             .status()
             .last_finalized
             .expect("quitting mid-recording must still write the row");
-        assert!(finalized.recording_id.is_some(), "DB write should have succeeded");
-        assert!(sup.session.lock().unwrap().is_none(), "session should be cleared");
+        assert!(
+            finalized.recording_id.is_some(),
+            "DB write should have succeeded"
+        );
+        assert!(
+            sup.session.lock().unwrap().is_none(),
+            "session should be cleared"
+        );
 
         // Same finalize path, so the duration must survive the tray's Quit too.
         let rows = sup.db.list_recordings().unwrap();
@@ -4377,7 +4626,14 @@ mod tests {
             .create_objective("ward at 2:45", db::review::ObjectiveCategory::Macro, 0)
             .unwrap();
         sup.start_recording();
-        let game_id = sup.session.lock().unwrap().as_ref().unwrap().game_id.expect("a game");
+        let game_id = sup
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .game_id
+            .expect("a game");
         let review = sup.db.get_game_review(game_id).unwrap().unwrap();
         assert!(review.game.block_id.is_some());
         assert_eq!(review.objectives[0].objective_id, objective.id);
@@ -4398,13 +4654,32 @@ mod tests {
     fn a_session_without_a_game_id_completes_the_recordings_game_not_a_new_one() {
         let (sup, dir) = test_supervisor();
         sup.start_recording();
-        let opened = sup.session.lock().unwrap().as_mut().unwrap().game_id.take().unwrap();
+        let opened = sup
+            .session
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .game_id
+            .take()
+            .unwrap();
 
         sup.stop_recording();
 
         let recording_id = sup.status().last_finalized.unwrap().recording_id.unwrap();
-        assert_eq!(sup.db.ensure_game_for_recording(recording_id).unwrap(), opened);
-        assert!(sup.db.get_game_review(opened).unwrap().unwrap().game.ended_at.is_some());
+        assert_eq!(
+            sup.db.ensure_game_for_recording(recording_id).unwrap(),
+            opened
+        );
+        assert!(
+            sup.db
+                .get_game_review(opened)
+                .unwrap()
+                .unwrap()
+                .game
+                .ended_at
+                .is_some()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -4437,11 +4712,20 @@ mod tests {
         assert_eq!(unfinished.len(), 1);
         assert_eq!(unfinished[0].id, opened);
         let live = sup.db.get_markers(opened).unwrap();
-        assert_eq!((live.len(), live[0].game_time_s), (1, 210.5), "the live marker is as it was");
+        assert_eq!(
+            (live.len(), live[0].game_time_s),
+            (1, 210.5),
+            "the live marker is as it was"
+        );
 
         let events = seen.lock().unwrap();
         let library = events.iter().position(|e| {
-            matches!(e, ContractEvent::LibraryChanged { reason: LibraryChangeReason::Finalized })
+            matches!(
+                e,
+                ContractEvent::LibraryChanged {
+                    reason: LibraryChangeReason::Finalized
+                }
+            )
         });
         let stopped = events.iter().position(|e| {
             matches!(
@@ -4479,11 +4763,12 @@ mod tests {
     /// makes `std::thread::scope` panic itself.
     fn panic_holding(f: impl FnOnce() + Send) {
         std::thread::scope(|scope| {
-            let _ = scope.spawn(|| {
-                f();
-                panic!("a panic while holding the locks, on purpose");
-            })
-            .join();
+            let _ = scope
+                .spawn(|| {
+                    f();
+                    panic!("a panic while holding the locks, on purpose");
+                })
+                .join();
         });
     }
 
@@ -4531,7 +4816,10 @@ mod tests {
         assert!(sup.note_poisoned(Lock::Session));
         assert!(!sup.note_poisoned(Lock::Session));
         assert!(!sup.note_poisoned(Lock::Session));
-        assert!(sup.note_poisoned(Lock::Recorder), "another lock is its own first");
+        assert!(
+            sup.note_poisoned(Lock::Recorder),
+            "another lock is its own first"
+        );
         assert!(!sup.note_poisoned(Lock::Recorder));
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -4567,8 +4855,9 @@ mod tests {
     #[test]
     fn the_capture_loss_check_still_runs_on_a_poisoned_recorder_nobody_holds() {
         let asked = Arc::new(AtomicUsize::new(0));
-        let (sup, _seen, _told) =
-            supervisor_recording_with(Box::new(AskedRecorder { asked: Arc::clone(&asked) }));
+        let (sup, _seen, _told) = supervisor_recording_with(Box::new(AskedRecorder {
+            asked: Arc::clone(&asked),
+        }));
         panic_holding(|| {
             let _recorder = sup.recorder.lock().unwrap();
             panic!("poisons the recorder");
@@ -4577,7 +4866,11 @@ mod tests {
 
         sup.check_capture_lost(false);
 
-        assert_eq!(asked.load(Ordering::Relaxed), 1, "it was asked, not skipped as busy");
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            1,
+            "it was asked, not skipped as busy"
+        );
         assert!(sup.recorder.is_poisoned(), "the flag is left set");
         assert!(!sup.note_poisoned(Lock::Recorder), "`try_lock` noted it");
     }
@@ -4594,7 +4887,9 @@ mod tests {
                 let me = Arc::clone(&me);
                 let free = Arc::clone(&free);
                 Box::new(move |event| {
-                    let Some(sup) = me.get().and_then(Weak::upgrade) else { return };
+                    let Some(sup) = me.get().and_then(Weak::upgrade) else {
+                        return;
+                    };
                     let all_free = sup.machine.try_lock().is_ok()
                         && sup.last_finalized.try_lock().is_ok()
                         && sup.session.try_lock().is_ok()
@@ -4612,7 +4907,10 @@ mod tests {
         sup.stop_recording();
 
         let free = free.lock().unwrap();
-        assert!(free.iter().any(|(finalized, _)| *finalized), "the finalize was told");
+        assert!(
+            free.iter().any(|(finalized, _)| *finalized),
+            "the finalize was told"
+        );
         assert!(free.iter().all(|(_, all_free)| *all_free), "{free:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -4646,7 +4944,10 @@ mod tests {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                ContractEvent::LcuPhase { phase, client_present } => Some((phase.clone(), *client_present)),
+                ContractEvent::LcuPhase {
+                    phase,
+                    client_present,
+                } => Some((phase.clone(), *client_present)),
                 _ => None,
             })
             .collect();

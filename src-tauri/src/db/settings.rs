@@ -3,9 +3,9 @@
 use super::{Db, DbError};
 use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
 use crate::recorder::audio::AudioPreset;
-use crate::recorder::video::{VideoQuality, VIDEO_QUALITY_KEY};
+use crate::recorder::video::{VIDEO_QUALITY_KEY, VideoQuality};
 use crate::warn;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
 /// `settings_kv` key holding the JSON `AudioPreset`. Lives in the same
@@ -111,7 +111,12 @@ impl Db {
             .optional()?;
         Ok(raw.filter(|v| !v.is_empty()).and_then(|json| {
             serde_json::from_str(&json)
-                .map_err(|e| warn!("db", "unreadable {CAPTURE_CHECK_KEY} value ({e}), ignoring it"))
+                .map_err(|e| {
+                    warn!(
+                        "db",
+                        "unreadable {CAPTURE_CHECK_KEY} value ({e}), ignoring it"
+                    )
+                })
                 .ok()
         }))
     }

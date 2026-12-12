@@ -1,6 +1,6 @@
-use super::*;
 use super::settings::AUDIO_PRESET_KEY;
 use super::settle_states::set_settle_states_in;
+use super::*;
 use crate::recorder::audio::AudioPreset;
 
 /// A database written by a *newer* build must be refused with a
@@ -18,7 +18,10 @@ fn refuses_a_schema_from_a_newer_build() {
     conn.pragma_update(None, "user_version", ahead).unwrap();
 
     match Db::init(&mut conn) {
-        Err(DbError::SchemaTooNew { found, expected: known }) => {
+        Err(DbError::SchemaTooNew {
+            found,
+            expected: known,
+        }) => {
             assert_eq!(found, ahead);
             assert_eq!(known, *expected);
         }
@@ -51,7 +54,10 @@ const BEFORE_THEME_REMOVAL: usize = 22;
 #[test]
 fn the_stored_theme_is_deleted_and_every_other_preference_stays() {
     let mut conn = Connection::open_in_memory().unwrap();
-    MIGRATIONS.0.to_version(&mut conn, BEFORE_THEME_REMOVAL).unwrap();
+    MIGRATIONS
+        .0
+        .to_version(&mut conn, BEFORE_THEME_REMOVAL)
+        .unwrap();
     conn.execute_batch(
         "INSERT INTO settings_kv (key, value) VALUES
             ('theme', '\"light\"'), ('defaultSort', '\"oldest\"'), ('closeAction', '\"hide\"');",
@@ -60,7 +66,9 @@ fn the_stored_theme_is_deleted_and_every_other_preference_stays() {
 
     Db::init(&mut conn).unwrap();
 
-    let mut stmt = conn.prepare("SELECT key, value FROM settings_kv ORDER BY key").unwrap();
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM settings_kv ORDER BY key")
+        .unwrap();
     let rows: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
@@ -73,7 +81,9 @@ fn the_stored_theme_is_deleted_and_every_other_preference_stays() {
             ("defaultSort".to_string(), "\"oldest\"".to_string()),
         ]
     );
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(version, MIGRATIONS.1);
 }
 
@@ -94,8 +104,15 @@ fn marker(kind: &str, game_time_s: f64) -> NewMarker {
 fn a_begun_recording_carries_its_layout_until_the_finalize_replaces_it() {
     let db = Db::open_temporary().unwrap();
     let begun = r#"{"sources":[],"tracks":[{"label":"Everything","sources":[]}]}"#;
-    let id = db.begin_recording("C:/vods/layout.mp4", 1_000, Some(begun)).unwrap();
-    assert_eq!(db.unfinished_recordings().unwrap()[0].audio_tracks_json.as_deref(), Some(begun));
+    let id = db
+        .begin_recording("C:/vods/layout.mp4", 1_000, Some(begun))
+        .unwrap();
+    assert_eq!(
+        db.unfinished_recordings().unwrap()[0]
+            .audio_tracks_json
+            .as_deref(),
+        Some(begun)
+    );
 
     let finished = r#"{"sources":[],"tracks":[]}"#;
     db.finish_recording(
@@ -109,7 +126,14 @@ fn a_begun_recording_carries_its_layout_until_the_finalize_replaces_it() {
         },
     )
     .unwrap();
-    assert_eq!(db.get_recording(id).unwrap().unwrap().audio_tracks_json.as_deref(), Some(finished));
+    assert_eq!(
+        db.get_recording(id)
+            .unwrap()
+            .unwrap()
+            .audio_tracks_json
+            .as_deref(),
+        Some(finished)
+    );
 }
 
 /// Recovery fills a missing layout and never replaces one the start
@@ -120,13 +144,47 @@ fn recovery_fills_a_missing_layout_but_keeps_a_stored_one() {
     let stored = r#"{"sources":[],"tracks":[{"label":"Game","sources":[]}]}"#;
     let guessed = r#"{"sources":[],"tracks":[{"label":"Track 1","sources":[]}]}"#;
 
-    let kept = db.begin_recording("C:/vods/kept.mp4", 1_000, Some(stored)).unwrap();
-    db.recover_recording(kept, None, 1, 2_000, Some(guessed), &crate::settle::States::SETTLED).unwrap();
-    assert_eq!(db.get_recording(kept).unwrap().unwrap().audio_tracks_json.as_deref(), Some(stored));
+    let kept = db
+        .begin_recording("C:/vods/kept.mp4", 1_000, Some(stored))
+        .unwrap();
+    db.recover_recording(
+        kept,
+        None,
+        1,
+        2_000,
+        Some(guessed),
+        &crate::settle::States::SETTLED,
+    )
+    .unwrap();
+    assert_eq!(
+        db.get_recording(kept)
+            .unwrap()
+            .unwrap()
+            .audio_tracks_json
+            .as_deref(),
+        Some(stored)
+    );
 
-    let filled = db.begin_recording("C:/vods/filled.mp4", 1_000, None).unwrap();
-    db.recover_recording(filled, None, 1, 2_000, Some(guessed), &crate::settle::States::SETTLED).unwrap();
-    assert_eq!(db.get_recording(filled).unwrap().unwrap().audio_tracks_json.as_deref(), Some(guessed));
+    let filled = db
+        .begin_recording("C:/vods/filled.mp4", 1_000, None)
+        .unwrap();
+    db.recover_recording(
+        filled,
+        None,
+        1,
+        2_000,
+        Some(guessed),
+        &crate::settle::States::SETTLED,
+    )
+    .unwrap();
+    assert_eq!(
+        db.get_recording(filled)
+            .unwrap()
+            .unwrap()
+            .audio_tracks_json
+            .as_deref(),
+        Some(guessed)
+    );
 }
 
 /// A path reused by a new recording takes that recording's layout, and
@@ -135,18 +193,30 @@ fn recovery_fills_a_missing_layout_but_keeps_a_stored_one() {
 fn beginning_over_an_old_row_replaces_its_layout() {
     let db = Db::open_temporary().unwrap();
     let old = r#"{"sources":[],"tracks":[{"label":"Game","sources":[]}]}"#;
-    let first = db.begin_recording("C:/vods/reused.mp4", 1_000, Some(old)).unwrap();
-    let second = db.begin_recording("C:/vods/reused.mp4", 5_000, None).unwrap();
+    let first = db
+        .begin_recording("C:/vods/reused.mp4", 1_000, Some(old))
+        .unwrap();
+    let second = db
+        .begin_recording("C:/vods/reused.mp4", 5_000, None)
+        .unwrap();
     assert_eq!(first, second, "the same row");
-    assert_eq!(db.unfinished_recordings().unwrap()[0].audio_tracks_json, None);
+    assert_eq!(
+        db.unfinished_recordings().unwrap()[0].audio_tracks_json,
+        None
+    );
 }
 
 #[test]
 fn a_begun_recording_is_hidden_until_it_is_finished() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-1.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-1.mp4", 1_000, None)
+        .unwrap();
 
-    assert!(db.list_recordings().unwrap().is_empty(), "not a library entry yet");
+    assert!(
+        db.list_recordings().unwrap().is_empty(),
+        "not a library entry yet"
+    );
     let open = db.unfinished_recordings().unwrap();
     assert_eq!(open.len(), 1);
     // No `finished_at` assertion: the column is not on `RecordingRow`,
@@ -183,7 +253,9 @@ fn a_begun_recording_is_hidden_until_it_is_finished() {
 #[test]
 fn finishing_by_id_follows_a_path_that_changed() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/predicted.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/predicted.mp4", 1_000, None)
+        .unwrap();
     db.insert_markers(id, &[marker("kill", 210.5)]).unwrap();
 
     db.finish_recording(
@@ -215,7 +287,9 @@ fn finishing_by_id_follows_a_path_that_changed() {
 #[test]
 fn finishing_removes_a_row_reconcile_imported_for_the_same_file() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-3.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-3.mp4", 1_000, None)
+        .unwrap();
     db.insert_markers(id, &[marker("kill", 210.5)]).unwrap();
 
     // Reconcile, mid-game, importing the growing file under a path that
@@ -247,7 +321,11 @@ fn finishing_removes_a_row_reconcile_imported_for_the_same_file() {
     let rows = db.list_recordings().unwrap();
     assert_eq!(rows.len(), 1, "the guessed row gave way to the real one");
     assert_eq!(rows[0].id, id);
-    assert_eq!(rows[0].duration_s, Some(1800.0), "the session clock, not the probe");
+    assert_eq!(
+        rows[0].duration_s,
+        Some(1800.0),
+        "the session clock, not the probe"
+    );
     assert_eq!(db.get_markers(id).unwrap().len(), 1);
 }
 
@@ -267,23 +345,34 @@ fn beginning_reclaims_a_row_that_already_holds_the_path() {
         })
         .unwrap();
 
-    let id = db.begin_recording("C:/vods/recording-4.mp4", 9_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-4.mp4", 9_000, None)
+        .unwrap();
     assert_eq!(id, existing, "reclaimed, not duplicated");
-    assert!(db.list_recordings().unwrap().is_empty(), "hidden again while it records");
+    assert!(
+        db.list_recordings().unwrap().is_empty(),
+        "hidden again while it records"
+    );
     assert_eq!(db.unfinished_recordings().unwrap()[0].started_at, 9_000);
 }
 
 #[test]
 fn deleting_markers_leaves_the_recording_alone() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5.mp4", 1_000, None)
+        .unwrap();
     db.insert_markers(id, &[marker("kill", 10.0), marker("death", 20.0)])
         .unwrap();
     assert_eq!(db.get_markers(id).unwrap().len(), 2);
 
     db.delete_markers(id).unwrap();
     assert!(db.get_markers(id).unwrap().is_empty());
-    assert_eq!(db.unfinished_recordings().unwrap().len(), 1, "the row is still there");
+    assert_eq!(
+        db.unfinished_recordings().unwrap().len(),
+        1,
+        "the row is still there"
+    );
 }
 
 /// The samples' half of the same rule. The finalize clears the curve it
@@ -292,14 +381,20 @@ fn deleting_markers_leaves_the_recording_alone() {
 #[test]
 fn deleting_samples_leaves_the_recording_alone() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5a.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5a.mp4", 1_000, None)
+        .unwrap();
     db.insert_samples(id, &[sample(10.0, 100.0, 1), sample(20.0, 200.0, 2)])
         .unwrap();
     assert_eq!(db.get_samples(id).unwrap().len(), 2);
 
     db.delete_samples(id).unwrap();
     assert!(db.get_samples(id).unwrap().is_empty());
-    assert_eq!(db.unfinished_recordings().unwrap().len(), 1, "the row is still there");
+    assert_eq!(
+        db.unfinished_recordings().unwrap().len(),
+        1,
+        "the row is still there"
+    );
 }
 
 /// The live summary writes the row it owns, without merging. Unlike
@@ -310,7 +405,9 @@ fn deleting_samples_leaves_the_recording_alone() {
 #[test]
 fn the_live_summary_overwrites_rather_than_merging() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5b.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5b.mp4", 1_000, None)
+        .unwrap();
 
     db.update_live_summary(
         id,
@@ -353,7 +450,9 @@ fn the_live_summary_overwrites_rather_than_merging() {
 #[test]
 fn the_live_summary_carries_the_game_identity() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5d.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5d.mp4", 1_000, None)
+        .unwrap();
     db.update_live_summary(
         id,
         &LiveMatch {
@@ -376,7 +475,9 @@ fn the_live_summary_carries_the_game_identity() {
 #[test]
 fn a_recovered_row_with_an_id_is_still_a_candidate_and_carries_it() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5e.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5e.mp4", 1_000, None)
+        .unwrap();
     db.update_live_summary(
         id,
         &LiveMatch {
@@ -388,7 +489,15 @@ fn a_recovered_row_with_an_id_is_still_a_candidate_and_carries_it() {
     )
     .unwrap();
     // The daemon restarts and finishes the abandoned row from the file.
-    db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
+    db.recover_recording(
+        id,
+        Some(42.0),
+        4_096,
+        5_000,
+        None,
+        &crate::settle::States::SETTLED,
+    )
+    .unwrap();
 
     let candidates = db.recordings_missing_metadata().unwrap();
     assert_eq!(candidates.len(), 1, "role, patch and win are still missing");
@@ -405,7 +514,9 @@ fn a_recovered_row_with_an_id_is_still_a_candidate_and_carries_it() {
 #[test]
 fn the_live_summary_carries_the_scoreboard_through_a_recovery() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5f.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5f.mp4", 1_000, None)
+        .unwrap();
     db.update_live_summary(
         id,
         &LiveMatch {
@@ -417,7 +528,15 @@ fn the_live_summary_carries_the_scoreboard_through_a_recovery() {
     )
     .unwrap();
     // The daemon is killed; the next one finishes the row from the file.
-    db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
+    db.recover_recording(
+        id,
+        Some(42.0),
+        4_096,
+        5_000,
+        None,
+        &crate::settle::States::SETTLED,
+    )
+    .unwrap();
 
     let row = db.get_recording(id).unwrap().unwrap();
     assert_eq!(row.scoreboard_json.as_deref(), Some(r#"{"players":[]}"#));
@@ -430,7 +549,9 @@ fn the_live_summary_carries_the_scoreboard_through_a_recovery() {
 #[test]
 fn the_live_summary_does_not_put_the_row_in_the_library() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-5c.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-5c.mp4", 1_000, None)
+        .unwrap();
     db.update_live_summary(
         id,
         &LiveMatch {
@@ -450,9 +571,19 @@ fn the_live_summary_does_not_put_the_row_in_the_library() {
 #[test]
 fn recovering_a_row_sets_only_what_the_file_knows() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/recording-6.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/recording-6.mp4", 1_000, None)
+        .unwrap();
 
-    db.recover_recording(id, Some(42.0), 4_096, 5_000, None, &crate::settle::States::SETTLED).unwrap();
+    db.recover_recording(
+        id,
+        Some(42.0),
+        4_096,
+        5_000,
+        None,
+        &crate::settle::States::SETTLED,
+    )
+    .unwrap();
 
     let rows = db.list_recordings().unwrap();
     assert_eq!(rows.len(), 1);
@@ -714,7 +845,10 @@ fn get_ui_prefs_returns_every_pref_and_starts_empty() {
 
     let prefs = db.get_ui_prefs().unwrap();
     assert_eq!(prefs.get("theme").map(String::as_str), Some("dark"));
-    assert_eq!(prefs.get("defaultSort").map(String::as_str), Some("champion"));
+    assert_eq!(
+        prefs.get("defaultSort").map(String::as_str),
+        Some("champion")
+    );
 }
 
 #[test]
@@ -765,7 +899,11 @@ fn an_unrecognised_or_empty_video_quality_is_standard() {
     let db = Db::open_temporary().unwrap();
     for value in ["", "high", "Sharper"] {
         db.set_ui_pref("videoQuality", value).unwrap();
-        assert_eq!(db.get_video_quality().unwrap(), VideoQuality::Standard, "{value:?}");
+        assert_eq!(
+            db.get_video_quality().unwrap(),
+            VideoQuality::Standard,
+            "{value:?}"
+        );
     }
 }
 
@@ -779,7 +917,10 @@ fn a_capture_backend_row_from_an_earlier_release_is_inert() {
     db.set_ui_pref("capture_backend", "libobs").unwrap();
     assert_eq!(db.get_audio_preset().unwrap(), AudioPreset::Game);
     assert_eq!(
-        db.get_ui_prefs().unwrap().get("capture_backend").map(String::as_str),
+        db.get_ui_prefs()
+            .unwrap()
+            .get("capture_backend")
+            .map(String::as_str),
         Some("libobs")
     );
 }
@@ -787,7 +928,12 @@ fn a_capture_backend_row_from_an_earlier_release_is_inert() {
 #[test]
 fn audio_tracks_json_round_trips_through_insert_and_list() {
     let db = Db::open_temporary().unwrap();
-    let layout = AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+    let layout = AudioPreset::GameMic {
+        mic_device_id: None,
+        mic_name: None,
+        mic_container_id: None,
+    }
+    .layout();
     let json = serde_json::to_string(&layout).unwrap();
 
     db.insert_recording(&NewRecording {
@@ -814,8 +960,15 @@ fn audio_tracks_json_round_trips_through_insert_and_list() {
 #[test]
 fn a_rescan_upsert_cannot_erase_a_known_audio_layout() {
     let db = Db::open_temporary().unwrap();
-    let json = serde_json::to_string(&AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout())
-        .unwrap();
+    let json = serde_json::to_string(
+        &AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout(),
+    )
+    .unwrap();
 
     let id = db
         .insert_recording(&NewRecording {
@@ -976,14 +1129,25 @@ fn a_platform_is_written_replaced_and_never_erased_by_a_none() {
     let write = |platform: Option<&str>| {
         db.update_match_metadata(
             id,
-            &MatchMetadata { platform: platform.map(str::to_string), ..Default::default() },
+            &MatchMetadata {
+                platform: platform.map(str::to_string),
+                ..Default::default()
+            },
         )
         .unwrap();
         db.get_recording(id).unwrap().unwrap().platform
     };
     assert_eq!(write(Some("OC1")).as_deref(), Some("OC1"));
-    assert_eq!(write(None).as_deref(), Some("OC1"), "a None does not erase it");
-    assert_eq!(write(Some("EUW1")).as_deref(), Some("EUW1"), "the later document wins");
+    assert_eq!(
+        write(None).as_deref(),
+        Some("OC1"),
+        "a None does not erase it"
+    );
+    assert_eq!(
+        write(Some("EUW1")).as_deref(),
+        Some("EUW1"),
+        "the later document wins"
+    );
 }
 
 /// A row that lacks only a platform owes nothing: neither the summary rule
@@ -1005,7 +1169,8 @@ fn a_missing_platform_makes_a_recording_owe_nothing() {
         },
     )
     .unwrap();
-    db.write_derived_scoreboard(id, "{\"players\":[]}", Some(197), 1).unwrap();
+    db.write_derived_scoreboard(id, "{\"players\":[]}", Some(197), 1)
+        .unwrap();
 
     assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
     assert_eq!(db.list_recordings().unwrap()[0].platform, None);
@@ -1063,7 +1228,10 @@ fn a_field_the_summary_could_not_establish_does_not_null_the_column() {
 
     let row = db.get_recording(id).unwrap().unwrap();
     assert_eq!(row.win, Some(true));
-    assert_eq!((row.kda_k, row.kda_d, row.kda_a), (Some(7), Some(2), Some(5)));
+    assert_eq!(
+        (row.kda_k, row.kda_d, row.kda_a),
+        (Some(7), Some(2), Some(5))
+    );
 }
 
 /// Retention runs during the same finalize, and the user can delete a
@@ -1097,7 +1265,13 @@ fn a_recording_with_no_known_audio_layout_reads_back_as_none() {
             ..Default::default()
         })
         .unwrap();
-    assert!(db.get_recording(id).unwrap().unwrap().audio_tracks_json.is_none());
+    assert!(
+        db.get_recording(id)
+            .unwrap()
+            .unwrap()
+            .audio_tracks_json
+            .is_none()
+    );
 }
 
 #[test]
@@ -1210,7 +1384,9 @@ fn a_row_with_a_champion_and_a_result_still_needs_its_scoreboard() {
 #[test]
 fn a_recording_still_in_flight_is_not_a_candidate() {
     let db = Db::open_temporary().unwrap();
-    let id = db.begin_recording("C:/vods/in-flight.mp4", 1_000, None).unwrap();
+    let id = db
+        .begin_recording("C:/vods/in-flight.mp4", 1_000, None)
+        .unwrap();
 
     assert!(
         db.recordings_missing_metadata().unwrap().is_empty(),
@@ -1257,7 +1433,8 @@ fn a_row_with_everything_is_left_alone() {
     // "Everything" now includes a gold curve. A recording matched to a
     // game and missing one is a candidate, because the curve is written
     // by a deferred patch that an app restart can lose (#137).
-    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)]).unwrap();
+    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)])
+        .unwrap();
 
     assert!(db.recordings_missing_metadata().unwrap().is_empty());
 }
@@ -1314,7 +1491,11 @@ fn the_resume_sweep_skips_a_row_whose_first_pass_is_still_running() {
     let id = owing_row(&db, "/a.mp4", pending);
     assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
 
-    let failed = States { trim: StepState::Done, summary: StepState::Failed, ..pending };
+    let failed = States {
+        trim: StepState::Done,
+        summary: StepState::Failed,
+        ..pending
+    };
     set_settle_states_in(&db.pool.write(), id, &failed).unwrap();
     assert_eq!(db.recordings_awaiting_summary(0).unwrap(), vec![(id, 7)]);
 }
@@ -1337,23 +1518,37 @@ fn a_failed_summary_becomes_done_only_once_the_row_is_complete() {
 
     db.update_match_metadata(
         id,
-        &MatchMetadata { patch: Some("14.1".into()), ..Default::default() },
+        &MatchMetadata {
+            patch: Some("14.1".into()),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(db.summary_complete(id).unwrap());
     assert!(db.complete_failed_summary(id).unwrap());
     assert_eq!(summary_state(&db), StepState::Done);
-    assert!(!db.complete_failed_summary(id).unwrap(), "a done state is left alone");
-    assert!(!db.summary_complete(id + 100).unwrap(), "a recording that is gone");
+    assert!(
+        !db.complete_failed_summary(id).unwrap(),
+        "a done state is left alone"
+    );
+    assert!(
+        !db.summary_complete(id + 100).unwrap(),
+        "a recording that is gone"
+    );
 }
 
 #[test]
 fn a_row_from_before_the_settle_columns_reads_as_settled() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
     let (migrations, latest) = &*MIGRATIONS;
-    migrations.to_version(&mut conn, (*latest - 1) as usize).unwrap();
-    conn.execute("INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)", [])
+    migrations
+        .to_version(&mut conn, (*latest - 1) as usize)
         .unwrap();
+    conn.execute(
+        "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)",
+        [],
+    )
+    .unwrap();
 
     Db::init(&mut conn).unwrap();
 
@@ -1364,7 +1559,14 @@ fn a_row_from_before_the_settle_columns_reads_as_settled() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(states, ("not_needed".into(), "not_needed".into(), "not_needed".into()));
+    assert_eq!(
+        states,
+        (
+            "not_needed".into(),
+            "not_needed".into(),
+            "not_needed".into()
+        )
+    );
     let refused = conn.execute("UPDATE recordings SET trim_state = 'running'", []);
     assert!(refused.is_err(), "a state outside the four is refused");
 }
@@ -1376,14 +1578,21 @@ fn a_trim_that_lands_records_itself_as_done_in_the_same_transaction() {
     let id = owing_row(
         &db,
         "/a.mp4",
-        States { remux: StepState::Done, trim: StepState::Pending, summary: StepState::NotNeeded },
+        States {
+            remux: StepState::Done,
+            trim: StepState::Pending,
+            summary: StepState::NotNeeded,
+        },
     );
     assert_eq!(db.unsettled_recordings().unwrap(), vec![id]);
     assert_eq!(db.pending_trim_paths().unwrap(), vec!["/a.mp4".to_string()]);
 
     db.apply_trim(id, 10.0, 50.0, 1_000).unwrap();
 
-    assert_eq!(db.settle_row(id).unwrap().unwrap().states.trim, StepState::Done);
+    assert_eq!(
+        db.settle_row(id).unwrap().unwrap().states.trim,
+        StepState::Done
+    );
     assert!(db.unsettled_recordings().unwrap().is_empty());
     assert!(db.pending_trim_paths().unwrap().is_empty());
 }
@@ -1426,9 +1635,14 @@ fn the_resume_sweep_leaves_a_finished_recording_alone() {
     // The live poller ran, so there is an alignment to draw a curve
     // through, and the curve is what is still owed.
     db.insert_samples(1, &[live_sample(30.0)]).unwrap();
-    assert_eq!(db.recordings_awaiting_summary(0).unwrap().len(), 1, "no curve yet");
+    assert_eq!(
+        db.recordings_awaiting_summary(0).unwrap().len(),
+        1,
+        "no curve yet"
+    );
 
-    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)]).unwrap();
+    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)])
+        .unwrap();
     assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
 }
 
@@ -1464,7 +1678,8 @@ fn the_resume_sweep_does_not_wait_for_what_a_practice_tool_game_never_has() {
         ..Default::default()
     })
     .unwrap();
-    db.insert_samples(1, &[live_sample(30.0), live_sample(31.0)]).unwrap();
+    db.insert_samples(1, &[live_sample(30.0), live_sample(31.0)])
+        .unwrap();
 
     assert!(db.recordings_awaiting_summary(0).unwrap().is_empty());
 }
@@ -1487,7 +1702,8 @@ fn the_resume_sweep_waits_for_match_history_to_answer() {
         ..Default::default()
     })
     .unwrap();
-    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)]).unwrap();
+    db.replace_gold_samples(1, &[gold_sample(60.0, 100.0)])
+        .unwrap();
 
     assert_eq!(db.recordings_awaiting_summary(0).unwrap(), vec![(1, 7)]);
 }
@@ -1569,12 +1785,22 @@ fn replacing_a_scoreboard_overwrites_one_that_is_already_there() {
     .unwrap();
 
     // The fill-only writer refuses, which is what it is for.
-    assert!(!db.fill_scoreboard(1, r#"{"from":"lcu"}"#, Some(262)).unwrap());
-    assert!(db.replace_scoreboard(1, r#"{"from":"lcu"}"#, Some(262)).unwrap());
+    assert!(
+        !db.fill_scoreboard(1, r#"{"from":"lcu"}"#, Some(262))
+            .unwrap()
+    );
+    assert!(
+        db.replace_scoreboard(1, r#"{"from":"lcu"}"#, Some(262))
+            .unwrap()
+    );
 
     let row = db.get_recording(1).unwrap().unwrap();
     assert_eq!(row.scoreboard_json.as_deref(), Some(r#"{"from":"lcu"}"#));
-    assert_eq!(row.cs, Some(262), "the settled figure wins over the live one");
+    assert_eq!(
+        row.cs,
+        Some(262),
+        "the settled figure wins over the live one"
+    );
 }
 
 /// `cs` coalesces the opposite way round from `fill_scoreboard`, and a
@@ -1648,7 +1874,8 @@ fn the_backfill_does_not_ask_a_practice_tool_game_for_a_gold_curve() {
         ..Default::default()
     })
     .unwrap();
-    db.insert_samples(1, &[live_sample(30.0), live_sample(31.0)]).unwrap();
+    db.insert_samples(1, &[live_sample(30.0), live_sample(31.0)])
+        .unwrap();
 
     let candidates = db.recordings_missing_metadata().unwrap();
     assert_eq!(candidates.len(), 1, "scanned for the role it never has");
@@ -1789,7 +2016,11 @@ fn get_samples_returns_them_ordered_by_video_time() {
     // graph renderer walks the series assuming monotonic time.
     let id = recording_with_samples(
         &db,
-        &[sample(30.0, 900.0, 2), sample(10.0, 100.0, 0), sample(20.0, -400.0, -1)],
+        &[
+            sample(30.0, 900.0, 2),
+            sample(10.0, 100.0, 0),
+            sample(20.0, -400.0, -1),
+        ],
     );
 
     let rows = db.get_samples(id).unwrap();
@@ -1853,7 +2084,6 @@ fn deleting_recording_cascades_to_its_samples() {
     assert_eq!(count, 0);
 }
 
-
 /// `fill_ranked` fills and never overwrites.
 ///
 /// The first write is the one taken closest to the game; every later one
@@ -1861,16 +2091,22 @@ fn deleting_recording_cascades_to_its_samples() {
 #[test]
 fn a_rank_is_written_once_and_never_replaced() {
     let db = Db::open_temporary().unwrap();
-    let id = db.insert_recording(&NewRecording {
-        path: "/a.mp4".into(),
-        started_at: 1,
-        finished_at: Some(1),
-        ..Default::default()
-    }).unwrap();
+    let id = db
+        .insert_recording(&NewRecording {
+            path: "/a.mp4".into(),
+            started_at: 1,
+            finished_at: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
 
-    assert!(db.fill_ranked(id, "EMERALD", Some("III"), 38, Some(18), Some(20)).unwrap());
     assert!(
-        !db.fill_ranked(id, "DIAMOND", Some("IV"), 5, Some(80), Some(-75)).unwrap(),
+        db.fill_ranked(id, "EMERALD", Some("III"), 38, Some(18), Some(20))
+            .unwrap()
+    );
+    assert!(
+        !db.fill_ranked(id, "DIAMOND", Some("IV"), 5, Some(80), Some(-75))
+            .unwrap(),
         "a later, staler answer must not overwrite the first"
     );
 
@@ -1886,16 +2122,19 @@ fn a_rank_is_written_once_and_never_replaced() {
 #[test]
 fn a_measured_game_stores_both_ends_and_the_movement() {
     let db = Db::open_temporary().unwrap();
-    let id = db.insert_recording(&NewRecording {
-        path: "/a.mp4".into(),
-        started_at: 1,
-        finished_at: Some(1),
-        ..Default::default()
-    }).unwrap();
+    let id = db
+        .insert_recording(&NewRecording {
+            path: "/a.mp4".into(),
+            started_at: 1,
+            finished_at: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
 
     // Gold IV 98 → Gold III 8: a win worth ten, which the raw numbers
     // would have called minus ninety.
-    db.fill_ranked(id, "GOLD", Some("III"), 8, Some(98), Some(10)).unwrap();
+    db.fill_ranked(id, "GOLD", Some("III"), 8, Some(98), Some(10))
+        .unwrap();
 
     let row = db.get_recording(id).unwrap().unwrap();
     assert_eq!(row.lp_before, Some(98));
@@ -1909,14 +2148,17 @@ fn a_measured_game_stores_both_ends_and_the_movement() {
 #[test]
 fn a_game_with_no_before_keeps_its_rank_and_no_delta() {
     let db = Db::open_temporary().unwrap();
-    let id = db.insert_recording(&NewRecording {
-        path: "/a.mp4".into(),
-        started_at: 1,
-        finished_at: Some(1),
-        ..Default::default()
-    }).unwrap();
+    let id = db
+        .insert_recording(&NewRecording {
+            path: "/a.mp4".into(),
+            started_at: 1,
+            finished_at: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
 
-    db.fill_ranked(id, "EMERALD", Some("III"), 38, None, None).unwrap();
+    db.fill_ranked(id, "EMERALD", Some("III"), 38, None, None)
+        .unwrap();
 
     let row = db.get_recording(id).unwrap().unwrap();
     assert_eq!(row.tier.as_deref(), Some("EMERALD"));
@@ -1929,12 +2171,14 @@ fn a_game_with_no_before_keeps_its_rank_and_no_delta() {
 #[test]
 fn an_apex_rank_stores_no_division() {
     let db = Db::open_temporary().unwrap();
-    let id = db.insert_recording(&NewRecording {
-        path: "/a.mp4".into(),
-        started_at: 1,
-        finished_at: Some(1),
-        ..Default::default()
-    }).unwrap();
+    let id = db
+        .insert_recording(&NewRecording {
+            path: "/a.mp4".into(),
+            started_at: 1,
+            finished_at: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
 
     db.fill_ranked(id, "MASTER", None, 412, None, None).unwrap();
     let row = db.get_recording(id).unwrap().unwrap();
@@ -1950,23 +2194,34 @@ fn an_apex_rank_stores_no_division() {
 #[test]
 fn the_metadata_patch_cannot_touch_the_rank_columns() {
     let db = Db::open_temporary().unwrap();
-    let id = db.insert_recording(&NewRecording {
-        path: "/a.mp4".into(),
-        started_at: 1,
-        finished_at: Some(1),
-        ..Default::default()
-    }).unwrap();
-    db.fill_ranked(id, "GOLD", Some("II"), 44, Some(24), Some(20)).unwrap();
+    let id = db
+        .insert_recording(&NewRecording {
+            path: "/a.mp4".into(),
+            started_at: 1,
+            finished_at: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    db.fill_ranked(id, "GOLD", Some("II"), 44, Some(24), Some(20))
+        .unwrap();
 
-    db.update_match_metadata(id, &MatchMetadata {
-        win: Some(true),
-        champion: Some("Viego".into()),
-        role: Some("Jungle".into()),
-        ..Default::default()
-    }).unwrap();
+    db.update_match_metadata(
+        id,
+        &MatchMetadata {
+            win: Some(true),
+            champion: Some("Viego".into()),
+            role: Some("Jungle".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
 
     let row = db.get_recording(id).unwrap().unwrap();
-    assert_eq!(row.champion.as_deref(), Some("Viego"), "the patch still works");
+    assert_eq!(
+        row.champion.as_deref(),
+        Some("Viego"),
+        "the patch still works"
+    );
     assert_eq!(row.tier.as_deref(), Some("GOLD"), "and left the rank alone");
     assert_eq!(row.lp_after, Some(44));
 }
@@ -1982,11 +2237,17 @@ fn a_champion_the_game_got_wrong_is_corrected_from_the_id() {
 
     // What the live path wrote while possessing a Vi.
     db.correct_champion(id, "Vi").unwrap();
-    assert_eq!(db.get_recording(id).unwrap().unwrap().champion.as_deref(), Some("Vi"));
+    assert_eq!(
+        db.get_recording(id).unwrap().unwrap().champion.as_deref(),
+        Some("Vi")
+    );
 
     // What the client's own champion id resolves to.
     assert!(db.correct_champion(id, "Viego").unwrap());
-    assert_eq!(db.get_recording(id).unwrap().unwrap().champion.as_deref(), Some("Viego"));
+    assert_eq!(
+        db.get_recording(id).unwrap().unwrap().champion.as_deref(),
+        Some("Viego")
+    );
 }
 
 /// The correction is a method of its own precisely so the shared patch
@@ -2009,10 +2270,13 @@ fn the_shared_patch_still_cannot_rename_a_champion() {
     .unwrap();
 
     let row = db.get_recording(id).unwrap().unwrap();
-    assert_eq!(row.champion.as_deref(), Some("Viego"), "the backfill's path must not rename");
+    assert_eq!(
+        row.champion.as_deref(),
+        Some("Viego"),
+        "the backfill's path must not rename"
+    );
     assert_eq!(row.win, Some(true), "while still patching what it may");
 }
-
 
 #[test]
 fn the_capture_check_report_round_trips_and_a_garbled_one_reads_as_none() {

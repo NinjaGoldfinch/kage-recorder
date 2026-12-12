@@ -7,8 +7,8 @@
 
 use super::*;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TOKEN: &str = "kgd_test_secret_token_value";
@@ -37,7 +37,11 @@ struct Answer {
 }
 
 fn answer(status: u16, body: &str) -> Answer {
-    Answer { status, body: body.to_string(), headers: Vec::new() }
+    Answer {
+        status,
+        body: body.to_string(),
+        headers: Vec::new(),
+    }
 }
 
 fn me_body(name: &str) -> String {
@@ -65,7 +69,9 @@ impl Fake {
         let log = Arc::clone(&seen);
         tokio::spawn(async move {
             loop {
-                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
                 let handler = Arc::clone(&handler);
                 let log = Arc::clone(&log);
                 tokio::spawn(async move {
@@ -117,7 +123,10 @@ impl Fake {
     async fn server(me: u16, delete: u16) -> Fake {
         Fake::start(move |s| match (s.method.as_str(), s.path.as_str()) {
             ("GET", "/v1/me") if me == 200 => answer(200, &me_body("Ada")),
-            ("GET", "/v1/me") => answer(me, r#"{"error":{"code":"X","message":"no","requestId":"req1"}}"#),
+            ("GET", "/v1/me") => answer(
+                me,
+                r#"{"error":{"code":"X","message":"no","requestId":"req1"}}"#,
+            ),
             ("DELETE", "/v1/device") => answer(delete, ""),
             _ => answer(404, ""),
         })
@@ -165,7 +174,10 @@ fn stored(account: &Account) -> Option<StoredLink> {
 fn store_directly(account: &Account, base: &str, token: &str) {
     account
         .store
-        .save(&StoredLink { api_base: base.to_string(), token: DeviceToken::new(token.into()) })
+        .save(&StoredLink {
+            api_base: base.to_string(),
+            token: DeviceToken::new(token.into()),
+        })
         .unwrap();
 }
 
@@ -203,7 +215,11 @@ fn all_stored_text(db: &Db) -> Vec<String> {
     }
     #[cfg(not(feature = "devtools"))]
     {
-        db.get_ui_prefs().unwrap().into_iter().flat_map(|(k, v)| [k, v]).collect()
+        db.get_ui_prefs()
+            .unwrap()
+            .into_iter()
+            .flat_map(|(k, v)| [k, v])
+            .collect()
     }
 }
 
@@ -232,18 +248,30 @@ async fn linking_sends_the_token_and_the_version_then_stores_it() {
         point_at(&db, &fake.base);
         let account = Account::new();
 
-        let status = account.link_with_token(&db, &format!("  {TOKEN}\n")).await.unwrap();
+        let status = account
+            .link_with_token(&db, &format!("  {TOKEN}\n"))
+            .await
+            .unwrap();
 
         let seen = fake.seen();
         assert_eq!(seen.len(), 1);
-        assert_eq!((seen[0].method.as_str(), seen[0].path.as_str()), ("GET", "/v1/me"));
-        assert_eq!(seen[0].authorization.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+        assert_eq!(
+            (seen[0].method.as_str(), seen[0].path.as_str()),
+            ("GET", "/v1/me")
+        );
+        assert_eq!(
+            seen[0].authorization.as_deref(),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
         assert_eq!(seen[0].client.as_deref(), Some(env!("CARGO_PKG_VERSION")));
 
         assert!(status.linked);
         assert_eq!(status.display_name.as_deref(), Some("Ada"));
         let plan = status.plan.unwrap();
-        assert_eq!((plan.id.as_str(), plan.quota_bytes, plan.retention_days), ("free", 1000, None));
+        assert_eq!(
+            (plan.id.as_str(), plan.quota_bytes, plan.retention_days),
+            ("free", 1000, None)
+        );
         assert_eq!(status.usage.unwrap().vod_count, 3);
 
         let link = stored(&account).expect("the token is stored");
@@ -280,7 +308,9 @@ async fn nothing_returned_carries_the_token() {
         let echo = Fake::start(|_| {
             answer(
                 500,
-                &format!(r#"{{"error":{{"code":"INTERNAL","message":"bad {TOKEN}","requestId":"r"}}}}"#),
+                &format!(
+                    r#"{{"error":{{"code":"INTERNAL","message":"bad {TOKEN}","requestId":"r"}}}}"#
+                ),
             )
         })
         .await;
@@ -333,7 +363,13 @@ async fn a_malformed_token_is_refused_without_a_request_or_an_echo() {
         point_at(&db, &fake.base);
         let account = Account::new();
         let long = format!("kgd_{}", "a".repeat(600));
-        for bad in ["", "not-a-device-token", "kgd_has space", "kgd_naïve", long.as_str()] {
+        for bad in [
+            "",
+            "not-a-device-token",
+            "kgd_has space",
+            "kgd_naïve",
+            long.as_str(),
+        ] {
             let err = account.link_with_token(&db, bad).await.unwrap_err();
             assert!(err.contains("not a Kage device token"), "{err}");
             if !bad.is_empty() {
@@ -376,12 +412,22 @@ async fn unlink_revokes_on_the_server_then_deletes_locally() {
         let status = account.unlink(&db).await.unwrap();
 
         let seen = fake.seen();
-        assert_eq!((seen[1].method.as_str(), seen[1].path.as_str()), ("DELETE", "/v1/device"));
-        assert_eq!(seen[1].authorization.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+        assert_eq!(
+            (seen[1].method.as_str(), seen[1].path.as_str()),
+            ("DELETE", "/v1/device")
+        );
+        assert_eq!(
+            seen[1].authorization.as_deref(),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
         assert!(!status.linked);
         assert_eq!(stored(&account), None);
         assert_eq!(cached_name(&db), None);
-        assert_eq!(hook.load(Ordering::SeqCst), 0, "the person's own unlink raises nothing");
+        assert_eq!(
+            hook.load(Ordering::SeqCst),
+            0,
+            "the person's own unlink raises nothing"
+        );
     })
     .await;
 }
@@ -399,7 +445,11 @@ async fn unlink_deletes_locally_whatever_the_server_does() {
                 "500" => Fake::server(200, 500).await,
                 _ => Fake::server(200, 401).await,
             };
-            let base = if case == "closed" { closed_base().await } else { fake.base.clone() };
+            let base = if case == "closed" {
+                closed_base().await
+            } else {
+                fake.base.clone()
+            };
             point_at(&db, &base);
             store_directly(&account, &base, TOKEN);
             cache_name(&db, "Ada");
@@ -432,7 +482,11 @@ async fn unlink_revokes_at_the_address_the_token_came_from() {
         assert!(!status.linked);
         assert_eq!(stored(&account), None);
         assert_eq!(first.seen().last().unwrap().method, "DELETE");
-        assert_eq!(second.count(), 0, "the token is not sent to the new address");
+        assert_eq!(
+            second.count(),
+            0,
+            "the token is not sent to the new address"
+        );
     })
     .await;
 }
@@ -590,14 +644,34 @@ fn the_api_base_defaults_and_is_validated() {
     assert_eq!(with("  "), DEFAULT_API_BASE);
     assert_eq!(with("not an address"), DEFAULT_API_BASE);
     assert_eq!(with("ftp://api.example"), DEFAULT_API_BASE);
-    assert_eq!(with("http://api.example"), DEFAULT_API_BASE, "http to another host");
+    assert_eq!(
+        with("http://api.example"),
+        DEFAULT_API_BASE,
+        "http to another host"
+    );
     assert_eq!(with("https://api.example/v1"), DEFAULT_API_BASE, "a path");
-    assert_eq!(with("https://api.example/?a=b"), DEFAULT_API_BASE, "a query");
-    assert_eq!(with("https://user:pw@api.example"), DEFAULT_API_BASE, "credentials");
-    assert_eq!(with(&format!("https://{}.example", "a".repeat(260))), DEFAULT_API_BASE, "too long");
+    assert_eq!(
+        with("https://api.example/?a=b"),
+        DEFAULT_API_BASE,
+        "a query"
+    );
+    assert_eq!(
+        with("https://user:pw@api.example"),
+        DEFAULT_API_BASE,
+        "credentials"
+    );
+    assert_eq!(
+        with(&format!("https://{}.example", "a".repeat(260))),
+        DEFAULT_API_BASE,
+        "too long"
+    );
 
     assert_eq!(with("https://api.example"), "https://api.example");
-    assert_eq!(with("https://api.example/"), "https://api.example", "trailing slash");
+    assert_eq!(
+        with("https://api.example/"),
+        "https://api.example",
+        "trailing slash"
+    );
     assert_eq!(with("https://api.example:8443"), "https://api.example:8443");
     assert_eq!(with("http://127.0.0.1:8080/"), "http://127.0.0.1:8080");
     assert_eq!(with("http://localhost:8080"), "http://localhost:8080");
@@ -612,7 +686,10 @@ fn the_client_version_is_a_pep_440_shape() {
         None => (version, None),
     };
     let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    assert!(release.split('.').count() == 3 && release.split('.').all(numeric), "{version}");
+    assert!(
+        release.split('.').count() == 3 && release.split('.').all(numeric),
+        "{version}"
+    );
     if let Some(pre) = pre {
         let (label, n) = pre.split_once('.').unwrap_or((pre, ""));
         assert!(label == "alpha" && numeric(n), "{version}");
@@ -622,7 +699,10 @@ fn the_client_version_is_a_pep_440_shape() {
 
 #[test]
 fn a_token_in_a_debug_print_is_redacted() {
-    let link = StoredLink { api_base: "https://x".into(), token: DeviceToken::new(TOKEN.into()) };
+    let link = StoredLink {
+        api_base: "https://x".into(),
+        token: DeviceToken::new(TOKEN.into()),
+    };
     assert!(!format!("{link:?}").contains(TOKEN));
     let err = ApiError::Status {
         status: 500,
@@ -760,7 +840,10 @@ fn plan_and_usage_only_parses() {
 }
 
 fn me_with_plan_text(id: &str, status: &str) -> String {
-    me_body("Ada").replace(r#""id":"free","status":"active""#, &format!(r#""id":"{id}","status":"{status}""#))
+    me_body("Ada").replace(
+        r#""id":"free","status":"active""#,
+        &format!(r#""id":"{id}","status":"{status}""#),
+    )
 }
 
 #[tokio::test]
@@ -807,12 +890,16 @@ async fn status_without_asking_makes_no_call_and_says_what_it_knows() {
         let token = DeviceToken::new(TOKEN.into());
         let (plan, usage) = plan_and_usage(me_body("Ada").as_bytes(), &token).unwrap();
 
-        let unlinked = account.status_without_asking(&db, Some((plan.clone(), usage.clone()))).unwrap();
+        let unlinked = account
+            .status_without_asking(&db, Some((plan.clone(), usage.clone())))
+            .unwrap();
         assert!(!unlinked.linked);
         assert!(unlinked.plan.is_none() && unlinked.usage.is_none());
 
         store_directly(&account, &fake.base, TOKEN);
-        let cached = account.status_without_asking(&db, Some((plan.clone(), usage.clone()))).unwrap();
+        let cached = account
+            .status_without_asking(&db, Some((plan.clone(), usage.clone())))
+            .unwrap();
         assert!(cached.linked);
         assert_eq!(cached.plan.as_ref(), Some(&plan));
         assert_eq!(cached.usage.as_ref(), Some(&usage));
@@ -821,7 +908,9 @@ async fn status_without_asking_makes_no_call_and_says_what_it_knows() {
 
         // The address moved: no plan, and the reason `status` gives.
         point_at(&db, "http://127.0.0.1:1");
-        let moved = account.status_without_asking(&db, Some((plan, usage))).unwrap();
+        let moved = account
+            .status_without_asking(&db, Some((plan, usage)))
+            .unwrap();
         assert!(moved.linked);
         assert!(moved.plan.is_none() && moved.usage.is_none());
         assert_eq!(moved.error, Some(ApiError::AddressChanged.to_string()));
@@ -835,10 +924,14 @@ async fn status_without_asking_makes_no_call_and_says_what_it_knows() {
 fn vods_fake(answer_with: u16) -> impl Fn(&Seen) -> Answer + Send + Sync + 'static {
     move |s| match (s.method.as_str(), s.path.as_str()) {
         ("DELETE", "/v1/vods/vod_1") if answer_with == 204 => answer(204, ""),
-        ("DELETE", "/v1/vods/vod_1") if answer_with == 403 => {
-            answer(403, &format!(r#"{{"error":{{"code":"{TOKEN}","message":"m"}}}}"#))
-        }
-        ("DELETE", "/v1/vods/vod_1") => answer(answer_with, &format!(r#"{{"error":{{"code":"X","message":"{TOKEN}"}}}}"#)),
+        ("DELETE", "/v1/vods/vod_1") if answer_with == 403 => answer(
+            403,
+            &format!(r#"{{"error":{{"code":"{TOKEN}","message":"m"}}}}"#),
+        ),
+        ("DELETE", "/v1/vods/vod_1") => answer(
+            answer_with,
+            &format!(r#"{{"error":{{"code":"X","message":"{TOKEN}"}}}}"#),
+        ),
         _ => answer(404, ""),
     }
 }
@@ -848,7 +941,10 @@ async fn delete_vod_answers_each_status() {
     within(async {
         for (status, expect) in [
             (204u16, Ok(())),
-            (404, Err("the cloud has no such copy, or it belongs to another account")),
+            (
+                404,
+                Err("the cloud has no such copy, or it belongs to another account"),
+            ),
             (403, Err("the upload has not finished; cancel it instead")),
             (401, Err("this PC is not linked")),
         ] {
@@ -863,7 +959,10 @@ async fn delete_vod_answers_each_status() {
             assert_eq!(got, expect.map_err(str::to_string), "status {status}");
             let seen = fake.seen();
             assert_eq!(seen.len(), 1);
-            assert_eq!((seen[0].method.as_str(), seen[0].path.as_str()), ("DELETE", "/v1/vods/vod_1"));
+            assert_eq!(
+                (seen[0].method.as_str(), seen[0].path.as_str()),
+                ("DELETE", "/v1/vods/vod_1")
+            );
             if let Err(e) = got {
                 assert!(!e.contains(TOKEN));
             }
@@ -879,7 +978,10 @@ async fn delete_vod_refuses_an_unusable_id_or_no_link_and_sends_nothing() {
         let db = db();
         point_at(&db, &fake.base);
         let account = Account::new();
-        assert_eq!(account.delete_vod(&db, "vod_1").await.unwrap_err(), "this PC is not linked");
+        assert_eq!(
+            account.delete_vod(&db, "vod_1").await.unwrap_err(),
+            "this PC is not linked"
+        );
         store_directly(&account, &fake.base, TOKEN);
         for bad in ["", "../x", "a/b", "a?b"] {
             assert!(account.delete_vod(&db, bad).await.is_err());

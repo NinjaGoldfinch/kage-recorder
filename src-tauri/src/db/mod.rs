@@ -72,7 +72,9 @@ pub struct Db {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self, DbError> {
-        Ok(Self { pool: pool::Pool::open(path, Self::init)? })
+        Ok(Self {
+            pool: pool::Pool::open(path, Self::init)?,
+        })
     }
 
     /// The same library, opened by a process that must not write to it.
@@ -82,7 +84,9 @@ impl Db {
     /// migration. See `pool::Pool::open_read_only` for why the writer is handed
     /// out as a `query_only` connection rather than withheld.
     pub fn open_read_only(path: &Path) -> Result<Self, DbError> {
-        Ok(Self { pool: pool::Pool::open_read_only(path)? })
+        Ok(Self {
+            pool: pool::Pool::open_read_only(path)?,
+        })
     }
 
     /// `pub(crate)` rather than private: other modules' tests (e.g.
@@ -90,7 +94,9 @@ impl Db {
     /// reachable outside `#[cfg(test)]` builds.
     #[cfg(test)]
     pub(crate) fn open_temporary() -> Result<Self, DbError> {
-        Ok(Self { pool: pool::Pool::open_temporary(Self::init)? })
+        Ok(Self {
+            pool: pool::Pool::open_temporary(Self::init)?,
+        })
     }
 
     /// Raw connection access for the dev portal's SQL console and table

@@ -76,8 +76,6 @@ pub fn dev_reveal_recording(
         Reveal::Play => {
             tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
         }
-        Reveal::Folder => {
-            tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
-        }
+        Reveal::Folder => tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string()),
     }
 }

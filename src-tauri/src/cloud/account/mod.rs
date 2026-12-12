@@ -38,12 +38,12 @@ pub mod credential_manager;
 
 use crate::db::Db;
 use crate::{info, warn};
-use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Method;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use store::{DeviceToken, MemoryStore, StoredLink, TokenStore};
 
@@ -80,7 +80,10 @@ pub fn api_base_from_prefs(prefs: &HashMap<String, String>) -> String {
     match validate_api_base(raw) {
         Ok(base) => base,
         Err(why) => {
-            warn!("cloud", "{API_BASE_KEY} is not usable ({why}); using the default");
+            warn!(
+                "cloud",
+                "{API_BASE_KEY} is not usable ({why}); using the default"
+            );
             DEFAULT_API_BASE.to_string()
         }
     }
@@ -127,7 +130,9 @@ fn validate_api_base(raw: &str) -> Result<String, &'static str> {
 /// unusable setting is refused here: falling back would send a token the
 /// person meant for their own server to the default one.
 fn api_base_for_link(db: &Db) -> Result<String, String> {
-    let prefs = db.get_ui_prefs().map_err(|e| format!("could not read {API_BASE_KEY}: {e}"))?;
+    let prefs = db
+        .get_ui_prefs()
+        .map_err(|e| format!("could not read {API_BASE_KEY}: {e}"))?;
     match prefs.get(API_BASE_KEY).map(|v| v.trim()) {
         Some(raw) if !raw.is_empty() => validate_api_base(raw).map_err(|why| {
             format!("{API_BASE_KEY} is not usable ({why}); correct it or clear it, then link")
@@ -141,10 +146,11 @@ pub(crate) fn check_store_url(raw: &str) -> Result<(), &'static str> {
     let url = reqwest::Url::parse(raw).map_err(|_| "the store's address is not an address")?;
     match url.scheme() {
         "https" => Ok(()),
-        "http" if matches!(
-            url.host_str().map(str::to_ascii_lowercase).as_deref(),
-            Some("localhost" | "127.0.0.1" | "[::1]")
-        ) =>
+        "http"
+            if matches!(
+                url.host_str().map(str::to_ascii_lowercase).as_deref(),
+                Some("localhost" | "127.0.0.1" | "[::1]")
+            ) =>
         {
             Ok(())
         }
@@ -156,7 +162,10 @@ fn current_api_base(db: &Db) -> String {
     match db.get_ui_prefs() {
         Ok(prefs) => api_base_from_prefs(&prefs),
         Err(e) => {
-            warn!("cloud", "could not read {API_BASE_KEY}, using the default: {e}");
+            warn!(
+                "cloud",
+                "could not read {API_BASE_KEY}, using the default: {e}"
+            );
             DEFAULT_API_BASE.to_string()
         }
     }
@@ -325,7 +334,10 @@ pub(crate) enum ApiError {
     /// `401`: the server does not know the token.
     Unauthorized { request_id: Option<String> },
     /// `403`.
-    Forbidden { code: String, request_id: Option<String> },
+    Forbidden {
+        code: String,
+        request_id: Option<String>,
+    },
     /// Any other non-success status, a redirect included. `retry_after_s` is
     /// the server's wait in seconds, from the envelope or the header.
     Status {
@@ -343,7 +355,10 @@ pub(crate) enum ApiError {
 /// in case the server echoes what it was sent, then shortened. Blanked before
 /// it is cut, so a cut cannot leave the start of a token behind.
 fn scrub(text: &str, token: &DeviceToken, max_chars: usize) -> String {
-    text.replace(token.expose(), "<redacted>").chars().take(max_chars).collect()
+    text.replace(token.expose(), "<redacted>")
+        .chars()
+        .take(max_chars)
+        .collect()
 }
 
 fn with_request(request_id: &Option<String>) -> String {
@@ -356,17 +371,31 @@ fn with_request(request_id: &Option<String>) -> String {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ApiError::AddressChanged => f.write_str(
-                "the server address changed since this PC was linked; link it again",
-            ),
+            ApiError::AddressChanged => {
+                f.write_str("the server address changed since this PC was linked; link it again")
+            }
             ApiError::Network(why) => write!(f, "could not reach the server: {why}"),
             ApiError::Unauthorized { request_id } => {
-                write!(f, "the server does not accept this token{}", with_request(request_id))
+                write!(
+                    f,
+                    "the server does not accept this token{}",
+                    with_request(request_id)
+                )
             }
             ApiError::Forbidden { request_id, .. } => {
-                write!(f, "the server refused this token{}", with_request(request_id))
+                write!(
+                    f,
+                    "the server refused this token{}",
+                    with_request(request_id)
+                )
             }
-            ApiError::Status { status, code, message, request_id, .. } => {
+            ApiError::Status {
+                status,
+                code,
+                message,
+                request_id,
+                ..
+            } => {
                 write!(f, "the server answered {status}")?;
                 if !code.is_empty() {
                     write!(f, " {code}")?;
@@ -415,17 +444,33 @@ fn error_from_answer(
     token: &DeviceToken,
 ) -> ApiError {
     let envelope: Envelope = serde_json::from_slice(body).unwrap_or_default();
-    let request_id =
-        envelope.error.request_id.or(header_request_id).map(|id| scrub(&id, token, 64));
+    let request_id = envelope
+        .error
+        .request_id
+        .or(header_request_id)
+        .map(|id| scrub(&id, token, 64));
     match status {
         401 => ApiError::Unauthorized { request_id },
-        403 => ApiError::Forbidden { code: scrub(&envelope.error.code, token, 64), request_id },
+        403 => ApiError::Forbidden {
+            code: scrub(&envelope.error.code, token, 64),
+            request_id,
+        },
         _ => {
             let message = scrub(&envelope.error.message, token, 200);
             let code = scrub(&envelope.error.code, token, 64);
-            let retry_after_s =
-                envelope.error.retry_after.as_ref().and_then(|v| v.as_u64()).or(header_retry_after);
-            ApiError::Status { status, code, message, request_id, retry_after_s }
+            let retry_after_s = envelope
+                .error
+                .retry_after
+                .as_ref()
+                .and_then(|v| v.as_u64())
+                .or(header_retry_after);
+            ApiError::Status {
+                status,
+                code,
+                message,
+                request_id,
+                retry_after_s,
+            }
         }
     }
 }
@@ -507,7 +552,10 @@ impl Account {
     /// A link made without asking a server, for a test of something that sends.
     #[cfg(test)]
     pub(crate) fn link_for_test(&self, api_base: &str, token: &str) {
-        let link = StoredLink { api_base: api_base.to_string(), token: DeviceToken::new(token.into()) };
+        let link = StoredLink {
+            api_base: api_base.to_string(),
+            token: DeviceToken::new(token.into()),
+        };
         self.store.save(&link).unwrap();
     }
 
@@ -519,7 +567,9 @@ impl Account {
 
     /// The stored link, for a caller that sends through `send`.
     pub(crate) fn link(&self) -> Result<Option<StoredLink>, String> {
-        self.store.load().map_err(|e| format!("could not read the stored token: {e}"))
+        self.store
+            .load()
+            .map_err(|e| format!("could not read the stored token: {e}"))
     }
 
     /// Sends one part to a signed URL of the object store. The token goes
@@ -544,8 +594,15 @@ impl Account {
             .send()
             .await
             .map_err(|e| ApiError::Network(describe(e)))?;
-        let etag = response.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
-        Ok(PartAnswer { status: response.status().as_u16(), etag })
+        let etag = response
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        Ok(PartAnswer {
+            status: response.status().as_u16(),
+            etag,
+        })
     }
 
     /// Builds and sends one request, and does nothing else: no store access, no
@@ -570,10 +627,14 @@ impl Account {
             .header(AUTHORIZATION, auth)
             .header("x-kage-client", version);
         if let Some(body) = body {
-            request = request.header(CONTENT_TYPE, "application/json").body(body.to_vec());
+            request = request
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.to_vec());
         }
-        let response =
-            request.send().await.map_err(|e| ApiError::Network(describe(e)))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(describe(e)))?;
 
         let status = response.status();
         let header_request_id = response
@@ -589,10 +650,19 @@ impl Account {
         let body = response.bytes().await;
         if status.is_success() {
             let body = body.map_err(|e| ApiError::Network(describe(e)))?;
-            Ok(Reply { status: status.as_u16(), body: body.to_vec() })
+            Ok(Reply {
+                status: status.as_u16(),
+                body: body.to_vec(),
+            })
         } else {
             let body = body.map(|b| b.to_vec()).unwrap_or_default();
-            Err(error_from_answer(status.as_u16(), header_request_id, header_retry_after, &body, token))
+            Err(error_from_answer(
+                status.as_u16(),
+                header_request_id,
+                header_retry_after,
+                &body,
+                token,
+            ))
         }
     }
 
@@ -611,11 +681,12 @@ impl Account {
         if current_api_base(db) != link.api_base {
             return Err(ApiError::AddressChanged);
         }
-        let result = self.send_raw(method.clone(), &link.api_base, path, &link.token, body).await;
+        let result = self
+            .send_raw(method.clone(), &link.api_base, path, &link.token, body)
+            .await;
         match &result {
             Err(ApiError::Unauthorized { .. }) => {
-                if self.forget_if_current(db, &link.token)
-                    && !self.unlinking.load(Ordering::SeqCst)
+                if self.forget_if_current(db, &link.token) && !self.unlinking.load(Ordering::SeqCst)
                 {
                     info!(
                         "cloud",
@@ -761,7 +832,9 @@ impl Account {
             },
             Err(ApiError::Unauthorized { .. }) => match self.store.load() {
                 // Replaced by a newer link while this call was out.
-                Ok(Some(_)) => Ok(failed(ApiError::Unauthorized { request_id: None }.to_string())),
+                Ok(Some(_)) => Ok(failed(
+                    ApiError::Unauthorized { request_id: None }.to_string(),
+                )),
                 _ => Ok(CloudStatus::unlinked(api_base)),
             },
             Err(e) => Ok(failed(e.to_string())),
@@ -779,14 +852,15 @@ impl Account {
         }
 
         let api_base = api_base_for_link(db)?;
-        let reply = match self.send_raw(Method::GET, &api_base, "/v1/me", &token, None).await {
+        let reply = match self
+            .send_raw(Method::GET, &api_base, "/v1/me", &token, None)
+            .await
+        {
             Ok(reply) => reply,
             Err(ApiError::Unauthorized { .. }) => {
-                return Err("the server did not accept this token".to_string())
+                return Err("the server did not accept this token".to_string());
             }
-            Err(ApiError::Forbidden { .. }) => {
-                return Err("this is not a device token".to_string())
-            }
+            Err(ApiError::Forbidden { .. }) => return Err("this is not a device token".to_string()),
             Err(e) => {
                 warn!("cloud", "linking: {e}");
                 return Err(e.to_string());
@@ -799,7 +873,10 @@ impl Account {
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
             self.store
-                .save(&StoredLink { api_base: api_base.clone(), token })
+                .save(&StoredLink {
+                    api_base: api_base.clone(),
+                    token,
+                })
                 .map_err(|e| format!("could not store the token: {e}"))?;
         }
         cache_name(db, status.display_name.as_deref().unwrap_or_default());
@@ -826,7 +903,13 @@ impl Account {
         match self.store.load() {
             Ok(Some(link)) => {
                 match self
-                    .send_raw(Method::DELETE, &link.api_base, "/v1/device", &link.token, None)
+                    .send_raw(
+                        Method::DELETE,
+                        &link.api_base,
+                        "/v1/device",
+                        &link.token,
+                        None,
+                    )
                     .await
                 {
                     Ok(_) => info!("cloud", "the server revoked the token"),
@@ -839,7 +922,9 @@ impl Account {
 
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.store.delete().map_err(|e| format!("could not delete the stored token: {e}"))?;
+            self.store
+                .delete()
+                .map_err(|e| format!("could not delete the stored token: {e}"))?;
         }
         clear_cached_name(db);
         info!("cloud", "unlinked");
@@ -853,12 +938,17 @@ const NOT_LINKED: &str = "this PC is not linked";
 pub(crate) fn usable_vod_id(vod_id: &str) -> bool {
     !vod_id.is_empty()
         && vod_id.len() <= 128
-        && vod_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && vod_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn cached_name(db: &Db) -> Option<String> {
     let prefs = db.get_ui_prefs().ok()?;
-    prefs.get(DISPLAY_NAME_KEY).filter(|v| !v.is_empty()).cloned()
+    prefs
+        .get(DISPLAY_NAME_KEY)
+        .filter(|v| !v.is_empty())
+        .cloned()
 }
 
 fn cache_name(db: &Db, name: &str) {

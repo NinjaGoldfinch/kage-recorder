@@ -87,8 +87,8 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
 - Run the type checkers through `npm run`, never `npx tsc`.
 - Run every cargo command from `src-tauri/`, where `rust-toolchain.toml` pins
   the compiler.
-- **Do not run `cargo fmt` across the tree.** It is not rustfmt-formatted, and
-  adopting it is the owner's decision (task R0-03).
+- The Rust tree is rustfmt-formatted (`src-tauri/rustfmt.toml`). `just fmt`
+  checks it; run `cargo fmt` from `src-tauri/` before committing Rust.
 - Clippy runs without `--all-targets`, on purpose: a method only the tests call
   is dead code and fails the build.
 - Do not weaken a check to make it pass.

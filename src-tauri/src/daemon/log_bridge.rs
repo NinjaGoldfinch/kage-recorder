@@ -19,7 +19,11 @@ use crate::log::Level;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Route<'a> {
     /// A line for `daemon.log`.
-    App { level: Level, tag: &'a str, message: &'a str },
+    App {
+        level: Level,
+        tag: &'a str,
+        message: &'a str,
+    },
     Drop,
 }
 
@@ -33,7 +37,11 @@ pub(super) fn route<'a>(target: &'a str, level: ::log::Level, message: &'a str) 
     }
     // The first segment of a record's target is its crate.
     let crate_name = target.split("::").next().unwrap_or(target);
-    Route::App { level: to_level(level), tag: crate_name, message }
+    Route::App {
+        level: to_level(level),
+        tag: crate_name,
+        message,
+    }
 }
 
 fn to_level(level: ::log::Level) -> Level {
@@ -60,8 +68,11 @@ impl ::log::Log for BridgeLogger {
             return;
         }
         let message = record.args().to_string();
-        if let Route::App { level, tag, message } =
-            route(record.target(), record.level(), &message)
+        if let Route::App {
+            level,
+            tag,
+            message,
+        } = route(record.target(), record.level(), &message)
         {
             crate::log::write(level, tag, message);
         }
@@ -89,18 +100,29 @@ mod tests {
     fn warnings_and_errors_come_to_our_log_tagged_with_their_crate() {
         assert_eq!(
             route("rustls::conn", L::Warn, "bad cert"),
-            Route::App { level: Level::Warn, tag: "rustls", message: "bad cert" }
+            Route::App {
+                level: Level::Warn,
+                tag: "rustls",
+                message: "bad cert"
+            }
         );
         assert_eq!(
             route("reqwest", L::Error, "boom"),
-            Route::App { level: Level::Error, tag: "reqwest", message: "boom" }
+            Route::App {
+                level: Level::Error,
+                tag: "reqwest",
+                message: "boom"
+            }
         );
     }
 
     #[test]
     fn everything_quieter_is_dropped() {
         assert_eq!(route("hyper::client", L::Info, "connected"), Route::Drop);
-        assert_eq!(route("tungstenite::protocol", L::Debug, "frame"), Route::Drop);
+        assert_eq!(
+            route("tungstenite::protocol", L::Debug, "frame"),
+            Route::Drop
+        );
         assert_eq!(route("tauri", L::Trace, "x"), Route::Drop);
     }
 

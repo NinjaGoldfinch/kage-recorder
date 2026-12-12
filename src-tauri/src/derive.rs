@@ -19,8 +19,8 @@
 //! `scoreboard_output_is_pinned_to_its_version` is what makes "bump the
 //! version" something CI enforces rather than something to remember.
 
-use crate::db::documents::DocumentKind;
 use crate::db::Db;
+use crate::db::documents::DocumentKind;
 use crate::live_client::{self, AllGameData, Scoreboard};
 use crate::match_summary::{board_player, carry_live_fields, runes_of};
 use crate::{debug, info, warn};
@@ -134,7 +134,10 @@ pub fn rederive_outdated(db: &Db) -> Rederived {
     let mut scoreboards = Vec::new();
     rederive_scoreboards(db, &mut changed, &mut scoreboards);
     fill_platforms(db, &mut changed);
-    Rederived { changed: changed.len(), scoreboards }
+    Rederived {
+        changed: changed.len(),
+        scoreboards,
+    }
 }
 
 /// What [`rederive_outdated`] did.
@@ -184,7 +187,10 @@ fn fill_platforms(db: &Db, changed: &mut HashSet<i64>) {
     let rows = match db.recordings_missing_platform() {
         Ok(rows) => rows,
         Err(e) => {
-            warn!("derive", "could not list recordings missing a platform: {e}");
+            warn!(
+                "derive",
+                "could not list recordings missing a platform: {e}"
+            );
             return;
         }
     };
@@ -197,7 +203,10 @@ fn fill_platforms(db: &Db, changed: &mut HashSet<i64>) {
             Ok(Some(text)) => text,
             Ok(None) => continue,
             Err(e) => {
-                warn!("derive", "could not read the match document of recording {id}: {e}");
+                warn!(
+                    "derive",
+                    "could not read the match document of recording {id}: {e}"
+                );
                 continue;
             }
         };
@@ -210,13 +219,24 @@ fn fill_platforms(db: &Db, changed: &mut HashSet<i64>) {
                 changed.insert(*id);
             }
             Ok(false) => {}
-            Err(e) => warn!("derive", "could not write the platform of recording {id}: {e}"),
+            Err(e) => warn!(
+                "derive",
+                "could not write the platform of recording {id}: {e}"
+            ),
         }
     }
-    info!("derive", "filled the platform of {filled} of {} recording(s)", rows.len());
+    info!(
+        "derive",
+        "filled the platform of {filled} of {} recording(s)",
+        rows.len()
+    );
 }
 
-fn rederive_one(db: &Db, id: i64, names: &HashMap<i64, String>) -> Result<bool, crate::db::DbError> {
+fn rederive_one(
+    db: &Db,
+    id: i64,
+    names: &HashMap<i64, String>,
+) -> Result<bool, crate::db::DbError> {
     let sources = Sources {
         live: db.get_document(id, DocumentKind::Live)?,
         match_doc: db.get_document(id, DocumentKind::Match)?,
@@ -233,11 +253,17 @@ fn rederive_one(db: &Db, id: i64, names: &HashMap<i64, String>) -> Result<bool, 
             db.write_derived_scoreboard(id, &json, cs, SCOREBOARD_VERSION)
         }
         Derived::UnnamedChampion(champion) => {
-            debug!("derive", "recording {id} waits for a name for champion {champion}");
+            debug!(
+                "derive",
+                "recording {id} waits for a name for champion {champion}"
+            );
             Ok(false)
         }
         Derived::Nothing => {
-            debug!("derive", "recording {id} has no document that makes a board");
+            debug!(
+                "derive",
+                "recording {id} has no document that makes a board"
+            );
             Ok(false)
         }
     }
@@ -256,12 +282,21 @@ mod tests {
         "/../fixtures/lcu/match-history-paired.json"
     ));
     /// Participant 2's synthetic identity in the paired match document.
-    const SUMMONER: &str = r#"{"puuid": "00000000-0000-5000-8000-000000000002", "summonerId": 22222222}"#;
+    const SUMMONER: &str =
+        r#"{"puuid": "00000000-0000-5000-8000-000000000002", "summonerId": 22222222}"#;
 
     fn names() -> HashMap<i64, String> {
         [
-            (106, "Volibear"), (234, "Viego"), (910, "Hwei"), (429, "Kalista"), (223, "Tahm Kench"),
-            (48, "Trundle"), (246, "Qiyana"), (80, "Pantheon"), (29, "Twitch"), (26, "Zilean"),
+            (106, "Volibear"),
+            (234, "Viego"),
+            (910, "Hwei"),
+            (429, "Kalista"),
+            (223, "Tahm Kench"),
+            (48, "Trundle"),
+            (246, "Qiyana"),
+            (80, "Pantheon"),
+            (29, "Twitch"),
+            (26, "Zilean"),
         ]
         .into_iter()
         .map(|(id, n)| (id, n.to_string()))
@@ -301,7 +336,10 @@ mod tests {
 
     #[test]
     fn a_live_snapshot_alone_derives_the_live_board() {
-        let sources = Sources { live: Some(LIVE.into()), ..Default::default() };
+        let sources = Sources {
+            live: Some(LIVE.into()),
+            ..Default::default()
+        };
         let b = board(derive_scoreboard(&sources, None, &HashMap::new()));
         let expected = live_client::scoreboard(&serde_json::from_str(LIVE).unwrap()).unwrap();
         assert_eq!(b, expected);
@@ -320,7 +358,10 @@ mod tests {
     /// champion is worse than the board already stored.
     #[test]
     fn an_unnameable_champion_writes_nothing() {
-        let sources = Sources { live: None, ..all_sources() };
+        let sources = Sources {
+            live: None,
+            ..all_sources()
+        };
         assert!(matches!(
             derive_scoreboard(&sources, None, &HashMap::new()),
             Derived::UnnamedChampion(_)
@@ -329,12 +370,18 @@ mod tests {
 
     #[test]
     fn no_documents_derive_nothing() {
-        assert_eq!(derive_scoreboard(&Sources::default(), None, &names()), Derived::Nothing);
+        assert_eq!(
+            derive_scoreboard(&Sources::default(), None, &names()),
+            Derived::Nothing
+        );
     }
 
     // --- the golden test ----------------------------------------------------
 
-    const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/derived/scoreboard.golden.json");
+    const GOLDEN: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/derived/scoreboard.golden.json"
+    );
 
     #[derive(serde::Serialize, serde::Deserialize)]
     struct Golden {
@@ -355,8 +402,9 @@ mod tests {
     #[test]
     fn scoreboard_output_is_pinned_to_its_version() {
         let derived = board(derive_scoreboard(&all_sources(), None, &names()));
-        let stored: Option<Golden> =
-            std::fs::read_to_string(GOLDEN).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let stored: Option<Golden> = std::fs::read_to_string(GOLDEN)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok());
 
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             if let Some(stored) = &stored {
@@ -365,9 +413,16 @@ mod tests {
                     "the output changed: bump SCOREBOARD_VERSION before rewriting the golden file"
                 );
             }
-            let golden = Golden { version: SCOREBOARD_VERSION, scoreboard: derived };
+            let golden = Golden {
+                version: SCOREBOARD_VERSION,
+                scoreboard: derived,
+            };
             std::fs::create_dir_all(std::path::Path::new(GOLDEN).parent().unwrap()).unwrap();
-            std::fs::write(GOLDEN, serde_json::to_string_pretty(&golden).unwrap() + "\n").unwrap();
+            std::fs::write(
+                GOLDEN,
+                serde_json::to_string_pretty(&golden).unwrap() + "\n",
+            )
+            .unwrap();
             return;
         }
 
@@ -394,12 +449,15 @@ mod tests {
 
     fn finished(db: &Db) -> i64 {
         let id = db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
-        db.finish_recording(id, &crate::db::NewRecording {
-            path: "C:/vods/a.mp4".into(),
-            started_at: 1000,
-            finished_at: Some(2000),
-            ..Default::default()
-        })
+        db.finish_recording(
+            id,
+            &crate::db::NewRecording {
+                path: "C:/vods/a.mp4".into(),
+                started_at: 1000,
+                finished_at: Some(2000),
+                ..Default::default()
+            },
+        )
         .unwrap();
         id
     }
@@ -410,15 +468,24 @@ mod tests {
         let id = finished(&db);
         db.put_document(id, DocumentKind::Live, LIVE, 0).unwrap();
         db.put_document(id, DocumentKind::Match, MATCH, 0).unwrap();
-        db.put_document(id, DocumentKind::Summoner, SUMMONER, 0).unwrap();
+        db.put_document(id, DocumentKind::Summoner, SUMMONER, 0)
+            .unwrap();
         db.put_champion_names(&names()).unwrap();
 
         let first = rederive_outdated(&db);
         assert_eq!(first.changed, 1);
-        assert_eq!(first.scoreboards, vec![id], "a rewritten scoreboard is reported");
+        assert_eq!(
+            first.scoreboards,
+            vec![id],
+            "a rewritten scoreboard is reported"
+        );
         let row = db.get_recording(id).unwrap().unwrap();
-        let stored: Scoreboard = serde_json::from_str(row.scoreboard_json.as_deref().unwrap()).unwrap();
-        assert_eq!(stored, board(derive_scoreboard(&all_sources(), None, &names())));
+        let stored: Scoreboard =
+            serde_json::from_str(row.scoreboard_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            stored,
+            board(derive_scoreboard(&all_sources(), None, &names()))
+        );
         // Match history's settled 11 + 186, not the last live poll's 190.
         assert_eq!(row.cs, Some(197), "our CS follows the board");
 
@@ -434,20 +501,32 @@ mod tests {
     fn the_platform_is_filled_from_the_archived_match_document_once() {
         let db = Db::open_temporary().unwrap();
         let id = finished(&db);
-        let game_id = serde_json::from_str::<serde_json::Value>(MATCH).unwrap()["gameId"].as_i64().unwrap();
+        let game_id = serde_json::from_str::<serde_json::Value>(MATCH).unwrap()["gameId"]
+            .as_i64()
+            .unwrap();
         db.update_match_metadata(
             id,
-            &crate::db::MatchMetadata { game_id: Some(game_id), ..Default::default() },
+            &crate::db::MatchMetadata {
+                game_id: Some(game_id),
+                ..Default::default()
+            },
         )
         .unwrap();
         db.put_document(id, DocumentKind::Match, MATCH, 0).unwrap();
         // The scoreboard is current, so only the platform is left to do.
-        db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION).unwrap();
+        db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION)
+            .unwrap();
 
         let filled = rederive_outdated(&db);
         assert_eq!(filled.changed, 1);
-        assert!(filled.scoreboards.is_empty(), "a platform-only fill changes nothing the cloud carries");
-        assert_eq!(db.get_recording(id).unwrap().unwrap().platform.as_deref(), Some("OC1"));
+        assert!(
+            filled.scoreboards.is_empty(),
+            "a platform-only fill changes nothing the cloud carries"
+        );
+        assert_eq!(
+            db.get_recording(id).unwrap().unwrap().platform.as_deref(),
+            Some("OC1")
+        );
         assert_eq!(rederive_outdated(&db).changed, 0);
     }
 
@@ -456,8 +535,14 @@ mod tests {
     fn a_row_with_no_match_document_keeps_no_platform() {
         let db = Db::open_temporary().unwrap();
         let id = finished(&db);
-        db.update_match_metadata(id, &crate::db::MatchMetadata { game_id: Some(5), ..Default::default() })
-            .unwrap();
+        db.update_match_metadata(
+            id,
+            &crate::db::MatchMetadata {
+                game_id: Some(5),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(rederive_outdated(&db).changed, 0);
         assert_eq!(db.get_recording(id).unwrap().unwrap().platform, None);
     }
@@ -470,6 +555,10 @@ mod tests {
         finished(&db);
         let open = db.begin_recording("C:/vods/b.mp4", 2000, None).unwrap();
         db.put_document(open, DocumentKind::Live, LIVE, 0).unwrap();
-        assert!(db.recordings_to_rederive(SCOREBOARD_VERSION).unwrap().is_empty());
+        assert!(
+            db.recordings_to_rederive(SCOREBOARD_VERSION)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

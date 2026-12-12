@@ -1933,7 +1933,8 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kage-mp4-write-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("kage-mp4-write-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -2301,14 +2302,24 @@ mod tests {
         for finish in [true, false] {
             let path = dir.join(format!("f-{finish}.mp4"));
             synthetic_file(&path, 3, finish);
-            let summary = super::super::summarize(&mut std::fs::File::open(&path).unwrap()).unwrap();
-            assert!(summary.ftyp && summary.moov_complete && summary.mvex, "{summary:?}");
+            let summary =
+                super::super::summarize(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            assert!(
+                summary.ftyp && summary.moov_complete && summary.mvex,
+                "{summary:?}"
+            );
             assert_eq!((summary.tracks, summary.audio_tracks), (4, 3));
             assert_eq!(summary.complete_fragments, 3);
             assert_eq!(summary.mfra, finish);
             assert!(summary.truncated.is_none(), "{summary:?}");
             assert!(
-                matches!(recovery_action(&summary), RecoveryAction::Remux { audio_tracks: 3, truncate_to: None }),
+                matches!(
+                    recovery_action(&summary),
+                    RecoveryAction::Remux {
+                        audio_tracks: 3,
+                        truncate_to: None
+                    }
+                ),
                 "{:?}",
                 recovery_action(&summary)
             );

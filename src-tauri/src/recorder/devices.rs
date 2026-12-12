@@ -46,21 +46,21 @@ pub(crate) use imp::identity_of;
 #[cfg(target_os = "windows")]
 mod imp {
     use super::{AudioInputDevice, MicIdentity};
-    use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::{
         PKEY_Device_ContainerId, PKEY_Device_FriendlyName,
     };
     use windows::Win32::Media::Audio::{
-        eCapture, eCommunications, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-        DEVICE_STATE_ACTIVE,
+        DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+        eCommunications,
     };
     use windows::Win32::System::Com::StructuredStorage::{
-        PropVariantClear, PropVariantToStringAlloc, PROPVARIANT,
+        PROPVARIANT, PropVariantClear, PropVariantToStringAlloc,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-        COINIT_MULTITHREADED, STGM_READ,
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize, STGM_READ,
     };
+    use windows::core::{PCWSTR, PWSTR};
 
     pub fn describe_input(id: &str) -> Option<MicIdentity> {
         // On a scoped thread of its own, for the apartment reason above.
@@ -90,7 +90,11 @@ mod imp {
         // string that outlives the call.
         let device = unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.ok()?;
         let (name, container_id) = identity_of(&device);
-        Some(MicIdentity { id: id.to_string(), name, container_id })
+        Some(MicIdentity {
+            id: id.to_string(),
+            name,
+            container_id,
+        })
     }
 
     /// The endpoint's friendly name and container id.
@@ -227,7 +231,11 @@ mod imp {
                 .unwrap_or_else(|| "Unknown input".to_string());
 
             let is_default = default_id.as_deref() == Some(id.as_str());
-            devices.push(AudioInputDevice { id, name, is_default });
+            devices.push(AudioInputDevice {
+                id,
+                name,
+                is_default,
+            });
         }
 
         devices.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.cmp(&b.name)));

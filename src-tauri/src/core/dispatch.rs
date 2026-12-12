@@ -144,9 +144,15 @@ macro_rules! invoke_one_blocking {
 }
 
 macro_rules! is_async_arm {
-    (bare_async) => { true };
-    (ctx_async) => { true };
-    ($other:ident) => { false };
+    (bare_async) => {
+        true
+    };
+    (ctx_async) => {
+        true
+    };
+    ($other:ident) => {
+        false
+    };
 }
 
 macro_rules! dispatch_table {
@@ -485,8 +491,8 @@ dispatch_table! {
 mod tests {
     use super::*;
     use crate::db::Db;
-    use crate::recorder::stub::StubRecorder;
     use crate::recorder::Recorder;
+    use crate::recorder::stub::StubRecorder;
     use crate::state_machine;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -495,13 +501,17 @@ mod tests {
         let recorder: Arc<Mutex<Box<dyn Recorder>>> =
             Arc::new(Mutex::new(Box::new(StubRecorder::new())));
         let db = Arc::new(Db::open_temporary().unwrap());
-        let dir = std::env::temp_dir().join(format!(
-            "kage-dispatch-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("kage-dispatch-test-{}", std::process::id()));
         let supervisor =
             state_machine::Supervisor::new(Arc::clone(&recorder), dir.clone(), Arc::clone(&db));
-        Ctx::new(recorder, supervisor, db, dir.clone(), dir.join("ddragon"), None)
+        Ctx::new(
+            recorder,
+            supervisor,
+            db,
+            dir.clone(),
+            dir.join("ddragon"),
+            None,
+        )
     }
 
     /// The fake server's commands are in the portal's table, and this build has
@@ -550,7 +560,8 @@ mod tests {
 
             fn stop(
                 &mut self,
-            ) -> Result<crate::recorder::RecordingOutput, crate::recorder::RecorderError> {
+            ) -> Result<crate::recorder::RecordingOutput, crate::recorder::RecorderError>
+            {
                 unreachable!("nor stops one")
             }
 
@@ -616,8 +627,15 @@ mod tests {
             }));
             *ctx.recorder.lock().unwrap() = Box::new(Busy);
 
-            assert_eq!(quit_recorder(&ctx, false), Ok(QuitOutcome::RecordingInFlight));
-            assert_eq!(asks.load(Ordering::SeqCst), 0, "a refusal must not have stopped anything");
+            assert_eq!(
+                quit_recorder(&ctx, false),
+                Ok(QuitOutcome::RecordingInFlight)
+            );
+            assert_eq!(
+                asks.load(Ordering::SeqCst),
+                0,
+                "a refusal must not have stopped anything"
+            );
         }
     }
 
@@ -669,7 +687,10 @@ mod tests {
                     std::thread::sleep(std::time::Duration::from_millis(60));
                     std::fs::write(&config.path, b"not an mp4").unwrap();
                     return Ok(CheckRun {
-                        status: Status::Software { encoder: "MS".into(), reason: "forced".into() },
+                        status: Status::Software {
+                            encoder: "MS".into(),
+                            reason: "forced".into(),
+                        },
                         width: 640,
                         height: 360,
                         ticks: 600,
@@ -698,12 +719,20 @@ mod tests {
             let asked = Arc::new(AtomicUsize::new(0));
             let released = Arc::new(AtomicUsize::new(0));
             let mut ctx = ctx();
-            *ctx.recorder.lock().unwrap() =
-                Box::new(Fake { mode, asked: asked.clone(), released: released.clone() });
-            let dir = std::env::temp_dir()
-                .join(format!("kage-check-test-{}-{name}", std::process::id()));
+            *ctx.recorder.lock().unwrap() = Box::new(Fake {
+                mode,
+                asked: asked.clone(),
+                released: released.clone(),
+            });
+            let dir =
+                std::env::temp_dir().join(format!("kage-check-test-{}-{name}", std::process::id()));
             ctx.set_check_dir(dir.clone());
-            Rig { ctx, dir, asked, released }
+            Rig {
+                ctx,
+                dir,
+                asked,
+                released,
+            }
         }
 
         /// Every path under the shared folder; empty when it has nothing in it.
@@ -737,14 +766,24 @@ mod tests {
             let CaptureCheckOutcome::Ran { report } = capture_check(&rig.ctx).await.unwrap() else {
                 panic!("refused");
             };
-            assert!(left_over(&rig.dir).is_empty(), "the file and its folder are gone");
-            assert_eq!(rig.ctx.db.get_capture_check().unwrap(), Some(report.clone()));
+            assert!(
+                left_over(&rig.dir).is_empty(),
+                "the file and its folder are gone"
+            );
+            assert_eq!(
+                rig.ctx.db.get_capture_check().unwrap(),
+                Some(report.clone())
+            );
             assert!(rig.ctx.db.list_recordings().unwrap().is_empty());
             assert_eq!(report.level, "standard");
             assert_eq!(report.bitrate_bps, 8_000_000);
             let encoder = report.parts.iter().find(|p| p.label == "Encoder").unwrap();
             assert_eq!(encoder.state, PartState::Problem);
-            assert!(report.verdict.starts_with("2 problems"), "{}", report.verdict);
+            assert!(
+                report.verdict.starts_with("2 problems"),
+                "{}",
+                report.verdict
+            );
             // Idle: the worker the check brought up is released.
             assert_eq!(rig.released.load(Ordering::SeqCst), 1);
         }
@@ -764,7 +803,10 @@ mod tests {
         async fn a_busy_recorder_is_refused_without_being_asked() {
             let rig = rig(Mode::Busy, "busy");
             let out = capture_check(&rig.ctx).await.unwrap();
-            assert!(matches!(out, CaptureCheckOutcome::Refused { .. }), "{out:?}");
+            assert!(
+                matches!(out, CaptureCheckOutcome::Refused { .. }),
+                "{out:?}"
+            );
             assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
             assert_eq!(rig.ctx.db.get_capture_check().unwrap(), None);
             assert!(left_over(&rig.dir).is_empty());
@@ -784,7 +826,10 @@ mod tests {
             std::fs::write(dir.join("keep.txt"), b"x").unwrap();
             crate::core::clear_check_dir(&dir);
             assert!(!dir.join("check-1.mp4").exists());
-            assert!(dir.join("keep.txt").exists(), "something else is never removed");
+            assert!(
+                dir.join("keep.txt").exists(),
+                "something else is never removed"
+            );
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
@@ -838,7 +883,10 @@ mod tests {
         #[test]
         fn software_encoding_is_reported_with_its_reason() {
             let status = get_capture_status(&ctx_holding(Box::new(Software))).unwrap();
-            assert_eq!(status.software_encoding.as_deref(), Some("no hardware encoder"));
+            assert_eq!(
+                status.software_encoding.as_deref(),
+                Some("no hardware encoder")
+            );
             assert_eq!(status.unavailable, None);
         }
 
@@ -855,7 +903,9 @@ mod tests {
 
         #[tokio::test]
         async fn the_wire_names_are_the_ones_the_row_reads() {
-            let out = dispatch(&ctx(), "get_capture_status", json!({})).await.unwrap();
+            let out = dispatch(&ctx(), "get_capture_status", json!({}))
+                .await
+                .unwrap();
             assert_eq!(out["active"], "stub");
             assert_eq!(out["software_encoding"], Value::Null);
             assert_eq!(out["unavailable"], Value::Null);
@@ -919,7 +969,9 @@ mod tests {
             "add_takeaway" => json!({ "owner": { "kind": "game", "id": 1 }, "body": "t" }),
             "update_takeaway" => json!({ "takeawayId": 1, "body": "b" }),
             "delete_takeaway" => json!({ "takeawayId": 1 }),
-            "add_note" => json!({ "gameId": 1, "tsMs": 396000, "kind": "mistake", "body": "burnt flash" }),
+            "add_note" => {
+                json!({ "gameId": 1, "tsMs": 396000, "kind": "mistake", "body": "burnt flash" })
+            }
             "update_note" => json!({ "noteId": 1, "kind": "good", "body": "b" }),
             "delete_note" => json!({ "noteId": 1 }),
             "promote_takeaway" => json!({ "takeawayId": 1, "category": "other" }),
@@ -1068,50 +1120,81 @@ mod tests {
     #[tokio::test]
     async fn a_review_round_trips_through_dispatch() {
         let ctx = ctx();
-        let objective = dispatch(&ctx, "create_objective", json!({ "body": "ward", "category": "macro" }))
-            .await
-            .unwrap();
+        let objective = dispatch(
+            &ctx,
+            "create_objective",
+            json!({ "body": "ward", "category": "macro" }),
+        )
+        .await
+        .unwrap();
         assert_eq!(objective["status"], "active");
         let recording = ctx.db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
         ctx.db.start_game(Some(recording), 1000).unwrap();
 
-        let game = dispatch(&ctx, "open_game_for_recording", json!({ "recordingId": recording }))
-            .await
-            .unwrap();
-        dispatch(&ctx, "save_game_review", json!({
-            "gameId": game,
-            "review": { "game_rating": "loss", "lane_rating": null, "mental_rating": "bad",
-                        "first_clear_ms": null, "smites_at_clear": null, "deaths": 4,
-                        "free_notes": "tilted" }
-        }))
+        let game = dispatch(
+            &ctx,
+            "open_game_for_recording",
+            json!({ "recordingId": recording }),
+        )
         .await
         .unwrap();
-        dispatch(&ctx, "set_objective_ticked",
-            json!({ "gameId": game, "objectiveId": objective["id"], "ticked": true }))
-            .await
-            .unwrap();
-        let takeaway = dispatch(&ctx, "add_takeaway",
-            json!({ "owner": { "kind": "game", "id": game }, "body": "contest grubs" }))
-            .await
-            .unwrap();
-        let promoted = dispatch(&ctx, "promote_takeaway",
-            json!({ "takeawayId": takeaway["id"], "category": "macro" }))
-            .await
-            .unwrap();
+        dispatch(
+            &ctx,
+            "save_game_review",
+            json!({
+                "gameId": game,
+                "review": { "game_rating": "loss", "lane_rating": null, "mental_rating": "bad",
+                            "first_clear_ms": null, "smites_at_clear": null, "deaths": 4,
+                            "free_notes": "tilted" }
+            }),
+        )
+        .await
+        .unwrap();
+        dispatch(
+            &ctx,
+            "set_objective_ticked",
+            json!({ "gameId": game, "objectiveId": objective["id"], "ticked": true }),
+        )
+        .await
+        .unwrap();
+        let takeaway = dispatch(
+            &ctx,
+            "add_takeaway",
+            json!({ "owner": { "kind": "game", "id": game }, "body": "contest grubs" }),
+        )
+        .await
+        .unwrap();
+        let promoted = dispatch(
+            &ctx,
+            "promote_takeaway",
+            json!({ "takeawayId": takeaway["id"], "category": "macro" }),
+        )
+        .await
+        .unwrap();
 
-        let review = dispatch(&ctx, "get_game_review", json!({ "gameId": game })).await.unwrap();
+        let review = dispatch(&ctx, "get_game_review", json!({ "gameId": game }))
+            .await
+            .unwrap();
         assert_eq!(review["review"]["game_rating"], "loss");
         assert_eq!(review["review"]["deaths"], 4);
         assert_eq!(review["objectives"][0]["ticked"], true);
         assert_eq!(review["takeaways"][0]["promoted_to_id"], promoted["id"]);
-        let active = dispatch(&ctx, "list_objectives", json!({ "status": "active" })).await.unwrap();
+        let active = dispatch(&ctx, "list_objectives", json!({ "status": "active" }))
+            .await
+            .unwrap();
         assert_eq!(active.as_array().unwrap().len(), 2);
 
-        let missing = dispatch(&ctx, "get_game_review", json!({ "gameId": 999 })).await.unwrap();
-        assert!(missing.is_null());
-        let refused = dispatch(&ctx, "create_objective", json!({ "body": " ", "category": "other" }))
+        let missing = dispatch(&ctx, "get_game_review", json!({ "gameId": 999 }))
             .await
-            .unwrap_err();
+            .unwrap();
+        assert!(missing.is_null());
+        let refused = dispatch(
+            &ctx,
+            "create_objective",
+            json!({ "body": " ", "category": "other" }),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(refused, "an objective cannot be empty");
     }
 
@@ -1130,14 +1213,22 @@ mod tests {
         // snake_case is what the Rust signature uses and what serde would
         // accept without the rename — it must NOT be what the wire expects,
         // or the rename is silently doing nothing.
-        let err = dispatch(&ctx, "set_pinned", json!({ "recording_id": 1, "pinned": true }))
-            .await
-            .expect_err("snake_case keys should not satisfy a camelCase struct");
+        let err = dispatch(
+            &ctx,
+            "set_pinned",
+            json!({ "recording_id": 1, "pinned": true }),
+        )
+        .await
+        .expect_err("snake_case keys should not satisfy a camelCase struct");
         assert!(err.starts_with("bad arguments for set_pinned"), "{err}");
 
-        dispatch(&ctx, "set_pinned", json!({ "recordingId": 1, "pinned": true }))
-            .await
-            .expect("camelCase keys should parse");
+        dispatch(
+            &ctx,
+            "set_pinned",
+            json!({ "recordingId": 1, "pinned": true }),
+        )
+        .await
+        .expect("camelCase keys should parse");
     }
 
     /// The camelCase rename applies to the *argument names* only. Types
@@ -1210,7 +1301,10 @@ mod tests {
         // A value written by a *newer* build. `settings_kv` is schemaless and
         // shared across versions, so a downgrade must not brick the close
         // button.
-        assert_eq!(CloseAction::from_pref(Some("exit-ui")), CloseAction::default());
+        assert_eq!(
+            CloseAction::from_pref(Some("exit-ui")),
+            CloseAction::default()
+        );
     }
 
     #[test]
@@ -1218,13 +1312,19 @@ mod tests {
         // The window closing must not stop a recording; that is the whole
         // premise of the tray. If this default ever becomes `Quit`, closing
         // the window mid-game would silently end the recording.
-        assert_ne!(super::super::CloseAction::default(), super::super::CloseAction::Quit);
+        assert_ne!(
+            super::super::CloseAction::default(),
+            super::super::CloseAction::Quit
+        );
     }
 
     #[tokio::test]
     async fn close_action_reads_back_what_set_ui_pref_wrote() {
         let ctx = ctx();
-        assert_eq!(super::super::close_action(&ctx), super::super::CloseAction::default());
+        assert_eq!(
+            super::super::close_action(&ctx),
+            super::super::CloseAction::default()
+        );
         dispatch(
             &ctx,
             "set_ui_pref",
@@ -1232,7 +1332,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(super::super::close_action(&ctx), super::super::CloseAction::Hide);
+        assert_eq!(
+            super::super::close_action(&ctx),
+            super::super::CloseAction::Hide
+        );
     }
 
     /// Stands in for the registry. `sticky` models the case that actually
@@ -1296,7 +1399,11 @@ mod tests {
         let status = dispatch(&ctx, "set_autostart", json!({ "enabled": true }))
             .await
             .unwrap();
-        assert_eq!(status["enabled"], json!(true), "set should report the new state");
+        assert_eq!(
+            status["enabled"],
+            json!(true),
+            "set should report the new state"
+        );
         let status = dispatch(&ctx, "get_autostart", Value::Null).await.unwrap();
         assert_eq!(status["enabled"], json!(true), "the change should persist");
 
@@ -1354,7 +1461,7 @@ mod tests {
 
     #[test]
     fn the_master_switch_silences_everything_including_the_one_time_notice() {
-        use super::super::{NotificationPrefs, NotifyKind, NOTIFY_MASTER_KEY};
+        use super::super::{NOTIFY_MASTER_KEY, NotificationPrefs, NotifyKind};
         let mut prefs = std::collections::HashMap::new();
         prefs.insert(NOTIFY_MASTER_KEY.to_string(), "off".to_string());
         let p = NotificationPrefs::from_prefs(&prefs);
@@ -1371,7 +1478,7 @@ mod tests {
 
     #[test]
     fn an_unrecognised_notification_value_keeps_the_default() {
-        use super::super::{NotificationPrefs, NotifyKind, NOTIFY_FINISHED_KEY};
+        use super::super::{NOTIFY_FINISHED_KEY, NotificationPrefs, NotifyKind};
         let mut prefs = std::collections::HashMap::new();
         prefs.insert(NOTIFY_FINISHED_KEY.to_string(), "maybe".to_string());
         assert!(NotificationPrefs::from_prefs(&prefs).allows(NotifyKind::RecordingFinished));
@@ -1379,7 +1486,9 @@ mod tests {
 
     #[test]
     fn individual_kinds_can_be_turned_on_and_off() {
-        use super::super::{NotificationPrefs, NotifyKind, NOTIFY_FINISHED_KEY, NOTIFY_STARTED_KEY};
+        use super::super::{
+            NOTIFY_FINISHED_KEY, NOTIFY_STARTED_KEY, NotificationPrefs, NotifyKind,
+        };
         let mut prefs = std::collections::HashMap::new();
         prefs.insert(NOTIFY_STARTED_KEY.to_string(), "on".to_string());
         prefs.insert(NOTIFY_FINISHED_KEY.to_string(), "off".to_string());
@@ -1390,12 +1499,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_one_time_notice_fires_once_and_can_be_reset() {
-        use super::super::{mark_notice_seen, notice_seen, NOTICE_CLOSE_TO_TRAY_KEY};
+        use super::super::{NOTICE_CLOSE_TO_TRAY_KEY, mark_notice_seen, notice_seen};
         let ctx = ctx();
-        assert!(!notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY), "unseen to start");
+        assert!(
+            !notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY),
+            "unseen to start"
+        );
 
         mark_notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY);
-        assert!(notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY), "should not fire twice");
+        assert!(
+            notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY),
+            "should not fire twice"
+        );
 
         // "Reset one-time notices" blanks the key. There is no delete
         // command and adding one would mean editing the dispatch table and
@@ -1427,8 +1542,9 @@ mod tests {
         for key in ["total_bytes", "recording_count", "free_bytes"] {
             assert!(usage.get(key).is_some(), "get_disk_usage missing {key}");
         }
-        let rows = dispatch(&ctx, "list_recordings", Value::Null).await.unwrap();
+        let rows = dispatch(&ctx, "list_recordings", Value::Null)
+            .await
+            .unwrap();
         assert!(rows.is_array());
     }
 }
-

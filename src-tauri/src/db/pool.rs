@@ -184,7 +184,11 @@ impl Pool {
     /// module: a panic mid-write means the database is in a state nothing here
     /// knows how to reason about.
     pub fn write(&self) -> MutexGuard<'_, Connection> {
-        self.writer.as_ref().expect("the writer outlives every caller").lock().unwrap()
+        self.writer
+            .as_ref()
+            .expect("the writer outlives every caller")
+            .lock()
+            .unwrap()
     }
 
     /// A read connection, round-robin.
@@ -237,7 +241,9 @@ impl Drop for Pool {
     /// deleted. `Drop::drop` runs before the fields are dropped, so the
     /// connections are closed here by hand rather than left to field order.
     fn drop(&mut self) {
-        let Some(dir) = self.temp_dir.take() else { return };
+        let Some(dir) = self.temp_dir.take() else {
+            return;
+        };
         self.readers.clear();
         drop(self.writer.take());
         // Best effort: a leftover directory in the OS temp dir is untidy, not
@@ -255,7 +261,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn schema(conn: &mut Connection) -> Result<(), DbError> {
-        conn.execute("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v INTEGER)", [])?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v INTEGER)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -269,7 +278,11 @@ mod tests {
             .write()
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(mode.to_lowercase(), "wal", "WAL is what makes the reader split worth anything");
+        assert_eq!(
+            mode.to_lowercase(),
+            "wal",
+            "WAL is what makes the reader split worth anything"
+        );
 
         // Readers inherit it, because it is a property of the file.
         let mode: String = pool
@@ -293,7 +306,9 @@ mod tests {
             "the refusal should name the reason, got: {err}"
         );
         // And the writer is unaffected by the refusal.
-        pool.write().execute("INSERT INTO t (v) VALUES (1)", []).unwrap();
+        pool.write()
+            .execute("INSERT INTO t (v) VALUES (1)", [])
+            .unwrap();
     }
 
     /// WS6.2's exit criterion: a long read does not block a write.
@@ -324,7 +339,9 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(20));
         let started = Instant::now();
-        pool.write().execute("INSERT INTO t (v) VALUES (42)", []).unwrap();
+        pool.write()
+            .execute("INSERT INTO t (v) VALUES (42)", [])
+            .unwrap();
         let took = started.elapsed();
 
         reading.store(false, Ordering::Relaxed);
@@ -398,7 +415,11 @@ mod tests {
         let written = writer.join().unwrap();
         let read: usize = readers.into_iter().map(|h| h.join().unwrap()).sum();
 
-        assert_eq!(busy.load(Ordering::Relaxed), 0, "SQLITE_BUSY is the thing WS6 exists to remove");
+        assert_eq!(
+            busy.load(Ordering::Relaxed),
+            0,
+            "SQLITE_BUSY is the thing WS6 exists to remove"
+        );
         // Guards against the test passing because nothing actually ran.
         assert!(written > 10, "the writer only managed {written} inserts");
         assert!(read > 100, "the readers only managed {read} queries");
@@ -487,11 +508,19 @@ mod tests {
     fn a_read_only_pool_sees_what_the_writer_commits() {
         let (daemon, ui, dir) = two_process_pools();
 
-        daemon.write().execute("INSERT INTO t (v) VALUES (42)", []).unwrap();
+        daemon
+            .write()
+            .execute("INSERT INTO t (v) VALUES (42)", [])
+            .unwrap();
 
-        let value: i64 =
-            ui.read().query_row("SELECT v FROM t LIMIT 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(value, 42, "the UI reads the daemon's writes from the same file");
+        let value: i64 = ui
+            .read()
+            .query_row("SELECT v FROM t LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            value, 42,
+            "the UI reads the daemon's writes from the same file"
+        );
 
         drop((daemon, ui));
         let _ = std::fs::remove_dir_all(dir);
@@ -508,17 +537,27 @@ mod tests {
         // The UI first, on a path with nothing behind it.
         let ui = Pool::open_read_only(&path).unwrap();
         assert!(
-            ui.read().query_row("SELECT v FROM t LIMIT 1", [], |r| r.get::<_, i64>(0)).is_err(),
+            ui.read()
+                .query_row("SELECT v FROM t LIMIT 1", [], |r| r.get::<_, i64>(0))
+                .is_err(),
             "there is no schema yet"
         );
 
         // Then the daemon, which migrates.
         let daemon = Pool::open(&path, schema).unwrap();
-        daemon.write().execute("INSERT INTO t (v) VALUES (7)", []).unwrap();
+        daemon
+            .write()
+            .execute("INSERT INTO t (v) VALUES (7)", [])
+            .unwrap();
 
-        let value: i64 =
-            ui.read().query_row("SELECT v FROM t LIMIT 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(value, 7, "the same connection sees the table once it exists");
+        let value: i64 = ui
+            .read()
+            .query_row("SELECT v FROM t LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            value, 7,
+            "the same connection sees the table once it exists"
+        );
 
         drop((daemon, ui));
         let _ = std::fs::remove_dir_all(dir);

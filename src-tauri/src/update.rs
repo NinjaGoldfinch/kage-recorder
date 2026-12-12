@@ -543,12 +543,18 @@ mod manifest_tests {
 
     #[test]
     fn the_same_version_is_nothing_newer() {
-        assert!(matches!(evaluate(&manifest("2.0.0"), "2.0.0"), CheckResult::NothingNewer));
+        assert!(matches!(
+            evaluate(&manifest("2.0.0"), "2.0.0"),
+            CheckResult::NothingNewer
+        ));
     }
 
     #[test]
     fn an_older_version_is_nothing_newer() {
-        assert!(matches!(evaluate(&manifest("1.9.9"), "2.0.0"), CheckResult::NothingNewer));
+        assert!(matches!(
+            evaluate(&manifest("1.9.9"), "2.0.0"),
+            CheckResult::NothingNewer
+        ));
     }
 
     /// The bug string comparison would have shipped: `0.10.0` sorts before
@@ -566,13 +572,17 @@ mod manifest_tests {
     /// serve. Not an error to report to anybody.
     #[test]
     fn no_entry_for_this_platform_is_nothing_newer() {
-        let body = r#"{"version":"9.9.9","platforms":{"linux-x86_64":{"signature":"s","url":"u"}}}"#;
+        let body =
+            r#"{"version":"9.9.9","platforms":{"linux-x86_64":{"signature":"s","url":"u"}}}"#;
         assert!(matches!(evaluate(body, "2.0.0"), CheckResult::NothingNewer));
     }
 
     #[test]
     fn a_manifest_that_is_not_json_fails_rather_than_offering() {
-        assert!(matches!(evaluate("<html>404</html>", "2.0.0"), CheckResult::Failed(_)));
+        assert!(matches!(
+            evaluate("<html>404</html>", "2.0.0"),
+            CheckResult::Failed(_)
+        ));
     }
 
     /// Treating "unknown" as newer would offer an update to every user on
@@ -632,7 +642,11 @@ mod manifest_tests {
 
     #[test]
     fn this_builds_own_version_parses() {
-        assert!(semver::Version::parse(current_version()).is_ok(), "{}", current_version());
+        assert!(
+            semver::Version::parse(current_version()).is_ok(),
+            "{}",
+            current_version()
+        );
     }
 }
 

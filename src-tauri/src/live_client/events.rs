@@ -6,9 +6,9 @@
 //! without a live poller — see the tests module and
 //! `fixtures/live-client/sample-allgamedata.json`.
 
+use crate::{debug, warn};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use crate::{debug, warn};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Mutex;
 
@@ -23,7 +23,11 @@ pub struct AllGameData {
     /// Assister fields — see `classify_event`), but the review timeline's
     /// advantage curve does: it's the only place the API exposes per-player
     /// scores, and the only way to learn which side we're on.
-    #[serde(rename = "allPlayers", default, deserialize_with = "lenient_all_players")]
+    #[serde(
+        rename = "allPlayers",
+        default,
+        deserialize_with = "lenient_all_players"
+    )]
     pub all_players: Vec<PlayerEntry>,
     /// Defaulted like the lists: a snapshot with no event list is a snapshot
     /// with no new markers, not an unreadable one.
@@ -290,7 +294,10 @@ where
             // bad entry repeats each second for the rest of the game. Fixture
             // capture (DEVELOPMENT.md §3.3) is what preserves the shape
             // itself.
-            Err(e) => debug!("live-client", "skipped an unreadable entry in {field} ({e}): {value}"),
+            Err(e) => debug!(
+                "live-client",
+                "skipped an unreadable entry in {field} ({e}): {value}"
+            ),
         }
     }
     Ok(out)
@@ -302,8 +309,10 @@ fn object_values(map: serde_json::Map<String, serde_json::Value>) -> Vec<serde_j
     let numbered: Option<Vec<u64>> = map.keys().map(|key| key.trim().parse().ok()).collect();
     match numbered {
         Some(keys) => {
-            let mut pairs: Vec<(u64, serde_json::Value)> =
-                keys.into_iter().zip(map.into_iter().map(|(_, value)| value)).collect();
+            let mut pairs: Vec<(u64, serde_json::Value)> = keys
+                .into_iter()
+                .zip(map.into_iter().map(|(_, value)| value))
+                .collect();
             pairs.sort_by_key(|(n, _)| *n);
             pairs.into_iter().map(|(_, value)| value).collect()
         }
@@ -381,16 +390,18 @@ fn flexible_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
-        Some(serde_json::Value::Bool(b)) => Some(b),
-        Some(serde_json::Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "yes" => Some(true),
-            "false" | "0" | "no" => Some(false),
+    Ok(
+        match Option::<serde_json::Value>::deserialize(deserializer)? {
+            Some(serde_json::Value::Bool(b)) => Some(b),
+            Some(serde_json::Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => Some(true),
+                "false" | "0" | "no" => Some(false),
+                _ => None,
+            },
+            Some(serde_json::Value::Number(n)) => n.as_i64().map(|i| i != 0),
             _ => None,
         },
-        Some(serde_json::Value::Number(n)) => n.as_i64().map(|i| i != 0),
-        _ => None,
-    })
+    )
 }
 
 /// The same tolerance for a whole number — `KillStreak` on a `Multikill`.
@@ -399,11 +410,13 @@ fn flexible_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
-        Some(serde_json::Value::Number(n)) => n.as_i64(),
-        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
-        _ => None,
-    })
+    Ok(
+        match Option::<serde_json::Value>::deserialize(deserializer)? {
+            Some(serde_json::Value::Number(n)) => n.as_i64(),
+            Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+            _ => None,
+        },
+    )
 }
 
 /// `allPlayers[].runes`, where a page that does not parse costs the page.
@@ -416,13 +429,18 @@ fn lenient_runes<'de, D>(deserializer: D) -> Result<FullRunes, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
-        None | Some(serde_json::Value::Null) => FullRunes::default(),
-        Some(value) => FullRunes::deserialize(&value).unwrap_or_else(|e| {
-            debug!("live-client", "skipped an unreadable allPlayers[].runes ({e}): {value}");
-            FullRunes::default()
-        }),
-    })
+    Ok(
+        match Option::<serde_json::Value>::deserialize(deserializer)? {
+            None | Some(serde_json::Value::Null) => FullRunes::default(),
+            Some(value) => FullRunes::deserialize(&value).unwrap_or_else(|e| {
+                debug!(
+                    "live-client",
+                    "skipped an unreadable allPlayers[].runes ({e}): {value}"
+                );
+                FullRunes::default()
+            }),
+        },
+    )
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -957,7 +975,10 @@ pub fn poll_trace(
             } else {
                 normalize_champion(&p.champion_name)
             },
-            format!("{}/{}/{}", p.scores.kills, p.scores.deaths, p.scores.assists),
+            format!(
+                "{}/{}/{}",
+                p.scores.kills, p.scores.deaths, p.scores.assists
+            ),
         ),
         None => ("-".to_string(), "-".to_string()),
     };
@@ -1698,7 +1719,11 @@ mod tests {
 
         accumulated.absorb(self_summary(&fixture()));
 
-        assert_eq!(accumulated.win, Some(true), "the win must not be given back");
+        assert_eq!(
+            accumulated.win,
+            Some(true),
+            "the win must not be given back"
+        );
         assert_eq!(
             accumulated.champion.as_deref(),
             Some("Ahri"),
@@ -1736,7 +1761,10 @@ mod tests {
     #[test]
     fn a_viego_who_ends_the_game_possessing_someone_is_still_viego() {
         let mut live = LiveSummary::default();
-        live.absorb(self_summary(&as_champion("Viego", "game_character_displayname_Viego")));
+        live.absorb(self_summary(&as_champion(
+            "Viego",
+            "game_character_displayname_Viego",
+        )));
         live.absorb(self_summary(&as_champion(
             "Malphite",
             "game_character_displayname_Malphite",
@@ -1751,8 +1779,14 @@ mod tests {
     #[test]
     fn a_possession_the_key_sees_through_is_still_viego() {
         let mut live = LiveSummary::default();
-        live.absorb(self_summary(&as_champion("Viego", "game_character_displayname_Viego")));
-        live.absorb(self_summary(&as_champion("Malphite", "game_character_displayname_Viego")));
+        live.absorb(self_summary(&as_champion(
+            "Viego",
+            "game_character_displayname_Viego",
+        )));
+        live.absorb(self_summary(&as_champion(
+            "Malphite",
+            "game_character_displayname_Viego",
+        )));
 
         assert_eq!(live.champion.as_deref(), Some("Viego"));
     }
@@ -1764,7 +1798,11 @@ mod tests {
     fn a_recording_that_starts_mid_possession_is_corrected_when_it_ends() {
         let mut live = LiveSummary::default();
         live.absorb(self_summary(&as_champion("Malphite", "")));
-        assert_eq!(live.champion.as_deref(), Some("Malphite"), "nothing can tell yet");
+        assert_eq!(
+            live.champion.as_deref(),
+            Some("Malphite"),
+            "nothing can tell yet"
+        );
 
         live.absorb(self_summary(&as_champion("Viego", "")));
         live.absorb(self_summary(&as_champion("Vi", "")));
@@ -1831,8 +1869,15 @@ mod tests {
 
         // The fixture includes a ChampionKill between two other players
         // that doesn't involve us at all — it must not produce a marker.
-        let kill_markers: Vec<_> = markers.iter().filter(|m| m.kind == MarkerKind::Kill).collect();
-        assert_eq!(kill_markers.len(), 1, "only our own kill should produce a Kill marker");
+        let kill_markers: Vec<_> = markers
+            .iter()
+            .filter(|m| m.kind == MarkerKind::Kill)
+            .collect();
+        assert_eq!(
+            kill_markers.len(),
+            1,
+            "only our own kill should produce a Kill marker"
+        );
     }
 
     #[test]
@@ -1842,7 +1887,10 @@ mod tests {
 
         assert!(kinds.contains(&MarkerKind::Kill), "kinds were: {kinds:?}");
         assert!(kinds.contains(&MarkerKind::Death), "kinds were: {kinds:?}");
-        assert!(kinds.contains(&MarkerKind::FirstBlood), "kinds were: {kinds:?}");
+        assert!(
+            kinds.contains(&MarkerKind::FirstBlood),
+            "kinds were: {kinds:?}"
+        );
     }
 
     /// The review labels a kill by champion, and only the event's names can
@@ -1852,7 +1900,11 @@ mod tests {
     fn kill_death_and_assist_markers_name_the_champions() {
         let markers = MarkerTracker::new().ingest(&fixture());
         let payload = |kind: MarkerKind| {
-            &markers.iter().find(|m| m.kind == kind).expect("marker present").payload
+            &markers
+                .iter()
+                .find(|m| m.kind == kind)
+                .expect("marker present")
+                .payload
         };
 
         assert_eq!(payload(MarkerKind::Kill)["victim_champion"], "Lux");
@@ -1907,7 +1959,10 @@ mod tests {
     #[test]
     fn a_teammates_uncontested_turret_is_not_our_marker() {
         let mut snapshot = fixture();
-        snapshot.events.events.retain(|e| e.event_name == "TurretKilled");
+        snapshot
+            .events
+            .events
+            .retain(|e| e.event_name == "TurretKilled");
         snapshot.events.events[0].killer_name = Some("Blitz#NA1".into());
         snapshot.events.events[0].assisters = vec![];
 
@@ -1972,7 +2027,11 @@ mod tests {
     fn the_real_payload_parses_whole() {
         let snapshot = captured();
         assert_eq!(snapshot.all_players.len(), 10);
-        assert_eq!(snapshot.events.events.len(), 67, "an event was dropped as unreadable");
+        assert_eq!(
+            snapshot.events.events.len(),
+            67,
+            "an event was dropped as unreadable"
+        );
         assert_eq!(snapshot.game_data.game_mode, "CLASSIC");
     }
 
@@ -1993,7 +2052,12 @@ mod tests {
             .filter(|p| !p.riot_id_game_name.is_empty())
             .count();
         assert_eq!(named, 1, "everyone but us should be anonymised");
-        assert!(snapshot.all_players.iter().all(|p| !p.summoner_name.is_empty()));
+        assert!(
+            snapshot
+                .all_players
+                .iter()
+                .all(|p| !p.summoner_name.is_empty())
+        );
     }
 
     /// Ranked game 711444953 at 31:34, captured live. Its post-game half is
@@ -2008,7 +2072,11 @@ mod tests {
     }
 
     fn player<'a>(board: &'a Scoreboard, champion: &str) -> &'a ScoreboardPlayer {
-        board.players.iter().find(|p| p.champion == champion).unwrap()
+        board
+            .players
+            .iter()
+            .find(|p| p.champion == champion)
+            .unwrap()
     }
 
     /// The trinket is `slot: 6` for all ten, and is kept in `items` as well.
@@ -2018,7 +2086,11 @@ mod tests {
         assert_eq!(board.players.len(), 10);
         for p in &board.players {
             let trinket = p.trinket.expect("every player carried a trinket");
-            assert!([3340, 3363, 3364].contains(&trinket), "{}: {trinket}", p.champion);
+            assert!(
+                [3340, 3363, 3364].contains(&trinket),
+                "{}: {trinket}",
+                p.champion
+            );
             assert_eq!(p.items.last(), Some(&trinket), "{}", p.champion);
         }
     }
@@ -2042,7 +2114,10 @@ mod tests {
         let board = scoreboard(&paired()).unwrap();
         assert!(board.players.iter().all(|p| p.role_item.is_none()));
         let kalista = player(&board, "Kalista");
-        assert!(!kalista.items.contains(&3008), "the boots are not in the live inventory");
+        assert!(
+            !kalista.items.contains(&3008),
+            "the boots are not in the live inventory"
+        );
     }
 
     /// Every player's page, from `allPlayers[].runes`, and ours agrees with
@@ -2054,11 +2129,20 @@ mod tests {
 
         let qiyana = player(&board, "Qiyana").runes.clone().unwrap();
         assert_eq!(
-            (qiyana.keystone_id, qiyana.keystone.as_str(), qiyana.primary_tree_id, qiyana.secondary_tree_id),
+            (
+                qiyana.keystone_id,
+                qiyana.keystone.as_str(),
+                qiyana.primary_tree_id,
+                qiyana.secondary_tree_id
+            ),
             (8369, "First Strike", 8300, 8100)
         );
 
-        let us = board.players.iter().find(|p| p.is_us).expect("we are Viego");
+        let us = board
+            .players
+            .iter()
+            .find(|p| p.is_us)
+            .expect("we are Viego");
         assert_eq!(us.champion, "Viego");
         assert_eq!(us.runes, board.our_runes);
     }
@@ -2078,11 +2162,15 @@ mod tests {
                     "items": [{{"itemID": 3340, "slot": 6}}], "runes": {runes}}}],
                     "events": {{"Events": []}}, "gameData": {{"gameMode": "CLASSIC", "gameTime": 60.0}}}}"#
             );
-            let snapshot: AllGameData =
-                serde_json::from_str(&json).unwrap_or_else(|e| panic!("{runes} sank the poll: {e}"));
+            let snapshot: AllGameData = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("{runes} sank the poll: {e}"));
             let board = scoreboard(&snapshot).unwrap();
             assert_eq!(board.players[0].runes, None, "{runes}");
-            assert_eq!(board.players[0].trinket, Some(3340), "{runes}: the rest survives");
+            assert_eq!(
+                board.players[0].trinket,
+                Some(3340),
+                "{runes}: the rest survives"
+            );
         }
     }
 
@@ -2102,9 +2190,18 @@ mod tests {
             .iter()
             .find(|p| p.champion_name == "Shyvana")
             .unwrap();
-        assert_eq!(counts.get("kill").copied().unwrap_or(0), us.scores.kills as usize);
-        assert_eq!(counts.get("death").copied().unwrap_or(0), us.scores.deaths as usize);
-        assert_eq!(counts.get("assist").copied().unwrap_or(0), us.scores.assists as usize);
+        assert_eq!(
+            counts.get("kill").copied().unwrap_or(0),
+            us.scores.kills as usize
+        );
+        assert_eq!(
+            counts.get("death").copied().unwrap_or(0),
+            us.scores.deaths as usize
+        );
+        assert_eq!(
+            counts.get("assist").copied().unwrap_or(0),
+            us.scores.assists as usize
+        );
 
         // Three grubs, all ours — the event name that had no arm at all
         // until this change.
@@ -2137,8 +2234,14 @@ mod tests {
 
         // Five a side, which is what the row's team block draws.
         assert_eq!(board.players.len(), 10);
-        assert_eq!(board.players.iter().filter(|p| p.team == "ORDER").count(), 5);
-        assert_eq!(board.players.iter().filter(|p| p.team == "CHAOS").count(), 5);
+        assert_eq!(
+            board.players.iter().filter(|p| p.team == "ORDER").count(),
+            5
+        );
+        assert_eq!(
+            board.players.iter().filter(|p| p.team == "CHAOS").count(),
+            5
+        );
         assert_eq!(board.our_team.as_deref(), Some("CHAOS"));
 
         // The apostrophe survives, because the art layer looks the
@@ -2152,10 +2255,18 @@ mod tests {
         assert!(
             board.players.iter().all(|p| p.position.is_some()),
             "every player in a real game has a position: {:?}",
-            board.players.iter().map(|p| (&p.champion, &p.position)).collect::<Vec<_>>()
+            board
+                .players
+                .iter()
+                .map(|p| (&p.champion, &p.position))
+                .collect::<Vec<_>>()
         );
 
-        let us = board.players.iter().find(|p| p.is_us).expect("we are in this game");
+        let us = board
+            .players
+            .iter()
+            .find(|p| p.is_us)
+            .expect("we are in this game");
         assert_eq!(us.champion, "Shyvana");
 
         // Exactly one opponent shares our position: that is the matchup, and
@@ -2178,7 +2289,10 @@ mod tests {
         assert_eq!(us.spells, vec!["Primal Smite", "Flash"]);
 
         // `fullRunes.keystone.id` and the two tree ids.
-        let runes = board.our_runes.as_ref().expect("the active player has a rune page");
+        let runes = board
+            .our_runes
+            .as_ref()
+            .expect("the active player has a rune page");
         assert_eq!(runes.keystone_id, 8005);
         assert_eq!(runes.keystone, "Press the Attack");
         assert_eq!(runes.primary_tree_id, 8000);
@@ -2350,7 +2464,11 @@ mod tests {
         let mut tracker = MarkerTracker::new();
         // `gameTime` 0 on a poll that landed 4s into capture.
         assert_eq!(tracker.disown_earlier_events(&fixture(), -4.0), 0);
-        assert_eq!(tracker.ingest(&fixture()).len(), 8, "every marker the fixture has");
+        assert_eq!(
+            tracker.ingest(&fixture()).len(),
+            8,
+            "every marker the fixture has"
+        );
     }
 
     /// Only the first call counts. Everything a recording could have
@@ -2699,7 +2817,6 @@ mod tests {
         assert!(team_diff(&snapshot).is_none());
     }
 
-
     // --- poll_trace -------------------------------------------------------
 
     #[test]
@@ -2752,7 +2869,12 @@ mod tests {
                 .collect()
         };
 
-        let full = poll_trace(&fixture(), 1530.0, Some(TimeAlignment::new(1512.3, 1530.0)), 2);
+        let full = poll_trace(
+            &fixture(),
+            1530.0,
+            Some(TimeAlignment::new(1512.3, 1530.0)),
+            2,
+        );
         let mut empty_snapshot = fixture();
         empty_snapshot.active_player = None;
         empty_snapshot.all_players.clear();
@@ -2762,7 +2884,9 @@ mod tests {
         assert_eq!(keys(&full), keys(&empty));
         assert_eq!(
             keys(&full),
-            vec!["game", "cap", "off", "matched", "champ", "kda", "gold", "lvl", "events", "new"]
+            vec![
+                "game", "cap", "off", "matched", "champ", "kda", "gold", "lvl", "events", "new"
+            ]
         );
     }
 
@@ -2771,7 +2895,12 @@ mod tests {
     /// problem. The trimmed sample fixture is already 4.5 KB.
     #[test]
     fn a_trace_line_stays_small_enough_to_write_every_second() {
-        let line = poll_trace(&fixture(), 1530.0, Some(TimeAlignment::new(1512.3, 1530.0)), 2);
+        let line = poll_trace(
+            &fixture(),
+            1530.0,
+            Some(TimeAlignment::new(1512.3, 1530.0)),
+            2,
+        );
         assert!(line.len() < 160, "{} bytes: {line}", line.len());
     }
 
@@ -2799,7 +2928,11 @@ mod tests {
         )
         .expect("a string-valued Stolen must not fail the snapshot");
 
-        assert_eq!(snapshot.events.events.len(), 2, "no event should be dropped");
+        assert_eq!(
+            snapshot.events.events.len(),
+            2,
+            "no event should be dropped"
+        );
         assert_eq!(snapshot.events.events[1].stolen, Some(false));
     }
 
@@ -2906,10 +3039,17 @@ mod tests {
         )
         .expect("an object where a list belongs must not fail the snapshot");
 
-        let items: Vec<i64> = snapshot.all_players[0].items.iter().map(|i| i.item_id).collect();
+        let items: Vec<i64> = snapshot.all_players[0]
+            .items
+            .iter()
+            .map(|i| i.item_id)
+            .collect();
         // 0, 2, 10: numeric, not the string order 0, 10, 2.
         assert_eq!(items, vec![3089, 3157, 3340]);
-        assert_eq!(snapshot.events.events[0].assisters, vec!["Garen".to_string()]);
+        assert_eq!(
+            snapshot.events.events[0].assisters,
+            vec!["Garen".to_string()]
+        );
     }
 
     /// An empty object, the likeliest form of the #305 field: `{}` where an
@@ -2965,10 +3105,17 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let names: Vec<&str> =
-            snapshot.all_players.iter().map(|p| p.champion_name.as_str()).collect();
+        let names: Vec<&str> = snapshot
+            .all_players
+            .iter()
+            .map(|p| p.champion_name.as_str())
+            .collect();
         assert_eq!(names, vec!["Ahri", "Zed"]);
-        let items: Vec<i64> = snapshot.all_players[0].items.iter().map(|i| i.item_id).collect();
+        let items: Vec<i64> = snapshot.all_players[0]
+            .items
+            .iter()
+            .map(|i| i.item_id)
+            .collect();
         assert_eq!(items, vec![3089]);
     }
 

@@ -13,13 +13,13 @@ use std::mem::ManuallyDrop;
 
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFCollection, IMFMediaType, IMFSample, IMFTransform,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
-    MFSampleExtension_CleanPoint, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG,
-    MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_LOCALMFT,
-    MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_ENUM_HARDWARE_URL_Attribute,
-    MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, MFT_FRIENDLY_NAME_Attribute, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSampleExtension_CleanPoint,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_ENUM_HARDWARE_URL_Attribute, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
+    MFT_FRIENDLY_NAME_Attribute, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::{GUID, PWSTR};
@@ -85,12 +85,22 @@ pub(super) fn set_guid(
     unsafe { target.SetGUID(key, value) }.map_err(|e| format!("could not set {what}: {e}"))
 }
 
-pub(super) fn set_u32(target: &IMFAttributes, key: &GUID, value: u32, what: &str) -> Result<(), String> {
+pub(super) fn set_u32(
+    target: &IMFAttributes,
+    key: &GUID,
+    value: u32,
+    what: &str,
+) -> Result<(), String> {
     // SAFETY: `key` is live for the call.
     unsafe { target.SetUINT32(key, value) }.map_err(|e| format!("could not set {what}: {e}"))
 }
 
-pub(super) fn set_u64(target: &IMFAttributes, key: &GUID, value: u64, what: &str) -> Result<(), String> {
+pub(super) fn set_u64(
+    target: &IMFAttributes,
+    key: &GUID,
+    value: u64,
+    what: &str,
+) -> Result<(), String> {
     // SAFETY: `key` is live for the call.
     unsafe { target.SetUINT64(key, value) }.map_err(|e| format!("could not set {what}: {e}"))
 }
@@ -177,29 +187,43 @@ pub(super) fn enumerate(
     Ok(found)
 }
 
-const H264: MFT_REGISTER_TYPE_INFO =
-    MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+const H264: MFT_REGISTER_TYPE_INFO = MFT_REGISTER_TYPE_INFO {
+    guidMajorType: MFMediaType_Video,
+    guidSubtype: MFVideoFormat_H264,
+};
 
 fn hardware_flags() -> MFT_ENUM_FLAG {
     MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER
 }
 
 fn software_flags() -> MFT_ENUM_FLAG {
-    MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER
+    MFT_ENUM_FLAG_SYNCMFT
+        | MFT_ENUM_FLAG_ASYNCMFT
+        | MFT_ENUM_FLAG_LOCALMFT
+        | MFT_ENUM_FLAG_SORTANDFILTER
 }
 
 /// Every H.264 encoder, hardware first, each group in Media Foundation's own
 /// order: the list `select::rank` chooses from.
 pub fn h264_encoders() -> Result<Vec<select::Encoder>, String> {
-    let mut all: Vec<select::Encoder> =
-        enumerate(MFT_CATEGORY_VIDEO_ENCODER, hardware_flags(), None, Some(H264))?
-            .into_iter()
-            .map(|(_, e)| e)
-            .collect();
+    let mut all: Vec<select::Encoder> = enumerate(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        hardware_flags(),
+        None,
+        Some(H264),
+    )?
+    .into_iter()
+    .map(|(_, e)| e)
+    .collect();
     all.extend(
-        enumerate(MFT_CATEGORY_VIDEO_ENCODER, software_flags(), None, Some(H264))?
-            .into_iter()
-            .map(|(_, e)| e),
+        enumerate(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            software_flags(),
+            None,
+            Some(H264),
+        )?
+        .into_iter()
+        .map(|(_, e)| e),
     );
     Ok(all)
 }
@@ -214,13 +238,20 @@ pub fn h264_encoders() -> Result<Vec<select::Encoder>, String> {
 /// Foundation's order, so the first of two identical encoders is the one
 /// `rank` chose.
 pub(super) fn find_h264(wanted: &select::Encoder) -> Result<IMFActivate, String> {
-    let flags = if wanted.hardware { hardware_flags() } else { software_flags() };
+    let flags = if wanted.hardware {
+        hardware_flags()
+    } else {
+        software_flags()
+    };
     enumerate(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(H264))?
         .into_iter()
         .find(|(_, e)| e == wanted)
         .map(|(activate, _)| activate)
         .ok_or_else(|| {
-            format!("the H.264 encoder {} is no longer offered by Media Foundation", wanted.name)
+            format!(
+                "the H.264 encoder {} is no longer offered by Media Foundation",
+                wanted.name
+            )
         })
 }
 
@@ -261,8 +292,7 @@ pub(super) fn memory_sample(bytes: &[u8], time: i64, duration: i64) -> Result<IM
     // SAFETY: pairs the Lock above.
     unsafe { buffer.Unlock() }.map_err(|e| format!("Unlock failed: {e}"))?;
     // SAFETY: `len` is within the buffer's max length.
-    unsafe { buffer.SetCurrentLength(len) }
-        .map_err(|e| format!("SetCurrentLength failed: {e}"))?;
+    unsafe { buffer.SetCurrentLength(len) }.map_err(|e| format!("SetCurrentLength failed: {e}"))?;
     // SAFETY: no arguments.
     let sample = unsafe { MFCreateSample() }.map_err(|e| format!("MFCreateSample failed: {e}"))?;
     // SAFETY: `sample` and `buffer` are live.
@@ -312,7 +342,12 @@ fn read_sample(sample: &IMFSample) -> Result<Encoded, String> {
     };
     // SAFETY: pairs the Lock above.
     unsafe { buffer.Unlock() }.map_err(|e| format!("Unlock (output) failed: {e}"))?;
-    Ok(Encoded { time, duration, keyframe, bytes })
+    Ok(Encoded {
+        time,
+        duration,
+        keyframe,
+        bytes,
+    })
 }
 
 /// How a transform's output samples are allocated: by the transform, or by
@@ -326,7 +361,10 @@ pub(super) struct OutputAlloc {
 impl OutputAlloc {
     /// A placeholder until the types are set and [`OutputAlloc::of`] can ask.
     pub(super) fn unset() -> OutputAlloc {
-        OutputAlloc { provides: false, size: 0 }
+        OutputAlloc {
+            provides: false,
+            size: 0,
+        }
     }
 
     /// Read once streaming can begin, which is when `GetOutputStreamInfo` is
@@ -337,9 +375,17 @@ impl OutputAlloc {
         let info = unsafe { transform.GetOutputStreamInfo(0) }
             .map_err(|e| format!("GetOutputStreamInfo failed: {e}"))?;
         let provides = info.dwFlags
-            & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32
+            & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0)
+                as u32
             != 0;
-        Ok(OutputAlloc { provides, size: if info.cbSize == 0 { fallback } else { info.cbSize } })
+        Ok(OutputAlloc {
+            provides,
+            size: if info.cbSize == 0 {
+                fallback
+            } else {
+                info.cbSize
+            },
+        })
     }
 }
 
@@ -354,7 +400,10 @@ pub(super) enum Output {
 }
 
 /// One `ProcessOutput` on stream 0.
-pub(super) fn process_output(transform: &IMFTransform, alloc: OutputAlloc) -> Result<Output, String> {
+pub(super) fn process_output(
+    transform: &IMFTransform,
+    alloc: OutputAlloc,
+) -> Result<Output, String> {
     let sample = if alloc.provides {
         None
     } else {

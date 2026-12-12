@@ -12,7 +12,13 @@ fn fixtures() -> PathBuf {
 }
 
 async fn refused_env() -> Env {
-    let env = Env::with(3000, 1000, Arc::new(Shaped(WHY.into())), Duration::from_millis(20)).await;
+    let env = Env::with(
+        3000,
+        1000,
+        Arc::new(Shaped(WHY.into())),
+        Duration::from_millis(20),
+    )
+    .await;
     env.enqueue().await;
     env.phase(Lobby);
     env.until_state(env.id, UploadState::Failed).await;
@@ -21,7 +27,12 @@ async fn refused_env() -> Env {
 
 fn append(path: &Path) {
     use std::io::Write;
-    std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(b"more").unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(b"more")
+        .unwrap();
 }
 
 #[tokio::test]
@@ -59,11 +70,20 @@ async fn a_refused_file_is_not_retried_or_queued_until_it_changes() {
 
         append(&env.path(env.id));
         assert!(env.handle.retry(env.id).await.unwrap());
-        until(|| env.db.upload_refused_stamp(env.id).unwrap().is_some_and(|s| s.bytes == 3004)).await;
+        until(|| {
+            env.db
+                .upload_refused_stamp(env.id)
+                .unwrap()
+                .is_some_and(|s| s.bytes == 3004)
+        })
+        .await;
         assert_eq!(env.requests_but_sync(), 0);
 
         append(&env.path(env.id));
-        assert_eq!(env.handle.enqueue(env.id).await.unwrap(), Enqueued::Requeued);
+        assert_eq!(
+            env.handle.enqueue(env.id).await.unwrap(),
+            Enqueued::Requeued
+        );
     })
     .await;
 }
@@ -71,7 +91,13 @@ async fn a_refused_file_is_not_retried_or_queued_until_it_changes() {
 #[tokio::test]
 async fn a_file_that_could_not_be_read_is_not_held_back() {
     within(async {
-        let env = Env::with(3000, 1000, Arc::new(Fixed(Err("no reader here".into()))), Duration::from_millis(20)).await;
+        let env = Env::with(
+            3000,
+            1000,
+            Arc::new(Fixed(Err("no reader here".into()))),
+            Duration::from_millis(20),
+        )
+        .await;
         env.enqueue().await;
         env.phase(Lobby);
         env.until_state(env.id, UploadState::Failed).await;
@@ -107,7 +133,8 @@ async fn a_good_recording_is_created_with_the_figures_its_file_gives() {
         env.phase(Lobby);
         env.until_state(id, UploadState::Done).await;
         let created: serde_json::Value =
-            serde_json::from_slice(&env.fake.calls("POST", "/v1/uploads").last().unwrap().body).unwrap();
+            serde_json::from_slice(&env.fake.calls("POST", "/v1/uploads").last().unwrap().body)
+                .unwrap();
         let cases: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixtures().join("cases.json")).unwrap()).unwrap();
         let good = &cases[0];
@@ -115,13 +142,24 @@ async fn a_good_recording_is_created_with_the_figures_its_file_gives() {
         for key in ["codec", "width", "height", "bitrateKbps"] {
             assert_eq!(created["video"][key], good["video"][key], "{key}");
         }
-        assert_eq!(created["video"]["fps"].as_f64(), good["video"]["fps"].as_f64());
-        let names: Vec<_> = created["audio"].as_array().unwrap().iter().map(|a| a["name"].clone()).collect();
+        assert_eq!(
+            created["video"]["fps"].as_f64(),
+            good["video"]["fps"].as_f64()
+        );
+        let names: Vec<_> = created["audio"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].clone())
+            .collect();
         assert_eq!(names, ["Everything", "Track 2"]);
         for i in 0..2 {
             assert_eq!(created["audio"][i]["index"], i);
             assert_eq!(created["audio"][i]["codec"], good["audio"][i]["codec"]);
-            assert_eq!(created["audio"][i]["bitrateKbps"], good["audio"][i]["bitrateKbps"]);
+            assert_eq!(
+                created["audio"][i]["bitrateKbps"],
+                good["audio"][i]["bitrateKbps"]
+            );
         }
     })
     .await;

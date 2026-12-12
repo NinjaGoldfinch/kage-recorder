@@ -215,25 +215,85 @@ pub struct ModelledField {
 /// when `tolerated` says so. An entry that is wrong about a field's type, its
 /// leniency, or whether the field is read at all fails that test.
 pub const EVENT_FIELDS: &[ModelledField] = &[
-    ModelledField { key: "EventID", expects: JsonType::Number, tolerated: false },
-    ModelledField { key: "EventName", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "EventTime", expects: JsonType::Number, tolerated: false },
-    ModelledField { key: "KillerName", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "VictimName", expects: JsonType::String, tolerated: false },
+    ModelledField {
+        key: "EventID",
+        expects: JsonType::Number,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "EventName",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "EventTime",
+        expects: JsonType::Number,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "KillerName",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "VictimName",
+        expects: JsonType::String,
+        tolerated: false,
+    },
     // `lenient_list` (#305): an object is read as its values, anything else
     // as empty.
-    ModelledField { key: "Assisters", expects: JsonType::Array, tolerated: true },
-    ModelledField { key: "Recipient", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "Acer", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "AcingTeam", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "DragonType", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "TurretKilled", expects: JsonType::String, tolerated: false },
-    ModelledField { key: "InhibKilled", expects: JsonType::String, tolerated: false },
+    ModelledField {
+        key: "Assisters",
+        expects: JsonType::Array,
+        tolerated: true,
+    },
+    ModelledField {
+        key: "Recipient",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "Acer",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "AcingTeam",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "DragonType",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "TurretKilled",
+        expects: JsonType::String,
+        tolerated: false,
+    },
+    ModelledField {
+        key: "InhibKilled",
+        expects: JsonType::String,
+        tolerated: false,
+    },
     // `flexible_i64` and `flexible_bool` both end in `_ => None`, so any type
     // at all is swallowed.
-    ModelledField { key: "KillStreak", expects: JsonType::Number, tolerated: true },
-    ModelledField { key: "Stolen", expects: JsonType::Bool, tolerated: true },
-    ModelledField { key: "Result", expects: JsonType::String, tolerated: false },
+    ModelledField {
+        key: "KillStreak",
+        expects: JsonType::Number,
+        tolerated: true,
+    },
+    ModelledField {
+        key: "Stolen",
+        expects: JsonType::Bool,
+        tolerated: true,
+    },
+    ModelledField {
+        key: "Result",
+        expects: JsonType::String,
+        tolerated: false,
+    },
 ];
 
 /// One field that arrived as a type other than the one modelled.
@@ -373,7 +433,10 @@ mod tests {
         assert!(names.contains(&"FirstBrick"), "got {names:?}");
         assert!(!names.contains(&"MinionsSpawning"), "deliberately ignored");
         assert!(!names.contains(&"GameStart"), "deliberately ignored");
-        assert!(!names.contains(&"HordeKill"), "modelled since #113's example");
+        assert!(
+            !names.contains(&"HordeKill"),
+            "modelled since #113's example"
+        );
         assert!(!names.contains(&"ChampionKill"), "modelled");
     }
 
@@ -393,8 +456,14 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                UnmodelledEvent { name: "Common".into(), count: 2 },
-                UnmodelledEvent { name: "Rare".into(), count: 1 },
+                UnmodelledEvent {
+                    name: "Common".into(),
+                    count: 2
+                },
+                UnmodelledEvent {
+                    name: "Rare".into(),
+                    count: 1
+                },
             ]
         );
     }
@@ -456,7 +525,11 @@ mod tests {
         assert_eq!(found[0].count, 1);
         // The raw JSON is the deliverable — without it the report says
         // something is wrong and not what.
-        assert!(found[0].raw.contains("not-a-number"), "got {}", found[0].raw);
+        assert!(
+            found[0].raw.contains("not-a-number"),
+            "got {}",
+            found[0].raw
+        );
         assert!(!found[0].error.is_empty());
     }
 
@@ -524,9 +597,17 @@ mod tests {
 
             let parsed = GameEvent::deserialize(&event);
             if field.tolerated {
-                assert!(parsed.is_ok(), "{} is marked tolerated but failed", field.key);
+                assert!(
+                    parsed.is_ok(),
+                    "{} is marked tolerated but failed",
+                    field.key
+                );
             } else {
-                assert!(parsed.is_err(), "{} is marked strict but was accepted", field.key);
+                assert!(
+                    parsed.is_err(),
+                    "{} is marked strict but was accepted",
+                    field.key
+                );
             }
         }
     }
@@ -562,7 +643,11 @@ mod tests {
         assert_eq!(found.len(), 1, "got {found:?}");
         assert_eq!(found[0].key, "EventID");
         assert!(!found[0].tolerated);
-        assert_eq!(unreadable_events(&[payload]).len(), 1, "and the event was dropped");
+        assert_eq!(
+            unreadable_events(&[payload]).len(),
+            1,
+            "and the event was dropped"
+        );
     }
 
     /// Null is absence, not a wrong type. Every optional field already reads

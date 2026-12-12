@@ -49,8 +49,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, EDataFlow, ERole,
-    DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE,
+    EDataFlow, ERole, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
     IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -58,12 +58,12 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, S
 use windows::core::{PCWSTR, PWSTR};
 
 use super::{Capture, Failure, Raw, float_format, read_packet};
+use crate::info;
 use crate::recorder::audio::MicIdentity;
 use crate::recorder::devices::identity_of;
 use crate::recorder::own::mic::{self, ActiveInput, Choice, Saved};
 use crate::recorder::own::problem::SourceError;
 use crate::recorder::own::reattach;
-use crate::info;
 
 /// 100 ms of endpoint buffer, polled every 5 ms: generous enough that a slow
 /// poll never overflows it, which would be a discontinuity we caused.
@@ -124,7 +124,10 @@ impl KeepAlive {
         if free > 0 && unsafe { self.render.GetBuffer(free) }.is_ok() {
             // SAFETY: releases exactly the frames just obtained, as silence,
             // so their contents are never read.
-            let _ = unsafe { self.render.ReleaseBuffer(free, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) };
+            let _ = unsafe {
+                self.render
+                    .ReleaseBuffer(free, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)
+            };
         }
     }
 }
@@ -187,7 +190,9 @@ unsafe fn take_pwstr(ptr: PWSTR) -> Option<String> {
 fn endpoint_id(device: &IMMDevice) -> Option<String> {
     // SAFETY: `device` is live; `GetId` hands over a CoTaskMemAlloc-ed
     // string, which `take_pwstr` frees.
-    unsafe { device.GetId() }.ok().and_then(|id| unsafe { take_pwstr(id) })
+    unsafe { device.GetId() }
+        .ok()
+        .and_then(|id| unsafe { take_pwstr(id) })
 }
 
 /// The device's endpoint id and friendly name, for the log.
@@ -257,10 +262,21 @@ fn active_inputs(enumerator: &IMMDeviceEnumerator) -> Vec<(IMMDevice, ActiveInpu
     let mut inputs = Vec::new();
     for i in 0..count {
         // SAFETY: `i` is below the count just read.
-        let Ok(device) = (unsafe { collection.Item(i) }) else { continue };
-        let Some(id) = endpoint_id(&device) else { continue };
+        let Ok(device) = (unsafe { collection.Item(i) }) else {
+            continue;
+        };
+        let Some(id) = endpoint_id(&device) else {
+            continue;
+        };
         let (name, container_id) = identity_of(&device);
-        inputs.push((device, ActiveInput { id, name, container_id }));
+        inputs.push((
+            device,
+            ActiveInput {
+                id,
+                name,
+                container_id,
+            },
+        ));
     }
     inputs
 }
@@ -303,9 +319,14 @@ fn resolve(enumerator: &IMMDeviceEnumerator, chosen: &Configured) -> Resolved {
         chosen.container_id = container_id;
     }
     let saved_active = state == Some(DEVICE_STATE_ACTIVE.0);
-    let active = if saved_active { Vec::new() } else { active_inputs(enumerator) };
+    let active = if saved_active {
+        Vec::new()
+    } else {
+        active_inputs(enumerator)
+    };
     // SAFETY: `enumerator` is live.
-    let has_default = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }.is_ok();
+    let has_default =
+        unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }.is_ok();
     let saved = Saved {
         id: &chosen.id,
         name: chosen.name.as_deref(),
@@ -313,7 +334,13 @@ fn resolve(enumerator: &IMMDeviceEnumerator, chosen: &Configured) -> Resolved {
     };
     let listed: Vec<ActiveInput> = active.iter().map(|(_, input)| input.clone()).collect();
     let choice = mic::choose(&saved, saved_active, &listed, has_default);
-    Resolved { choice, saved_device, active, state, chosen }
+    Resolved {
+        choice,
+        saved_device,
+        active,
+        state,
+        chosen,
+    }
 }
 
 /// Opens the device for `kind`, and says how it was chosen. The enumerator
@@ -338,28 +365,42 @@ fn device(kind: &Kind) -> Result<Picked, SourceError> {
         Kind::Microphone(None) => {
             // SAFETY: `enumerator` is live.
             let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }
-                .map_err(|e| SourceError::find(format!("there is no default microphone: {e}")))?;
+                .map_err(|e| {
+                SourceError::find(format!("there is no default microphone: {e}"))
+            })?;
             let (id, name) = identify(&device);
             let how = format!("the default communications microphone, {name} ({id})");
             Ok(plain(device, &how, "to the new default device"))
         }
         Kind::Desktop => {
             // SAFETY: `enumerator` is live.
-            let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
-                .map_err(|e| SourceError::find(format!("there is no default output device: {e}")))?;
+            let device =
+                unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }.map_err(|e| {
+                    SourceError::find(format!("there is no default output device: {e}"))
+                })?;
             let (id, name) = identify(&device);
             let how = format!("the default output, in loopback, {name} ({id})");
             Ok(plain(device, &how, "to the new default device"))
         }
         Kind::Microphone(Some(chosen)) => {
-            let Resolved { choice, saved_device, active, state, chosen } = resolve(&enumerator, chosen);
+            let Resolved {
+                choice,
+                saved_device,
+                active,
+                state,
+                chosen,
+            } = resolve(&enumerator, chosen);
             let label = mic::label(chosen.name.as_deref(), &chosen.id);
             match choice {
                 Choice::Saved => {
-                    let device = saved_device.ok_or_else(|| SourceError::open("the chosen microphone vanished"))?;
+                    let device = saved_device
+                        .ok_or_else(|| SourceError::open("the chosen microphone vanished"))?;
                     let (_, name) = identify(&device);
                     let how = mic::configured(&name, &chosen.id);
-                    Ok(Picked { how, ..plain(device, "", "back to the configured microphone") })
+                    Ok(Picked {
+                        how,
+                        ..plain(device, "", "back to the configured microphone")
+                    })
                 }
                 Choice::Found { id, name, by } => {
                     let (device, input) = active
@@ -368,9 +409,16 @@ fn device(kind: &Kind) -> Result<Picked, SourceError> {
                         .ok_or_else(|| SourceError::open("the microphone found again vanished"))?;
                     let shown = name.clone().unwrap_or_else(|| "(unnamed)".to_string());
                     let how = mic::found_again(by, &label, &shown, &id);
-                    info!("recorder", "own backend: the chosen microphone {label} is not active ({}); found again: {how}",
-                        mic::state_phrase(state));
-                    let found = MicIdentity { id, name, container_id: input.container_id };
+                    info!(
+                        "recorder",
+                        "own backend: the chosen microphone {label} is not active ({}); found again: {how}",
+                        mic::state_phrase(state)
+                    );
+                    let found = MicIdentity {
+                        id,
+                        name,
+                        container_id: input.container_id,
+                    };
                     Ok(Picked {
                         found: Some(found),
                         how,
@@ -381,13 +429,14 @@ fn device(kind: &Kind) -> Result<Picked, SourceError> {
                     // SAFETY: `enumerator` is live.
                     // The default can go between `resolve` and here; the
                     // chosen microphone then waits, as it does with none.
-                    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }
-                        .map_err(|e| {
-                            SourceError::waiting(format!(
-                                "{label} is {} and the default input went away: {e}",
-                                mic::state_phrase(state)
-                            ))
-                        })?;
+                    let device =
+                        unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) }
+                            .map_err(|e| {
+                                SourceError::waiting(format!(
+                                    "{label} is {} and the default input went away: {e}",
+                                    mic::state_phrase(state)
+                                ))
+                            })?;
                     let (used_id, used_name) = identify(&device);
                     let stand_in = StandIn {
                         saved_name: chosen.name.clone(),
@@ -421,8 +470,17 @@ fn open_client(device: &IMMDevice, flags: u32, what: &str) -> Result<IAudioClien
         .map_err(|e| failed(format!("could not activate {what}"), &e))?;
     let format = float_format();
     // SAFETY: `client` is live and `format` outlives the call.
-    unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, CONVERT | flags, BUFFER_HNS, 0, &format, None) }
-        .map_err(|e| failed(format!("IAudioClient::Initialize ({what}) failed"), &e))?;
+    unsafe {
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            CONVERT | flags,
+            BUFFER_HNS,
+            0,
+            &format,
+            None,
+        )
+    }
+    .map_err(|e| failed(format!("IAudioClient::Initialize ({what}) failed"), &e))?;
     Ok(client)
 }
 
@@ -432,7 +490,14 @@ impl Endpoint {
     /// chosen microphone with nothing to use a waiting one; any other is an
     /// `Open` one ([`device`]).
     pub fn open(kind: Kind) -> Result<Endpoint, SourceError> {
-        let Picked { enumerator, device, how, stand_in, found, arrival } = device(&kind)?;
+        let Picked {
+            enumerator,
+            device,
+            how,
+            stand_in,
+            found,
+            arrival,
+        } = device(&kind)?;
         let (id, name) = identify(&device);
         let loopback = matches!(kind, Kind::Desktop);
         let what = if loopback {
@@ -440,27 +505,43 @@ impl Endpoint {
         } else {
             format!("the microphone {name} ({id})")
         };
-        let flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+        let flags = if loopback {
+            AUDCLNT_STREAMFLAGS_LOOPBACK
+        } else {
+            0
+        };
         let client = open_client(&device, flags, &what)?;
         // SAFETY: `client` is initialised, which GetService requires.
         let capture: IAudioCaptureClient = unsafe { client.GetService() }
             .map_err(|e| failed(format!("could not get IAudioCaptureClient ({what})"), &e))?;
 
         let keep_alive = if loopback {
-            let keep = open_client(&device, 0, &format!("the keep-alive stream on {name} ({id})"))?;
+            let keep = open_client(
+                &device,
+                0,
+                &format!("the keep-alive stream on {name} ({id})"),
+            )?;
             // SAFETY: initialised.
             let size = unsafe { keep.GetBufferSize() }
                 .map_err(|e| failed("GetBufferSize (keep-alive) failed".to_string(), &e))?;
             // SAFETY: initialised, which GetService requires.
             let render: IAudioRenderClient = unsafe { keep.GetService() }
                 .map_err(|e| failed("could not get IAudioRenderClient".to_string(), &e))?;
-            Some(KeepAlive { client: keep, render, size })
+            Some(KeepAlive {
+                client: keep,
+                render,
+                size,
+            })
         } else {
             None
         };
         let description = format!(
             "{how}{}",
-            if keep_alive.is_some() { ", kept running by a silent stream" } else { "" }
+            if keep_alive.is_some() {
+                ", kept running by a silent stream"
+            } else {
+                ""
+            }
         );
         let chosen = match &kind {
             Kind::Microphone(Some(chosen)) if stand_in.is_some() => Some(chosen.clone()),
@@ -469,15 +550,28 @@ impl Endpoint {
         // The microphone itself, found again or not, never moves.
         let follows = default_role(&kind).is_some() || chosen.is_some();
         let (flow, role) = default_role(&kind).unwrap_or((eCapture, eCommunications));
-        let follow = follows.then(|| endpoint_id(&device)).flatten().map(|opened| Follow {
-            enumerator,
-            flow,
-            role,
-            opened,
-            checked: Cell::new(Instant::now()),
-            chosen,
-        });
-        Ok(Endpoint { client, capture, keep_alive, description, name, follow, stand_in, found, arrival })
+        let follow = follows
+            .then(|| endpoint_id(&device))
+            .flatten()
+            .map(|opened| Follow {
+                enumerator,
+                flow,
+                role,
+                opened,
+                checked: Cell::new(Instant::now()),
+                chosen,
+            });
+        Ok(Endpoint {
+            client,
+            capture,
+            keep_alive,
+            description,
+            name,
+            follow,
+            stand_in,
+            found,
+            arrival,
+        })
     }
 
     /// Starts the keep-alive, full of silence, and then the capture.
@@ -489,8 +583,12 @@ impl Endpoint {
                 .map_err(|e| failed("the keep-alive stream did not start".to_string(), &e))?;
         }
         // SAFETY: the client is initialised.
-        unsafe { self.client.Start() }
-            .map_err(|e| failed(format!("IAudioClient::Start ({}) failed", self.description), &e))
+        unsafe { self.client.Start() }.map_err(|e| {
+            failed(
+                format!("IAudioClient::Start ({}) failed", self.description),
+                &e,
+            )
+        })
     }
 }
 
@@ -543,9 +641,13 @@ impl Capture for Endpoint {
         }
         follow.checked.set(Instant::now());
         // SAFETY: the enumerator is live, on the thread that made it.
-        let current = unsafe { follow.enumerator.GetDefaultAudioEndpoint(follow.flow, follow.role) }
-            .ok()
-            .and_then(|device| endpoint_id(&device));
+        let current = unsafe {
+            follow
+                .enumerator
+                .GetDefaultAudioEndpoint(follow.flow, follow.role)
+        }
+        .ok()
+        .and_then(|device| endpoint_id(&device));
         match &follow.chosen {
             None => reattach::follows_default(&follow.opened, current.as_deref()),
             Some(chosen) => {

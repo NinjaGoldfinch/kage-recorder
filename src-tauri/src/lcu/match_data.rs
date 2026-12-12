@@ -54,8 +54,8 @@
 //! unrecognised response degrades to "this source knew less" rather than
 //! failing the fetch.
 
-use crate::warn;
 use super::client::{LcuClientError, LcuHttpClient};
+use crate::warn;
 use serde::{Deserialize, Serialize};
 
 /// The LCU's `/lol-summoner/v1/current-summoner`. `displayName` has been
@@ -118,7 +118,8 @@ impl CurrentSummoner {
         if let (Some(mine), Some(theirs)) = (non_empty(&self.puuid), non_empty(&identity.puuid)) {
             return mine == theirs;
         }
-        if let (Some(mine), Some(theirs)) = (real_id(self.summoner_id), real_id(identity.summoner_id))
+        if let (Some(mine), Some(theirs)) =
+            (real_id(self.summoner_id), real_id(identity.summoner_id))
         {
             return mine == theirs;
         }
@@ -246,7 +247,6 @@ impl ParticipantStats {
         .filter(|id| *id > 0)
         .collect()
     }
-
 
     /// Lane minions plus jungle camps, which is what a scoreboard means by
     /// CS. `None` when the response said nothing about either.
@@ -395,7 +395,10 @@ struct EogPlayer {
 
 /// One scoreboard number, under whichever of its spellings this client
 /// uses, and whether it arrived as a number or a string.
-fn stat(stats: &std::collections::HashMap<String, serde_json::Value>, keys: &[&str]) -> Option<i64> {
+fn stat(
+    stats: &std::collections::HashMap<String, serde_json::Value>,
+    keys: &[&str],
+) -> Option<i64> {
     keys.iter().find_map(|key| {
         let value = stats.get(*key)?;
         value
@@ -812,7 +815,8 @@ fn participants(me: &CurrentSummoner, game: &GameDto) -> Vec<ParticipantSummary>
         return Vec::new();
     };
 
-    let mut summaries: Vec<ParticipantSummary> = game.participants
+    let mut summaries: Vec<ParticipantSummary> = game
+        .participants
         .iter()
         .map(|p| ParticipantSummary {
             champion_id: p.champion_id,
@@ -974,7 +978,10 @@ mod tests {
         assert_eq!(summary.champion_id, Some(102));
         assert_eq!(summary.queue_id, Some(420));
         assert_eq!(summary.win, Some(true));
-        assert_eq!((summary.kills, summary.deaths, summary.assists), (Some(15), Some(3), Some(5)));
+        assert_eq!(
+            (summary.kills, summary.deaths, summary.assists),
+            (Some(15), Some(3), Some(5))
+        );
         assert_eq!(summary.patch.as_deref(), Some("16.17.810.4348"));
         // JUNGLE + NONE, which the LCU's own pair maps to Jungle.
         assert_eq!(summary.role.as_deref(), Some("Jungle"));
@@ -985,7 +992,10 @@ mod tests {
         let players = participants(&real_me(), &real_game());
         assert_eq!(players.len(), 3);
 
-        let us = players.iter().find(|p| p.is_us).expect("we are in this game");
+        let us = players
+            .iter()
+            .find(|p| p.is_us)
+            .expect("we are in this game");
         assert_eq!(us.champion_id, 102);
         assert_eq!(us.team.as_deref(), Some("ORDER"));
         assert_eq!(us.level, 18);
@@ -1049,7 +1059,10 @@ mod tests {
     }
 
     fn by_champion(players: &[ParticipantSummary], champion_id: i64) -> &ParticipantSummary {
-        players.iter().find(|p| p.champion_id == champion_id).unwrap()
+        players
+            .iter()
+            .find(|p| p.champion_id == champion_id)
+            .unwrap()
     }
 
     /// `item6` is the trinket for all ten, and it is kept in `items` too, so
@@ -1060,7 +1073,10 @@ mod tests {
         assert_eq!(players.len(), 10);
         for player in &players {
             let trinket = player.trinket.expect("every player carried a trinket");
-            assert!([3340, 3363, 3364].contains(&trinket), "{trinket} is not a trinket");
+            assert!(
+                [3340, 3363, 3364].contains(&trinket),
+                "{trinket} is not a trinket"
+            );
             assert_eq!(player.items.last(), Some(&trinket));
         }
     }
@@ -1099,7 +1115,11 @@ mod tests {
         // Qiyana (246), the lane opponent: First Strike, Inspiration/Domination.
         let qiyana = by_champion(&players, 246);
         assert_eq!(
-            (qiyana.keystone_id, qiyana.primary_tree_id, qiyana.secondary_tree_id),
+            (
+                qiyana.keystone_id,
+                qiyana.primary_tree_id,
+                qiyana.secondary_tree_id
+            ),
             (Some(8369), Some(8300), Some(8100))
         );
     }
@@ -1126,23 +1146,39 @@ mod tests {
         for seen in &live.players {
             let kda = (seen.kills, seen.deaths, seen.assists);
             let mut matches = lcu.iter().filter(|p| {
-                p.team.as_deref() == Some(seen.team.as_str()) && (p.kills, p.deaths, p.assists) == kda
+                p.team.as_deref() == Some(seen.team.as_str())
+                    && (p.kills, p.deaths, p.assists) == kda
             });
             let (Some(rebuilt), None) = (matches.next(), matches.next()) else {
-                panic!("{} {kda:?} does not match exactly one participant", seen.champion);
+                panic!(
+                    "{} {kda:?} does not match exactly one participant",
+                    seen.champion
+                );
             };
 
             assert_eq!(seen.trinket, rebuilt.trinket, "{}: trinket", seen.champion);
             assert_eq!(seen.items, rebuilt.items, "{}: items", seen.champion);
             let page = seen.runes.as_ref().expect("a live page for every player");
             assert_eq!(
-                (Some(page.keystone_id), Some(page.primary_tree_id), Some(page.secondary_tree_id)),
-                (rebuilt.keystone_id, rebuilt.primary_tree_id, rebuilt.secondary_tree_id),
+                (
+                    Some(page.keystone_id),
+                    Some(page.primary_tree_id),
+                    Some(page.secondary_tree_id)
+                ),
+                (
+                    rebuilt.keystone_id,
+                    rebuilt.primary_tree_id,
+                    rebuilt.secondary_tree_id
+                ),
                 "{}: runes",
                 seen.champion
             );
             // The one field only match history has.
-            assert_eq!(seen.role_item, None, "{}: the live capture has no role slot", seen.champion);
+            assert_eq!(
+                seen.role_item, None,
+                "{}: the live capture has no role slot",
+                seen.champion
+            );
         }
     }
 
@@ -1348,11 +1384,15 @@ mod tests {
     #[test]
     fn a_bottom_lane_duo_is_told_apart_by_its_role() {
         assert_eq!(
-            position(Some(&timeline(r#"{"lane": "BOTTOM", "role": "DUO_SUPPORT"}"#))),
+            position(Some(&timeline(
+                r#"{"lane": "BOTTOM", "role": "DUO_SUPPORT"}"#
+            ))),
             Some("Support".to_string())
         );
         assert_eq!(
-            position(Some(&timeline(r#"{"lane": "BOTTOM", "role": "DUO_CARRY"}"#))),
+            position(Some(&timeline(
+                r#"{"lane": "BOTTOM", "role": "DUO_CARRY"}"#
+            ))),
             Some("Bottom".to_string())
         );
     }
@@ -1409,8 +1449,7 @@ mod tests {
     /// two booleans, with no participant list to join ourselves against.
     #[test]
     fn the_outcome_comes_off_the_team_flags_with_no_join() {
-        let block = eog(
-            r#"{
+        let block = eog(r#"{
                 "gameId": 555,
                 "championId": 99,
                 "summonerId": 42,
@@ -1420,8 +1459,7 @@ mod tests {
                         {"summonerId": 42, "stats": {"CHAMPIONS_KILLED": 7, "NUM_DEATHS": 2, "ASSISTS": 5}}
                     ]}
                 ]
-            }"#,
-        );
+            }"#);
 
         let summary = extract_eog(&block);
         assert_eq!(summary.win, Some(true));
@@ -1437,8 +1475,7 @@ mod tests {
     /// outcome, which is the field that actually matters.
     #[test]
     fn an_unreadable_scoreboard_still_yields_the_outcome() {
-        let block = eog(
-            r#"{
+        let block = eog(r#"{
                 "gameId": 555,
                 "summonerId": 42,
                 "teams": [
@@ -1446,25 +1483,25 @@ mod tests {
                         {"summonerId": 42, "stats": {"SOME_FUTURE_SPELLING": 7}}
                     ]}
                 ]
-            }"#,
-        );
+            }"#);
 
         let summary = extract_eog(&block);
         assert_eq!(summary.win, Some(false));
         assert_eq!(summary.kills, None);
-        assert!(!summary.is_empty(), "an outcome on its own is worth writing");
+        assert!(
+            !summary.is_empty(),
+            "an outcome on its own is worth writing"
+        );
     }
 
     #[test]
     fn scoreboard_numbers_sent_as_strings_still_parse() {
-        let block = eog(
-            r#"{
+        let block = eog(r#"{
                 "summonerId": 42,
                 "teams": [{"isPlayerTeam": true, "isWinningTeam": true, "players": [
                     {"summonerId": 42, "stats": {"CHAMPIONS_KILLED": "7", "NUM_DEATHS": "2", "ASSISTS": "5"}}
                 ]}]
-            }"#,
-        );
+            }"#);
 
         let summary = extract_eog(&block);
         assert_eq!(
@@ -1514,7 +1551,11 @@ mod tests {
             platform: Some("OC1".to_string()),
         });
 
-        assert_eq!(summary.platform.as_deref(), Some("OC1"), "the eog block has none");
+        assert_eq!(
+            summary.platform.as_deref(),
+            Some("OC1"),
+            "the eog block has none"
+        );
         assert_eq!(summary.win, Some(true), "the un-joined source wins");
         assert_eq!(summary.champion_id, Some(99));
         assert_eq!(summary.kills, Some(7));
@@ -1527,7 +1568,10 @@ mod tests {
 
     #[test]
     fn a_summary_carrying_only_a_platform_is_still_empty() {
-        let summary = MatchSummary { platform: Some("OC1".to_string()), ..Default::default() };
+        let summary = MatchSummary {
+            platform: Some("OC1".to_string()),
+            ..Default::default()
+        };
         assert!(summary.is_empty());
     }
 
@@ -1541,7 +1585,9 @@ mod tests {
     ));
 
     fn game_id_of(doc: &str) -> i64 {
-        serde_json::from_str::<serde_json::Value>(doc).unwrap()["gameId"].as_i64().unwrap()
+        serde_json::from_str::<serde_json::Value>(doc).unwrap()["gameId"]
+            .as_i64()
+            .unwrap()
     }
 
     #[test]
@@ -1556,7 +1602,10 @@ mod tests {
     #[test]
     fn a_match_document_names_its_platform() {
         for doc in [GAME_DOC, PAIRED_DOC] {
-            assert_eq!(platform_from_match_document(doc, game_id_of(doc)).as_deref(), Some("OC1"));
+            assert_eq!(
+                platform_from_match_document(doc, game_id_of(doc)).as_deref(),
+                Some("OC1")
+            );
         }
     }
 
@@ -1581,8 +1630,14 @@ mod tests {
             doc.to_string()
         };
         assert_eq!(platform_from_match_document(&with(""), id), None);
-        assert_eq!(platform_from_match_document(&with("euw1"), id).as_deref(), Some("euw1"));
-        assert_eq!(platform_from_match_document(&with(" OC1"), id).as_deref(), Some(" OC1"));
+        assert_eq!(
+            platform_from_match_document(&with("euw1"), id).as_deref(),
+            Some("euw1")
+        );
+        assert_eq!(
+            platform_from_match_document(&with(" OC1"), id).as_deref(),
+            Some(" OC1")
+        );
     }
 
     #[test]
@@ -1617,13 +1672,28 @@ mod tests {
     /// well as in the matchup. Confirmed against a real captured game.
     #[test]
     fn a_support_is_recognised_under_both_spellings() {
-        assert_eq!(position(Some(&timeline_of("BOTTOM", "SUPPORT"))).as_deref(), Some("Support"));
-        assert_eq!(position(Some(&timeline_of("BOTTOM", "DUO_SUPPORT"))).as_deref(), Some("Support"));
-        assert_eq!(position(Some(&timeline_of("BOT", "SUPPORT"))).as_deref(), Some("Support"));
+        assert_eq!(
+            position(Some(&timeline_of("BOTTOM", "SUPPORT"))).as_deref(),
+            Some("Support")
+        );
+        assert_eq!(
+            position(Some(&timeline_of("BOTTOM", "DUO_SUPPORT"))).as_deref(),
+            Some("Support")
+        );
+        assert_eq!(
+            position(Some(&timeline_of("BOT", "SUPPORT"))).as_deref(),
+            Some("Support")
+        );
         // The carry spellings both still land on Bottom, which is the arm
         // below and was never the problem.
-        assert_eq!(position(Some(&timeline_of("BOTTOM", "CARRY"))).as_deref(), Some("Bottom"));
-        assert_eq!(position(Some(&timeline_of("BOTTOM", "DUO_CARRY"))).as_deref(), Some("Bottom"));
+        assert_eq!(
+            position(Some(&timeline_of("BOTTOM", "CARRY"))).as_deref(),
+            Some("Bottom")
+        );
+        assert_eq!(
+            position(Some(&timeline_of("BOTTOM", "DUO_CARRY"))).as_deref(),
+            Some("Bottom")
+        );
     }
 
     fn with_positions(side: &str, pairs: &[(&str, &str)]) -> Vec<ParticipantSummary> {
@@ -1655,7 +1725,10 @@ mod tests {
                 ("BOTTOM", "SUPPORT"),
             ],
         );
-        assert!(ours.iter().any(|p| p.position.is_some()), "two supports before");
+        assert!(
+            ours.iter().any(|p| p.position.is_some()),
+            "two supports before"
+        );
         discard_implausible_positions(&mut ours);
         assert!(
             ours.iter().all(|p| p.position.is_none()),
@@ -1702,17 +1775,30 @@ mod tests {
     fn one_broken_side_does_not_take_the_other_with_it() {
         let mut both = with_positions(
             "ORDER",
-            &[("TOP", "SOLO"), ("JUNGLE", "NONE"), ("MIDDLE", "SOLO"), ("BOTTOM", "CARRY"), ("BOTTOM", "SUPPORT")],
+            &[
+                ("TOP", "SOLO"),
+                ("JUNGLE", "NONE"),
+                ("MIDDLE", "SOLO"),
+                ("BOTTOM", "CARRY"),
+                ("BOTTOM", "SUPPORT"),
+            ],
         );
-        both.extend(with_positions("CHAOS", &[("JUNGLE", "NONE"), ("JUNGLE", "NONE")]));
+        both.extend(with_positions(
+            "CHAOS",
+            &[("JUNGLE", "NONE"), ("JUNGLE", "NONE")],
+        ));
 
         discard_implausible_positions(&mut both);
         assert!(
-            both.iter().filter(|p| p.team.as_deref() == Some("ORDER")).all(|p| p.position.is_some()),
+            both.iter()
+                .filter(|p| p.team.as_deref() == Some("ORDER"))
+                .all(|p| p.position.is_some()),
             "the coherent side survives"
         );
         assert!(
-            both.iter().filter(|p| p.team.as_deref() == Some("CHAOS")).all(|p| p.position.is_none()),
+            both.iter()
+                .filter(|p| p.team.as_deref() == Some("CHAOS"))
+                .all(|p| p.position.is_none()),
             "the broken one does not"
         );
     }

@@ -187,10 +187,16 @@ impl AudioPreset {
     /// The microphone this preset names, with what is saved about it.
     fn mic(&self) -> Option<(&Option<String>, &Option<String>, &Option<String>)> {
         match self {
-            Self::GameMic { mic_device_id, mic_name, mic_container_id }
-            | Self::GameMicDiscord { mic_device_id, mic_name, mic_container_id } => {
-                Some((mic_device_id, mic_name, mic_container_id))
+            Self::GameMic {
+                mic_device_id,
+                mic_name,
+                mic_container_id,
             }
+            | Self::GameMicDiscord {
+                mic_device_id,
+                mic_name,
+                mic_container_id,
+            } => Some((mic_device_id, mic_name, mic_container_id)),
             _ => None,
         }
     }
@@ -208,14 +214,20 @@ impl AudioPreset {
     /// the preset while the microphone is unplugged must not erase it. Any
     /// other case leaves the name and container empty. A preset without a
     /// microphone is returned as it is.
-    pub fn remember_mic(self, looked_up: Option<MicIdentity>, previous: &AudioPreset) -> AudioPreset {
+    pub fn remember_mic(
+        self,
+        looked_up: Option<MicIdentity>,
+        previous: &AudioPreset,
+    ) -> AudioPreset {
         let Some((Some(id), ..)) = self.mic() else {
             return self.without_mic_details();
         };
         let (name, container) = match looked_up.filter(|found| &found.id == id) {
             Some(found) => (found.name, found.container_id),
             None => match previous.mic() {
-                Some((Some(old), name, container)) if old == id => (name.clone(), container.clone()),
+                Some((Some(old), name, container)) if old == id => {
+                    (name.clone(), container.clone())
+                }
                 _ => (None, None),
             },
         };
@@ -232,22 +244,33 @@ impl AudioPreset {
         if id != old_id || found.id == old_id {
             return None;
         }
-        Some(self.clone().with_mic_id(found.id.clone()).with_mic_details(
-            found.name.clone(),
-            found.container_id.clone(),
-        ))
+        Some(
+            self.clone()
+                .with_mic_id(found.id.clone())
+                .with_mic_details(found.name.clone(), found.container_id.clone()),
+        )
     }
 
     fn with_mic_id(mut self, id: String) -> AudioPreset {
-        if let Self::GameMic { mic_device_id, .. } | Self::GameMicDiscord { mic_device_id, .. } = &mut self {
+        if let Self::GameMic { mic_device_id, .. } | Self::GameMicDiscord { mic_device_id, .. } =
+            &mut self
+        {
             *mic_device_id = Some(id);
         }
         self
     }
 
     fn with_mic_details(mut self, name: Option<String>, container: Option<String>) -> AudioPreset {
-        if let Self::GameMic { mic_name, mic_container_id, .. }
-        | Self::GameMicDiscord { mic_name, mic_container_id, .. } = &mut self
+        if let Self::GameMic {
+            mic_name,
+            mic_container_id,
+            ..
+        }
+        | Self::GameMicDiscord {
+            mic_name,
+            mic_container_id,
+            ..
+        } = &mut self
         {
             *mic_name = name;
             *mic_container_id = container;
@@ -282,15 +305,26 @@ impl AudioPreset {
                 sources: vec![AudioSourceKind::Game],
                 tracks: vec![track("Game", &[0])],
             },
-            Self::GameMic { mic_device_id, mic_name, mic_container_id } => AudioLayout {
-                sources: vec![AudioSourceKind::Game, mic(mic_device_id, mic_name, mic_container_id)],
+            Self::GameMic {
+                mic_device_id,
+                mic_name,
+                mic_container_id,
+            } => AudioLayout {
+                sources: vec![
+                    AudioSourceKind::Game,
+                    mic(mic_device_id, mic_name, mic_container_id),
+                ],
                 tracks: vec![
                     track("Everything", &[0, 1]),
                     track("Game", &[0]),
                     track("Mic", &[1]),
                 ],
             },
-            Self::GameMicDiscord { mic_device_id, mic_name, mic_container_id } => AudioLayout {
+            Self::GameMicDiscord {
+                mic_device_id,
+                mic_name,
+                mic_container_id,
+            } => AudioLayout {
                 sources: vec![
                     AudioSourceKind::Game,
                     mic(mic_device_id, mic_name, mic_container_id),
@@ -359,7 +393,9 @@ mod tests {
     #[test]
     fn game_mic_is_combined_then_stems() {
         let layout = AudioPreset::GameMic {
-            mic_device_id: None, mic_name: None, mic_container_id: None
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
         }
         .layout();
         assert_eq!(labels(&layout), ["Everything", "Game", "Mic"]);
@@ -369,7 +405,9 @@ mod tests {
     #[test]
     fn game_mic_discord_mixes_every_source_into_track_zero() {
         let layout = AudioPreset::GameMicDiscord {
-            mic_device_id: None, mic_name: None, mic_container_id: None
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
         }
         .layout();
         assert_eq!(labels(&layout), ["Everything", "Game", "Mic", "Discord"]);
@@ -388,7 +426,11 @@ mod tests {
     /// doesn't name a microphone never captures one.
     #[test]
     fn only_presets_that_name_a_mic_capture_one() {
-        for preset in [AudioPreset::Game, AudioPreset::Desktop, AudioPreset::Unknown] {
+        for preset in [
+            AudioPreset::Game,
+            AudioPreset::Desktop,
+            AudioPreset::Unknown,
+        ] {
             let layout = preset.layout();
             assert!(
                 !layout.sources.iter().any(AudioSourceKind::is_microphone),
@@ -397,24 +439,32 @@ mod tests {
         }
         for preset in [
             AudioPreset::GameMic {
-                mic_device_id: None, mic_name: None, mic_container_id: None
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
             },
             AudioPreset::GameMicDiscord {
-                mic_device_id: None, mic_name: None, mic_container_id: None
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
             },
         ] {
-            assert!(preset
-                .layout()
-                .sources
-                .iter()
-                .any(AudioSourceKind::is_microphone));
+            assert!(
+                preset
+                    .layout()
+                    .sources
+                    .iter()
+                    .any(AudioSourceKind::is_microphone)
+            );
         }
     }
 
     #[test]
     fn game_mic_discord_also_gives_each_source_its_own_stem() {
         let layout = AudioPreset::GameMicDiscord {
-            mic_device_id: None, mic_name: None, mic_container_id: None
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
         }
         .layout();
         // Track 0 is the combined mix (asserted above); tracks 1.. are the
@@ -431,16 +481,22 @@ mod tests {
         for preset in [
             AudioPreset::Game,
             AudioPreset::GameMic {
-                mic_device_id: None, mic_name: None, mic_container_id: None
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
             },
             AudioPreset::GameMicDiscord {
-                mic_device_id: None, mic_name: None, mic_container_id: None
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
             },
             AudioPreset::Desktop,
             AudioPreset::Unknown,
         ] {
             let layout = preset.layout();
-            layout.validate().unwrap_or_else(|e| panic!("{preset:?}: {e}"));
+            layout
+                .validate()
+                .unwrap_or_else(|e| panic!("{preset:?}: {e}"));
 
             // A source that feeds no track is captured for nothing, and a
             // preset that names it would promise a stem the file lacks.
@@ -488,7 +544,9 @@ mod tests {
     #[test]
     fn preset_round_trips_through_json() {
         let preset = AudioPreset::GameMic {
-            mic_device_id: Some("{0.0.1.00000000}.{abc}".into()), mic_name: None, mic_container_id: None
+            mic_device_id: Some("{0.0.1.00000000}.{abc}".into()),
+            mic_name: None,
+            mic_container_id: None,
         };
         let json = serde_json::to_string(&preset).unwrap();
         assert_eq!(
@@ -508,8 +566,7 @@ mod tests {
     /// one must not fail to read its own settings row.
     #[test]
     fn an_unrecognised_preset_reads_back_as_unknown_not_an_error() {
-        let parsed: AudioPreset =
-            serde_json::from_str(r#"{"preset":"game_mic_spotify"}"#).unwrap();
+        let parsed: AudioPreset = serde_json::from_str(r#"{"preset":"game_mic_spotify"}"#).unwrap();
         assert_eq!(parsed, AudioPreset::Unknown);
         assert_eq!(parsed.layout(), AudioPreset::Game.layout());
     }
@@ -548,7 +605,11 @@ mod tests {
     }
 
     fn yeti(id: &str) -> MicIdentity {
-        MicIdentity { id: id.into(), name: Some("Blue Yeti".into()), container_id: Some("{c1}".into()) }
+        MicIdentity {
+            id: id.into(),
+            name: Some("Blue Yeti".into()),
+            container_id: Some("{c1}".into()),
+        }
     }
 
     fn saved(preset: &AudioPreset) -> (Option<&str>, Option<&str>, Option<&str>) {
@@ -568,18 +629,28 @@ mod tests {
     #[test]
     fn a_name_and_container_round_trip() {
         let preset = mic("id").remember_mic(Some(yeti("id")), &AudioPreset::Game);
-        let back: AudioPreset = serde_json::from_str(&serde_json::to_string(&preset).unwrap()).unwrap();
+        let back: AudioPreset =
+            serde_json::from_str(&serde_json::to_string(&preset).unwrap()).unwrap();
         assert_eq!(saved(&back), (Some("id"), Some("Blue Yeti"), Some("{c1}")));
-        let AudioSourceKind::Microphone { name, container_id, .. } = &back.layout().sources[1] else {
+        let AudioSourceKind::Microphone {
+            name, container_id, ..
+        } = &back.layout().sources[1]
+        else {
             panic!()
         };
-        assert_eq!((name.as_deref(), container_id.as_deref()), (Some("Blue Yeti"), Some("{c1}")));
+        assert_eq!(
+            (name.as_deref(), container_id.as_deref()),
+            (Some("Blue Yeti"), Some("{c1}"))
+        );
     }
 
     #[test]
     fn the_daemons_lookup_replaces_what_the_window_sent() {
         let preset = mic("id").remember_mic(Some(yeti("id")), &AudioPreset::Game);
-        assert_eq!(saved(&preset), (Some("id"), Some("Blue Yeti"), Some("{c1}")));
+        assert_eq!(
+            saved(&preset),
+            (Some("id"), Some("Blue Yeti"), Some("{c1}"))
+        );
         // A lookup that failed leaves nothing the window sent behind.
         let preset = mic("id").remember_mic(None, &AudioPreset::Game);
         assert_eq!(saved(&preset), (Some("id"), None, None));
@@ -600,23 +671,40 @@ mod tests {
             mic_container_id: None,
         }
         .remember_mic(None, &previous);
-        assert_eq!(saved(&discord), (Some("id"), Some("Blue Yeti"), Some("{c1}")));
+        assert_eq!(
+            saved(&discord),
+            (Some("id"), Some("Blue Yeti"), Some("{c1}"))
+        );
         // Another microphone does not inherit them.
         let other = mic("other").remember_mic(None, &previous);
         assert_eq!(saved(&other), (Some("other"), None, None));
         // Windows default has nothing to remember.
-        let default = AudioPreset::GameMic { mic_device_id: None, mic_name: Some("x".into()), mic_container_id: None }
-            .remember_mic(None, &previous);
+        let default = AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: Some("x".into()),
+            mic_container_id: None,
+        }
+        .remember_mic(None, &previous);
         assert_eq!(saved(&default), (None, None, None));
-        assert_eq!(AudioPreset::Desktop.remember_mic(None, &previous), AudioPreset::Desktop);
+        assert_eq!(
+            AudioPreset::Desktop.remember_mic(None, &previous),
+            AudioPreset::Desktop
+        );
     }
 
     #[test]
     fn a_found_microphone_replaces_the_saved_one_only_while_it_is_still_saved() {
         let preset = mic("old").remember_mic(Some(yeti("old")), &AudioPreset::Game);
-        let found = MicIdentity { id: "new".into(), name: Some("Blue Yeti".into()), container_id: Some("{c1}".into()) };
+        let found = MicIdentity {
+            id: "new".into(),
+            name: Some("Blue Yeti".into()),
+            container_id: Some("{c1}".into()),
+        };
         let rebound = preset.rebind_mic("old", &found).unwrap();
-        assert_eq!(saved(&rebound), (Some("new"), Some("Blue Yeti"), Some("{c1}")));
+        assert_eq!(
+            saved(&rebound),
+            (Some("new"), Some("Blue Yeti"), Some("{c1}"))
+        );
         // The setting changed since the recording started: left alone.
         assert_eq!(preset.rebind_mic("another", &found), None);
         // Nothing found under a new id.

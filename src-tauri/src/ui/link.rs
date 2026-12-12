@@ -55,8 +55,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use tauri::{Emitter, Manager};
 
-use crate::daemon::spawn;
 use crate::contract::snapshot::Snapshot;
+use crate::daemon::spawn;
 use crate::ui::client::{self, Client, FromDaemon, Health};
 use crate::{info, warn};
 
@@ -182,11 +182,15 @@ impl DaemonLink {
                         // Nobody asked for that shutdown, so the strip saying
                         // "the recorder is not running" is the truth, and
                         // starting another is worth trying.
-                        if let crate::contract::events::Event::DaemonShuttingDown { reason } = &event
+                        if let crate::contract::events::Event::DaemonShuttingDown { reason } =
+                            &event
                         {
                             use crate::contract::events::ShutdownReason;
                             if matches!(reason, ShutdownReason::Quit | ShutdownReason::Update) {
-                                info!("ui", "the recorder is stopping ({reason:?}); closing this window too");
+                                info!(
+                                    "ui",
+                                    "the recorder is stopping ({reason:?}); closing this window too"
+                                );
                                 app.exit(0);
                                 continue;
                             }
@@ -237,9 +241,7 @@ fn relay_legacy(app: &tauri::AppHandle, event: &crate::contract::events::Event) 
             // event is about the recording.
             | Event::RecordingStopped { .. }
     );
-    if moved_the_library
-        && let Err(e) = app.emit(crate::LIBRARY_CHANGED_EVENT, ())
-    {
+    if moved_the_library && let Err(e) = app.emit(crate::LIBRARY_CHANGED_EVENT, ()) {
         warn!("ui", "failed to relay library-changed: {e}");
     }
 
@@ -284,7 +286,10 @@ impl DaemonLink {
     /// forwards through it, and so does `rpc_call`, which is the same thing
     /// under the name the plan gives it (§5, task 3.4).
     pub async fn call(&self, command: &str, args: Value) -> Result<Value, String> {
-        self.client.call(command, args).await.map_err(|e| e.to_string())
+        self.client
+            .call(command, args)
+            .await
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -314,7 +319,9 @@ pub async fn rpc_call(
 /// The frontend renders its empty state and the `snapshot` event replaces it a
 /// moment later, which is the same path a reconnect takes.
 #[tauri::command]
-pub async fn rpc_subscribe(state: tauri::State<'_, DaemonLink>) -> Result<Option<Snapshot>, String> {
+pub async fn rpc_subscribe(
+    state: tauri::State<'_, DaemonLink>,
+) -> Result<Option<Snapshot>, String> {
     Ok(state.latest.lock().await.clone())
 }
 

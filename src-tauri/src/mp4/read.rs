@@ -163,10 +163,16 @@ fn is_audio_track<R: Read + Seek>(
     trak: &BoxEntry,
     file_len: u64,
 ) -> std::io::Result<bool> {
-    let Some(mdia) = children(r, trak, file_len)?.into_iter().find(|b| b.kind == "mdia") else {
+    let Some(mdia) = children(r, trak, file_len)?
+        .into_iter()
+        .find(|b| b.kind == "mdia")
+    else {
         return Ok(false);
     };
-    let Some(hdlr) = children(r, &mdia, file_len)?.into_iter().find(|b| b.kind == "hdlr") else {
+    let Some(hdlr) = children(r, &mdia, file_len)?
+        .into_iter()
+        .find(|b| b.kind == "hdlr")
+    else {
         return Ok(false);
     };
     let at = hdlr.offset + hdlr.header + 8;

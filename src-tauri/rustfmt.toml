@@ -1,0 +1,9 @@
+# rustfmt's defaults, with the edition stated. Nothing else is set: no
+# configuration comes close to the hand formatting this tree had before.
+#
+# `edition` is stated so that running `rustfmt file.rs` on one file parses
+# edition 2024 the way `cargo fmt` does; without it rustfmt assumes 2015.
+# Only stable options belong here, because the pinned stable rustfmt ignores
+# unstable ones with a warning.
+edition = "2024"
+style_edition = "2024"

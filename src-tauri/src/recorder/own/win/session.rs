@@ -33,8 +33,8 @@ use crate::recorder::own::root;
 use crate::recorder::own::select::{self, Choice};
 use crate::recorder::own::stats;
 use crate::recorder::own::status::{self, Status};
-use crate::recorder::video::VideoParams;
 use crate::recorder::own::watch::{self, Candidate, Due, Lost, Verdict, Watch};
+use crate::recorder::video::VideoParams;
 use crate::recorder::window;
 use crate::{info, warn};
 
@@ -157,7 +157,11 @@ pub fn run(commands: Receiver<Command>) {
     // STA. WASAPI runs on each audio source's own thread, also MTA.
     // SAFETY: once, on this thread, before any COM use; paired below.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok();
-    let mut session = Session { warm: None, mf_started: false, ended: None };
+    let mut session = Session {
+        warm: None,
+        mf_started: false,
+        ended: None,
+    };
     match &com {
         Ok(()) => session.serve(&commands),
         Err(e) => refuse_all(&commands, &format!("CoInitializeEx failed: {e}")),
@@ -227,7 +231,14 @@ impl Session {
                 Command::Prepare(reply) => {
                     let _ = reply.send(self.warm_up().map(status_of));
                 }
-                Command::Start { path, plan, video, target, reply, origin } => {
+                Command::Start {
+                    path,
+                    plan,
+                    video,
+                    target,
+                    reply,
+                    origin,
+                } => {
                     self.ended = None;
                     if self.record(path, &plan, video, target, reply, origin, commands) {
                         return;
@@ -301,7 +312,9 @@ impl Session {
                 });
             };
             let made = match (ask.source, ask.video) {
-                (select::DeviceSource::ChosenAdapter, true) => device::create_device(&adapter.adapter),
+                (select::DeviceSource::ChosenAdapter, true) => {
+                    device::create_device(&adapter.adapter)
+                }
                 (select::DeviceSource::ChosenAdapter, false) => {
                     device::create_device_without_video(&adapter.adapter)
                 }
@@ -329,7 +342,13 @@ impl Session {
             );
         }
         let adapter = select::device_label(&adapter.info.name, got);
-        Ok(Warm { adapters: infos, encoders, choice, device, adapter })
+        Ok(Warm {
+            adapters: infos,
+            encoders,
+            choice,
+            device,
+            adapter,
+        })
     }
 
     /// One recording, from `Start` to the command that ends it. Returns true
@@ -399,8 +418,15 @@ impl Session {
         let summary = Some(line);
         // A lost device stays lost, and everything warm was made on it: the
         // next `start` warms up again from scratch, on whatever GPU is there.
-        if self.warm.as_ref().is_some_and(|warm| device::removed(&warm.device).is_some()) {
-            warn!("recorder", "own backend: the GPU device was lost; the next start rebuilds it");
+        if self
+            .warm
+            .as_ref()
+            .is_some_and(|warm| device::removed(&warm.device).is_some())
+        {
+            warn!(
+                "recorder",
+                "own backend: the GPU device was lost; the next start rebuilds it"
+            );
             self.warm = None;
         }
         match ended {
@@ -420,12 +446,20 @@ impl Session {
                 true
             }
             Ended::Problem(problem) => {
-                warn!("recorder", "own backend: the recording ended early: {problem}");
+                warn!(
+                    "recorder",
+                    "own backend: the recording ended early: {problem}"
+                );
                 let result = match finalized {
                     Ok(()) => Ok(Some(problem)),
                     Err(e) => Err(format!("{problem}; then {e}")),
                 };
-                self.ended = Some(Stopped { result, summary, problems, counted: summary_counts });
+                self.ended = Some(Stopped {
+                    result,
+                    summary,
+                    problems,
+                    counted: summary_counts,
+                });
                 false
             }
         }
@@ -503,7 +537,11 @@ fn offered(encoders: &[select::Encoder]) -> String {
         .iter()
         .map(|e| match &e.vendor {
             Some(v) => format!("{} [{v}]", e.name),
-            None => format!("{} [{}]", e.name, if e.hardware { "hardware" } else { "software" }),
+            None => format!(
+                "{} [{}]",
+                e.name,
+                if e.hardware { "hardware" } else { "software" }
+            ),
         })
         .collect();
     names.join("; ")
@@ -597,7 +635,10 @@ impl Recording {
         };
 
         let mut capture = Capture::start(&warm.device, hwnd)?;
-        let window = watch::Window { handle: hwnd.0 as isize, owner: process::window_owner(hwnd) };
+        let window = watch::Window {
+            handle: hwnd.0 as isize,
+            owner: process::window_owner(hwnd),
+        };
         let size = capture.size();
         // The recording is the client area's size: a Windowed game's title
         // bar and borders are cropped off every frame (#314), so they are
@@ -650,31 +691,48 @@ impl Recording {
         // is an AAC encoder and a track for each track that kept a source; a
         // source that fails costs itself (and any stem it alone fed), not the
         // recording, and the reported layout says which it was.
-        let AudioStart { tracks: audio, layout, opened, problems, found_microphone } =
-            AudioTracks::start(
-                hwnd,
-                plan,
-                // The check's window is the worker's own, so its "game" is
-                // this process.
-                matches!(target, Target::Check(_)).then(std::process::id),
-            );
+        let AudioStart {
+            tracks: audio,
+            layout,
+            opened,
+            problems,
+            found_microphone,
+        } = AudioTracks::start(
+            hwnd,
+            plan,
+            // The check's window is the worker's own, so its "game" is
+            // this process.
+            matches!(target, Target::Check(_)).then(std::process::id),
+        );
         if audio.is_none() && !plan.sources.is_empty() {
-            warn!("recorder", "own backend: no audio source opened, recording video only");
+            warn!(
+                "recorder",
+                "own backend: no audio source opened, recording video only"
+            );
         }
 
         let chosen = match &warm.choice {
-            Choice::Hardware { encoder, .. } | Choice::SoftwareFallback { encoder, .. } => {
-                warm.encoders.get(*encoder).ok_or("the ranked encoder is not in the list")?
-            }
+            Choice::Hardware { encoder, .. } | Choice::SoftwareFallback { encoder, .. } => warm
+                .encoders
+                .get(*encoder)
+                .ok_or("the ranked encoder is not in the list")?,
             Choice::Unavailable { reason } => return Err(reason.clone()),
         };
         // Nothing is on disk yet: the file is created at the first keyframe.
         let size = Size::new(width, height);
         let tracks = layout.tracks.len();
-        let format = VideoFormat { size, fps: FPS, params: video };
+        let format = VideoFormat {
+            size,
+            fps: FPS,
+            params: video,
+        };
         let output = Output::create(path, &warm.device, format, chosen, SLOTS, tracks)?;
-        let (status, warning) =
-            status::check_loaded(&warm.choice, &warm.adapters, &warm.encoders, output.loaded())?;
+        let (status, warning) = status::check_loaded(
+            &warm.choice,
+            &warm.adapters,
+            &warm.encoders,
+            output.loaded(),
+        )?;
         if let Some(warning) = warning {
             warn!("recorder", "own backend: {warning}");
         }
@@ -689,8 +747,14 @@ impl Recording {
             plan::describe(&layout),
             path.display()
         );
-        let started =
-            stats::render_start(path, (width, height), &warm.adapter, &status, &opened, &layout);
+        let started = stats::render_start(
+            path,
+            (width, height),
+            &warm.adapter,
+            &status,
+            &opened,
+            &layout,
+        );
         info!("recorder", "{started}");
         Ok(Recording {
             capture,
@@ -762,7 +826,10 @@ impl Recording {
                 Ok(Command::Stop(reply)) => {
                     // Whatever is due up to now goes in before the finalize.
                     if let Err(e) = self.write_due(device, origin) {
-                        warn!("recorder", "own backend: the last ticks were not written: {e}");
+                        warn!(
+                            "recorder",
+                            "own backend: the last ticks were not written: {e}"
+                        );
                     }
                     return Ended::Stop(reply);
                 }
@@ -813,9 +880,13 @@ impl Recording {
         };
         let video_end = clock::tick_time(self.ticks, FPS);
         let now = device::qpc_hns() - origin;
-        audio.write(video_end, now, &mut |track: usize, pcm: &[i16], position: u64| {
-            output.write_audio(track, pcm, position)
-        })
+        audio.write(
+            video_end,
+            now,
+            &mut |track: usize, pcm: &[i16], position: u64| {
+                output.write_audio(track, pcm, position)
+            },
+        )
     }
 
     /// Puts WGC's newest frame, if there is one, into a free slot. No frame
@@ -838,7 +909,9 @@ impl Recording {
         // No free slot means the encoder is holding every one: the frame is
         // dropped and the tick repeats the last, which is what CFR asks for.
         if let Some(i) = self.free_slot() {
-            let placed = self.fitter.place(device, &texture, content, &self.slots[i].texture)?;
+            let placed = self
+                .fitter
+                .place(device, &texture, content, &self.slots[i].texture)?;
             if placed != scale::Placed::Skipped {
                 self.latest = i;
                 self.next_slot = i + 1;
@@ -858,8 +931,7 @@ impl Recording {
             Due::Check => {
                 let hwnd = self.capture.window();
                 let then = self.watch.window().owner;
-                let gone =
-                    watch::gone(process::is_window(hwnd), process::window_owner(hwnd), then);
+                let gone = watch::gone(process::is_window(hwnd), process::window_owner(hwnd), then);
                 // The window's frame, on the same quarter-second poll: cheap,
                 // and what catches a change that brought no new frame size.
                 if !gone && let Some(content) = self.last_content {
@@ -905,8 +977,15 @@ impl Recording {
             && owner.is_some_and(|pid| {
                 process::snapshot().is_ok_and(|procs| root::is_game(&procs, pid))
             });
-        let window = watch::Window { handle: hwnd.0 as isize, owner };
-        let found = Candidate { window, sized, game };
+        let window = watch::Window {
+            handle: hwnd.0 as isize,
+            owner,
+        };
+        let found = Candidate {
+            window,
+            sized,
+            game,
+        };
         let Verdict::Attach(window) = self.watch.consider(Some(found)) else {
             return;
         };
@@ -1067,7 +1146,6 @@ impl Recording {
         drop(self.slots);
         (result, self.summary, problems)
     }
-
 }
 
 impl Recording {

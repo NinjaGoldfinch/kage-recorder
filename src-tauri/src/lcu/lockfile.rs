@@ -209,8 +209,8 @@ fn process_is_running(pid: u32) -> bool {
     let mut code = 0u32;
     // SAFETY: the handle is live with query rights and `code` is a live
     // out-parameter.
-    let exited = unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok()
-        && code != STILL_ACTIVE.0 as u32;
+    let exited =
+        unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok() && code != STILL_ACTIVE.0 as u32;
 
     // SAFETY: the handle came from `OpenProcess` above and is not used again.
     let _ = unsafe { CloseHandle(handle) };
@@ -370,7 +370,10 @@ mod tests {
     fn candidate_paths_without_override_has_platform_defaults() {
         let paths = candidate_paths(None);
         if cfg!(any(target_os = "windows", target_os = "macos")) {
-            assert!(!paths.is_empty(), "expected at least one platform default path");
+            assert!(
+                !paths.is_empty(),
+                "expected at least one platform default path"
+            );
         } else {
             assert!(paths.is_empty(), "no platform has defaults here: {paths:?}");
         }

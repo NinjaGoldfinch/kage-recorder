@@ -1165,7 +1165,10 @@ mod tests {
         let names = super::dev_command_names();
         assert!(!names.is_empty());
         for n in &names {
-            assert!(n.starts_with("dev_"), "{n} is in the dev list but is not a dev_* command");
+            assert!(
+                n.starts_with("dev_"),
+                "{n} is in the dev list but is not a dev_* command"
+            );
         }
         let mut sorted = names.clone();
         sorted.sort_unstable();
@@ -1191,7 +1194,11 @@ mod tests {
     #[test]
     fn every_command_says_what_it_does() {
         for spec in super::dev_command_manifest() {
-            assert!(!spec.description.is_empty(), "{} has no description", spec.name);
+            assert!(
+                !spec.description.is_empty(),
+                "{} has no description",
+                spec.name
+            );
             assert!(!spec.group.is_empty(), "{} has no group", spec.name);
         }
     }
@@ -1207,12 +1214,17 @@ mod tests {
         // same definition `dev_registered_commands` uses.
         let mut declared: BTreeSet<&str> = crate::core::command_names().iter().copied().collect();
         declared.insert("open_recordings_folder");
-        let described: BTreeSet<&str> =
-            super::production_form_manifest().iter().map(|s| s.name).collect();
+        let described: BTreeSet<&str> = super::production_form_manifest()
+            .iter()
+            .map(|s| s.name)
+            .collect();
         let missing: Vec<_> = declared.difference(&described).collect();
         let invented: Vec<_> = described.difference(&declared).collect();
         assert!(missing.is_empty(), "no form metadata for {missing:?}");
-        assert!(invented.is_empty(), "form metadata for commands that do not exist: {invented:?}");
+        assert!(
+            invented.is_empty(),
+            "form metadata for commands that do not exist: {invented:?}"
+        );
     }
 
     /// Every production command's help text comes from its table row, so a row
@@ -1220,7 +1232,10 @@ mod tests {
     #[test]
     fn every_production_command_says_what_it_does() {
         for (name, description) in crate::core::dispatch::command_descriptions() {
-            assert!(!description.is_empty(), "{name} has no doc comment on its table row");
+            assert!(
+                !description.is_empty(),
+                "{name} has no doc comment on its table row"
+            );
         }
     }
 }

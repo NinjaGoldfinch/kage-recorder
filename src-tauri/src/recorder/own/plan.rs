@@ -38,7 +38,10 @@ pub struct CapturePlan {
 impl CapturePlan {
     /// The layout the file holds if every source opens.
     pub fn layout(&self) -> AudioLayout {
-        AudioLayout { sources: self.sources.clone(), tracks: self.tracks.clone() }
+        AudioLayout {
+            sources: self.sources.clone(),
+            tracks: self.tracks.clone(),
+        }
     }
 }
 
@@ -77,9 +80,15 @@ pub fn plan(layout: &AudioLayout, tracks: usize) -> CapturePlan {
                 summed.push(index);
             }
         }
-        planned.push(AudioTrackSpec { label: track.label.clone(), sources: summed });
+        planned.push(AudioTrackSpec {
+            label: track.label.clone(),
+            sources: summed,
+        });
     }
-    CapturePlan { sources, tracks: planned }
+    CapturePlan {
+        sources,
+        tracks: planned,
+    }
 }
 
 /// `layout` as it is once the sources have been opened: `opened[i]` says
@@ -104,10 +113,15 @@ pub fn realised_layout(layout: &AudioLayout, opened: &[bool]) -> AudioLayout {
         .tracks
         .iter()
         .filter_map(|track| {
-            let summed: Vec<usize> =
-                track.sources.iter().filter_map(|&i| new_index.get(i).copied().flatten()).collect();
-            (!summed.is_empty())
-                .then(|| AudioTrackSpec { label: track.label.clone(), sources: summed })
+            let summed: Vec<usize> = track
+                .sources
+                .iter()
+                .filter_map(|&i| new_index.get(i).copied().flatten())
+                .collect();
+            (!summed.is_empty()).then(|| AudioTrackSpec {
+                label: track.label.clone(),
+                sources: summed,
+            })
         })
         .collect();
     AudioLayout { sources, tracks }
@@ -141,7 +155,12 @@ pub fn describe(layout: &AudioLayout) -> String {
             let names: Vec<String> = track
                 .sources
                 .iter()
-                .map(|&s| layout.sources.get(s).map_or_else(|| format!("source {s}"), source_name))
+                .map(|&s| {
+                    layout
+                        .sources
+                        .get(s)
+                        .map_or_else(|| format!("source {s}"), source_name)
+                })
                 .collect();
             format!("a:{i} \"{}\" ({})", track.label, names.join(" + "))
         })
@@ -155,22 +174,39 @@ mod tests {
     use crate::recorder::audio::{AudioPreset, DISCORD_EXE};
 
     fn mic() -> AudioSourceKind {
-        AudioSourceKind::Microphone { device_id: None, name: None, container_id: None }
+        AudioSourceKind::Microphone {
+            device_id: None,
+            name: None,
+            container_id: None,
+        }
     }
 
     fn discord() -> AudioSourceKind {
-        AudioSourceKind::Application { exe: DISCORD_EXE.to_string() }
+        AudioSourceKind::Application {
+            exe: DISCORD_EXE.to_string(),
+        }
     }
 
     fn track(label: &str, sources: &[usize]) -> AudioTrackSpec {
-        AudioTrackSpec { label: label.to_string(), sources: sources.to_vec() }
+        AudioTrackSpec {
+            label: label.to_string(),
+            sources: sources.to_vec(),
+        }
     }
 
     fn every_preset() -> Vec<AudioPreset> {
         vec![
             AudioPreset::Game,
-            AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
-            AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None },
+            AudioPreset::GameMic {
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
+            },
+            AudioPreset::GameMicDiscord {
+                mic_device_id: None,
+                mic_name: None,
+                mic_container_id: None,
+            },
             AudioPreset::Desktop,
             AudioPreset::Unknown,
         ]
@@ -202,13 +238,29 @@ mod tests {
     fn the_mix_plan_of_every_preset_is_track_0() {
         let cases = [
             (AudioPreset::Game, vec![AudioSourceKind::Game], "Game"),
-            (AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }, vec![AudioSourceKind::Game, mic()], "Everything"),
             (
-                AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None },
+                AudioPreset::GameMic {
+                    mic_device_id: None,
+                    mic_name: None,
+                    mic_container_id: None,
+                },
+                vec![AudioSourceKind::Game, mic()],
+                "Everything",
+            ),
+            (
+                AudioPreset::GameMicDiscord {
+                    mic_device_id: None,
+                    mic_name: None,
+                    mic_container_id: None,
+                },
                 vec![AudioSourceKind::Game, mic(), discord()],
                 "Everything",
             ),
-            (AudioPreset::Desktop, vec![AudioSourceKind::Desktop], "System audio"),
+            (
+                AudioPreset::Desktop,
+                vec![AudioSourceKind::Desktop],
+                "System audio",
+            ),
             (AudioPreset::Unknown, vec![AudioSourceKind::Game], "Game"),
         ];
         for (preset, sources, label) in cases {
@@ -239,8 +291,23 @@ mod tests {
     #[test]
     fn a_configured_microphone_is_carried_into_the_plan() {
         let id = "{0.0.1.00000000}.{abc}".to_string();
-        let mix = plan(&AudioPreset::GameMic { mic_device_id: Some(id.clone()), mic_name: None, mic_container_id: None }.layout(), 1);
-        assert_eq!(mix.sources[1], AudioSourceKind::Microphone { device_id: Some(id), name: None, container_id: None });
+        let mix = plan(
+            &AudioPreset::GameMic {
+                mic_device_id: Some(id.clone()),
+                mic_name: None,
+                mic_container_id: None,
+            }
+            .layout(),
+            1,
+        );
+        assert_eq!(
+            mix.sources[1],
+            AudioSourceKind::Microphone {
+                device_id: Some(id),
+                name: None,
+                container_id: None
+            }
+        );
     }
 
     #[test]
@@ -248,7 +315,9 @@ mod tests {
         let layout = AudioLayout {
             sources: vec![
                 AudioSourceKind::Game,
-                AudioSourceKind::Application { exe: "discord.EXE".into() },
+                AudioSourceKind::Application {
+                    exe: "discord.EXE".into(),
+                },
                 AudioSourceKind::Game,
                 discord(),
             ],
@@ -256,13 +325,18 @@ mod tests {
         };
         let whole = plan(&layout, 2);
         assert_eq!(whole.sources.len(), 2, "{whole:?}");
-        assert_eq!(whole.tracks, vec![track("All", &[0, 1]), track("Discord", &[1])]);
+        assert_eq!(
+            whole.tracks,
+            vec![track("All", &[0, 1]), track("Discord", &[1])]
+        );
     }
 
     #[test]
     fn an_index_past_the_sources_is_skipped() {
-        let layout =
-            AudioLayout { sources: vec![AudioSourceKind::Game], tracks: vec![track("Game", &[0, 7])] };
+        let layout = AudioLayout {
+            sources: vec![AudioSourceKind::Game],
+            tracks: vec![track("Game", &[0, 7])],
+        };
         assert_eq!(plan(&layout, 1).tracks, vec![track("Game", &[0])]);
     }
 
@@ -279,12 +353,21 @@ mod tests {
     /// which was source 2, is source 1 in what `stop` reports.
     #[test]
     fn a_failed_source_drops_its_stem_and_the_rest_are_reindexed() {
-        let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let realised = realised_layout(&layout, &[true, false, true]);
         assert_eq!(realised.sources, vec![AudioSourceKind::Game, discord()]);
         assert_eq!(
             realised.tracks,
-            vec![track("Everything", &[0, 1]), track("Game", &[0]), track("Discord", &[1])]
+            vec![
+                track("Everything", &[0, 1]),
+                track("Game", &[0]),
+                track("Discord", &[1])
+            ]
         );
         realised.validate().unwrap();
 
@@ -299,12 +382,23 @@ mod tests {
     /// failed does it go, and a file with no audio reports no tracks.
     #[test]
     fn nothing_opening_is_a_video_only_layout() {
-        let layout = AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let game_only = realised_layout(&layout, &[true, false]);
-        assert_eq!(game_only.tracks, vec![track("Everything", &[0]), track("Game", &[0])]);
+        assert_eq!(
+            game_only.tracks,
+            vec![track("Everything", &[0]), track("Game", &[0])]
+        );
 
         let none = realised_layout(&layout, &[false, false]);
-        assert!(none.sources.is_empty() && none.tracks.is_empty(), "{none:?}");
+        assert!(
+            none.sources.is_empty() && none.tracks.is_empty(),
+            "{none:?}"
+        );
         // A short `opened` is read as not opened, never as out of bounds.
         assert_eq!(realised_layout(&layout, &[]), none);
     }
@@ -326,19 +420,33 @@ mod tests {
         let cases = [
             (AudioPreset::Game, r#"a:0 "Game" (game)"#),
             (
-                AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
+                AudioPreset::GameMic {
+                    mic_device_id: None,
+                    mic_name: None,
+                    mic_container_id: None,
+                },
                 r#"a:0 "Everything" (game + microphone); a:1 "Game" (game); a:2 "Mic" (microphone)"#,
             ),
             (
-                AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None },
+                AudioPreset::GameMicDiscord {
+                    mic_device_id: None,
+                    mic_name: None,
+                    mic_container_id: None,
+                },
                 r#"a:0 "Everything" (game + microphone + Discord.exe); a:1 "Game" (game); a:2 "Mic" (microphone); a:3 "Discord" (Discord.exe)"#,
             ),
-            (AudioPreset::Desktop, r#"a:0 "System audio" (desktop); a:1 "Game" (game)"#),
+            (
+                AudioPreset::Desktop,
+                r#"a:0 "System audio" (desktop); a:1 "Game" (game)"#,
+            ),
         ];
         for (preset, want) in cases {
             assert_eq!(describe(&preset.layout()), want, "{preset:?}");
         }
-        let empty = AudioLayout { sources: vec![], tracks: vec![] };
+        let empty = AudioLayout {
+            sources: vec![],
+            tracks: vec![],
+        };
         assert_eq!(describe(&empty), "no audio tracks");
     }
 
@@ -346,12 +454,24 @@ mod tests {
     /// way: the stems that exist, renumbered.
     #[test]
     fn a_realised_layout_is_described_as_the_file_holds_it() {
-        let layout = AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None }.layout();
+        let layout = AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        }
+        .layout();
         let realised = realised_layout(&layout, &[true, false, true]);
         assert_eq!(
             describe(&realised),
             r#"a:0 "Everything" (game + Discord.exe); a:1 "Game" (game); a:2 "Discord" (Discord.exe)"#
         );
-        assert_eq!(source_name(&AudioSourceKind::Microphone { device_id: Some("x".into()), name: None, container_id: None }), "microphone");
+        assert_eq!(
+            source_name(&AudioSourceKind::Microphone {
+                device_id: Some("x".into()),
+                name: None,
+                container_id: None
+            }),
+            "microphone"
+        );
     }
 }

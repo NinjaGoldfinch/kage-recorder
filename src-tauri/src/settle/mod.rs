@@ -157,7 +157,11 @@ pub fn trim_result(result: &Result<crate::trim::Trimmed, String>) -> StepState {
 /// summary fills in. An incomplete one is `Failed`, which the sweep may still
 /// turn into `Done`.
 pub fn summary_result(complete: bool) -> StepState {
-    if complete { StepState::Done } else { StepState::Failed }
+    if complete {
+        StepState::Done
+    } else {
+        StepState::Failed
+    }
 }
 
 #[cfg(test)]
@@ -166,19 +170,47 @@ mod tests {
     use StepState::{Done, Failed, NotNeeded, Pending};
 
     fn states(remux: StepState, trim: StepState, summary: StepState) -> States {
-        States { remux, trim, summary }
+        States {
+            remux,
+            trim,
+            summary,
+        }
     }
 
     #[test]
     fn the_first_pending_step_runs_in_order() {
         let with = Facts { ffmpeg: true };
         let cases = [
-            ("all pending", states(Pending, Pending, Pending), Next::Run(Step::Remux)),
-            ("remux settled", states(Done, Pending, Pending), Next::Run(Step::Trim)),
-            ("remux failed", states(Failed, Pending, Pending), Next::Run(Step::Trim)),
-            ("trim not needed", states(Done, NotNeeded, Pending), Next::Run(Step::Summary)),
-            ("only the summary", states(NotNeeded, NotNeeded, Pending), Next::Run(Step::Summary)),
-            ("trim before summary", states(NotNeeded, Pending, Pending), Next::Run(Step::Trim)),
+            (
+                "all pending",
+                states(Pending, Pending, Pending),
+                Next::Run(Step::Remux),
+            ),
+            (
+                "remux settled",
+                states(Done, Pending, Pending),
+                Next::Run(Step::Trim),
+            ),
+            (
+                "remux failed",
+                states(Failed, Pending, Pending),
+                Next::Run(Step::Trim),
+            ),
+            (
+                "trim not needed",
+                states(Done, NotNeeded, Pending),
+                Next::Run(Step::Summary),
+            ),
+            (
+                "only the summary",
+                states(NotNeeded, NotNeeded, Pending),
+                Next::Run(Step::Summary),
+            ),
+            (
+                "trim before summary",
+                states(NotNeeded, Pending, Pending),
+                Next::Run(Step::Trim),
+            ),
         ];
         for (name, s, expected) in cases {
             assert_eq!(next(&s, &with), expected, "{name}");
@@ -189,9 +221,21 @@ mod tests {
     fn no_ffmpeg_fails_the_steps_that_need_one_and_not_the_summary() {
         let without = Facts { ffmpeg: false };
         let cases = [
-            ("remux", states(Pending, Pending, Pending), Next::Record(Step::Remux, Failed)),
-            ("trim", states(Done, Pending, Pending), Next::Record(Step::Trim, Failed)),
-            ("summary", states(Done, Done, Pending), Next::Run(Step::Summary)),
+            (
+                "remux",
+                states(Pending, Pending, Pending),
+                Next::Record(Step::Remux, Failed),
+            ),
+            (
+                "trim",
+                states(Done, Pending, Pending),
+                Next::Record(Step::Trim, Failed),
+            ),
+            (
+                "summary",
+                states(Done, Done, Pending),
+                Next::Run(Step::Summary),
+            ),
         ];
         for (name, s, expected) in cases {
             assert_eq!(next(&s, &without), expected, "{name}");
@@ -227,7 +271,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(next(&States::SETTLED, &Facts { ffmpeg: false }), Next::Settled);
+        assert_eq!(
+            next(&States::SETTLED, &Facts { ffmpeg: false }),
+            Next::Settled
+        );
     }
 
     #[test]
@@ -256,7 +303,10 @@ mod tests {
             size_after_bytes: 8,
         };
         assert_eq!(trim_result(&Ok(crate::trim::Trimmed::Cut(report))), Done);
-        assert_eq!(trim_result(&Ok(crate::trim::Trimmed::NothingToCut("short".into()))), NotNeeded);
+        assert_eq!(
+            trim_result(&Ok(crate::trim::Trimmed::NothingToCut("short".into()))),
+            NotNeeded
+        );
         assert_eq!(trim_result(&Err("ffmpeg died".into())), Failed);
 
         assert_eq!(summary_result(true), Done);

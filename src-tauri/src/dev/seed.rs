@@ -14,7 +14,7 @@
 //! exactly like captured ones, which is the point — a seeded library that
 //! reconcile would delete on next launch would test nothing.
 
-use crate::{db};
+use crate::db;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,15 +25,17 @@ use std::path::{Path, PathBuf};
 const SEED_PREFIX: &str = "seed-";
 
 const CHAMPIONS: &[&str] = &[
-    "Ahri", "Darius", "Ezreal", "Jinx", "Lee Sin", "Lux", "Nautilus", "Orianna", "Riven",
-    "Sett", "Thresh", "Vayne", "Viktor", "Yasuo", "Zed",
+    "Ahri", "Darius", "Ezreal", "Jinx", "Lee Sin", "Lux", "Nautilus", "Orianna", "Riven", "Sett",
+    "Thresh", "Vayne", "Viktor", "Yasuo", "Zed",
 ];
 const ROLES: &[&str] = &["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
 const QUEUES: &[i64] = &[400, 420, 430, 440, 450, 700];
 const ENEMIES: &[&str] = &[
     "Sylas", "Kai'Sa", "Renekton", "Nami", "Viego", "Kayle", "Twitch", "Rell",
 ];
-const DRAGONS: &[&str] = &["Infernal", "Ocean", "Mountain", "Cloud", "Hextech", "Chemtech"];
+const DRAGONS: &[&str] = &[
+    "Infernal", "Ocean", "Mountain", "Cloud", "Hextech", "Chemtech",
+];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SeedSpec {
@@ -92,17 +94,10 @@ pub struct SeedReport {
     pub paths: Vec<String>,
 }
 
-pub fn dev_seed_library(
-    ctx: &crate::core::Ctx,
-    
-    spec: SeedSpec,
-) -> Result<SeedReport, String> {
+pub fn dev_seed_library(ctx: &crate::core::Ctx, spec: SeedSpec) -> Result<SeedReport, String> {
     std::fs::create_dir_all(&ctx.recordings_dir).map_err(|e| e.to_string())?;
 
-    let sample_mp4 = spec
-        .use_sample_mp4
-        .then(sample_mp4_path)
-        .flatten();
+    let sample_mp4 = spec.use_sample_mp4.then(sample_mp4_path).flatten();
     let mut rng = Rng::new(spec.seed);
     let now = now_millis();
 
@@ -190,16 +185,14 @@ pub fn dev_seed_library(
             })
             .map_err(|e| e.to_string())?;
 
-        ctx
-            .db
+        ctx.db
             .insert_markers(id, &markers)
             .map_err(|e| e.to_string())?;
         report.markers_inserted += markers.len();
 
         if spec.samples {
             let samples = plan_samples(&mut rng, plan.duration_s, &markers);
-            ctx
-                .db
+            ctx.db
                 .insert_samples(id, &samples)
                 .map_err(|e| e.to_string())?;
             report.samples_inserted += samples.len();
@@ -221,10 +214,7 @@ pub struct ClearReport {
 
 /// Removes only what this module created — rows whose file basename starts
 /// with `seed-`, and those files. Real captured recordings are untouched.
-pub fn dev_clear_seeded(
-    ctx: &crate::core::Ctx,
-    
-) -> Result<ClearReport, String> {
+pub fn dev_clear_seeded(ctx: &crate::core::Ctx) -> Result<ClearReport, String> {
     let rows = ctx.db.list_recordings().map_err(|e| e.to_string())?;
     let mut report = ClearReport {
         rows_deleted: 0,
@@ -235,10 +225,7 @@ pub fn dev_clear_seeded(
         if std::fs::remove_file(&row.path).is_ok() {
             report.files_deleted += 1;
         }
-        ctx
-            .db
-            .delete_recording(row.id)
-            .map_err(|e| e.to_string())?;
+        ctx.db.delete_recording(row.id).map_err(|e| e.to_string())?;
         report.rows_deleted += 1;
     }
 
@@ -324,7 +311,15 @@ fn seeded_scoreboard(plan: &RecordingPlan) -> crate::live_client::Scoreboard {
     use crate::live_client::{Scoreboard, ScoreboardPlayer, ScoreboardRunes};
 
     const CAST: [&str; 10] = [
-        "Ahri", "Garen", "Blitzcrank", "Jinx", "Thresh", "Zed", "Lux", "Nautilus", "Akali",
+        "Ahri",
+        "Garen",
+        "Blitzcrank",
+        "Jinx",
+        "Thresh",
+        "Zed",
+        "Lux",
+        "Nautilus",
+        "Akali",
         "Pantheon",
     ];
     const ITEMS: [i64; 5] = [3089, 3157, 3020, 3135, 3116];
@@ -337,8 +332,13 @@ fn seeded_scoreboard(plan: &RecordingPlan) -> crate::live_client::Scoreboard {
     // not just the happy case.
     const ROLE_ITEMS: [i64; 5] = [1220, 1209, 1206, 3006, 1208];
     // Keystone and the tree it belongs to, so the pair is a real page.
-    const KEYSTONES: [(i64, i64); 5] =
-        [(8010, 8000), (8112, 8100), (8229, 8200), (8008, 8000), (8465, 8400)];
+    const KEYSTONES: [(i64, i64); 5] = [
+        (8010, 8000),
+        (8112, 8100),
+        (8229, 8200),
+        (8008, 8000),
+        (8465, 8400),
+    ];
 
     let ours = plan.champion.clone();
     let players = CAST
@@ -366,7 +366,11 @@ fn seeded_scoreboard(plan: &RecordingPlan) -> crate::live_client::Scoreboard {
                 position: Some(POSITIONS[i % 5].to_string()),
                 // The trinket stays inside `items` as well, as both writers
                 // leave it.
-                items: ITEMS[..(3 + i % 3)].iter().copied().chain([TRINKET]).collect(),
+                items: ITEMS[..(3 + i % 3)]
+                    .iter()
+                    .copied()
+                    .chain([TRINKET])
+                    .collect(),
                 spells: SPELLS.iter().map(|s| (*s).to_string()).collect(),
                 // Names, matching a live capture. The match-history rebuild
                 // is the half that carries ids, and a seeded row is
@@ -402,8 +406,16 @@ fn audio_layout_for(index: usize) -> crate::recorder::audio::AudioLayout {
     use crate::recorder::audio::AudioPreset;
     match index % 3 {
         0 => AudioPreset::Game,
-        1 => AudioPreset::GameMic { mic_device_id: None, mic_name: None, mic_container_id: None },
-        _ => AudioPreset::GameMicDiscord { mic_device_id: None, mic_name: None, mic_container_id: None },
+        1 => AudioPreset::GameMic {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        },
+        _ => AudioPreset::GameMicDiscord {
+            mic_device_id: None,
+            mic_name: None,
+            mic_container_id: None,
+        },
     }
     .layout()
 }
@@ -419,7 +431,10 @@ fn game_mode_for_queue(queue: i64) -> &'static str {
 }
 
 fn plan_recording(spec: &SeedSpec, rng: &mut Rng, index: usize, now: i64) -> RecordingPlan {
-    let duration_s = rng.range_f64(spec.duration_min_s, spec.duration_max_s.max(spec.duration_min_s));
+    let duration_s = rng.range_f64(
+        spec.duration_min_s,
+        spec.duration_max_s.max(spec.duration_min_s),
+    );
     // Spread backwards from now, oldest last, so a max-age policy has a
     // predictable set of victims.
     let day_span_ms = spec.spread_days.max(0) * 24 * 60 * 60 * 1000;
@@ -524,11 +539,19 @@ fn plan_markers(spec: &SeedSpec, rng: &mut Rng, duration_s: f64) -> Vec<db::NewM
             // seed producing the library it always did.
             0..=2 => {
                 let victim = rng.pick(ENEMIES);
-                mk("kill", t, serde_json::json!({ "victim": victim, "victim_champion": victim }))
+                mk(
+                    "kill",
+                    t,
+                    serde_json::json!({ "victim": victim, "victim_champion": victim }),
+                )
             }
             3..=4 => {
                 let killer = rng.pick(ENEMIES);
-                mk("death", t, serde_json::json!({ "killer": killer, "killer_champion": killer }))
+                mk(
+                    "death",
+                    t,
+                    serde_json::json!({ "killer": killer, "killer_champion": killer }),
+                )
             }
             5 => {
                 let (victim, killer) = (rng.pick(ENEMIES), rng.pick(CHAMPIONS));
@@ -819,7 +842,11 @@ mod tests {
         assert_eq!(samples.len(), 60);
         assert_eq!(samples[9].kill_diff, Some(0));
         assert_eq!(samples[10].kill_diff, Some(1));
-        assert!(samples.windows(2).all(|w| w[1].game_time_s > w[0].game_time_s));
+        assert!(
+            samples
+                .windows(2)
+                .all(|w| w[1].game_time_s > w[0].game_time_s)
+        );
     }
 
     #[test]

@@ -167,24 +167,35 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
         Ok(Some(row)) => row,
         Ok(None) => return Sent::Skipped,
         Err(e) => {
-            warn!("cloud", "review data of recording {recording_id}: could not read the row: {e}");
+            warn!(
+                "cloud",
+                "review data of recording {recording_id}: could not read the row: {e}"
+            );
             return Sent::Skipped;
         }
     };
-    let Some(vod_id) = row.vod_id.as_deref().filter(|v| usable(v)) else { return Sent::Skipped };
+    let Some(vod_id) = row.vod_id.as_deref().filter(|v| usable(v)) else {
+        return Sent::Skipped;
+    };
     if row.state != UploadState::Done {
         return Sent::Skipped;
     }
     let read = (|| {
         let markers = ctx.db.get_markers(recording_id)?;
         let samples = ctx.db.get_samples(recording_id)?;
-        let scoreboard = ctx.db.get_recording(recording_id)?.and_then(|r| r.scoreboard_json);
+        let scoreboard = ctx
+            .db
+            .get_recording(recording_id)?
+            .and_then(|r| r.scoreboard_json);
         Ok::<_, crate::db::DbError>((markers, samples, scoreboard))
     })();
     let (markers, samples, scoreboard) = match read {
         Ok(read) => read,
         Err(e) => {
-            warn!("cloud", "review data of recording {recording_id}: could not read it: {e}");
+            warn!(
+                "cloud",
+                "review data of recording {recording_id}: could not read it: {e}"
+            );
             return Sent::Skipped;
         }
     };
@@ -198,7 +209,10 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
             return Sent::TooLarge;
         }
         Err(Unsendable::Serialize(why)) => {
-            warn!("cloud", "review data of recording {recording_id}: could not be encoded: {why}");
+            warn!(
+                "cloud",
+                "review data of recording {recording_id}: could not be encoded: {why}"
+            );
             return Sent::Skipped;
         }
     };
@@ -208,9 +222,17 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
         Err(why) => return Sent::Failed(why.to_string()),
     };
     let path = format!("/v1/vods/{vod_id}/review");
-    match ctx.account.send(ctx.db, Method::PUT, &path, &link, Some(&body)).await {
+    match ctx
+        .account
+        .send(ctx.db, Method::PUT, &path, &link, Some(&body))
+        .await
+    {
         Ok(_) => {
-            info!("cloud", "review data of recording {recording_id} sent ({} bytes)", body.len());
+            info!(
+                "cloud",
+                "review data of recording {recording_id} sent ({} bytes)",
+                body.len()
+            );
             Sent::Delivered
         }
         Err(ApiError::Unauthorized { .. }) => Sent::Unlinked,
@@ -218,7 +240,11 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
         Err(ApiError::Status { status: 426, .. }) => Sent::ClientTooOld,
         // A wait of zero is no wait: it would be sent again at once, for as
         // long as the server answers so. It is a failure like any other.
-        Err(ApiError::Status { status: 429, retry_after_s: Some(s), .. }) if s > 0 => Sent::RateLimited(s),
+        Err(ApiError::Status {
+            status: 429,
+            retry_after_s: Some(s),
+            ..
+        }) if s > 0 => Sent::RateLimited(s),
         Err(e) => Sent::Failed(e.to_string()),
     }
 }

@@ -221,9 +221,7 @@ async fn version(dir: &Path) -> Option<String> {
         .map(|t| SystemTime::now().duration_since(t).unwrap_or_default() < VERSION_TTL)
         .unwrap_or(false);
 
-    if fresh
-        && let Some(cached) = cached
-    {
+    if fresh && let Some(cached) = cached {
         return Some(cached);
     }
 
@@ -332,7 +330,9 @@ fn spell_art_map(entries: HashMap<String, ChampionEntry>) -> SpellArt {
 
     let mut by_name: HashMap<String, String> = HashMap::new();
     for (_, art_key, name) in &spells {
-        by_name.entry(name.clone()).or_insert_with(|| art_key.clone());
+        by_name
+            .entry(name.clone())
+            .or_insert_with(|| art_key.clone());
     }
     // Every variant id points at the name's chosen key, not at its own, so
     // a match-history scoreboard carrying 74 draws the standard Flash.
@@ -418,7 +418,13 @@ fn name_to_key(entries: HashMap<String, ChampionEntry>) -> ArtKeys {
 /// `sub` is the directory under the version — `champion`, `item`, `spell`,
 /// `rune` — and `name` the file inside it. `url` is asked for only on a
 /// miss, so a warm cache makes no request at all.
-async fn cached_file(dir: &Path, version: &str, sub: &str, name: &str, url: String) -> Option<PathBuf> {
+async fn cached_file(
+    dir: &Path,
+    version: &str,
+    sub: &str,
+    name: &str,
+    url: String,
+) -> Option<PathBuf> {
     let path = dir.join(version).join(sub).join(name);
     if path.is_file() {
         return Some(path);
@@ -494,7 +500,11 @@ pub async fn spell_icon_by_id(dir: &Path, spell_id: i64) -> Option<PathBuf> {
         return None;
     }
     let version = version(dir).await?;
-    let key = spell_art(dir, &version).await?.by_id.get(&spell_id)?.clone();
+    let key = spell_art(dir, &version)
+        .await?
+        .by_id
+        .get(&spell_id)?
+        .clone();
     spell_art_file(dir, &version, &key).await
 }
 
@@ -679,7 +689,11 @@ where
 /// Ten rows sharing a champion should cost one lookup, not ten.
 fn dedup<T: Clone + Eq + std::hash::Hash>(values: &[T]) -> Vec<T> {
     let mut seen = std::collections::HashSet::new();
-    values.iter().filter(|v| seen.insert((*v).clone())).cloned().collect()
+    values
+        .iter()
+        .filter(|v| seen.insert((*v).clone()))
+        .cloned()
+        .collect()
 }
 
 fn display(path: PathBuf) -> String {
@@ -721,10 +735,9 @@ mod tests {
     /// this is what gets them a portrait without a migration.
     #[test]
     fn a_stored_transform_name_resolves_to_the_real_champions_key() {
-        let parsed: ChampionData = serde_json::from_str(
-            r#"{"data":{"Gnar":{"id":"Gnar","key":"150","name":"Gnar"}}}"#,
-        )
-        .unwrap();
+        let parsed: ChampionData =
+            serde_json::from_str(r#"{"data":{"Gnar":{"id":"Gnar","key":"150","name":"Gnar"}}}"#)
+                .unwrap();
         let keys: ArtKeys = parsed
             .data
             .into_values()
@@ -828,10 +841,19 @@ mod tests {
                 "SummonerSmite":{"id":"SummonerSmite","key":"11","name":"Smite"}
             }"#,
         ));
-        assert_eq!(art.by_name.get("Flash").map(String::as_str), Some("SummonerFlash"));
+        assert_eq!(
+            art.by_name.get("Flash").map(String::as_str),
+            Some("SummonerFlash")
+        );
         assert_eq!(art.by_id.get(&4).map(String::as_str), Some("SummonerFlash"));
-        assert_eq!(art.by_name.get("Smite").map(String::as_str), Some("SummonerSmite"));
-        assert_eq!(art.by_id.get(&11).map(String::as_str), Some("SummonerSmite"));
+        assert_eq!(
+            art.by_name.get("Smite").map(String::as_str),
+            Some("SummonerSmite")
+        );
+        assert_eq!(
+            art.by_id.get(&11).map(String::as_str),
+            Some("SummonerSmite")
+        );
     }
 
     /// The bug this map exists for. `Flash` names three entries in the real
@@ -848,7 +870,10 @@ mod tests {
                 "SummonerFlash":{"id":"SummonerFlash","key":"4","name":"Flash"}
             }"#,
         ));
-        assert_eq!(art.by_name.get("Flash").map(String::as_str), Some("SummonerFlash"));
+        assert_eq!(
+            art.by_name.get("Flash").map(String::as_str),
+            Some("SummonerFlash")
+        );
         for id in [4, 74, 2202] {
             assert_eq!(
                 art.by_id.get(&id).map(String::as_str),
@@ -887,7 +912,10 @@ mod tests {
         ));
         assert_eq!(art.by_name.len(), 1);
         assert_eq!(art.by_id.len(), 1);
-        assert_eq!(art.by_name.get("Barrier").map(String::as_str), Some("SummonerBarrier"));
+        assert_eq!(
+            art.by_name.get("Barrier").map(String::as_str),
+            Some("SummonerBarrier")
+        );
     }
 
     /// The names in this test are the ones a real ranked capture actually
@@ -944,7 +972,10 @@ mod tests {
         ));
         assert_eq!(art_key_for(&art.by_name, "Arcane Doohickey"), None);
         assert_eq!(art_key_for(&art.by_name, ""), None);
-        assert_eq!(art_key_for(&art.by_name, "Flash").as_deref(), Some("SummonerFlash"));
+        assert_eq!(
+            art_key_for(&art.by_name, "Flash").as_deref(),
+            Some("SummonerFlash")
+        );
     }
 
     /// The concurrency bound is the whole point of `resolve_each`, and it
@@ -954,8 +985,8 @@ mod tests {
     /// looks like a burst to a CDN would pass every other test here.
     #[tokio::test]
     async fn no_more_than_the_bound_are_ever_in_flight() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let live = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
@@ -975,7 +1006,10 @@ mod tests {
 
         assert_eq!(peak.load(Ordering::SeqCst), CONCURRENCY);
         assert_eq!(resolved.len(), CONCURRENCY * 3);
-        assert!(live.load(Ordering::SeqCst) == 0, "a fetch outlived the stream");
+        assert!(
+            live.load(Ordering::SeqCst) == 0,
+            "a fetch outlived the stream"
+        );
     }
 
     /// A key that could not be resolved is **absent**, not present and
@@ -998,8 +1032,8 @@ mod tests {
     /// resolve must not reach the network to find that out.
     #[tokio::test]
     async fn an_empty_request_fetches_nothing() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
@@ -1019,7 +1053,10 @@ mod tests {
     /// Ten rows sharing a champion must cost one lookup, not ten.
     #[test]
     fn duplicate_requests_are_asked_for_once() {
-        assert_eq!(dedup(&["Ahri", "Wukong", "Ahri", "Ahri"]), vec!["Ahri", "Wukong"]);
+        assert_eq!(
+            dedup(&["Ahri", "Wukong", "Ahri", "Ahri"]),
+            vec!["Ahri", "Wukong"]
+        );
         assert_eq!(dedup(&[3089i64, 3089, 3157]), vec![3089, 3157]);
     }
 

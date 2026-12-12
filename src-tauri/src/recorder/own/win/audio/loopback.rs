@@ -202,7 +202,11 @@ impl Loopback {
         // SAFETY: `client` is initialised, which GetService requires.
         let capture: IAudioCaptureClient = unsafe { client.GetService() }
             .map_err(|e| format!("could not get IAudioCaptureClient: {e}"))?;
-        Ok(Loopback { client, capture, ready })
+        Ok(Loopback {
+            client,
+            capture,
+            ready,
+        })
     }
 
     pub fn start(&self) -> Result<(), String> {

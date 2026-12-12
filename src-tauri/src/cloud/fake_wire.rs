@@ -23,7 +23,10 @@ pub struct Req {
 
 impl Req {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -96,9 +99,15 @@ pub async fn read_request(socket: &mut TcpStream, max_body: impl Fn(&str) -> usi
         return Read::Dropped;
     }
     let headers: Vec<(String, String)> = lines
-        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.to_string(), v.trim().to_string())))
+        .filter_map(|l| {
+            l.split_once(':')
+                .map(|(k, v)| (k.to_string(), v.trim().to_string()))
+        })
         .collect();
-    let length = match headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+    let length = match headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+    {
         None => 0,
         Some((_, v)) => match v.parse::<usize>() {
             Ok(n) => n,
@@ -127,7 +136,12 @@ pub async fn read_request(socket: &mut TcpStream, max_body: impl Fn(&str) -> usi
             Ok(n) => body.extend_from_slice(&chunk[..n]),
         }
     }
-    Read::Request(Req { method, path, headers, body })
+    Read::Request(Req {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 /// Writes one answer and closes after it. A write that fails is the client's

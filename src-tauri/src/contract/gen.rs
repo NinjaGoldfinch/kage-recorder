@@ -74,11 +74,26 @@ pub struct Emitted {
 pub fn emit() -> Vec<Emitted> {
     let cfg = config();
     vec![
-        Emitted { path: PathBuf::from("src/lib/contract/types.ts"), contents: types_ts(&cfg) },
-        Emitted { path: PathBuf::from("src/lib/contract/events.ts"), contents: events_ts(&cfg) },
-        Emitted { path: PathBuf::from("src/lib/contract/client.ts"), contents: client_ts(&cfg) },
-        Emitted { path: PathBuf::from("src/lib/contract/index.ts"), contents: index_ts() },
-        Emitted { path: PathBuf::from("src/dev/commands.generated.ts"), contents: portal_ts() },
+        Emitted {
+            path: PathBuf::from("src/lib/contract/types.ts"),
+            contents: types_ts(&cfg),
+        },
+        Emitted {
+            path: PathBuf::from("src/lib/contract/events.ts"),
+            contents: events_ts(&cfg),
+        },
+        Emitted {
+            path: PathBuf::from("src/lib/contract/client.ts"),
+            contents: client_ts(&cfg),
+        },
+        Emitted {
+            path: PathBuf::from("src/lib/contract/index.ts"),
+            contents: index_ts(),
+        },
+        Emitted {
+            path: PathBuf::from("src/dev/commands.generated.ts"),
+            contents: portal_ts(),
+        },
     ]
 }
 
@@ -93,8 +108,8 @@ pub fn emit() -> Vec<Emitted> {
 /// portal is compiled out of shipped builds and nothing in the app proper may
 /// import it. `--check` covers it exactly as it covers the others.
 fn portal_ts() -> String {
-    use crate::core::dispatch::command_descriptions;
     use crate::contract::portal::{dev_command_manifest, production_form_manifest};
+    use crate::core::dispatch::command_descriptions;
 
     let descriptions: std::collections::HashMap<&str, &str> =
         command_descriptions().iter().copied().collect();
@@ -152,8 +167,7 @@ export interface PortalCommand {
         } else {
             descriptions.get(spec.name).copied().unwrap_or("")
         };
-        let description: String =
-            raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let description: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         let _ = writeln!(out, "  {{");
         let _ = writeln!(out, "    name: {},", quote(spec.name));
         let _ = writeln!(out, "    group: {},", quote(spec.group));
@@ -257,7 +271,14 @@ fn events_ts(_cfg: &ts_rs::Config) -> String {
          * a variant be added to an existing topic without a client change.\n */\n",
     );
     let _ = writeln!(out, "export const EVENTS_BY_TOPIC = {{");
-    for topic in [Topic::Recording, Topic::Lcu, Topic::Library, Topic::Update, Topic::Cloud, Topic::Daemon] {
+    for topic in [
+        Topic::Recording,
+        Topic::Lcu,
+        Topic::Library,
+        Topic::Update,
+        Topic::Cloud,
+        Topic::Daemon,
+    ] {
         let names: Vec<String> = event_manifest()
             .iter()
             .filter(|e| e.topic == topic)
@@ -281,15 +302,17 @@ fn client_ts(cfg: &ts_rs::Config) -> String {
     // does not churn the client's import list.
     let mut used: Vec<String> = manifest
         .iter()
-        .flat_map(|c| {
-            std::iter::once(c.returns.clone()).chain(c.args.iter().map(|a| a.ts.clone()))
-        })
+        .flat_map(|c| std::iter::once(c.returns.clone()).chain(c.args.iter().map(|a| a.ts.clone())))
         .flat_map(|t| named_types(&t))
         .collect();
     used.sort();
     used.dedup();
     if !used.is_empty() {
-        let _ = writeln!(out, "import type {{ {} }} from \"./types\";\n", used.join(", "));
+        let _ = writeln!(
+            out,
+            "import type {{ {} }} from \"./types\";\n",
+            used.join(", ")
+        );
     }
 
     out.push_str(
@@ -306,11 +329,17 @@ fn client_ts(cfg: &ts_rs::Config) -> String {
          export function createClient(invoke: Invoke) {\n  return {\n",
     );
     for c in &manifest {
-        let params: Vec<String> =
-            c.args.iter().map(|a| format!("{}: {}", a.name, a.ts)).collect();
+        let params: Vec<String> = c
+            .args
+            .iter()
+            .map(|a| format!("{}: {}", a.name, a.ts))
+            .collect();
         let payload: Vec<String> = c.args.iter().map(|a| a.name.clone()).collect();
-        let args_obj =
-            if payload.is_empty() { "{}".to_string() } else { format!("{{ {} }}", payload.join(", ")) };
+        let args_obj = if payload.is_empty() {
+            "{}".to_string()
+        } else {
+            format!("{{ {} }}", payload.join(", "))
+        };
         let _ = writeln!(
             out,
             "    {}: ({}): Promise<{}> =>\n      invoke(\"{}\", {}) as Promise<{}>,",
@@ -334,9 +363,14 @@ fn client_ts(cfg: &ts_rs::Config) -> String {
 /// which is the question being asked.
 fn named_types(rendered: &str) -> Vec<String> {
     let cfg = config();
-    let declared: Vec<String> =
-        boundary_declarations(&cfg).into_iter().map(|(name, _)| name).collect();
-    declared.into_iter().filter(|d| mentions_identifier(rendered, d)).collect()
+    let declared: Vec<String> = boundary_declarations(&cfg)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    declared
+        .into_iter()
+        .filter(|d| mentions_identifier(rendered, d))
+        .collect()
 }
 
 /// Whether `haystack` uses `ident` as a whole word.
@@ -403,7 +437,10 @@ mod tests {
         assert!(mentions_identifier("Array<MarkerRow>", "MarkerRow"));
         assert!(!mentions_identifier("Array<MarkerRow>", "Marker"));
         assert!(mentions_identifier("Marker", "Marker"));
-        assert!(!mentions_identifier("{ [key in string]: string }", "Marker"));
+        assert!(!mentions_identifier(
+            "{ [key in string]: string }",
+            "Marker"
+        ));
     }
 
     #[test]
@@ -435,10 +472,15 @@ mod tests {
         // The key is the wire name; only the *arguments* are camelCased, because
         // that is the only rename serde actually performs.
         assert!(
-            client.contains("get_recording_markers: (recordingId: number): Promise<Array<MarkerRow>>"),
+            client.contains(
+                "get_recording_markers: (recordingId: number): Promise<Array<MarkerRow>>"
+            ),
             "{client}"
         );
-        assert!(client.contains("start_recording: (): Promise<null>"), "{client}");
+        assert!(
+            client.contains("start_recording: (): Promise<null>"),
+            "{client}"
+        );
     }
 
     #[test]
@@ -448,7 +490,10 @@ mod tests {
         // Declared once, in `types.ts`, and re-exported here rather than
         // declared a second time.
         assert!(events.contains("export type { Event, Topic };"), "{events}");
-        assert!(events.contains("import type { Event, Topic } from \"./types\";"), "{events}");
+        assert!(
+            events.contains("import type { Event, Topic } from \"./types\";"),
+            "{events}"
+        );
         assert!(events.contains("EVENTS_BY_TOPIC"));
         // Every declared event has to appear under exactly one topic.
         for spec in event_manifest() {
@@ -471,7 +516,11 @@ mod tests {
                 .lines()
                 .find(|l| l.trim_start().starts_with(&format!("{key}: [")))
                 .unwrap_or_else(|| panic!("no list for topic {key}:\n{events}"));
-            assert!(line.contains(&format!("\"{}\"", lower_camel(spec.name))), "{} is not under {key}", spec.name);
+            assert!(
+                line.contains(&format!("\"{}\"", lower_camel(spec.name))),
+                "{} is not under {key}",
+                spec.name
+            );
         }
     }
 
@@ -480,8 +529,10 @@ mod tests {
     #[test]
     fn everything_the_client_imports_is_declared() {
         let cfg = config();
-        let declared: Vec<String> =
-            boundary_declarations(&cfg).into_iter().map(|(n, _)| n).collect();
+        let declared: Vec<String> = boundary_declarations(&cfg)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
         for c in contract_manifest_ts(&cfg) {
             for t in std::iter::once(c.returns.clone()).chain(c.args.iter().map(|a| a.ts.clone())) {
                 for name in named_types(&t) {

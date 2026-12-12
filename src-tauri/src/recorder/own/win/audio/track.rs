@@ -156,20 +156,39 @@ fn target(
         // the worker's own process, as `process_loopback_activates` uses.
         AudioSourceKind::Game if game_pid.is_some() => {
             let pid = game_pid.unwrap_or_default();
-            Ok((Target::Process(pid), format!("PID {pid} (this process, for a check)")))
+            Ok((
+                Target::Process(pid),
+                format!("PID {pid} (this process, for a check)"),
+            ))
         }
         AudioSourceKind::Game => {
             let root = root::game_root(&snapshot()?, process::window_owner(hwnd))
                 .map_err(SourceError::find)?;
-            info!("recorder", "own backend: game audio from PID {}, {}", root.pid, root.how);
-            Ok((Target::Process(root.pid), format!("PID {} ({})", root.pid, root.how)))
+            info!(
+                "recorder",
+                "own backend: game audio from PID {}, {}", root.pid, root.how
+            );
+            Ok((
+                Target::Process(root.pid),
+                format!("PID {} ({})", root.pid, root.how),
+            ))
         }
         AudioSourceKind::Application { exe } => {
             let root = root::application_root(&snapshot()?, exe).map_err(SourceError::find)?;
-            info!("recorder", "own backend: {exe} audio from PID {}, {}", root.pid, root.how);
-            Ok((Target::Process(root.pid), format!("PID {} ({})", root.pid, root.how)))
+            info!(
+                "recorder",
+                "own backend: {exe} audio from PID {}, {}", root.pid, root.how
+            );
+            Ok((
+                Target::Process(root.pid),
+                format!("PID {} ({})", root.pid, root.how),
+            ))
         }
-        AudioSourceKind::Microphone { device_id, name, container_id } => Ok((
+        AudioSourceKind::Microphone {
+            device_id,
+            name,
+            container_id,
+        } => Ok((
             Target::Microphone(device_id.as_ref().map(|id| Configured {
                 id: id.clone(),
                 name: name.clone(),
@@ -210,11 +229,21 @@ impl AudioTracks {
             });
             // Not there is not a failure: an absence is left out, said at
             // INFO, and never called failed.
-            let failed = source.as_ref().err().is_some_and(|e| problem::is_failure(kind, e.stage));
+            let failed = source
+                .as_ref()
+                .err()
+                .is_some_and(|e| problem::is_failure(kind, e.stage));
             report.push(Opened {
                 name: name.clone(),
                 outcome: match &source {
-                    Ok((_, _, _, Opening { waiting: Some(who), .. })) => Outcome::Waiting(who.clone()),
+                    Ok((
+                        _,
+                        _,
+                        _,
+                        Opening {
+                            waiting: Some(who), ..
+                        },
+                    )) => Outcome::Waiting(who.clone()),
                     Ok((_, what, _, opening)) => {
                         Outcome::Opened(opening.description.clone().unwrap_or_else(|| what.clone()))
                     }
@@ -229,7 +258,9 @@ impl AudioTracks {
                 problems.push(problem);
             }
             if let Ok((_, _, _, opening)) = &source {
-                if let (Some(stand_in), AudioSourceKind::Microphone { .. }) = (&opening.stand_in, kind) {
+                if let (Some(stand_in), AudioSourceKind::Microphone { .. }) =
+                    (&opening.stand_in, kind)
+                {
                     let problem = problem::substituted(
                         stand_in.saved_name.as_deref(),
                         &stand_in.saved_id,
@@ -238,7 +269,12 @@ impl AudioTracks {
                         &stand_in.why,
                         None,
                     );
-                    warn!("recorder", "own backend: {}: {}", problem.headline(), problem.reason());
+                    warn!(
+                        "recorder",
+                        "own backend: {}: {}",
+                        problem.headline(),
+                        problem.reason()
+                    );
                     problems.push(problem);
                     told_substitution = true;
                 }
@@ -289,7 +325,13 @@ impl AudioTracks {
             origin: None,
             told_substitution,
         });
-        AudioStart { tracks, layout, opened: report, problems, found_microphone }
+        AudioStart {
+            tracks,
+            layout,
+            opened: report,
+            problems,
+            found_microphone,
+        }
     }
 
     /// The origin has arrived: packets can be placed from here on.
@@ -355,7 +397,11 @@ impl AudioTracks {
         let i = self.inputs.iter().position(|input| input.game)?;
         let (target, what) = match target(&AudioSourceKind::Game, hwnd, None, &mut None) {
             Ok(found) => found,
-            Err(e) => return Some(format!("its audio was not found ({e}); the game track stays silent")),
+            Err(e) => {
+                return Some(format!(
+                    "its audio was not found ({e}); the game track stays silent"
+                ));
+            }
         };
         let Target::Process(pid) = target else {
             return None;
@@ -402,7 +448,12 @@ impl AudioTracks {
     /// mix has ready, never past `video_end_rel`, as `write(track, pcm,
     /// position)`. `now_rel` is the performance counter now; both are
     /// relative to the origin.
-    pub fn write<W>(&mut self, video_end_rel: i64, now_rel: i64, write: &mut W) -> Result<(), String>
+    pub fn write<W>(
+        &mut self,
+        video_end_rel: i64,
+        now_rel: i64,
+        write: &mut W,
+    ) -> Result<(), String>
     where
         W: FnMut(usize, &[i16], u64) -> Result<(), String>,
     {
@@ -422,7 +473,11 @@ impl AudioTracks {
     /// stops the sources. Returns what the stop line sums up, if anything
     /// was placed: each source's clock, and what track 0, the mix, clipped;
     /// and every source that stopped before the recording did.
-    pub fn finish<W>(mut self, end_rel: i64, write: &mut W) -> (Option<AudioStop>, Vec<CaptureProblem>)
+    pub fn finish<W>(
+        mut self,
+        end_rel: i64,
+        write: &mut W,
+    ) -> (Option<AudioStop>, Vec<CaptureProblem>)
     where
         W: FnMut(usize, &[i16], u64) -> Result<(), String>,
     {
@@ -500,15 +555,23 @@ impl AudioTracks {
         // Each source once, from the first track that sums it.
         let mut sources = Vec::with_capacity(self.inputs.len());
         for (i, input) in self.inputs.iter_mut().enumerate() {
-            let Some((t, lane)) = mix.first_lane(i) else { continue };
-            let pad = finished[t].as_ref().ok().and_then(|p| p.get(lane)).copied().unwrap_or(0);
+            let Some((t, lane)) = mix.first_lane(i) else {
+                continue;
+            };
+            let pad = finished[t]
+                .as_ref()
+                .ok()
+                .and_then(|p| p.get(lane))
+                .copied()
+                .unwrap_or(0);
             let mixdown = mix.track(t);
             let failed = match &input.summary {
                 Some(Err(_)) => true,
                 Some(Ok(summary)) => summary.outages.last().is_some_and(|o| o.back.is_none()),
                 None => false,
             };
-            let mut stop = SourceStop::from_aligner(&input.name, mixdown.feed(lane).aligner(), failed);
+            let mut stop =
+                SourceStop::from_aligner(&input.name, mixdown.feed(lane).aligner(), failed);
             if let Some(Ok(summary)) = &input.summary {
                 stop.packets = summary.packets;
                 stop.silent_packets = summary.silent_packets;
@@ -537,7 +600,11 @@ impl AudioTracks {
                 mixer.emitted() as f64 / f64::from(SAMPLE_RATE)
             );
         }
-        let clipped = if mix.tracks() > 0 { mix.track(0).mixer().stats.clipped } else { 0 };
+        let clipped = if mix.tracks() > 0 {
+            mix.track(0).mixer().stats.clipped
+        } else {
+            0
+        };
         (Some(AudioStop { sources, clipped }), ended)
     }
 }
@@ -561,7 +628,10 @@ fn log_source(input: &mut Input, feed: &Feed, padded: u64, late: u64, missing: u
         AudioClock::Qpc => format!(
             "clock qpc: raw drift {} ({:.2} ms at the end, worst {:.2} ms); written residual worst \
              {:.2} ms; slips {} dropped, {} repeated",
-            a.raw_ppm().map_or_else(|| "not measured".to_string(), |ppm| format!("{ppm:+.2} ppm")),
+            a.raw_ppm().map_or_else(
+                || "not measured".to_string(),
+                |ppm| format!("{ppm:+.2} ppm")
+            ),
             ms(s.raw_drift_last),
             ms(s.raw_drift_worst),
             ms(s.residual_worst),

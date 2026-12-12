@@ -36,16 +36,16 @@
 //! own supervisor. Running both at once means two processes watching for the
 //! same game, which is exactly the state 3.5 exists to end.
 
+pub mod autostart;
+mod log_bridge;
+pub mod notify;
 #[cfg(windows)]
 pub mod pipe_acl;
-pub mod notify;
 pub mod pump;
-pub mod autostart;
 pub mod rpc;
 pub mod snapshot;
-pub mod update;
 pub mod spawn;
-mod log_bridge;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -87,8 +87,11 @@ pub const DEVTOOLS_IDENTIFIER: &str = "gg.kagerec.devtools";
 /// `cargo build --features devtools`, which is what the smoke tests run).
 /// Tauri's own copy still decides what only Tauri decides: the asset-protocol
 /// scope, the WebView2 profile and the id the installer registers for toasts.
-pub const IDENTIFIER: &str =
-    if cfg!(feature = "devtools") { DEVTOOLS_IDENTIFIER } else { RELEASE_IDENTIFIER };
+pub const IDENTIFIER: &str = if cfg!(feature = "devtools") {
+    DEVTOOLS_IDENTIFIER
+} else {
+    RELEASE_IDENTIFIER
+};
 
 /// The release build's ninja-recorder identifier. It exists only to adopt the
 /// old library on the first start (`db::adopt`); nothing else reads that folder.
@@ -108,7 +111,11 @@ const LEGACY_IDENTIFIER: &str = if cfg!(feature = "devtools") {
 /// The library ninja-recorder left for this build, if the platform has a data
 /// directory. Not in [`Paths`]: it is read once, to adopt, and never again.
 fn legacy_library() -> Option<PathBuf> {
-    Some(dirs::data_dir()?.join(LEGACY_IDENTIFIER).join("library.sqlite3"))
+    Some(
+        dirs::data_dir()?
+            .join(LEGACY_IDENTIFIER)
+            .join("library.sqlite3"),
+    )
 }
 
 /// Why the daemon could not start.
@@ -196,7 +203,9 @@ impl Paths {
     /// - `BaseDirectory::Resource` is the executable's own directory on
     ///   Windows, which is where the bundle stages `ffmpeg/`.
     pub fn resolve() -> Result<Paths, DaemonError> {
-        let data = dirs::data_dir().ok_or(DaemonError::NoDataDir)?.join(IDENTIFIER);
+        let data = dirs::data_dir()
+            .ok_or(DaemonError::NoDataDir)?
+            .join(IDENTIFIER);
         Ok(Paths {
             logs: data.join("logs"),
             recordings: data.join("recordings"),
@@ -216,7 +225,10 @@ impl Paths {
 /// no bundled ffmpeg, so there is no resource to find.
 #[cfg(target_os = "windows")]
 fn resource_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(std::path::Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(std::path::Path::to_path_buf)
 }
 
 #[cfg(target_os = "windows")]
@@ -404,8 +416,7 @@ fn pump_until_quit(
                     // `is_recording` locks the recorder and returns; no runtime
                     // needed, and no `await` to hold anything across.
                     let recording = crate::core::is_recording(&handler_ctx).unwrap_or(false);
-                    if pump::should_confirm_quit(recording)
-                        && !pump::confirm_quit_while_recording()
+                    if pump::should_confirm_quit(recording) && !pump::confirm_quit_while_recording()
                     {
                         info!("tray", "quit cancelled: a recording is in flight");
                         continue;
@@ -462,8 +473,10 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // directory` if it is not there — which on a fresh machine is every first
     // run. Fatal if it fails: the database, the logs and the recordings all
     // live here, so there is nothing useful left to do.
-    std::fs::create_dir_all(&paths.data)
-        .map_err(|source| DaemonError::DataDir { path: paths.data.clone(), source })?;
+    std::fs::create_dir_all(&paths.data).map_err(|source| DaemonError::DataDir {
+        path: paths.data.clone(),
+        source,
+    })?;
 
     // **The log comes first, before anything that can fail.**
     //
@@ -495,7 +508,11 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
         let thread = std::thread::current();
-        error!("daemon", "thread '{}' panicked: {panic}", thread.name().unwrap_or("unnamed"));
+        error!(
+            "daemon",
+            "thread '{}' panicked: {panic}",
+            thread.name().unwrap_or("unnamed")
+        );
         report(panic);
     }));
 
@@ -506,8 +523,15 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // what the old ordering was protecting.
         Ok(None) => return Ok(None),
         Err(source) => {
-            error!("daemon", "cannot listen on {}: {source}", endpoint.display());
-            return Err(DaemonError::Listen { endpoint: endpoint.display().to_string(), source });
+            error!(
+                "daemon",
+                "cannot listen on {}: {source}",
+                endpoint.display()
+            );
+            return Err(DaemonError::Listen {
+                endpoint: endpoint.display().to_string(),
+                source,
+            });
         }
     };
 
@@ -521,7 +545,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // Which binary this session is, on the first line it writes. The file
     // name already separates the builds (#202), but a reinstall, an update or
     // a second daemon of the same build only shows up as a new pid or version.
-    info!("daemon", "Kage {} ({} build), pid {}",
+    info!(
+        "daemon",
+        "Kage {} ({} build), pid {}",
         env!("CARGO_PKG_VERSION"),
         rpc::BUILD,
         std::process::id()
@@ -532,7 +558,11 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     fixtures::set_base_dir(paths.fixtures.clone());
     fixtures::init_from_env();
     if fixtures::enabled() {
-        info!("fixtures", "capturing API responses to {}", paths.fixtures.display());
+        info!(
+            "fixtures",
+            "capturing API responses to {}",
+            paths.fixtures.display()
+        );
     }
 
     // Before the library is opened: once `Db::open` has migrated an empty file
@@ -543,12 +573,18 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         db::adopt::Outcome::Adopted { recordings } => info!(
             "db",
             "adopted {recordings} recording(s) from {}; the recordings stay where they are",
-            legacy.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
+            legacy
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
         ),
         db::adopt::Outcome::Failed(reason) => error!(
             "db",
             "could not adopt the library at {}: {reason}; starting with an empty library",
-            legacy.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
+            legacy
+                .as_deref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
         ),
     }
 
@@ -556,8 +592,15 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // Every reason is fatal and none of them is visible without this:
         // `SchemaTooNew` after a downgrade is the one a person can act on, and
         // the daemon has no window to say so in.
-        error!("db", "cannot open the VOD library at {}: {source}", paths.db.display());
-        DaemonError::Db { path: paths.db.clone(), source }
+        error!(
+            "db",
+            "cannot open the VOD library at {}: {source}",
+            paths.db.display()
+        );
+        DaemonError::Db {
+            path: paths.db.clone(),
+            source,
+        }
     })?);
 
     // **Built once, here.** Which backend you get depends on the OS and on
@@ -596,7 +639,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 report.abandoned_removed,
                 report.still_writing
             );
-            events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Reconciled });
+            events.publish(Event::LibraryChanged {
+                reason: LibraryChangeReason::Reconciled,
+            });
         }
         Ok(_) => {}
         Err(e) => error!("db", "startup recovery failed: {e}"),
@@ -607,7 +652,10 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // scan would delete the row and import the leftovers as recordings.
     let restored = trim::restore_interrupted_trims(&db);
     if restored > 0 {
-        info!("trim", "put back the original of {restored} interrupted trim(s)");
+        info!(
+            "trim",
+            "put back the original of {restored} interrupted trim(s)"
+        );
     }
 
     match db::reconcile::reconcile(&db, &paths.recordings, paths.ffmpeg.as_deref()) {
@@ -618,7 +666,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 report.orphans_removed,
                 report.imported
             );
-            events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Reconciled });
+            events.publish(Event::LibraryChanged {
+                reason: LibraryChangeReason::Reconciled,
+            });
         }
         Ok(_) => {}
         Err(e) => error!("db", "startup reconcile failed: {e}"),
@@ -710,7 +760,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 // `Edited` because this seam is the one a *command* pulls: the
                 // finalize, reconcile and retention paths publish their own
                 // reason rather than coming through here.
-                events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
+                events.publish(Event::LibraryChanged {
+                    reason: LibraryChangeReason::Edited,
+                });
             }));
         }
         if crate::updates_enabled() {
@@ -831,7 +883,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
             tokio::task::spawn_blocking(move || {
                 let rederived = crate::derive::rederive_outdated(&db);
                 if rederived.changed > 0 {
-                    events.publish(Event::LibraryChanged { reason: LibraryChangeReason::Edited });
+                    events.publish(Event::LibraryChanged {
+                        reason: LibraryChangeReason::Edited,
+                    });
                 }
                 queue.review_changed(rederived.scoreboards);
             });
@@ -847,7 +901,11 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // recorded, and this is the process that knows.
     update::spawn_checks(Arc::clone(&ctx), events.clone());
 
-    Ok(Some(Started { listener, ctx, events }))
+    Ok(Some(Started {
+        listener,
+        ctx,
+        events,
+    }))
 }
 
 /// Says goodbye and finalizes, in that order.
@@ -916,7 +974,10 @@ fn release_before_exit(
     match spawned {
         Ok(_) => finished.recv_timeout(grace).is_ok(),
         Err(e) => {
-            warn!("daemon", "could not start a thread to release the capture backend: {e}");
+            warn!(
+                "daemon",
+                "could not start a thread to release the capture backend: {e}"
+            );
             false
         }
     }
@@ -1008,9 +1069,10 @@ fn settle_requester(
     use state_machine::supervisor::SettleRequest;
 
     Box::new(move |request| match request {
-        SettleRequest::Finalized { recording_id, summary } => {
-            settler.finalized(recording_id, summary.map(|request| *request))
-        }
+        SettleRequest::Finalized {
+            recording_id,
+            summary,
+        } => settler.finalized(recording_id, summary.map(|request| *request)),
         SettleRequest::ClientConnected(lockfile) => {
             let supervisor = supervisor.clone();
             settler.client_connected(lockfile, move || {
@@ -1054,7 +1116,11 @@ mod tests {
             "DEVTOOLS_IDENTIFIER and tauri.devtools.conf.json's identifier decide the same directory"
         );
 
-        let merged = if cfg!(feature = "devtools") { &devtools } else { &conf };
+        let merged = if cfg!(feature = "devtools") {
+            &devtools
+        } else {
+            &conf
+        };
         assert_eq!(
             merged["identifier"].as_str(),
             Some(IDENTIFIER),
@@ -1106,19 +1172,38 @@ mod tests {
         assert_eq!(DEVTOOLS_IDENTIFIER, "gg.kagerec.devtools");
         assert_eq!(
             IDENTIFIER,
-            if cfg!(feature = "devtools") { DEVTOOLS_IDENTIFIER } else { RELEASE_IDENTIFIER }
+            if cfg!(feature = "devtools") {
+                DEVTOOLS_IDENTIFIER
+            } else {
+                RELEASE_IDENTIFIER
+            }
         );
 
         let Ok(paths) = Paths::resolve() else {
             // No `dirs::data_dir()` on this machine; nothing to check.
             return;
         };
-        let other = if cfg!(feature = "devtools") { RELEASE_IDENTIFIER } else { DEVTOOLS_IDENTIFIER };
-        let other_data = paths.data.parent().expect("the data dir has a parent").join(other);
+        let other = if cfg!(feature = "devtools") {
+            RELEASE_IDENTIFIER
+        } else {
+            DEVTOOLS_IDENTIFIER
+        };
+        let other_data = paths
+            .data
+            .parent()
+            .expect("the data dir has a parent")
+            .join(other);
         assert_ne!(paths.data, other_data);
         // Component-wise, so `gg.kagerec.devtools` is not "inside"
         // `gg.kagerec`, which a string prefix would claim it was.
-        for path in [&paths.data, &paths.logs, &paths.recordings, &paths.db, &paths.assets, &paths.fixtures] {
+        for path in [
+            &paths.data,
+            &paths.logs,
+            &paths.recordings,
+            &paths.db,
+            &paths.assets,
+            &paths.fixtures,
+        ] {
             assert!(
                 !path.starts_with(&other_data),
                 "{} is inside the other build's data directory",
@@ -1151,8 +1236,17 @@ mod tests {
             // No `dirs::data_dir()` on this machine; nothing to check.
             return;
         };
-        assert_eq!(paths.data.file_name().and_then(|n| n.to_str()), Some(IDENTIFIER));
-        for path in [&paths.logs, &paths.recordings, &paths.db, &paths.assets, &paths.fixtures] {
+        assert_eq!(
+            paths.data.file_name().and_then(|n| n.to_str()),
+            Some(IDENTIFIER)
+        );
+        for path in [
+            &paths.logs,
+            &paths.recordings,
+            &paths.db,
+            &paths.assets,
+            &paths.fixtures,
+        ] {
             assert!(
                 path.starts_with(&paths.data),
                 "{} escaped the data directory",
@@ -1169,10 +1263,15 @@ mod tests {
     }
 
     impl Recorder for Releasing {
-        fn start(&mut self, _: crate::recorder::RecordConfig) -> Result<(), crate::recorder::RecorderError> {
+        fn start(
+            &mut self,
+            _: crate::recorder::RecordConfig,
+        ) -> Result<(), crate::recorder::RecorderError> {
             unreachable!("nothing here records")
         }
-        fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, crate::recorder::RecorderError> {
+        fn stop(
+            &mut self,
+        ) -> Result<crate::recorder::RecordingOutput, crate::recorder::RecorderError> {
             unreachable!("nor stops")
         }
         fn is_recording(&self) -> bool {
@@ -1187,7 +1286,9 @@ mod tests {
         }
     }
 
-    fn releasing(delay: std::time::Duration) -> (Arc<Mutex<Box<dyn Recorder>>>, std::sync::mpsc::Receiver<()>) {
+    fn releasing(
+        delay: std::time::Duration,
+    ) -> (Arc<Mutex<Box<dyn Recorder>>>, std::sync::mpsc::Receiver<()>) {
         let (released, heard) = std::sync::mpsc::channel();
         let recorder: Box<dyn Recorder> = Box::new(Releasing { delay, released });
         (Arc::new(Mutex::new(recorder)), heard)
@@ -1198,7 +1299,10 @@ mod tests {
     #[test]
     fn a_clean_stop_releases_the_capture_backend() {
         let (recorder, heard) = releasing(std::time::Duration::ZERO);
-        assert!(release_before_exit(recorder, std::time::Duration::from_secs(5)));
+        assert!(release_before_exit(
+            recorder,
+            std::time::Duration::from_secs(5)
+        ));
         heard.try_recv().expect("release was never called");
     }
 
@@ -1208,7 +1312,13 @@ mod tests {
     fn a_release_that_hangs_does_not_hold_the_exit() {
         let (recorder, _heard) = releasing(std::time::Duration::from_secs(30));
         let started = std::time::Instant::now();
-        assert!(!release_before_exit(recorder, std::time::Duration::from_millis(100)));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited for the release");
+        assert!(!release_before_exit(
+            recorder,
+            std::time::Duration::from_millis(100)
+        ));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "waited for the release"
+        );
     }
 }

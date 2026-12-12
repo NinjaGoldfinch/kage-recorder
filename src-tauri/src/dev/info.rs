@@ -1,6 +1,6 @@
 //! Health and environment readouts for the portal's Overview panel.
 
-use crate::{db, retention, state_machine, AppState};
+use crate::{AppState, db, retention, state_machine};
 use serde::Serialize;
 
 /// Build and paths, as **this** process resolved them. It runs in the UI, so
@@ -29,7 +29,10 @@ pub struct DevEnvInfo {
 }
 
 #[tauri::command]
-pub fn dev_env_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> Result<DevEnvInfo, String> {
+pub fn dev_env_info(
+    state: tauri::State<AppState>,
+    app: tauri::AppHandle,
+) -> Result<DevEnvInfo, String> {
     // `Paths::resolve`, the function both processes use, so this shows the
     // folder the library is really in rather than what Tauri's config says.
     let paths = crate::daemon::Paths::resolve().map_err(|e| e.to_string())?;
@@ -40,7 +43,11 @@ pub fn dev_env_info(state: tauri::State<AppState>, app: tauri::AppHandle) -> Res
         identifier: app.config().identifier.clone(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        build_profile: if cfg!(debug_assertions) { "debug" } else { "release" },
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
         tauri_version: tauri::VERSION,
         recordings_dir: state.recordings_dir.display().to_string(),
         db_path: paths.db.display().to_string(),
@@ -108,10 +115,7 @@ pub struct DevHealth {
 /// Everything the Overview panel polls, in one round trip. Six separate
 /// `invoke`s per tick at 1 Hz would be six IPC hops and six DB locks for a
 /// display that is only ever read as a whole.
-pub fn dev_health(
-    ctx: &crate::core::Ctx,
-    
-) -> Result<DevHealth, String> {
+pub fn dev_health(ctx: &crate::core::Ctx) -> Result<DevHealth, String> {
     let counts = {
         let conn = ctx.db.conn();
         let count = |table: &str| -> Result<i64, String> {
@@ -152,13 +156,20 @@ pub fn dev_health(
         free_bytes: retention::free_space_bytes(&ctx.recordings_dir).unwrap_or(0) as i64,
         record_floor_bytes: retention::min_free_bytes_to_record(
             ctx.db.get_video_quality().unwrap_or_else(|e| {
-                crate::warn!("dev", "could not read the video quality ({e}), using the default");
+                crate::warn!(
+                    "dev",
+                    "could not read the video quality ({e}), using the default"
+                );
                 Default::default()
             }),
         ) as i64,
         counts,
         policy: ctx.db.get_retention_policy().map_err(|e| e.to_string())?,
-        replay_running: super::dev_state().replay.lock().map_err(|e| e.to_string())?.is_some(),
+        replay_running: super::dev_state()
+            .replay
+            .lock()
+            .map_err(|e| e.to_string())?
+            .is_some(),
         fixture_recording: crate::fixtures::enabled(),
     })
 }
@@ -190,16 +201,20 @@ pub fn dev_open_data_dir(
 ) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
 
-    let path = match which.as_str() {
-        "recordings" => state.recordings_dir.clone(),
-        "app_data" => crate::daemon::Paths::resolve().map_err(|e| e.to_string())?.data,
-        "fixtures" => crate::fixtures::base_dir()
-            .ok_or_else(|| "fixtures dir not initialized".to_string())?,
-        "repo_fixtures" => {
-            repo_fixtures_dir().ok_or_else(|| "no repo fixtures dir on this machine".to_string())?
-        }
-        other => return Err(format!("unknown directory: {other}")),
-    };
+    let path =
+        match which.as_str() {
+            "recordings" => state.recordings_dir.clone(),
+            "app_data" => {
+                crate::daemon::Paths::resolve()
+                    .map_err(|e| e.to_string())?
+                    .data
+            }
+            "fixtures" => crate::fixtures::base_dir()
+                .ok_or_else(|| "fixtures dir not initialized".to_string())?,
+            "repo_fixtures" => repo_fixtures_dir()
+                .ok_or_else(|| "no repo fixtures dir on this machine".to_string())?,
+            other => return Err(format!("unknown directory: {other}")),
+        };
 
     // Revealing a directory that doesn't exist yet silently does nothing
     // on some platforms, which reads as the button being broken.

@@ -66,10 +66,9 @@ rust-crates:
 # - The layout gate, `npm run test:layout`, is not a step of `check`. It would
 #   need no network now, because `just setup` downloads its Chromium. CI runs it.
 # - `scripts/notices.mjs --check` needs cargo-about. It has its own CI job.
-# - No `cargo fmt` step: formatting the Rust tree is task R0-03.
 
 # The gate: every step, in order, stopping at the first failure
-check: lint colours typecheck typecheck-svelte test-frontend test-screenshots contract test-rust test-rust-devtools clippy clippy-devtools
+check: lint colours fmt typecheck typecheck-svelte test-frontend test-screenshots contract test-rust test-rust-devtools clippy clippy-devtools
     echo all gates passed
 
 # The devtools build: the window, the daemon and the dev portal
@@ -89,6 +88,11 @@ lint:
 # No colour literal outside the tokens
 colours:
     node scripts/colour-literals.mjs
+
+# Reports what `cargo fmt` would change and fails; it writes nothing and needs no network
+[working-directory: 'src-tauri']
+fmt:
+    cargo fmt --check
 
 # `npm run`, not `npx tsc`: two packages here ship a `tsc` binary, and the
 # script names the checker it means by path.

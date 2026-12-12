@@ -74,13 +74,13 @@ mod win32 {
     use std::sync::mpsc::Sender;
 
     use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-    use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
     use std::sync::atomic::{AtomicU32, Ordering};
+    use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetMessageW, MB_ICONWARNING, MB_YESNO, IDYES, MSG, MessageBoxW,
+        DispatchMessageW, GetMessageW, IDYES, MB_ICONWARNING, MB_YESNO, MSG, MessageBoxW,
         PostThreadMessageW, TranslateMessage, WM_QUIT,
     };
     use windows::core::{HSTRING, PCWSTR};
@@ -175,9 +175,14 @@ mod win32 {
             // the tray rather than ship that; the daemon cannot, because the
             // tray is the only way to reach it at all. So it is built anyway
             // and the problem is said out loud.
-            None => error!("tray", "no icon could be loaded; the tray will be invisible"),
+            None => error!(
+                "tray",
+                "no icon could be loaded; the tray will be invisible"
+            ),
         }
-        let _tray = builder.build().map_err(|e| format!("cannot create the tray icon: {e}"))?;
+        let _tray = builder
+            .build()
+            .map_err(|e| format!("cannot create the tray icon: {e}"))?;
 
         // Recorded before the loop and cleared after it, so `stop` can tell a
         // running pump from one that never started or has already ended.
@@ -279,7 +284,12 @@ mod win32 {
         // and a null owner window is valid for a process with no windows of its
         // own.
         let answer = unsafe {
-            MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(caption.as_ptr()), MB_YESNO | MB_ICONWARNING)
+            MessageBoxW(
+                None,
+                PCWSTR(text.as_ptr()),
+                PCWSTR(caption.as_ptr()),
+                MB_YESNO | MB_ICONWARNING,
+            )
         };
         answer == IDYES
     }
@@ -339,13 +349,21 @@ mod win32 {
 
         let path = std::env::temp_dir().join("kage-tray.ico");
         if let Err(e) = std::fs::write(&path, ICO) {
-            warn!("tray", "could not write the embedded icon to {}: {e}", path.display());
+            warn!(
+                "tray",
+                "could not write the embedded icon to {}: {e}",
+                path.display()
+            );
             return None;
         }
         match Icon::from_path(&path, None) {
             Ok(icon) => Some(icon),
             Err(e) => {
-                warn!("tray", "the embedded icon would not load from {}: {e}", path.display());
+                warn!(
+                    "tray",
+                    "the embedded icon would not load from {}: {e}",
+                    path.display()
+                );
                 None
             }
         }
@@ -385,10 +403,10 @@ mod elsewhere {
     }
 }
 
-#[cfg(windows)]
-pub use win32::{confirm_quit_while_recording, run, stop};
 #[cfg(not(windows))]
 pub use elsewhere::{confirm_quit_while_recording, run, stop};
+#[cfg(windows)]
+pub use win32::{confirm_quit_while_recording, run, stop};
 
 #[cfg(test)]
 mod tests {

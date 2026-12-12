@@ -42,7 +42,10 @@ const ERROR_LOCK_VIOLATION: i32 = 33;
 /// Windows error code (`None` for a successful open).
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn open_says_free(raw_os_error: Option<i32>) -> bool {
-    !matches!(raw_os_error, Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION))
+    !matches!(
+        raw_os_error,
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+    )
 }
 
 /// Asks `probe` whether the file is free, up to `attempts` times, calling
@@ -69,7 +72,11 @@ pub fn wait_until_free(
 #[cfg(target_os = "windows")]
 pub fn is_free(path: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
-    let open = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path);
+    let open = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(path);
     open_says_free(open.err().and_then(|e| e.raw_os_error()))
 }
 
@@ -152,8 +159,7 @@ mod tests {
 
     #[test]
     fn a_file_nobody_has_open_is_free() {
-        let path = std::env::temp_dir()
-            .join(format!("kage-in-use-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kage-in-use-{}", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         assert!(is_free(&path));
         std::fs::remove_file(&path).ok();
@@ -164,8 +170,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn a_file_open_for_writing_is_in_use_until_it_closes() {
-        let path = std::env::temp_dir()
-            .join(format!("kage-in-use-open-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kage-in-use-open-{}", std::process::id()));
         let writer = std::fs::File::create(&path).unwrap();
         assert!(!is_free(&path));
         drop(writer);

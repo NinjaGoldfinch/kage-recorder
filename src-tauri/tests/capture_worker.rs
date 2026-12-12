@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 const EXE: &str = env!("CARGO_BIN_EXE_kage");
 
 fn spawn() -> (Child, BufReader<ChildStdout>) {
-    let logs = std::env::temp_dir().join(format!("kage-capture-worker-test-{}", std::process::id()));
+    let logs =
+        std::env::temp_dir().join(format!("kage-capture-worker-test-{}", std::process::id()));
     let mut child = Command::new(EXE)
         .arg("--capture-worker")
         // Its log goes here rather than into the user's data folder.
@@ -75,7 +76,9 @@ fn exit_code(child: &mut Child) -> i32 {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait().expect("try_wait") {
-            return status.code().unwrap_or_else(|| panic!("no exit code: {status}"));
+            return status
+                .code()
+                .unwrap_or_else(|| panic!("no exit code: {status}"));
         }
         if Instant::now() > deadline {
             let _ = child.kill();
@@ -100,14 +103,23 @@ fn the_worker_shakes_hands_prepares_and_exits_cleanly_on_release() {
     // reason on one without. Either is an
     // answer; what is under test is that it came back as one line.
     let result = &prepared["result"];
-    assert!(result.get("Ok").is_some() || result.get("Err").is_some(), "{prepared}");
+    assert!(
+        result.get("Ok").is_some() || result.get("Err").is_some(),
+        "{prepared}"
+    );
     // Straight to stderr, past the harness's capture, so a CI log says which.
-    let _ = writeln!(std::io::stderr(), "[capture worker test] prepare answered {result}");
+    let _ = writeln!(
+        std::io::stderr(),
+        "[capture worker test] prepare answered {result}"
+    );
 
     send(&mut child, r#"{"type":"stop"}"#);
     let stopped = reply(&mut stdout);
     assert_eq!(stopped["type"], "stopped", "{stopped}");
-    assert!(stopped["result"].get("Err").is_some(), "nothing was recording: {stopped}");
+    assert!(
+        stopped["result"].get("Err").is_some(),
+        "nothing was recording: {stopped}"
+    );
 
     send(&mut child, r#"{"type":"release"}"#);
     assert_eq!(exit_code(&mut child), 0);

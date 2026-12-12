@@ -6,7 +6,7 @@
 //! Every async test goes through `within`, so a deadlock fails the test
 //! instead of hanging the gate.
 
-use super::fake::{reply, Fake, Reply, Req};
+use super::fake::{Fake, Reply, Req, reply};
 use super::*;
 use crate::cloud::account::API_BASE_KEY;
 use crate::db::NewRecording;
@@ -132,7 +132,9 @@ fn sim(base: &str, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) -> Reply 
             let parts: Vec<_> = k
                 .stored
                 .iter()
-                .map(|(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }))
+                .map(
+                    |(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }),
+                )
                 .collect();
             json(
                 200,
@@ -156,14 +158,20 @@ fn sim(base: &str, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) -> Reply 
                 .iter()
                 .map(|n| json!({ "partNumber": n, "url": format!("{store}/store/{n}?sig={MARKER}") }))
                 .collect();
-            json(200, json!({ "urls": urls, "expiresAt": clock.load(Ordering::SeqCst) + k.url_ttl_ms }))
+            json(
+                200,
+                json!({ "urls": urls, "expiresAt": clock.load(Ordering::SeqCst) + k.url_ttl_ms }),
+            )
         }
         ("POST", "/v1/uploads/UP1/complete") => {
             if !k.complete.is_empty() {
                 let (status, body) = k.complete.remove(0);
                 return reply(status, &body);
             }
-            json(200, json!({ "vodId": "VOD1", "status": "ready", "verification": "pending" }))
+            json(
+                200,
+                json!({ "vodId": "VOD1", "status": "ready", "verification": "pending" }),
+            )
         }
         ("DELETE", "/v1/uploads/UP1") => reply(k.abort, ""),
         ("PUT", p) if p.starts_with("/store/") => {
@@ -272,7 +280,10 @@ impl Env {
             knobs,
             clock,
             now: Box::new(move || reads.load(Ordering::SeqCst)),
-            timing: Timing { part_timeout: Duration::from_secs(10), url_margin_ms: 5 * 60 * 1000 },
+            timing: Timing {
+                part_timeout: Duration::from_secs(10),
+                url_margin_ms: 5 * 60 * 1000,
+            },
             id,
             dir,
             file,
@@ -282,7 +293,13 @@ impl Env {
     }
 
     fn ctx(&self) -> Ctx<'_> {
-        Ctx { account: &self.account, db: &self.db, now: &*self.now, timing: self.timing, report: &self.report }
+        Ctx {
+            account: &self.account,
+            db: &self.db,
+            now: &*self.now,
+            timing: self.timing,
+            report: &self.report,
+        }
     }
 
     fn tweak(&self, f: impl FnOnce(&mut Knobs)) {
@@ -304,12 +321,19 @@ impl Env {
 
     /// An upload the server already knows, as after a restart.
     fn with_upload(&self, part: usize) {
-        self.db.upload_created(self.id, "VOD1", "UP1", part as i64).unwrap();
+        self.db
+            .upload_created(self.id, "VOD1", "UP1", part as i64)
+            .unwrap();
     }
 
     /// Every text this test could find the token or a signature in.
     fn everything(&self) -> String {
-        format!("{:?}{:?}{:?}", self.row(), self.parts(), self.db.get_ui_prefs().unwrap())
+        format!(
+            "{:?}{:?}{:?}",
+            self.row(),
+            self.parts(),
+            self.db.get_ui_prefs().unwrap()
+        )
     }
 
     async fn prepare(&self) -> Outcome {
@@ -325,7 +349,15 @@ impl Env {
             .fake
             .puts()
             .iter()
-            .map(|r| r.path.split('?').next().unwrap().trim_start_matches("/store/").parse().unwrap())
+            .map(|r| {
+                r.path
+                    .split('?')
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("/store/")
+                    .parse()
+                    .unwrap()
+            })
             .collect();
         numbers.sort_unstable();
         numbers
@@ -338,8 +370,19 @@ fn create() -> CreateUpload {
         recorded_at: 1_700_000_000_000,
         client_sha256: None,
         game: None,
-        video: VideoInfo { codec: "h264".into(), width: 1920, height: 1080, fps: 60.0, bitrate_kbps: 8000 },
-        audio: vec![AudioInfo { index: 0, name: "Everything".into(), codec: "aac".into(), bitrate_kbps: 160 }],
+        video: VideoInfo {
+            codec: "h264".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60.0,
+            bitrate_kbps: 8000,
+        },
+        audio: vec![AudioInfo {
+            index: 0,
+            name: "Everything".into(),
+            codec: "aac".into(),
+            bitrate_kbps: 160,
+        }],
     }
 }
 
@@ -357,11 +400,26 @@ async fn parts_go_in_parallel_and_each_carries_its_own_md5() {
         assert_eq!(env.put_numbers(), (1..=8).collect::<Vec<_>>());
         assert_eq!(env.knobs.lock().unwrap().bad_content_md5, 0);
         for put in env.fake.puts() {
-            let n: usize = put.path.split('?').next().unwrap().trim_start_matches("/store/").parse().unwrap();
+            let n: usize = put
+                .path
+                .split('?')
+                .next()
+                .unwrap()
+                .trim_start_matches("/store/")
+                .parse()
+                .unwrap();
             assert_eq!(put.body, env.slice(n, 1000), "part {n}");
-            assert_eq!(put.header("content-length"), Some(put.body.len().to_string().as_str()));
+            assert_eq!(
+                put.header("content-length"),
+                Some(put.body.len().to_string().as_str())
+            );
         }
-        let last = env.fake.puts().into_iter().find(|p| p.path.starts_with("/store/8")).unwrap();
+        let last = env
+            .fake
+            .puts()
+            .into_iter()
+            .find(|p| p.path.starts_with("/store/8"))
+            .unwrap();
         assert_eq!(last.body.len(), 500);
         assert_eq!(env.row().bytes_sent, 7500);
         assert_eq!(env.row().attempts, 0);
@@ -395,7 +453,12 @@ async fn the_token_goes_to_the_api_and_never_to_the_store() {
                 assert_eq!(r.header("authorization"), None);
                 assert_eq!(r.header("x-kage-client"), None);
             } else {
-                assert_eq!(r.header("authorization"), Some(bearer.as_str()), "{}", r.path);
+                assert_eq!(
+                    r.header("authorization"),
+                    Some(bearer.as_str()),
+                    "{}",
+                    r.path
+                );
             }
         }
         assert!(!env.everything().contains(TOKEN));
@@ -421,10 +484,17 @@ async fn etags_are_stored_and_sent_back_as_received() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|p| (p["partNumber"].as_u64().unwrap(), p["etag"].as_str().unwrap().to_string()))
+            .map(|p| {
+                (
+                    p["partNumber"].as_u64().unwrap(),
+                    p["etag"].as_str().unwrap().to_string(),
+                )
+            })
             .collect();
-        let expected: Vec<(u64, String)> =
-            parts.iter().map(|p| (u64::from(p.part_number), p.etag.clone())).collect();
+        let expected: Vec<(u64, String)> = parts
+            .iter()
+            .map(|p| (u64::from(p.part_number), p.etag.clone()))
+            .collect();
         assert_eq!(sent, expected);
         assert_eq!(env.row().state, UploadState::Completing);
     })
@@ -493,9 +563,13 @@ async fn resume_sends_only_what_the_server_lacks_or_holds_wrongly() {
         env.with_upload(1000);
         // The local table claims parts the server may not have.
         for n in 1..=4u32 {
-            env.db.upload_store_part(env.id, n, "\"stale\"", "stale").unwrap();
+            env.db
+                .upload_store_part(env.id, n, "\"stale\"", "stale")
+                .unwrap();
         }
-        env.db.upload_set_state(env.id, UploadState::Paused).unwrap();
+        env.db
+            .upload_set_state(env.id, UploadState::Paused)
+            .unwrap();
         listed(&env, 1, quoted(env.slice(1, 1000)), 1000);
         listed(&env, 2, quoted(b"some other bytes"), 1000);
         listed(&env, 3, quoted(env.slice(3, 1000)), 999);
@@ -535,8 +609,12 @@ async fn a_new_upload_forgets_the_parts_of_an_older_one() {
     within(async {
         let env = Env::new(2000, 1000).await;
         env.with_upload(1000);
-        env.db.upload_store_part(env.id, 1, "\"old\"", "old").unwrap();
-        env.db.upload_set_state(env.id, UploadState::Preparing).unwrap();
+        env.db
+            .upload_store_part(env.id, 1, "\"old\"", "old")
+            .unwrap();
+        env.db
+            .upload_set_state(env.id, UploadState::Preparing)
+            .unwrap();
 
         assert_eq!(env.prepare().await, Outcome::Finished);
         assert_eq!(env.put_numbers(), vec![1, 2]);
@@ -549,7 +627,9 @@ async fn a_new_upload_forgets_the_parts_of_an_older_one() {
 async fn resume_with_no_upload_makes_no_call_and_says_expired() {
     within(async {
         let env = Env::new(2000, 1000).await;
-        env.db.upload_set_state(env.id, UploadState::Uploading).unwrap();
+        env.db
+            .upload_set_state(env.id, UploadState::Uploading)
+            .unwrap();
 
         assert_eq!(env.resume().await, Outcome::Expired);
         assert!(env.fake.requests().is_empty());
@@ -612,7 +692,13 @@ async fn a_failed_part_is_a_retry_on_the_plans_schedule_and_the_rest_is_kept() {
             assert_eq!(row.attempts, 1);
             assert_eq!(row.next_attempt_at, Some(plan::retry_at(NOW, 1, None)));
             assert_eq!(row.next_attempt_at, Some(NOW + 30_000));
-            assert_eq!(env.parts().iter().map(|p| p.part_number).collect::<Vec<_>>(), vec![1, 2]);
+            assert_eq!(
+                env.parts()
+                    .iter()
+                    .map(|p| p.part_number)
+                    .collect::<Vec<_>>(),
+                vec![1, 2]
+            );
             assert_eq!(row.bytes_sent, 2000);
             assert!(!env.everything().contains(MARKER));
 
@@ -627,7 +713,9 @@ async fn a_failed_part_is_a_retry_on_the_plans_schedule_and_the_rest_is_kept() {
             let actions = plan::next(&inputs(&rows, NOW + 1));
             assert!(actions.contains(&plan::Action::Wait {
                 recording_id: env.id,
-                why: plan::WaitReason::Backoff { until: NOW + 30_000 }
+                why: plan::WaitReason::Backoff {
+                    until: NOW + 30_000
+                }
             }));
             assert!(actions.contains(&plan::Action::Wait {
                 recording_id: 2,
@@ -695,7 +783,10 @@ async fn a_stored_part_ends_a_run_of_failures() {
         env.db.upload_record_failure(env.id, 7, NOW, "old").unwrap();
         env.db.upload_store_part(env.id, 1, "\"a\"", "a").unwrap();
         let row = env.row();
-        assert_eq!((row.attempts, row.next_attempt_at, row.bytes_sent), (0, None, 1000));
+        assert_eq!(
+            (row.attempts, row.next_attempt_at, row.bytes_sent),
+            (0, None, 1000)
+        );
         // The last part is shorter, and the figure is the rows' sum.
         env.db.upload_store_part(env.id, 3, "\"c\"", "c").unwrap();
         assert_eq!(env.row().bytes_sent, 2000);
@@ -734,7 +825,11 @@ async fn retry_after_is_taken_as_given_and_never_overflows() {
     within(async {
         let env = Env::new(2000, 1000).await;
         env.tweak(|k| {
-            k.complete = vec![(503, json!({ "error": { "code": "X", "retryAfter": 18446744073709551615u64 } }).to_string())];
+            k.complete = vec![(
+                503,
+                json!({ "error": { "code": "X", "retryAfter": 18446744073709551615u64 } })
+                    .to_string(),
+            )];
         });
         assert_eq!(env.prepare().await, Outcome::Retry);
         assert_eq!(env.row().next_attempt_at, Some(i64::MAX));
@@ -770,10 +865,21 @@ async fn expired_uploads_are_reported_and_a_start_over_creates_a_new_one() {
         // the row is one the plan prepares, not one it resumes.
         env.db.upload_store_part(env.id, 1, "\"a\"", "a").unwrap();
         env.tweak(|k| k.create = Some(run_of_one(503, &envelope("STORE_UNAVAILABLE", "down"))));
-        assert_eq!(start_over(&env.ctx(), env.id, &create()).await, Outcome::Retry);
+        assert_eq!(
+            start_over(&env.ctx(), env.id, &create()).await,
+            Outcome::Retry
+        );
         let row = env.row();
-        assert_eq!((row.state, row.upload_id.clone(), row.vod_id.clone(), row.part_size, row.bytes_sent),
-                   (UploadState::Preparing, None, None, None, 0));
+        assert_eq!(
+            (
+                row.state,
+                row.upload_id.clone(),
+                row.vod_id.clone(),
+                row.part_size,
+                row.bytes_sent
+            ),
+            (UploadState::Preparing, None, None, None, 0)
+        );
         assert!(env.parts().is_empty());
         let actions = plan::next(&inputs(&[plan_row(&row)], NOW + 60_000));
         assert_eq!(actions, vec![plan::Action::Prepare(env.id)]);
@@ -781,10 +887,17 @@ async fn expired_uploads_are_reported_and_a_start_over_creates_a_new_one() {
         // And when it works, it is the same clientVodId.
         env.clock.store(NOW + 60_000, Ordering::SeqCst);
         env.tweak(|k| k.create = None);
-        assert_eq!(start_over(&env.ctx(), env.id, &create()).await, Outcome::Finished);
+        assert_eq!(
+            start_over(&env.ctx(), env.id, &create()).await,
+            Outcome::Finished
+        );
         let creates = env.fake.calls("POST", "/v1/uploads");
         assert_eq!(creates.len(), 3);
-        assert!(creates.iter().all(|r| r.json()["clientVodId"] == "client-1"));
+        assert!(
+            creates
+                .iter()
+                .all(|r| r.json()["clientVodId"] == "client-1")
+        );
         assert_eq!(env.row().upload_id.as_deref(), Some("UP1"));
     })
     .await;
@@ -819,7 +932,10 @@ async fn an_upload_that_already_finished_is_finished() {
         // `ready` from a repeat create.
         let env = Env::new(2000, 1000).await;
         env.tweak(|k| {
-            k.create = Some(run_of_one(200, &json!({ "vodId": "V", "uploadId": "UP1", "status": "ready" }).to_string()))
+            k.create = Some(run_of_one(
+                200,
+                &json!({ "vodId": "V", "uploadId": "UP1", "status": "ready" }).to_string(),
+            ))
         });
         assert_eq!(env.prepare().await, Outcome::Finished);
 
@@ -864,10 +980,16 @@ async fn create_refusals_each_have_their_consequence() {
                     assert_eq!(row.state, UploadState::OverQuota);
                 }
                 "read_only" | "old" => {
-                    let expected = if what == "old" { Outcome::ClientTooOld } else { Outcome::ReadOnly };
+                    let expected = if what == "old" {
+                        Outcome::ClientTooOld
+                    } else {
+                        Outcome::ReadOnly
+                    };
                     assert_eq!(outcome, expected, "{status}");
-                    assert_eq!((row.state, row.attempts, row.next_attempt_at, row.last_error),
-                               (UploadState::Queued, 0, None, None));
+                    assert_eq!(
+                        (row.state, row.attempts, row.next_attempt_at, row.last_error),
+                        (UploadState::Queued, 0, None, None)
+                    );
                 }
                 "retry" => {
                     assert_eq!(outcome, Outcome::Retry, "{status} {code}");
@@ -889,15 +1011,26 @@ async fn complete_refusals_each_have_their_consequence() {
     within(async {
         // The store refused the part list: back to uploading, tried again.
         let env = Env::new(2000, 1000).await;
-        env.tweak(|k| k.complete = vec![run_of_one(400, &envelope("VALIDATION", "parts: part 2 etag"))]);
+        env.tweak(|k| {
+            k.complete = vec![run_of_one(
+                400,
+                &envelope("VALIDATION", "parts: part 2 etag"),
+            )]
+        });
         assert_eq!(env.prepare().await, Outcome::Retry);
         assert_eq!(env.row().state, UploadState::Uploading);
         assert_eq!(env.row().attempts, 1);
 
-        for (status, code, message) in [(400, "VALIDATION", "something else"), (422, "NOT_A_RECORDING", "no video")] {
+        for (status, code, message) in [
+            (400, "VALIDATION", "something else"),
+            (422, "NOT_A_RECORDING", "no video"),
+        ] {
             let env = Env::new(2000, 1000).await;
             env.tweak(|k| k.complete = vec![run_of_one(status, &envelope(code, message))]);
-            assert!(matches!(env.prepare().await, Outcome::Failed(_)), "{status}");
+            assert!(
+                matches!(env.prepare().await, Outcome::Failed(_)),
+                "{status}"
+            );
             assert_eq!(env.row().state, UploadState::Failed);
         }
 
@@ -949,7 +1082,8 @@ async fn a_signed_url_that_is_not_https_or_this_machine_is_refused_and_nothing_i
         let body = json!({ "urls": [
             { "partNumber": 1, "url": format!("http://192.0.2.1/store/1?sig={MARKER}") },
             { "partNumber": 2, "url": format!("http://192.0.2.1/store/2?sig={MARKER}") } ],
-            "expiresAt": NOW + HOUR_MS }).to_string();
+            "expiresAt": NOW + HOUR_MS })
+        .to_string();
         env.tweak(|k| k.parts = Some(run_of_one(200, &body)));
 
         let outcome = env.prepare().await;
@@ -973,7 +1107,10 @@ async fn a_401_is_unlinked_once_and_the_row_is_left_alone() {
         assert_eq!(env.prepare().await, Outcome::Unlinked);
         assert_eq!(env.unlinked.load(Ordering::SeqCst), 1);
         let (calls, row) = (env.fake.requests().len(), env.row());
-        assert_eq!((row.state, row.attempts, row.next_attempt_at), (UploadState::Queued, 0, None));
+        assert_eq!(
+            (row.state, row.attempts, row.next_attempt_at),
+            (UploadState::Queued, 0, None)
+        );
 
         // Linked no more: nothing is sent.
         assert_eq!(env.prepare().await, Outcome::Unlinked);
@@ -989,7 +1126,9 @@ async fn a_401_is_unlinked_once_and_the_row_is_left_alone() {
 async fn a_changed_address_is_reported_and_nothing_is_sent() {
     within(async {
         let env = Env::new(2000, 1000).await;
-        env.db.set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9").unwrap();
+        env.db
+            .set_ui_pref(API_BASE_KEY, "http://127.0.0.1:9")
+            .unwrap();
         assert_eq!(env.prepare().await, Outcome::AddressChanged);
         assert!(env.fake.requests().is_empty());
         assert_eq!(env.row().attempts, 0);
@@ -1016,7 +1155,13 @@ async fn abort_has_its_own_four_results_and_writes_nothing() {
         assert_eq!(env.row(), before);
 
         let account = Account::new();
-        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing, report: &env.report };
+        let ctx = Ctx {
+            account: &account,
+            db: &env.db,
+            now: &*env.now,
+            timing: env.timing,
+            report: &env.report,
+        };
         let calls = env.fake.requests().len();
         assert_eq!(abort(&ctx, env.id).await, AbortResult::NotLinked);
         assert_eq!(env.fake.requests().len(), calls);
@@ -1031,7 +1176,13 @@ async fn nothing_is_sent_with_no_link() {
     within(async {
         let env = Env::new(2000, 1000).await;
         let account = Account::new();
-        let ctx = Ctx { account: &account, db: &env.db, now: &*env.now, timing: env.timing, report: &env.report };
+        let ctx = Ctx {
+            account: &account,
+            db: &env.db,
+            now: &*env.now,
+            timing: env.timing,
+            report: &env.report,
+        };
         assert_eq!(prepare(&ctx, env.id, &create()).await, Outcome::Unlinked);
         assert_eq!(start_over(&ctx, env.id, &create()).await, Outcome::Unlinked);
         assert!(env.fake.requests().is_empty());

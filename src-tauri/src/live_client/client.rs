@@ -167,7 +167,11 @@ pub fn parse_all_game_data(text: String) -> Result<AllGameData, LiveClientError>
         },
         Err(e) => (e.path().to_string(), e.into_inner()),
     };
-    Err(LiveClientError::Unreadable { path, source, raw: text })
+    Err(LiveClientError::Unreadable {
+        path,
+        source,
+        raw: text,
+    })
 }
 
 impl Default for LiveClientDataClient {
@@ -210,7 +214,11 @@ mod tests {
 
     async fn error_from(status: &'static str) -> LiveClientError {
         let url = answering(status).await;
-        let failed = reqwest::get(&url).await.unwrap().error_for_status().unwrap_err();
+        let failed = reqwest::get(&url)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap_err();
         LiveClientError::Request(failed)
     }
 
@@ -237,8 +245,14 @@ mod tests {
     #[tokio::test]
     async fn a_500_is_neither() {
         let e = error_from("500 Internal Server Error").await;
-        assert!(!e.means_no_game(), "a 500 says nothing about whether a game is running");
-        assert!(!e.means_endpoint_gone(), "something answered, so the game is alive");
+        assert!(
+            !e.means_no_game(),
+            "a 500 says nothing about whether a game is running"
+        );
+        assert!(
+            !e.means_endpoint_gone(),
+            "something answered, so the game is alive"
+        );
     }
 
     /// A response that still fails names the field it failed at, and keeps
@@ -276,7 +290,9 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             listener.local_addr().unwrap().port()
         };
-        let failed = reqwest::get(format!("http://127.0.0.1:{port}/")).await.unwrap_err();
+        let failed = reqwest::get(format!("http://127.0.0.1:{port}/"))
+            .await
+            .unwrap_err();
         let e = LiveClientError::Request(failed);
 
         assert!(e.means_endpoint_gone());

@@ -21,8 +21,8 @@
 #[cfg(test)]
 mod tests;
 
-use super::account::{self, ApiError};
 use super::account::store::StoredLink;
+use super::account::{self, ApiError};
 use super::account::{CloudPlan, CloudUsage};
 use super::plan;
 use super::transfer::Ctx;
@@ -143,7 +143,8 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
                 _ => {}
             },
             UploadState::OverQuota => {
-                let fits = row.source_bytes <= room && row.source_bytes <= listing.plan.max_vod_bytes;
+                let fits =
+                    row.source_bytes <= room && row.source_bytes <= listing.plan.max_vod_bytes;
                 if fits {
                     room -= row.source_bytes;
                     changes.push(Change::Requeue(id));
@@ -174,7 +175,10 @@ enum Cloud<'a> {
 
 fn cloud_of<'a>(listing: &'a Listing, row: &Local) -> Cloud<'a> {
     let named = |status: VodStatus| {
-        listing.vods.iter().find(|v| v.client_vod_id == row.client_vod_id && v.status == status)
+        listing
+            .vods
+            .iter()
+            .find(|v| v.client_vod_id == row.client_vod_id && v.status == status)
     };
     if let Some(vod) = named(VodStatus::Ready).or_else(|| named(VodStatus::Uploading)) {
         Cloud::Matched(vod)
@@ -188,7 +192,10 @@ fn cloud_of<'a>(listing: &'a Listing, row: &Local) -> Cloud<'a> {
 /// `change`, unless the row holds a VOD id and the listed VOD is another.
 fn agreed(row: &Local, vod: &Vod, change: Change) -> Change {
     match &row.vod_id {
-        Some(own) if *own != vod.id => Change::Mismatch { recording_id: row.recording_id, listed: vod.id.clone() },
+        Some(own) if *own != vod.id => Change::Mismatch {
+            recording_id: row.recording_id,
+            listed: vod.id.clone(),
+        },
         _ => change,
     }
 }
@@ -237,8 +244,16 @@ pub fn when(i: &Inputs<'_>) -> When {
     if i.in_flight {
         return When::Idle;
     }
-    let due_at = if i.requested { i.not_before } else { i.next_at.max(i.not_before) };
-    if i.now >= due_at { When::Start } else { When::WakeAt(due_at) }
+    let due_at = if i.requested {
+        i.not_before
+    } else {
+        i.next_at.max(i.not_before)
+    };
+    if i.now >= due_at {
+        When::Start
+    } else {
+        When::WakeAt(due_at)
+    }
 }
 
 // ------------------------------------------------------------------- fetch
@@ -289,7 +304,14 @@ pub async fn fetch(ctx: &Ctx<'_>) -> Fetched {
         };
         vods.extend(page);
         match next {
-            None => return Fetched::Complete(Listing { vods, plan, usage, started_at }),
+            None => {
+                return Fetched::Complete(Listing {
+                    vods,
+                    plan,
+                    usage,
+                    started_at,
+                });
+            }
             Some(next) => {
                 if !seen.insert(next.clone()) {
                     return Fetched::Incomplete("the server repeated a page cursor".to_string());
@@ -298,7 +320,9 @@ pub async fn fetch(ctx: &Ctx<'_>) -> Fetched {
             }
         }
     }
-    Fetched::Incomplete(format!("the listing was still going after {MAX_PAGES} pages"))
+    Fetched::Incomplete(format!(
+        "the listing was still going after {MAX_PAGES} pages"
+    ))
 }
 
 /// Why a call gave nothing to read: [`Fetched`] without the listing, so an
@@ -322,14 +346,23 @@ impl From<Stop> for Fetched {
 /// One call. The account is checked against `link` after it, whatever the
 /// answer, so nothing read for another account is used.
 async fn get(ctx: &Ctx<'_>, link: &StoredLink, path: &str) -> Result<Vec<u8>, Stop> {
-    let result = ctx.account.send(ctx.db, Method::GET, path, link, None).await;
+    let result = ctx
+        .account
+        .send(ctx.db, Method::GET, path, link, None)
+        .await;
     if !matches!(ctx.account.link(), Ok(Some(now)) if now == *link) {
-        return Err(Stop::Incomplete("the account changed while the server was being asked".to_string()));
+        return Err(Stop::Incomplete(
+            "the account changed while the server was being asked".to_string(),
+        ));
     }
     match result {
         Ok(reply) => Ok(reply.body),
         Err(ApiError::Status { status: 426, .. }) => Err(Stop::ClientTooOld),
-        Err(ApiError::Status { status: 429, retry_after_s, .. }) => Err(Stop::RateLimited(retry_after_s)),
+        Err(ApiError::Status {
+            status: 429,
+            retry_after_s,
+            ..
+        }) => Err(Stop::RateLimited(retry_after_s)),
         Err(e) => Err(Stop::Incomplete(e.to_string())),
     }
 }
@@ -359,7 +392,12 @@ fn parse_page(body: &[u8]) -> Option<(Vec<Vod>, Option<String>)> {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
         _ => return None,
     };
-    let vods = page.get("vods")?.as_array()?.iter().map(parse_vod).collect::<Option<Vec<_>>>()?;
+    let vods = page
+        .get("vods")?
+        .as_array()?
+        .iter()
+        .map(parse_vod)
+        .collect::<Option<Vec<_>>>()?;
     Some((vods, next))
 }
 

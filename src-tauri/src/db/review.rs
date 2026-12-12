@@ -11,7 +11,7 @@
 
 use super::{Db, DbError};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 /// A game that starts more than this long after its block's last game ended
@@ -249,7 +249,10 @@ pub fn lane_opponent(scoreboard: &crate::live_client::events::Scoreboard) -> Opt
 }
 
 fn lane_opponent_json(scoreboard_json: Option<&str>) -> Option<String> {
-    serde_json::from_str(scoreboard_json?).ok().as_ref().and_then(lane_opponent)
+    serde_json::from_str(scoreboard_json?)
+        .ok()
+        .as_ref()
+        .and_then(lane_opponent)
 }
 
 /// Splits `m:ss text` stamps out of a review's free notes: the notes they
@@ -359,9 +362,13 @@ fn row_to_note(row: &rusqlite::Row) -> rusqlite::Result<Note> {
 const NOTE_COLUMNS: &str = "id, game_id, ts_ms, kind, body, created_at";
 
 fn get_note(tx: &rusqlite::Connection, id: i64) -> Result<Note, DbError> {
-    tx.query_row(&format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1"), [id], row_to_note)
-        .optional()?
-        .ok_or_else(|| refuse(format!("no note {id}")))
+    tx.query_row(
+        &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1"),
+        [id],
+        row_to_note,
+    )
+    .optional()?
+    .ok_or_else(|| refuse(format!("no note {id}")))
 }
 
 fn non_negative(ts_ms: i64) -> Result<i64, DbError> {
@@ -397,14 +404,22 @@ fn get_takeaway(tx: &rusqlite::Connection, id: i64) -> Result<Takeaway, DbError>
 
 /// Puts a game in the block `choose_block` picks, or a new one, and widens
 /// that block to cover it.
-pub(super) fn assign_block(tx: &Transaction, game_id: i64, started_at: i64) -> Result<i64, DbError> {
+pub(super) fn assign_block(
+    tx: &Transaction,
+    game_id: i64,
+    started_at: i64,
+) -> Result<i64, DbError> {
     let candidates = {
         let mut stmt = tx.prepare(
             "SELECT id, started_at, ended_at FROM blocks
              WHERE started_at - ?2 <= ?1 AND ended_at + ?2 >= ?1",
         )?;
         stmt.query_map(params![started_at, BLOCK_GAP_MS], |r| {
-            Ok(BlockSpan { id: r.get(0)?, started_at: r.get(1)?, ended_at: r.get(2)? })
+            Ok(BlockSpan {
+                id: r.get(0)?,
+                started_at: r.get(1)?,
+                ended_at: r.get(2)?,
+            })
         })?
         .collect::<Result<Vec<_>, _>>()?
     };
@@ -418,7 +433,10 @@ pub(super) fn assign_block(tx: &Transaction, game_id: i64, started_at: i64) -> R
             tx.last_insert_rowid()
         }
     };
-    tx.execute("UPDATE games SET block_id = ?1 WHERE id = ?2", [block_id, game_id])?;
+    tx.execute(
+        "UPDATE games SET block_id = ?1 WHERE id = ?2",
+        [block_id, game_id],
+    )?;
     refit_block(tx, block_id)?;
     Ok(block_id)
 }
@@ -445,14 +463,23 @@ pub(super) fn merge_blocks_in(tx: &Transaction, into: i64, from: i64) -> Result<
         return Err(refuse("a block cannot be merged into itself"));
     }
     for id in [into, from] {
-        let exists: bool =
-            tx.query_row("SELECT EXISTS (SELECT 1 FROM blocks WHERE id = ?1)", [id], |r| r.get(0))?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM blocks WHERE id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
         if !exists {
             return Err(refuse(format!("no block {id}")));
         }
     }
-    tx.execute("UPDATE games SET block_id = ?1 WHERE block_id = ?2", [into, from])?;
-    tx.execute("UPDATE takeaways SET block_id = ?1 WHERE block_id = ?2", [into, from])?;
+    tx.execute(
+        "UPDATE games SET block_id = ?1 WHERE block_id = ?2",
+        [into, from],
+    )?;
+    tx.execute(
+        "UPDATE takeaways SET block_id = ?1 WHERE block_id = ?2",
+        [into, from],
+    )?;
     // The absorbed block's bounds count even if it had no games.
     tx.execute(
         "UPDATE blocks SET
@@ -475,7 +502,11 @@ pub(super) fn merge_blocks_in(tx: &Transaction, into: i64, from: i64) -> Result<
 /// guess dressed as history.
 pub(super) fn ensure_game_in(tx: &Transaction, recording_id: i64) -> Result<i64, DbError> {
     if let Some(id) = tx
-        .query_row("SELECT id FROM games WHERE recording_id = ?1", [recording_id], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM games WHERE recording_id = ?1",
+            [recording_id],
+            |r| r.get(0),
+        )
         .optional()?
     {
         return Ok(id);
@@ -557,7 +588,9 @@ pub(super) fn finish_game_in(
         ],
     )?;
     let block_id: Option<i64> =
-        tx.query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| r.get(0))?;
+        tx.query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| {
+            r.get(0)
+        })?;
     if let Some(block_id) = block_id {
         refit_block(tx, block_id)?;
     }
@@ -582,7 +615,9 @@ fn fill_recording_offset(tx: &Transaction, game_id: i64, recording_id: i64) -> R
              UNION ALL
              SELECT game_time_s, video_time_s FROM samples WHERE recording_id = ?1",
         )?
-        .query_map([recording_id], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))?
+        .query_map([recording_id], |r| {
+            Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(offset) = recording_offset_ms(&points) {
         tx.execute(
@@ -800,7 +835,14 @@ impl Db {
             .query_map([game_id], row_to_note)?
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(Some(GameReview { game, review, death_markers, objectives, takeaways, notes }))
+        Ok(Some(GameReview {
+            game,
+            review,
+            death_markers,
+            objectives,
+            takeaways,
+            notes,
+        }))
     }
 
     // --- reviews ----------------------------------------------------------
@@ -898,14 +940,19 @@ impl Db {
     }
 
     /// Newest first. `None` lists every status.
-    pub fn list_objectives(&self, status: Option<ObjectiveStatus>) -> Result<Vec<Objective>, DbError> {
+    pub fn list_objectives(
+        &self,
+        status: Option<ObjectiveStatus>,
+    ) -> Result<Vec<Objective>, DbError> {
         let conn = self.pool.read();
         let mut stmt = conn.prepare(&format!(
             "SELECT {OBJECTIVE_COLUMNS} FROM objectives
              WHERE ?1 IS NULL OR status = ?1
              ORDER BY created_at DESC, id DESC"
         ))?;
-        let rows = stmt.query_map([status], row_to_objective)?.collect::<Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map([status], row_to_objective)?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
@@ -937,9 +984,11 @@ impl Db {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
         let (block_id, started_at): (Option<i64>, i64) = tx
-            .query_row("SELECT block_id, started_at FROM games WHERE id = ?1", [game_id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT block_id, started_at FROM games WHERE id = ?1",
+                [game_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?
             .ok_or_else(|| refuse(format!("no game {game_id}")))?;
         let block_id = block_id.ok_or_else(|| refuse(format!("game {game_id} is in no block")))?;
@@ -1011,14 +1060,20 @@ impl Db {
     pub fn update_takeaway(&self, id: i64, body: &str) -> Result<Takeaway, DbError> {
         let body = non_empty(body, "a takeaway")?;
         let conn = self.pool.write();
-        if conn.execute("UPDATE takeaways SET body = ?2 WHERE id = ?1", params![id, body])? == 0 {
+        if conn.execute(
+            "UPDATE takeaways SET body = ?2 WHERE id = ?1",
+            params![id, body],
+        )? == 0
+        {
             return Err(refuse(format!("no takeaway {id}")));
         }
         get_takeaway(&conn, id)
     }
 
     pub fn delete_takeaway(&self, id: i64) -> Result<(), DbError> {
-        self.pool.write().execute("DELETE FROM takeaways WHERE id = ?1", [id])?;
+        self.pool
+            .write()
+            .execute("DELETE FROM takeaways WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -1088,7 +1143,9 @@ impl Db {
     }
 
     pub fn delete_note(&self, id: i64) -> Result<(), DbError> {
-        self.pool.write().execute("DELETE FROM notes WHERE id = ?1", [id])?;
+        self.pool
+            .write()
+            .execute("DELETE FROM notes WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -1151,13 +1208,31 @@ mod tests {
     /// One game with a review, an objective snapshot, a note and a takeaway.
     fn seed_game(db: &Db) {
         exec(db, "INSERT INTO games (id, started_at) VALUES (1, 1000)").unwrap();
-        exec(db, "INSERT INTO game_reviews (game_id, game_rating) VALUES (1, 'win')").unwrap();
-        exec(db, "INSERT INTO objectives (id, body, created_at) VALUES (1, 'track the jungler', 1000)")
-            .unwrap();
-        exec(db, "INSERT INTO game_objectives (game_id, objective_id) VALUES (1, 1)").unwrap();
-        exec(db, "INSERT INTO notes (game_id, ts_ms, kind, body) VALUES (1, 60000, 'good', 'n')")
-            .unwrap();
-        exec(db, "INSERT INTO takeaways (game_id, body, created_at) VALUES (1, 't', 1000)").unwrap();
+        exec(
+            db,
+            "INSERT INTO game_reviews (game_id, game_rating) VALUES (1, 'win')",
+        )
+        .unwrap();
+        exec(
+            db,
+            "INSERT INTO objectives (id, body, created_at) VALUES (1, 'track the jungler', 1000)",
+        )
+        .unwrap();
+        exec(
+            db,
+            "INSERT INTO game_objectives (game_id, objective_id) VALUES (1, 1)",
+        )
+        .unwrap();
+        exec(
+            db,
+            "INSERT INTO notes (game_id, ts_ms, kind, body) VALUES (1, 60000, 'good', 'n')",
+        )
+        .unwrap();
+        exec(
+            db,
+            "INSERT INTO takeaways (game_id, body, created_at) VALUES (1, 't', 1000)",
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1174,7 +1249,10 @@ mod tests {
             "UPDATE objectives SET category = 'vision'",
             "UPDATE game_objectives SET ticked = 2",
         ] {
-            assert!(is_constraint_error(exec(&db, sql)), "{sql} should be refused");
+            assert!(
+                is_constraint_error(exec(&db, sql)),
+                "{sql} should be refused"
+            );
         }
     }
 
@@ -1184,11 +1262,26 @@ mod tests {
         seed_game(&db);
         let sets: [(&str, &[&str]); 7] = [
             ("UPDATE games SET result = '{}'", &["win", "loss"]),
-            ("UPDATE game_reviews SET game_rating = '{}'", &["win", "loss"]),
-            ("UPDATE game_reviews SET lane_rating = '{}'", &["win", "neutral", "loss"]),
-            ("UPDATE game_reviews SET mental_rating = '{}'", &["good", "neutral", "bad"]),
-            ("UPDATE notes SET kind = '{}'", &["mistake", "good", "question", "takeaway"]),
-            ("UPDATE objectives SET status = '{}'", &["active", "paused", "retired"]),
+            (
+                "UPDATE game_reviews SET game_rating = '{}'",
+                &["win", "loss"],
+            ),
+            (
+                "UPDATE game_reviews SET lane_rating = '{}'",
+                &["win", "neutral", "loss"],
+            ),
+            (
+                "UPDATE game_reviews SET mental_rating = '{}'",
+                &["good", "neutral", "bad"],
+            ),
+            (
+                "UPDATE notes SET kind = '{}'",
+                &["mistake", "good", "question", "takeaway"],
+            ),
+            (
+                "UPDATE objectives SET status = '{}'",
+                &["active", "paused", "retired"],
+            ),
             (
                 "UPDATE objectives SET category = '{}'",
                 &["macro", "lane", "mental", "mechanics", "other"],
@@ -1201,17 +1294,28 @@ mod tests {
             }
         }
         // Unset is a legal state for every rating.
-        exec(&db, "UPDATE game_reviews SET game_rating = NULL, lane_rating = NULL, mental_rating = NULL")
-            .unwrap();
+        exec(
+            &db,
+            "UPDATE game_reviews SET game_rating = NULL, lane_rating = NULL, mental_rating = NULL",
+        )
+        .unwrap();
     }
 
     #[test]
     fn a_takeaway_belongs_to_exactly_one_of_a_game_or_a_block() {
         let db = db();
         seed_game(&db);
-        exec(&db, "INSERT INTO blocks (id, started_at, ended_at) VALUES (1, 0, 0)").unwrap();
+        exec(
+            &db,
+            "INSERT INTO blocks (id, started_at, ended_at) VALUES (1, 0, 0)",
+        )
+        .unwrap();
 
-        exec(&db, "INSERT INTO takeaways (block_id, body, created_at) VALUES (1, 'b', 0)").unwrap();
+        exec(
+            &db,
+            "INSERT INTO takeaways (block_id, body, created_at) VALUES (1, 'b', 0)",
+        )
+        .unwrap();
         assert!(is_constraint_error(exec(
             &db,
             "INSERT INTO takeaways (game_id, block_id, body, created_at) VALUES (1, 1, 'both', 0)"
@@ -1226,8 +1330,14 @@ mod tests {
     fn a_game_has_at_most_one_review() {
         let db = db();
         seed_game(&db);
-        assert!(is_constraint_error(exec(&db, "INSERT INTO game_reviews (game_id) VALUES (1)")));
-        assert!(is_constraint_error(exec(&db, "INSERT INTO game_reviews (game_id) VALUES (99)")));
+        assert!(is_constraint_error(exec(
+            &db,
+            "INSERT INTO game_reviews (game_id) VALUES (1)"
+        )));
+        assert!(is_constraint_error(exec(
+            &db,
+            "INSERT INTO game_reviews (game_id) VALUES (99)"
+        )));
     }
 
     #[test]
@@ -1246,12 +1356,15 @@ mod tests {
     fn deleting_a_recording_keeps_its_game_and_review() {
         let db = db();
         let recording = db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
-        db.insert_markers(recording, &[NewMarker {
-            game_time_s: 60.0,
-            video_time_s: 65.0,
-            kind: "death".into(),
-            payload_json: "{}".into(),
-        }])
+        db.insert_markers(
+            recording,
+            &[NewMarker {
+                game_time_s: 60.0,
+                video_time_s: 65.0,
+                kind: "death".into(),
+                payload_json: "{}".into(),
+            }],
+        )
         .unwrap();
         seed_game(&db);
         exec(&db, &format!("UPDATE games SET recording_id = {recording}")).unwrap();
@@ -1260,7 +1373,10 @@ mod tests {
 
         db.delete_recording(recording).unwrap();
 
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM games WHERE recording_id IS NULL"), 1);
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM games WHERE recording_id IS NULL"),
+            1
+        );
         assert_eq!(count(&db, "SELECT COUNT(*) FROM game_reviews"), 1);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM takeaways"), 1);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM game_objectives"), 1);
@@ -1277,9 +1393,17 @@ mod tests {
         seed_game(&db);
         exec(&db, "DELETE FROM games").unwrap();
         for table in ["game_reviews", "game_objectives", "notes", "takeaways"] {
-            assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table}");
+            assert_eq!(
+                count(&db, &format!("SELECT COUNT(*) FROM {table}")),
+                0,
+                "{table}"
+            );
         }
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM objectives"), 1, "objectives outlive games");
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM objectives"),
+            1,
+            "objectives outlive games"
+        );
     }
 
     #[test]
@@ -1287,11 +1411,21 @@ mod tests {
         let db = db();
         seed_game(&db);
         exec(&db, "UPDATE notes SET objective_id = 1").unwrap();
-        exec(&db, "UPDATE takeaways SET objective_id = 1, promoted_to_id = 1").unwrap();
+        exec(
+            &db,
+            "UPDATE takeaways SET objective_id = 1, promoted_to_id = 1",
+        )
+        .unwrap();
         exec(&db, "DELETE FROM objectives").unwrap();
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM notes WHERE objective_id IS NULL"), 1);
         assert_eq!(
-            count(&db, "SELECT COUNT(*) FROM takeaways WHERE objective_id IS NULL AND promoted_to_id IS NULL"),
+            count(&db, "SELECT COUNT(*) FROM notes WHERE objective_id IS NULL"),
+            1
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM takeaways WHERE objective_id IS NULL AND promoted_to_id IS NULL"
+            ),
             1
         );
         assert_eq!(count(&db, "SELECT COUNT(*) FROM game_objectives"), 0);
@@ -1301,10 +1435,17 @@ mod tests {
     fn deleting_a_block_unlinks_its_games() {
         let db = db();
         seed_game(&db);
-        exec(&db, "INSERT INTO blocks (id, started_at, ended_at) VALUES (1, 0, 0)").unwrap();
+        exec(
+            &db,
+            "INSERT INTO blocks (id, started_at, ended_at) VALUES (1, 0, 0)",
+        )
+        .unwrap();
         exec(&db, "UPDATE games SET block_id = 1").unwrap();
         exec(&db, "DELETE FROM blocks").unwrap();
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM games WHERE block_id IS NULL"), 1);
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM games WHERE block_id IS NULL"),
+            1
+        );
     }
 
     #[test]
@@ -1317,7 +1458,10 @@ mod tests {
             &db,
             &format!("INSERT INTO games (recording_id, started_at) VALUES ({recording}, 0)")
         )));
-        assert!(is_constraint_error(exec(&db, "INSERT INTO games (riot_game_id, started_at) VALUES (7, 0)")));
+        assert!(is_constraint_error(exec(
+            &db,
+            "INSERT INTO games (riot_game_id, started_at) VALUES (7, 0)"
+        )));
         // Unrecorded, unidentified games are the importer's normal case.
         exec(&db, "INSERT INTO games (started_at) VALUES (0)").unwrap();
         exec(&db, "INSERT INTO games (started_at) VALUES (0)").unwrap();
@@ -1335,7 +1479,12 @@ mod tests {
             "idx_takeaways_block_id",
         ] {
             assert_eq!(
-                count(&db, &format!("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '{index}'")),
+                count(
+                    &db,
+                    &format!(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '{index}'"
+                    )
+                ),
                 1,
                 "{index}"
             );
@@ -1348,14 +1497,23 @@ mod tests {
     fn a_library_from_before_ws9_migrates_forward() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         let (migrations, latest) = &*MIGRATIONS;
-        migrations.to_version(&mut conn, (*latest - 1) as usize).unwrap();
-        conn.execute("INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)", [])
+        migrations
+            .to_version(&mut conn, (*latest - 1) as usize)
             .unwrap();
+        conn.execute(
+            "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)",
+            [],
+        )
+        .unwrap();
 
         Db::init(&mut conn).unwrap();
 
-        let recordings: i64 = conn.query_row("SELECT COUNT(*) FROM recordings", [], |r| r.get(0)).unwrap();
-        let games: i64 = conn.query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0)).unwrap();
+        let recordings: i64 = conn
+            .query_row("SELECT COUNT(*) FROM recordings", [], |r| r.get(0))
+            .unwrap();
+        let games: i64 = conn
+            .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
+            .unwrap();
         assert_eq!((recordings, games), (1, 0));
     }
 
@@ -1364,15 +1522,31 @@ mod tests {
     const HOUR: i64 = 60 * 60 * 1000;
 
     fn span(id: i64, started_at: i64, ended_at: i64) -> BlockSpan {
-        BlockSpan { id, started_at, ended_at }
+        BlockSpan {
+            id,
+            started_at,
+            ended_at,
+        }
     }
 
     #[test]
     fn a_game_within_two_hours_of_the_last_one_ending_joins_its_block() {
         let blocks = [span(1, 0, 3 * HOUR)];
-        assert_eq!(choose_block(&blocks, 3 * HOUR + 2 * HOUR - 60_000), Some(1), "1h59 later");
-        assert_eq!(choose_block(&blocks, 3 * HOUR + 2 * HOUR), Some(1), "exactly 2h later");
-        assert_eq!(choose_block(&blocks, 3 * HOUR + 2 * HOUR + 60_000), None, "2h01 later");
+        assert_eq!(
+            choose_block(&blocks, 3 * HOUR + 2 * HOUR - 60_000),
+            Some(1),
+            "1h59 later"
+        );
+        assert_eq!(
+            choose_block(&blocks, 3 * HOUR + 2 * HOUR),
+            Some(1),
+            "exactly 2h later"
+        );
+        assert_eq!(
+            choose_block(&blocks, 3 * HOUR + 2 * HOUR + 60_000),
+            None,
+            "2h01 later"
+        );
     }
 
     #[test]
@@ -1408,27 +1582,34 @@ mod tests {
         seed_game(&db);
         let conn = db.pool.write();
         for v in GameResult::ALL {
-            conn.execute("UPDATE game_reviews SET game_rating = ?1", [v]).unwrap();
-            let back: GameResult =
-                conn.query_row("SELECT game_rating FROM game_reviews", [], |r| r.get(0)).unwrap();
+            conn.execute("UPDATE game_reviews SET game_rating = ?1", [v])
+                .unwrap();
+            let back: GameResult = conn
+                .query_row("SELECT game_rating FROM game_reviews", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(back, *v);
         }
         for v in LaneRating::ALL {
-            conn.execute("UPDATE game_reviews SET lane_rating = ?1", [v]).unwrap();
+            conn.execute("UPDATE game_reviews SET lane_rating = ?1", [v])
+                .unwrap();
         }
         for v in MentalRating::ALL {
-            conn.execute("UPDATE game_reviews SET mental_rating = ?1", [v]).unwrap();
+            conn.execute("UPDATE game_reviews SET mental_rating = ?1", [v])
+                .unwrap();
         }
         for v in ObjectiveStatus::ALL {
-            conn.execute("UPDATE objectives SET status = ?1", [v]).unwrap();
+            conn.execute("UPDATE objectives SET status = ?1", [v])
+                .unwrap();
         }
         for v in ObjectiveCategory::ALL {
-            conn.execute("UPDATE objectives SET category = ?1", [v]).unwrap();
+            conn.execute("UPDATE objectives SET category = ?1", [v])
+                .unwrap();
         }
         for v in NoteKind::ALL {
             conn.execute("UPDATE notes SET kind = ?1", [v]).unwrap();
-            let back: NoteKind =
-                conn.query_row("SELECT kind FROM notes", [], |r| r.get(0)).unwrap();
+            let back: NoteKind = conn
+                .query_row("SELECT kind FROM notes", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(back, *v);
         }
     }
@@ -1436,20 +1617,34 @@ mod tests {
     // --- games and blocks, through the database ------------------------------
 
     fn block_of(db: &Db, game_id: i64) -> Option<i64> {
-        db.pool.read().query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| r.get(0)).unwrap()
+        db.pool
+            .read()
+            .query_row("SELECT block_id FROM games WHERE id = ?1", [game_id], |r| {
+                r.get(0)
+            })
+            .unwrap()
     }
 
     fn bounds(db: &Db, block_id: i64) -> (i64, i64) {
         db.pool
             .read()
-            .query_row("SELECT started_at, ended_at FROM blocks WHERE id = ?1", [block_id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT started_at, ended_at FROM blocks WHERE id = ?1",
+                [block_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap()
     }
 
     fn finish(db: &Db, game_id: i64, ended_at: i64) {
-        db.finish_game(game_id, &GameFacts { ended_at: Some(ended_at), ..Default::default() }).unwrap();
+        db.finish_game(
+            game_id,
+            &GameFacts {
+                ended_at: Some(ended_at),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1478,14 +1673,22 @@ mod tests {
     #[test]
     fn a_game_snapshots_the_objectives_active_when_it_starts() {
         let db = db();
-        let active = db.create_objective("ward at 2:45", ObjectiveCategory::Macro, 0).unwrap();
-        let paused = db.create_objective("track jungle", ObjectiveCategory::Lane, 0).unwrap();
-        db.set_objective_status(paused.id, ObjectiveStatus::Paused, 0).unwrap();
+        let active = db
+            .create_objective("ward at 2:45", ObjectiveCategory::Macro, 0)
+            .unwrap();
+        let paused = db
+            .create_objective("track jungle", ObjectiveCategory::Lane, 0)
+            .unwrap();
+        db.set_objective_status(paused.id, ObjectiveStatus::Paused, 0)
+            .unwrap();
 
         let game = db.start_game(None, 1000).unwrap();
         // Retiring it afterwards does not rewrite what the game was played against.
-        db.set_objective_status(active.id, ObjectiveStatus::Retired, 2000).unwrap();
-        let later = db.create_objective("new one", ObjectiveCategory::Other, 3000).unwrap();
+        db.set_objective_status(active.id, ObjectiveStatus::Retired, 2000)
+            .unwrap();
+        let later = db
+            .create_objective("new one", ObjectiveCategory::Other, 3000)
+            .unwrap();
 
         let review = db.get_game_review(game).unwrap().unwrap();
         let ids: Vec<i64> = review.objectives.iter().map(|o| o.objective_id).collect();
@@ -1497,15 +1700,22 @@ mod tests {
     #[test]
     fn ticking_an_objective_the_game_was_not_played_against_is_refused() {
         let db = db();
-        let o = db.create_objective("x", ObjectiveCategory::Other, 0).unwrap();
+        let o = db
+            .create_objective("x", ObjectiveCategory::Other, 0)
+            .unwrap();
         let game = db.start_game(None, 0).unwrap();
         db.set_objective_ticked(game, o.id, true).unwrap();
         assert!(db.get_game_review(game).unwrap().unwrap().objectives[0].ticked);
         db.set_objective_ticked(game, o.id, false).unwrap();
         assert!(!db.get_game_review(game).unwrap().unwrap().objectives[0].ticked);
 
-        let other = db.create_objective("y", ObjectiveCategory::Other, 1).unwrap();
-        assert!(matches!(db.set_objective_ticked(game, other.id, true), Err(DbError::Refused(_))));
+        let other = db
+            .create_objective("y", ObjectiveCategory::Other, 1)
+            .unwrap();
+        assert!(matches!(
+            db.set_objective_ticked(game, other.id, true),
+            Err(DbError::Refused(_))
+        ));
     }
 
     /// The form's header prefers the recording while it exists, because the
@@ -1516,23 +1726,33 @@ mod tests {
         let db = db();
         let recording = db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
         let game = db.start_game(Some(recording), 1000).unwrap();
-        db.finish_game(game, &GameFacts {
-            champion: Some("Lee Sin".into()),
-            result: Some(GameResult::Loss),
-            matchup: Some("Vi".into()),
-            ended_at: Some(5000),
-            ..Default::default()
-        })
+        db.finish_game(
+            game,
+            &GameFacts {
+                champion: Some("Lee Sin".into()),
+                result: Some(GameResult::Loss),
+                matchup: Some("Vi".into()),
+                ended_at: Some(5000),
+                ..Default::default()
+            },
+        )
         .unwrap();
         db.pool
             .write()
-            .execute("UPDATE recordings SET champion = 'Viego', win = 1 WHERE id = ?1", [recording])
+            .execute(
+                "UPDATE recordings SET champion = 'Viego', win = 1 WHERE id = ?1",
+                [recording],
+            )
             .unwrap();
 
         let header = db.get_game_review(game).unwrap().unwrap().game;
         assert_eq!(header.champion.as_deref(), Some("Viego"));
         assert_eq!(header.result, Some(GameResult::Win));
-        assert_eq!(header.matchup.as_deref(), Some("Vi"), "no scoreboard, so the game's copy");
+        assert_eq!(
+            header.matchup.as_deref(),
+            Some("Vi"),
+            "no scoreboard, so the game's copy"
+        );
 
         db.delete_recording(recording).unwrap();
         let header = db.get_game_review(game).unwrap().unwrap().game;
@@ -1546,7 +1766,10 @@ mod tests {
         let db = db();
         let recording = db.begin_recording("C:/vods/a.mp4", 0, None).unwrap();
         let game = db.start_game(Some(recording), 0).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().death_markers, None);
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().death_markers,
+            None
+        );
 
         let marker = |kind: &str| NewMarker {
             game_time_s: 1.0,
@@ -1555,12 +1778,25 @@ mod tests {
             payload_json: "{}".into(),
         };
         db.insert_markers(recording, &[marker("kill")]).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().death_markers, Some(0));
-        db.insert_markers(recording, &[marker("death"), marker("death")]).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().death_markers, Some(2));
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().death_markers,
+            Some(0)
+        );
+        db.insert_markers(recording, &[marker("death"), marker("death")])
+            .unwrap();
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().death_markers,
+            Some(2)
+        );
 
         let unrecorded = db.start_game(None, 10).unwrap();
-        assert_eq!(db.get_game_review(unrecorded).unwrap().unwrap().death_markers, None);
+        assert_eq!(
+            db.get_game_review(unrecorded)
+                .unwrap()
+                .unwrap()
+                .death_markers,
+            None
+        );
     }
 
     #[test]
@@ -1579,57 +1815,114 @@ mod tests {
             free_notes: "fine".into(),
         };
         db.upsert_review(game, &first).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().review, Some(first));
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().review,
+            Some(first)
+        );
 
-        let cleared = ReviewInput { free_notes: "".into(), ..Default::default() };
+        let cleared = ReviewInput {
+            free_notes: "".into(),
+            ..Default::default()
+        };
         db.upsert_review(game, &cleared).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().review, Some(cleared));
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().review,
+            Some(cleared)
+        );
     }
 
     #[test]
     fn a_review_with_a_negative_count_or_for_no_game_is_refused() {
         let db = db();
         let game = db.start_game(None, 0).unwrap();
-        let bad = ReviewInput { deaths: Some(-1), ..Default::default() };
-        assert!(matches!(db.upsert_review(game, &bad), Err(DbError::Refused(_))));
-        assert!(matches!(db.upsert_review(999, &ReviewInput::default()), Err(DbError::Refused(_))));
+        let bad = ReviewInput {
+            deaths: Some(-1),
+            ..Default::default()
+        };
+        assert!(matches!(
+            db.upsert_review(game, &bad),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.upsert_review(999, &ReviewInput::default()),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
     fn objectives_are_listed_by_status_newest_first() {
         let db = db();
-        let a = db.create_objective("a", ObjectiveCategory::Macro, 1).unwrap();
-        let b = db.create_objective("  b  ", ObjectiveCategory::Lane, 2).unwrap();
+        let a = db
+            .create_objective("a", ObjectiveCategory::Macro, 1)
+            .unwrap();
+        let b = db
+            .create_objective("  b  ", ObjectiveCategory::Lane, 2)
+            .unwrap();
         assert_eq!(b.body, "b", "trimmed");
-        db.set_objective_status(a.id, ObjectiveStatus::Retired, 10).unwrap();
+        db.set_objective_status(a.id, ObjectiveStatus::Retired, 10)
+            .unwrap();
 
-        let active: Vec<i64> =
-            db.list_objectives(Some(ObjectiveStatus::Active)).unwrap().iter().map(|o| o.id).collect();
+        let active: Vec<i64> = db
+            .list_objectives(Some(ObjectiveStatus::Active))
+            .unwrap()
+            .iter()
+            .map(|o| o.id)
+            .collect();
         assert_eq!(active, vec![b.id]);
-        let all: Vec<i64> = db.list_objectives(None).unwrap().iter().map(|o| o.id).collect();
+        let all: Vec<i64> = db
+            .list_objectives(None)
+            .unwrap()
+            .iter()
+            .map(|o| o.id)
+            .collect();
         assert_eq!(all, vec![b.id, a.id]);
     }
 
     #[test]
     fn retiring_stamps_retired_at_and_reactivating_clears_it() {
         let db = db();
-        let o = db.create_objective("a", ObjectiveCategory::Other, 1).unwrap();
-        let retired = db.set_objective_status(o.id, ObjectiveStatus::Retired, 50).unwrap();
+        let o = db
+            .create_objective("a", ObjectiveCategory::Other, 1)
+            .unwrap();
+        let retired = db
+            .set_objective_status(o.id, ObjectiveStatus::Retired, 50)
+            .unwrap();
         assert_eq!(retired.retired_at, Some(50));
-        let again = db.set_objective_status(o.id, ObjectiveStatus::Retired, 99).unwrap();
-        assert_eq!(again.retired_at, Some(50), "retiring twice keeps the first date");
-        let back = db.set_objective_status(o.id, ObjectiveStatus::Active, 100).unwrap();
+        let again = db
+            .set_objective_status(o.id, ObjectiveStatus::Retired, 99)
+            .unwrap();
+        assert_eq!(
+            again.retired_at,
+            Some(50),
+            "retiring twice keeps the first date"
+        );
+        let back = db
+            .set_objective_status(o.id, ObjectiveStatus::Active, 100)
+            .unwrap();
         assert_eq!(back.retired_at, None);
     }
 
     #[test]
     fn an_objective_can_be_edited_but_not_emptied() {
         let db = db();
-        let o = db.create_objective("a", ObjectiveCategory::Other, 1).unwrap();
-        let edited = db.update_objective(o.id, "b", ObjectiveCategory::Mental).unwrap();
-        assert_eq!((edited.body.as_str(), edited.category), ("b", ObjectiveCategory::Mental));
-        assert!(matches!(db.update_objective(o.id, "  ", ObjectiveCategory::Mental), Err(DbError::Refused(_))));
-        assert!(matches!(db.create_objective("", ObjectiveCategory::Other, 1), Err(DbError::Refused(_))));
+        let o = db
+            .create_objective("a", ObjectiveCategory::Other, 1)
+            .unwrap();
+        let edited = db
+            .update_objective(o.id, "b", ObjectiveCategory::Mental)
+            .unwrap();
+        assert_eq!(
+            (edited.body.as_str(), edited.category),
+            ("b", ObjectiveCategory::Mental)
+        );
+        assert!(matches!(
+            db.update_objective(o.id, "  ", ObjectiveCategory::Mental),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.create_objective("", ObjectiveCategory::Other, 1),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
@@ -1637,8 +1930,12 @@ mod tests {
         let db = db();
         let game = db.start_game(None, 0).unwrap();
         let block = block_of(&db, game).unwrap();
-        let t = db.add_takeaway(TakeawayOwner::Game(game), "contest grubs with prio", 5).unwrap();
-        let b = db.add_takeaway(TakeawayOwner::Block(block), "tilted after game 3", 6).unwrap();
+        let t = db
+            .add_takeaway(TakeawayOwner::Game(game), "contest grubs with prio", 5)
+            .unwrap();
+        let b = db
+            .add_takeaway(TakeawayOwner::Block(block), "tilted after game 3", 6)
+            .unwrap();
         assert_eq!((t.game_id, t.block_id), (Some(game), None));
         assert_eq!((b.game_id, b.block_id), (None, Some(block)));
 
@@ -1646,37 +1943,70 @@ mod tests {
         assert_eq!(listed, vec![t.clone()], "the form lists the game's own");
 
         db.delete_takeaway(t.id).unwrap();
-        assert!(db.get_game_review(game).unwrap().unwrap().takeaways.is_empty());
-        assert!(matches!(db.add_takeaway(TakeawayOwner::Game(999), "x", 0), Err(DbError::Refused(_))));
+        assert!(
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .takeaways
+                .is_empty()
+        );
+        assert!(matches!(
+            db.add_takeaway(TakeawayOwner::Game(999), "x", 0),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
     fn a_takeaway_can_be_rewritten_but_not_emptied() {
         let db = db();
         let game = db.start_game(None, 0).unwrap();
-        let t = db.add_takeaway(TakeawayOwner::Game(game), "ward river", 5).unwrap();
+        let t = db
+            .add_takeaway(TakeawayOwner::Game(game), "ward river", 5)
+            .unwrap();
 
         let edited = db.update_takeaway(t.id, "  ward river at 2:45 ").unwrap();
         assert_eq!(edited.body, "ward river at 2:45");
         assert_eq!((edited.id, edited.created_at), (t.id, t.created_at));
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().takeaways, vec![edited]);
+        assert_eq!(
+            db.get_game_review(game).unwrap().unwrap().takeaways,
+            vec![edited]
+        );
 
-        assert!(matches!(db.update_takeaway(t.id, " "), Err(DbError::Refused(_))));
-        assert!(matches!(db.update_takeaway(999, "x"), Err(DbError::Refused(_))));
+        assert!(matches!(
+            db.update_takeaway(t.id, " "),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.update_takeaway(999, "x"),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
     fn promoting_a_takeaway_makes_an_active_objective_once() {
         let db = db();
         let game = db.start_game(None, 0).unwrap();
-        let t = db.add_takeaway(TakeawayOwner::Game(game), "ward river at 2:45", 5).unwrap();
+        let t = db
+            .add_takeaway(TakeawayOwner::Game(game), "ward river at 2:45", 5)
+            .unwrap();
 
-        let o = db.promote_takeaway(t.id, ObjectiveCategory::Macro, 10).unwrap();
-        assert_eq!((o.body.as_str(), o.status, o.category), ("ward river at 2:45", ObjectiveStatus::Active, ObjectiveCategory::Macro));
+        let o = db
+            .promote_takeaway(t.id, ObjectiveCategory::Macro, 10)
+            .unwrap();
+        assert_eq!(
+            (o.body.as_str(), o.status, o.category),
+            (
+                "ward river at 2:45",
+                ObjectiveStatus::Active,
+                ObjectiveCategory::Macro
+            )
+        );
         let promoted = db.get_game_review(game).unwrap().unwrap().takeaways;
         assert_eq!(promoted[0].promoted_to_id, Some(o.id));
 
-        let again = db.promote_takeaway(t.id, ObjectiveCategory::Macro, 11).unwrap();
+        let again = db
+            .promote_takeaway(t.id, ObjectiveCategory::Macro, 11)
+            .unwrap();
         assert_eq!(again.id, o.id);
         assert_eq!(db.list_objectives(None).unwrap().len(), 1);
     }
@@ -1696,7 +2026,10 @@ mod tests {
             )
             .unwrap();
 
-        assert!(db.promote_takeaway(t.id, ObjectiveCategory::Other, 10).is_err());
+        assert!(
+            db.promote_takeaway(t.id, ObjectiveCategory::Other, 10)
+                .is_err()
+        );
         assert!(db.list_objectives(None).unwrap().is_empty());
     }
 
@@ -1711,7 +2044,9 @@ mod tests {
             })
             .collect();
         let block = block_of(&db, games[0]).unwrap();
-        let t = db.add_takeaway(TakeawayOwner::Block(block), "block note", 0).unwrap();
+        let t = db
+            .add_takeaway(TakeawayOwner::Block(block), "block note", 0)
+            .unwrap();
 
         let new_block = db.split_block(games[2]).unwrap();
 
@@ -1723,11 +2058,18 @@ mod tests {
         let kept: Option<i64> = db
             .pool
             .read()
-            .query_row("SELECT block_id FROM takeaways WHERE id = ?1", [t.id], |r| r.get(0))
+            .query_row(
+                "SELECT block_id FROM takeaways WHERE id = ?1",
+                [t.id],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(kept, Some(block), "block takeaways stay put");
 
-        assert!(matches!(db.split_block(games[0]), Err(DbError::Refused(_))), "already first");
+        assert!(
+            matches!(db.split_block(games[0]), Err(DbError::Refused(_))),
+            "already first"
+        );
     }
 
     #[test]
@@ -1739,22 +2081,36 @@ mod tests {
         finish(&db, b, 11 * HOUR);
         let (first, second) = (block_of(&db, a).unwrap(), block_of(&db, b).unwrap());
         assert_ne!(first, second);
-        db.add_takeaway(TakeawayOwner::Block(second), "late session", 0).unwrap();
+        db.add_takeaway(TakeawayOwner::Block(second), "late session", 0)
+            .unwrap();
 
         db.merge_blocks(first, second).unwrap();
 
         assert_eq!(block_of(&db, b), Some(first));
         assert_eq!(bounds(&db, first), (0, 11 * HOUR));
         assert_eq!(count(&db, "SELECT COUNT(*) FROM blocks"), 1);
-        assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM takeaways WHERE block_id = {first}")), 1);
-        assert!(matches!(db.merge_blocks(first, first), Err(DbError::Refused(_))));
-        assert!(matches!(db.merge_blocks(first, 999), Err(DbError::Refused(_))));
+        assert_eq!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) FROM takeaways WHERE block_id = {first}")
+            ),
+            1
+        );
+        assert!(matches!(
+            db.merge_blocks(first, first),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.merge_blocks(first, 999),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
     fn a_game_is_made_for_an_old_recording_once_with_no_objectives() {
         let db = db();
-        db.create_objective("x", ObjectiveCategory::Other, 0).unwrap();
+        db.create_objective("x", ObjectiveCategory::Other, 0)
+            .unwrap();
         let recording = db
             .insert_recording(&NewRecording {
                 path: "C:/vods/old.mp4".into(),
@@ -1769,14 +2125,24 @@ mod tests {
             .unwrap();
 
         let game = db.ensure_game_for_recording(recording).unwrap();
-        assert_eq!(db.ensure_game_for_recording(recording).unwrap(), game, "found, not made again");
+        assert_eq!(
+            db.ensure_game_for_recording(recording).unwrap(),
+            game,
+            "found, not made again"
+        );
 
         let review = db.get_game_review(game).unwrap().unwrap();
         assert_eq!(review.game.ended_at, Some(1000 + 1_800_000));
         assert_eq!(review.game.result, Some(GameResult::Loss));
-        assert!(review.objectives.is_empty(), "no guessing at what was active then");
+        assert!(
+            review.objectives.is_empty(),
+            "no guessing at what was active then"
+        );
         assert!(review.game.block_id.is_some());
-        assert!(matches!(db.ensure_game_for_recording(999), Err(DbError::Refused(_))));
+        assert!(matches!(
+            db.ensure_game_for_recording(999),
+            Err(DbError::Refused(_))
+        ));
     }
 
     #[test]
@@ -1784,27 +2150,49 @@ mod tests {
         let db = db();
         let a = db.start_game(None, 0).unwrap();
         let b = db.start_game(None, 1).unwrap();
-        db.finish_game(a, &GameFacts { riot_game_id: Some(7), ..Default::default() }).unwrap();
-        db.finish_game(b, &GameFacts {
-            riot_game_id: Some(7),
-            champion: Some("Ahri".into()),
-            ..Default::default()
-        })
+        db.finish_game(
+            a,
+            &GameFacts {
+                riot_game_id: Some(7),
+                ..Default::default()
+            },
+        )
         .unwrap();
-        assert_eq!(count(&db, "SELECT COUNT(*) FROM games WHERE riot_game_id = 7"), 1);
-        assert_eq!(db.get_game_review(b).unwrap().unwrap().game.champion.as_deref(), Some("Ahri"));
+        db.finish_game(
+            b,
+            &GameFacts {
+                riot_game_id: Some(7),
+                champion: Some("Ahri".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM games WHERE riot_game_id = 7"),
+            1
+        );
+        assert_eq!(
+            db.get_game_review(b)
+                .unwrap()
+                .unwrap()
+                .game
+                .champion
+                .as_deref(),
+            Some("Ahri")
+        );
     }
 
     #[test]
     fn the_lane_opponent_is_a_lookup_by_position() {
         use crate::live_client::events::{Scoreboard, ScoreboardPlayer};
-        let player = |champion: &str, team: &str, position: Option<&str>, is_us: bool| ScoreboardPlayer {
-            champion: champion.into(),
-            team: team.into(),
-            position: position.map(Into::into),
-            is_us,
-            ..Default::default()
-        };
+        let player =
+            |champion: &str, team: &str, position: Option<&str>, is_us: bool| ScoreboardPlayer {
+                champion: champion.into(),
+                team: team.into(),
+                position: position.map(Into::into),
+                is_us,
+                ..Default::default()
+            };
         let board = Scoreboard {
             players: vec![
                 player("Lee Sin", "ORDER", Some("Jungle"), true),
@@ -1816,7 +2204,10 @@ mod tests {
         assert_eq!(lane_opponent(&board).as_deref(), Some("Vi"));
 
         let no_positions = Scoreboard {
-            players: vec![player("Lee Sin", "ORDER", None, true), player("Vi", "CHAOS", None, false)],
+            players: vec![
+                player("Lee Sin", "ORDER", None, true),
+                player("Vi", "CHAOS", None, false),
+            ],
             ..Default::default()
         };
         assert_eq!(lane_opponent(&no_positions), None);
@@ -1826,11 +2217,15 @@ mod tests {
 
     #[test]
     fn stamps_are_split_out_of_free_notes() {
-        let (stamps, rest) =
-            split_stamps("gank was early\n6:36 burnt flash for no reason\n12:05 good ward\nlast line");
+        let (stamps, rest) = split_stamps(
+            "gank was early\n6:36 burnt flash for no reason\n12:05 good ward\nlast line",
+        );
         assert_eq!(
             stamps,
-            vec![(396_000, "burnt flash for no reason".to_string()), (725_000, "good ward".to_string())]
+            vec![
+                (396_000, "burnt flash for no reason".to_string()),
+                (725_000, "good ward".to_string())
+            ]
         );
         assert_eq!(rest, "gank was early\nlast line");
     }
@@ -1840,14 +2235,14 @@ mod tests {
     #[test]
     fn only_a_stamp_with_words_is_a_stamp() {
         for line in [
-            "6:36 ",            // an empty stamp stays: a note needs words
-            "6:36",             // no space
-            "6:6 x",            // one seconds digit
-            "6:61 x",           // not a clock
-            ":36 x",            // no minutes
-            "1:02:03 x",        // a stamp never has an hour field
-            "10000:00 x",       // four minute digits
-            "at 6:36 x",        // not at the start
+            "6:36 ",      // an empty stamp stays: a note needs words
+            "6:36",       // no space
+            "6:6 x",      // one seconds digit
+            "6:61 x",     // not a clock
+            ":36 x",      // no minutes
+            "1:02:03 x",  // a stamp never has an hour field
+            "10000:00 x", // four minute digits
+            "at 6:36 x",  // not at the start
             "6.36 x",
         ] {
             let (stamps, rest) = split_stamps(line);
@@ -1855,15 +2250,24 @@ mod tests {
             assert_eq!(rest, line.trim_end(), "{line:?} was changed");
         }
         // Minutes past an hour are still minutes.
-        assert_eq!(split_stamps("75:10 baron").0, vec![(4_510_000, "baron".to_string())]);
+        assert_eq!(
+            split_stamps("75:10 baron").0,
+            vec![(4_510_000, "baron".to_string())]
+        );
     }
 
     #[test]
     fn the_recording_offset_comes_from_the_earliest_game_time() {
         // Recording began 8 s before the game clock (the loading screen).
-        assert_eq!(recording_offset_ms(&[(60.0, 68.0), (12.0, 20.25)]), Some(-8_250));
+        assert_eq!(
+            recording_offset_ms(&[(60.0, 68.0), (12.0, 20.25)]),
+            Some(-8_250)
+        );
         // A pause later moves the offset; the start is what is kept.
-        assert_eq!(recording_offset_ms(&[(12.0, 20.0), (600.0, 640.0)]), Some(-8_000));
+        assert_eq!(
+            recording_offset_ms(&[(12.0, 20.0), (600.0, 640.0)]),
+            Some(-8_000)
+        );
         assert_eq!(recording_offset_ms(&[]), None);
         assert_eq!(recording_offset_ms(&[(f64::NAN, 1.0)]), None);
     }
@@ -1872,18 +2276,34 @@ mod tests {
     fn a_note_is_added_listed_rewritten_and_deleted() {
         let db = db();
         seed_game(&db);
-        let note = db.add_note(1, 396_000, NoteKind::Mistake, "  burnt flash  ", 5000).unwrap();
+        let note = db
+            .add_note(1, 396_000, NoteKind::Mistake, "  burnt flash  ", 5000)
+            .unwrap();
         assert_eq!(
-            (note.game_id, note.ts_ms, note.kind, note.body.as_str(), note.created_at),
+            (
+                note.game_id,
+                note.ts_ms,
+                note.kind,
+                note.body.as_str(),
+                note.created_at
+            ),
             (1, 396_000, NoteKind::Mistake, "burnt flash", 5000)
         );
 
         let review = db.get_game_review(1).unwrap().unwrap();
         // seed_game's own note is at 60 s, so this one is second.
-        assert_eq!(review.notes.iter().map(|n| n.ts_ms).collect::<Vec<_>>(), vec![60_000, 396_000]);
+        assert_eq!(
+            review.notes.iter().map(|n| n.ts_ms).collect::<Vec<_>>(),
+            vec![60_000, 396_000]
+        );
 
-        let rewritten = db.update_note(note.id, NoteKind::Good, "actually fine").unwrap();
-        assert_eq!((rewritten.kind, rewritten.body.as_str(), rewritten.ts_ms), (NoteKind::Good, "actually fine", 396_000));
+        let rewritten = db
+            .update_note(note.id, NoteKind::Good, "actually fine")
+            .unwrap();
+        assert_eq!(
+            (rewritten.kind, rewritten.body.as_str(), rewritten.ts_ms),
+            (NoteKind::Good, "actually fine", 396_000)
+        );
 
         db.delete_note(note.id).unwrap();
         assert_eq!(db.get_game_review(1).unwrap().unwrap().notes.len(), 1);
@@ -1893,10 +2313,22 @@ mod tests {
     fn a_note_needs_words_a_game_and_a_time_in_the_game() {
         let db = db();
         seed_game(&db);
-        assert!(matches!(db.add_note(1, 0, NoteKind::Note, "   ", 0), Err(DbError::Refused(_))));
-        assert!(matches!(db.add_note(1, -1, NoteKind::Note, "x", 0), Err(DbError::Refused(_))));
-        assert!(matches!(db.add_note(99, 0, NoteKind::Note, "x", 0), Err(DbError::Refused(_))));
-        assert!(matches!(db.update_note(99, NoteKind::Note, "x"), Err(DbError::Refused(_))));
+        assert!(matches!(
+            db.add_note(1, 0, NoteKind::Note, "   ", 0),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.add_note(1, -1, NoteKind::Note, "x", 0),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.add_note(99, 0, NoteKind::Note, "x", 0),
+            Err(DbError::Refused(_))
+        ));
+        assert!(matches!(
+            db.update_note(99, NoteKind::Note, "x"),
+            Err(DbError::Refused(_))
+        ));
     }
 
     /// A recording with a review written before timed notes: its stamps
@@ -1925,10 +2357,19 @@ mod tests {
         assert_eq!(review.review.as_ref().unwrap().free_notes, "early gank");
         assert_eq!(review.notes.len(), 1);
         let note = &review.notes[0];
-        assert_eq!((note.ts_ms, note.kind, note.body.as_str(), note.created_at), (396_000, NoteKind::Note, "burnt flash", 7000));
+        assert_eq!(
+            (note.ts_ms, note.kind, note.body.as_str(), note.created_at),
+            (396_000, NoteKind::Note, "burnt flash", 7000)
+        );
 
         // A second open converts nothing, even text typed to look like a stamp.
-        exec(&db, &format!("UPDATE game_reviews SET free_notes = '9:00 typed later' WHERE game_id = {game}")).unwrap();
+        exec(
+            &db,
+            &format!(
+                "UPDATE game_reviews SET free_notes = '9:00 typed later' WHERE game_id = {game}"
+            ),
+        )
+        .unwrap();
         db.open_game_for_review(recording, 8000).unwrap();
         let review = db.get_game_review(game).unwrap().unwrap();
         assert_eq!(review.notes.len(), 1);
@@ -1964,10 +2405,17 @@ mod tests {
         assert_eq!(review.notes.len(), 1, "the stamp is a timed note");
         assert_eq!(review.takeaways.len(), 1);
         let takeaway = &review.takeaways[0];
-        assert_eq!((takeaway.body.as_str(), takeaway.created_at), ("early gank", 7000));
+        assert_eq!(
+            (takeaway.body.as_str(), takeaway.created_at),
+            ("early gank", 7000)
+        );
 
         // Once: text written to the column afterwards stays where it is.
-        exec(&db, &format!("UPDATE game_reviews SET free_notes = 'later' WHERE game_id = {game}")).unwrap();
+        exec(
+            &db,
+            &format!("UPDATE game_reviews SET free_notes = 'later' WHERE game_id = {game}"),
+        )
+        .unwrap();
         db.open_game_for_review(recording, 8000).unwrap();
         let review = db.get_game_review(game).unwrap().unwrap();
         assert_eq!(review.takeaways.len(), 1);
@@ -1979,7 +2427,13 @@ mod tests {
         let db = db();
         let (recording, game) = a_review_with_free_notes(&db, "  \n ");
         db.open_game_for_review(recording, 0).unwrap();
-        assert!(db.get_game_review(game).unwrap().unwrap().takeaways.is_empty());
+        assert!(
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .takeaways
+                .is_empty()
+        );
     }
 
     /// A review made after this change starts converted: a time typed into
@@ -1989,8 +2443,14 @@ mod tests {
         let db = db();
         let recording = db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
         let game = db.open_game_for_review(recording, 1).unwrap();
-        db.upsert_review(game, &ReviewInput { free_notes: "6:36 typed".into(), ..Default::default() })
-            .unwrap();
+        db.upsert_review(
+            game,
+            &ReviewInput {
+                free_notes: "6:36 typed".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         db.open_game_for_review(recording, 2).unwrap();
         let review = db.get_game_review(game).unwrap().unwrap();
         assert!(review.notes.is_empty());
@@ -2010,20 +2470,43 @@ mod tests {
         )
         .unwrap();
         let game = db.open_game_for_review(recording, 0).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().game.recording_offset_ms, Some(-8_500));
+        assert_eq!(
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .game
+                .recording_offset_ms,
+            Some(-8_500)
+        );
 
         // Kept once set, even if the markers later say something else.
         exec(&db, &format!("UPDATE markers SET video_time_s = video_time_s + 60 WHERE recording_id = {recording}")).unwrap();
         db.open_game_for_review(recording, 0).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().game.recording_offset_ms, Some(-8_500));
+        assert_eq!(
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .game
+                .recording_offset_ms,
+            Some(-8_500)
+        );
     }
 
     #[test]
     fn a_recording_nothing_clocked_has_no_offset() {
         let db = db();
-        let recording = db.begin_recording("C:/vods/imported.mp4", 1000, None).unwrap();
+        let recording = db
+            .begin_recording("C:/vods/imported.mp4", 1000, None)
+            .unwrap();
         let game = db.open_game_for_review(recording, 0).unwrap();
-        assert_eq!(db.get_game_review(game).unwrap().unwrap().game.recording_offset_ms, None);
+        assert_eq!(
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .game
+                .recording_offset_ms,
+            None
+        );
     }
 
     /// A review outlives its recording, and so do its notes: they are in game
@@ -2034,7 +2517,11 @@ mod tests {
         let recording = db.begin_recording("C:/vods/a.mp4", 1000, None).unwrap();
         let game = db.open_game_for_review(recording, 0).unwrap();
         db.add_note(game, 1000, NoteKind::Good, "x", 0).unwrap();
-        exec(&db, &format!("DELETE FROM recordings WHERE id = {recording}")).unwrap();
+        exec(
+            &db,
+            &format!("DELETE FROM recordings WHERE id = {recording}"),
+        )
+        .unwrap();
         assert_eq!(db.get_game_review(game).unwrap().unwrap().notes.len(), 1);
         exec(&db, &format!("DELETE FROM games WHERE id = {game}")).unwrap();
         assert_eq!(count(&db, "SELECT COUNT(*) FROM notes WHERE body = 'x'"), 0);

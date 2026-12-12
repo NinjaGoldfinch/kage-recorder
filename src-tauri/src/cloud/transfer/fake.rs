@@ -5,8 +5,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub use crate::cloud::fake_wire::{reply, Reply, Req};
-use crate::cloud::fake_wire::{read_request, write_reply, Read};
+use crate::cloud::fake_wire::{Read, read_request, write_reply};
+pub use crate::cloud::fake_wire::{Reply, Req, reply};
 
 impl Req {
     pub fn json(&self) -> serde_json::Value {
@@ -48,7 +48,9 @@ impl Fake {
         let state = Arc::clone(&shared);
         tokio::spawn(async move {
             loop {
-                let Ok((socket, _)) = listener.accept().await else { return };
+                let Ok((socket, _)) = listener.accept().await else {
+                    return;
+                };
                 let handler = Arc::clone(&handler);
                 let shared = Arc::clone(&state);
                 tokio::spawn(serve(socket, handler, shared));
@@ -64,13 +66,18 @@ impl Fake {
     /// The parts sent to the store. A `PUT` to the API (the review data) is
     /// not one: see `calls`.
     pub fn puts(&self) -> Vec<Req> {
-        self.requests().into_iter().filter(|r| r.method == "PUT" && r.is_store()).collect()
+        self.requests()
+            .into_iter()
+            .filter(|r| r.method == "PUT" && r.is_store())
+            .collect()
     }
 
     pub fn calls(&self, method: &str, path_suffix: &str) -> Vec<Req> {
         self.requests()
             .into_iter()
-            .filter(|r| r.method == method && r.path.split('?').next().unwrap().ends_with(path_suffix))
+            .filter(|r| {
+                r.method == method && r.path.split('?').next().unwrap().ends_with(path_suffix)
+            })
             .collect()
     }
 
@@ -133,7 +140,11 @@ where
 /// One entry of `GET /v1/vods`. `review_set` false is the `null` that sync
 /// looks for.
 pub fn vod(id: &str, client_vod_id: &str, status: &str, review_set: bool) -> serde_json::Value {
-    let review = if review_set { serde_json::json!({ "schemaVersion": 1 }) } else { serde_json::Value::Null };
+    let review = if review_set {
+        serde_json::json!({ "schemaVersion": 1 })
+    } else {
+        serde_json::Value::Null
+    };
     serde_json::json!({
         "id": id, "clientVodId": client_vod_id, "status": status, "sizeBytes": 1000,
         "review": review,
@@ -163,11 +174,21 @@ impl Pages {
         let cursor = query_of(&req.path, "cursor");
         let at = match cursor {
             None => Some(0),
-            Some(c) => self.0.iter().position(|(_, next)| next.as_deref() == Some(c.as_str())).map(|i| i + 1),
+            Some(c) => self
+                .0
+                .iter()
+                .position(|(_, next)| next.as_deref() == Some(c.as_str()))
+                .map(|i| i + 1),
         };
         match at.and_then(|i| self.0.get(i)) {
-            Some((vods, next)) => reply(200, &serde_json::json!({ "vods": vods, "nextCursor": next }).to_string()),
-            None => reply(404, r#"{"error":{"code":"NOT_FOUND","message":"no","requestId":"r"}}"#),
+            Some((vods, next)) => reply(
+                200,
+                &serde_json::json!({ "vods": vods, "nextCursor": next }).to_string(),
+            ),
+            None => reply(
+                404,
+                r#"{"error":{"code":"NOT_FOUND","message":"no","requestId":"r"}}"#,
+            ),
         }
     }
 
@@ -182,5 +203,7 @@ impl Pages {
 
 fn query_of(path: &str, key: &str) -> Option<String> {
     let url = reqwest::Url::parse(&format!("http://fake{path}")).unwrap();
-    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.to_string())
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.to_string())
 }

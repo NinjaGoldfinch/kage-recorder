@@ -81,14 +81,21 @@ impl Status {
     /// answer. `encoders` is the list `rank` indexed into.
     pub fn from_choice(choice: &Choice, encoders: &[Encoder]) -> Status {
         let name = |i: usize| {
-            encoders.get(i).map_or_else(|| "an unnamed encoder".to_string(), |e| e.name.clone())
+            encoders
+                .get(i)
+                .map_or_else(|| "an unnamed encoder".to_string(), |e| e.name.clone())
         };
         match choice {
-            Choice::Hardware { encoder, .. } => Status::Ready { encoder: name(*encoder) },
-            Choice::SoftwareFallback { encoder, reason } => {
-                Status::Software { encoder: name(*encoder), reason: reason.clone() }
-            }
-            Choice::Unavailable { reason } => Status::Unavailable { reason: reason.clone() },
+            Choice::Hardware { encoder, .. } => Status::Ready {
+                encoder: name(*encoder),
+            },
+            Choice::SoftwareFallback { encoder, reason } => Status::Software {
+                encoder: name(*encoder),
+                reason: reason.clone(),
+            },
+            Choice::Unavailable { reason } => Status::Unavailable {
+                reason: reason.clone(),
+            },
         }
     }
 
@@ -131,9 +138,9 @@ impl Status {
     /// nothing new to say either; its summary line names the encoder anyway.
     pub fn software_announcement(&self, was: &Status) -> Option<String> {
         match self {
-            Status::Software { encoder, reason } if self != was => {
-                Some(format!("own backend: software H.264 encoding with {encoder}: {reason}"))
-            }
+            Status::Software { encoder, reason } if self != was => Some(format!(
+                "own backend: software H.264 encoding with {encoder}: {reason}"
+            )),
             _ => None,
         }
     }
@@ -169,7 +176,9 @@ pub fn check_loaded(
     match choice {
         Choice::Unavailable { reason } => Err(reason.clone()),
         Choice::Hardware { encoder, adapter } => {
-            let ranked = encoders.get(*encoder).map_or("the ranked encoder", |e| e.name.as_str());
+            let ranked = encoders
+                .get(*encoder)
+                .map_or("the ranked encoder", |e| e.name.as_str());
             if !loaded.hardware() {
                 return Ok((
                     Status::Software {
@@ -197,7 +206,13 @@ pub fn check_loaded(
             if loaded.hardware() {
                 Ok((Status::Ready { encoder: name }, None))
             } else {
-                Ok((Status::Software { encoder: name, reason: reason.clone() }, None))
+                Ok((
+                    Status::Software {
+                        encoder: name,
+                        reason: reason.clone(),
+                    },
+                    None,
+                ))
             }
         }
     }
@@ -226,20 +241,32 @@ mod tests {
 
     fn nvidia() -> (Vec<Adapter>, Vec<Encoder>) {
         (
-            vec![Adapter { name: "RTX".into(), vendor: VENDOR_NVIDIA, software: false }],
+            vec![Adapter {
+                name: "RTX".into(),
+                vendor: VENDOR_NVIDIA,
+                software: false,
+            }],
             vec![
                 Encoder {
                     name: "NVIDIA H.264 Encoder MFT".into(),
                     vendor: Some("VEN_10DE".into()),
                     hardware: true,
                 },
-                Encoder { name: "H264 Encoder MFT".into(), vendor: None, hardware: false },
+                Encoder {
+                    name: "H264 Encoder MFT".into(),
+                    vendor: None,
+                    hardware: false,
+                },
             ],
         )
     }
 
     fn loaded(name: &str, vendor: Option<&str>) -> Loaded {
-        Loaded { name: Some(name.into()), vendor: vendor.map(Into::into), url: None }
+        Loaded {
+            name: Some(name.into()),
+            vendor: vendor.map(Into::into),
+            url: None,
+        }
     }
 
     #[test]
@@ -253,7 +280,10 @@ mod tests {
             &loaded("NVIDIA H.264 Encoder MFT", Some("VEN_10DE")),
         )
         .unwrap();
-        assert_eq!(status.backend_name(), "own (ready: NVIDIA H.264 Encoder MFT [VEN_10DE])");
+        assert_eq!(
+            status.backend_name(),
+            "own (ready: NVIDIA H.264 Encoder MFT [VEN_10DE])"
+        );
         assert_eq!(warning, None);
     }
 
@@ -263,12 +293,26 @@ mod tests {
     fn software_loaded_in_place_of_hardware_is_surfaced_as_a_fallback() {
         let (adapters, encoders) = nvidia();
         let choice = select::rank(&adapters, &encoders);
-        let (status, _) =
-            check_loaded(&choice, &adapters, &encoders, &loaded("H264 Encoder MFT", None)).unwrap();
-        let Status::Software { encoder, reason } = &status else { panic!("{status:?}") };
+        let (status, _) = check_loaded(
+            &choice,
+            &adapters,
+            &encoders,
+            &loaded("H264 Encoder MFT", None),
+        )
+        .unwrap();
+        let Status::Software { encoder, reason } = &status else {
+            panic!("{status:?}")
+        };
         assert_eq!(encoder, "H264 Encoder MFT");
-        assert!(reason.contains("instead of the hardware encoder NVIDIA H.264"), "{reason}");
-        assert!(status.backend_name().starts_with("own (software encoding: H264 Encoder MFT"));
+        assert!(
+            reason.contains("instead of the hardware encoder NVIDIA H.264"),
+            "{reason}"
+        );
+        assert!(
+            status
+                .backend_name()
+                .starts_with("own (software encoding: H264 Encoder MFT")
+        );
     }
 
     #[test]
@@ -292,26 +336,38 @@ mod tests {
     fn a_nameless_software_encoder_is_named_for_what_it_is() {
         let (adapters, encoders) = nvidia();
         let choice = select::rank(&adapters, &encoders);
-        let (status, _) =
-            check_loaded(&choice, &adapters, &encoders, &Loaded::default()).unwrap();
+        let (status, _) = check_loaded(&choice, &adapters, &encoders, &Loaded::default()).unwrap();
         assert!(
-            status.backend_name().starts_with("own (software encoding: the software H.264 MFT"),
+            status
+                .backend_name()
+                .starts_with("own (software encoding: the software H.264 MFT"),
             "{status:?}"
         );
     }
 
     #[test]
     fn a_hardware_url_alone_counts_as_hardware() {
-        let found = Loaded { name: None, vendor: None, url: Some("AMDh264Encoder".into()) };
+        let found = Loaded {
+            name: None,
+            vendor: None,
+            url: Some("AMDh264Encoder".into()),
+        };
         assert!(found.hardware());
         assert!(!Loaded::default().hardware());
     }
 
     #[test]
     fn the_ranked_fallback_keeps_its_reason() {
-        let adapters = vec![Adapter { name: "Basic".into(), vendor: 0x1414, software: true }];
-        let encoders =
-            vec![Encoder { name: "H264 Encoder MFT".into(), vendor: None, hardware: false }];
+        let adapters = vec![Adapter {
+            name: "Basic".into(),
+            vendor: 0x1414,
+            software: true,
+        }];
+        let encoders = vec![Encoder {
+            name: "H264 Encoder MFT".into(),
+            vendor: None,
+            hardware: false,
+        }];
         let choice = select::rank(&adapters, &encoders);
         assert_eq!(
             Status::from_choice(&choice, &encoders),
@@ -320,8 +376,13 @@ mod tests {
                 reason: "no hardware GPU was found".into()
             }
         );
-        let (status, warning) =
-            check_loaded(&choice, &adapters, &encoders, &loaded("H264 Encoder MFT", None)).unwrap();
+        let (status, warning) = check_loaded(
+            &choice,
+            &adapters,
+            &encoders,
+            &loaded("H264 Encoder MFT", None),
+        )
+        .unwrap();
         assert_eq!(
             status.backend_name(),
             "own (software encoding: H264 Encoder MFT, because no hardware GPU was found)"
@@ -331,8 +392,13 @@ mod tests {
 
     #[test]
     fn unavailable_refuses_with_its_reason() {
-        let choice = Choice::Unavailable { reason: "nothing".into() };
-        assert_eq!(check_loaded(&choice, &[], &[], &Loaded::default()), Err("nothing".into()));
+        let choice = Choice::Unavailable {
+            reason: "nothing".into(),
+        };
+        assert_eq!(
+            check_loaded(&choice, &[], &[], &Loaded::default()),
+            Err("nothing".into())
+        );
         assert_eq!(
             Status::from_choice(&choice, &[]).backend_name(),
             "own (unavailable: nothing)"
@@ -343,11 +409,19 @@ mod tests {
     /// the notice lasts until an encoder bring-up says otherwise.
     #[test]
     fn the_software_notice_follows_the_encoder_and_ignores_idle() {
-        let software = Status::Software { encoder: "x".into(), reason: "y".into() };
-        let ready = Status::Ready { encoder: "x".into() };
+        let software = Status::Software {
+            encoder: "x".into(),
+            reason: "y".into(),
+        };
+        let ready = Status::Ready {
+            encoder: "x".into(),
+        };
         let unavailable = Status::Unavailable { reason: "z".into() };
         assert_eq!(software.software_encoding(None), Some("y".into()));
-        assert_eq!(software.software_encoding(Some("old".into())), Some("y".into()));
+        assert_eq!(
+            software.software_encoding(Some("old".into())),
+            Some("y".into())
+        );
         assert_eq!(ready.software_encoding(Some("y".into())), None);
         for was in [None, Some("y".to_string())] {
             assert_eq!(Status::Idle.software_encoding(was.clone()), was);
@@ -364,13 +438,21 @@ mod tests {
             reason: crate::recorder::own::select::FORCED_SOFTWARE_REASON.into(),
         };
         let reason = forced.software_encoding(None).unwrap();
-        assert!(forced.backend_name().ends_with(&format!("because {reason})")), "{reason}");
+        assert!(
+            forced
+                .backend_name()
+                .ends_with(&format!("because {reason})")),
+            "{reason}"
+        );
     }
 
     /// #296: one line per decision, not one per answer to the same question.
     #[test]
     fn a_software_fallback_is_announced_once_per_decision() {
-        let software = Status::Software { encoder: "MS".into(), reason: "forced".into() };
+        let software = Status::Software {
+            encoder: "MS".into(),
+            reason: "forced".into(),
+        };
         assert_eq!(
             software.software_announcement(&Status::Idle).as_deref(),
             Some("own backend: software H.264 encoding with MS: forced")
@@ -378,18 +460,36 @@ mod tests {
         // The second pre-warm, and the start after it: nothing new.
         assert_eq!(software.software_announcement(&software), None);
         // A different decision is announced.
-        let other = Status::Software { encoder: "MS".into(), reason: "no hardware GPU".into() };
+        let other = Status::Software {
+            encoder: "MS".into(),
+            reason: "no hardware GPU".into(),
+        };
         assert!(other.software_announcement(&software).is_some());
-        assert!(software.software_announcement(&Status::Ready { encoder: "NV".into() }).is_some());
+        assert!(
+            software
+                .software_announcement(&Status::Ready {
+                    encoder: "NV".into()
+                })
+                .is_some()
+        );
         // Hardware is never announced as software.
-        assert_eq!(Status::Ready { encoder: "NV".into() }.software_announcement(&Status::Idle), None);
+        assert_eq!(
+            Status::Ready {
+                encoder: "NV".into()
+            }
+            .software_announcement(&Status::Idle),
+            None
+        );
     }
 
     #[test]
     fn the_names_the_diagnostics_record() {
         assert_eq!(Status::Idle.backend_name(), "own (idle)");
         let (_, encoders) = nvidia();
-        let choice = Choice::Hardware { encoder: 0, adapter: 0 };
+        let choice = Choice::Hardware {
+            encoder: 0,
+            adapter: 0,
+        };
         assert_eq!(
             Status::from_choice(&choice, &encoders).backend_name(),
             "own (ready: NVIDIA H.264 Encoder MFT)"

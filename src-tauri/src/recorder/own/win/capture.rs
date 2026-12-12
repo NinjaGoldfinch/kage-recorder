@@ -19,23 +19,22 @@ use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
 use windows::Win32::Foundation::{E_NOTIMPL, HWND, POINT, RECT};
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    SetThreadDpiAwarenessContext,
-};
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Media::MediaFoundation::{
     IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult,
 };
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic};
 use windows::core::{HSTRING, IInspectable, Interface, Ref, implement};
 
 use super::device::Device;
@@ -93,7 +92,10 @@ fn texture_desc(width: u32, height: u32) -> D3D11_TEXTURE2D_DESC {
         MipLevels: 1,
         ArraySize: 1,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         // The video processor reads these as shader resources; render target
         // is what lets it treat them as a surface on some drivers.
@@ -162,7 +164,9 @@ impl Capture {
         // since makes this fail with an error, not misbehave.
         let item = unsafe { interop.CreateForWindow::<GraphicsCaptureItem>(window) }
             .map_err(|e| format!("CreateForWindow failed: {e}"))?;
-        let size = item.Size().map_err(|e| format!("the capture item has no size: {e}"))?;
+        let size = item
+            .Size()
+            .map_err(|e| format!("the capture item has no size: {e}"))?;
 
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &device.winrt,
@@ -174,10 +178,12 @@ impl Capture {
         let closed = Arc::new(AtomicBool::new(false));
         let flag = closed.clone();
         let closed_token = item
-            .Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
-                flag.store(true, Ordering::Release);
-                Ok(())
-            }))
+            .Closed(
+                &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                    flag.store(true, Ordering::Release);
+                    Ok(())
+                }),
+            )
             .map_err(|e| format!("could not watch for the window closing: {e}"))?;
         let session = pool
             .CreateCaptureSession(&item)
@@ -186,8 +192,19 @@ impl Capture {
         // The cursor is captured, so a VOD shows where the player was
         // pointing.
         let _ = session.SetIsCursorCaptureEnabled(true);
-        session.StartCapture().map_err(|e| format!("StartCapture failed: {e}"))?;
-        Ok(Capture { window, item, pool, session, pool_size: size, closed, closed_token, border })
+        session
+            .StartCapture()
+            .map_err(|e| format!("StartCapture failed: {e}"))?;
+        Ok(Capture {
+            window,
+            item,
+            pool,
+            session,
+            pool_size: size,
+            closed,
+            closed_token,
+            border,
+        })
     }
 
     /// The item's size when the capture started, which is what the encoder
@@ -247,9 +264,12 @@ impl Capture {
                 .map_err(|e| format!("could not resize the frame pool: {e}"))?;
             self.pool_size = content;
         }
-        let surface = frame.Surface().map_err(|e| format!("frame has no surface: {e}"))?;
-        let access: IDirect3DDxgiInterfaceAccess =
-            surface.cast().map_err(|e| format!("surface is not a DXGI interface: {e}"))?;
+        let surface = frame
+            .Surface()
+            .map_err(|e| format!("frame has no surface: {e}"))?;
+        let access: IDirect3DDxgiInterfaceAccess = surface
+            .cast()
+            .map_err(|e| format!("surface is not a DXGI interface: {e}"))?;
         // SAFETY: `access` is live; the texture is a new reference we own.
         let texture = unsafe { access.GetInterface::<ID3D11Texture2D>() }
             .map_err(|e| format!("could not reach the texture: {e}"))?;
@@ -332,7 +352,10 @@ pub fn window_rects(window: HWND) -> Option<(ScreenRect, ScreenRect)> {
     // SAFETY: `client` is a live, writable `RECT` for the call; a stale
     // handle fails the call rather than misbehaving.
     unsafe { GetClientRect(window, &mut client) }.ok()?;
-    let mut origin = POINT { x: client.left, y: client.top };
+    let mut origin = POINT {
+        x: client.left,
+        y: client.top,
+    };
     // SAFETY: `origin` is a live, writable `POINT` for the call; failure is
     // a zero return, not undefined behaviour.
     if !unsafe { ClientToScreen(window, &mut origin) }.as_bool() {
@@ -347,8 +370,12 @@ pub fn window_rects(window: HWND) -> Option<(ScreenRect, ScreenRect)> {
     let client = ScreenRect {
         left: origin.x,
         top: origin.y,
-        right: origin.x.saturating_add(client.right.saturating_sub(client.left)),
-        bottom: origin.y.saturating_add(client.bottom.saturating_sub(client.top)),
+        right: origin
+            .x
+            .saturating_add(client.right.saturating_sub(client.left)),
+        bottom: origin
+            .y
+            .saturating_add(client.bottom.saturating_sub(client.top)),
     };
     Some((window, client))
 }

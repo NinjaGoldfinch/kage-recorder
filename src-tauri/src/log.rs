@@ -325,7 +325,11 @@ impl Sink {
     fn open(dir: &Path, stem: &str) -> Option<Sink> {
         fs::create_dir_all(dir).ok()?;
         let path = dir.join(format!("{stem}.log"));
-        let file = OpenOptions::new().create(true).append(true).open(&path).ok()?;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()?;
         let written = file.metadata().map(|m| m.len()).unwrap_or(0);
         Some(Sink {
             path,
@@ -477,7 +481,10 @@ pub fn line_matches(
     {
         return false;
     }
-    if hidden_tags.iter().any(|t| t.eq_ignore_ascii_case(&parsed.tag)) {
+    if hidden_tags
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(&parsed.tag))
+    {
         return false;
     }
     if !search.is_empty() {
@@ -756,7 +763,11 @@ mod tests {
 
         let dir = temp_dir("global");
         let path = init(&dir, Process::Ui).expect("a fresh temp dir is writable");
-        assert_eq!(path, dir.join(Process::Ui.file_name()), "the UI process writes its own file");
+        assert_eq!(
+            path,
+            dir.join(Process::Ui.file_name()),
+            "the UI process writes its own file"
+        );
 
         write(Level::Error, "state_machine", "failed to stop recording");
         // Filtered out: `Debug` is off unless something asks for it.
@@ -774,7 +785,11 @@ mod tests {
         set_max_level(Level::Debug);
         write(Level::Debug, "live-poll", "a very chatty line");
         set_max_level(Level::Info);
-        assert!(fs::read_to_string(&path).unwrap().contains("a very chatty line"));
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("a very chatty line")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -786,7 +801,12 @@ mod tests {
     #[cfg(feature = "devtools")]
     #[test]
     fn a_formatted_line_parses_back_into_its_parts() {
-        let line = format_line(0, Level::Warn, "live-poll", "endpoint stopped responding: boom");
+        let line = format_line(
+            0,
+            Level::Warn,
+            "live-poll",
+            "endpoint stopped responding: boom",
+        );
         let parsed = parse_line(&line);
         assert_eq!(
             parsed,
@@ -912,12 +932,20 @@ mod tests {
     #[test]
     fn each_build_and_process_writes_a_file_of_its_own() {
         let expected = if cfg!(feature = "devtools") {
-            ["ui-devtools.log", "daemon-devtools.log", "worker-devtools.log"]
+            [
+                "ui-devtools.log",
+                "daemon-devtools.log",
+                "worker-devtools.log",
+            ]
         } else {
             ["ui.log", "daemon.log", "worker.log"]
         };
         assert_eq!(
-            [Process::Ui.file_name(), Process::Daemon.file_name(), Process::Worker.file_name()],
+            [
+                Process::Ui.file_name(),
+                Process::Daemon.file_name(),
+                Process::Worker.file_name()
+            ],
             expected
         );
     }

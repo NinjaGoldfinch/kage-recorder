@@ -1,6 +1,6 @@
 mod audio_tracks;
-mod capture_check;
 mod backfill;
+mod capture_check;
 mod catch_up;
 mod cloud;
 mod contract;
@@ -27,12 +27,12 @@ pub mod launch;
 /// branch and the process-level test in `tests/capture_worker.rs`. A single
 /// named re-export rather than making `recorder` public.
 pub use recorder::own::worker as capture_worker;
-mod notify;
 mod lcu;
 mod live_client;
 mod log;
 mod match_summary;
 mod mp4;
+mod notify;
 mod probe;
 mod recorder;
 mod retention;
@@ -140,10 +140,14 @@ fn ffmpeg_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn which_ffmpeg() -> Option<std::path::PathBuf> {
-    ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
-        .into_iter()
-        .map(std::path::PathBuf::from)
-        .find(|p| p.exists())
+    [
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+    ]
+    .into_iter()
+    .map(std::path::PathBuf::from)
+    .find(|p| p.exists())
 }
 
 /// An ffmpeg invocation that does not flash a console window.
@@ -225,7 +229,10 @@ async fn rpc(
 /// it did. What finalizes a recording is the daemon, on its own way out.
 #[tauri::command]
 fn exit_ui(app: tauri::AppHandle) {
-    info!("launch", "the window process is exiting; the recorder was handled separately");
+    info!(
+        "launch",
+        "the window process is exiting; the recorder was handled separately"
+    );
     // `exit` rather than closing the last window: `RunEvent::ExitRequested`
     // vetoes `code: None`, which is what keeps a closed window from ending the
     // process, and an explicit exit arrives as `Some(_)` and is let through.
@@ -237,7 +244,6 @@ fn open_recordings_folder(state: tauri::State<AppState>) -> Result<(), String> {
     std::fs::create_dir_all(&state.recordings_dir).map_err(|e| e.to_string())?;
     tauri_plugin_opener::open_path(&state.recordings_dir, None::<&str>).map_err(|e| e.to_string())
 }
-
 
 // **No `Autostart` here since #151.** `PluginAutostart` lived at this point
 // and wrapped `tauri-plugin-autostart`, which needs an `AppHandle`. It was
@@ -287,7 +293,10 @@ fn record_update_result(app: &tauri::AppHandle, found: update::CheckResult) {
                 CONTRACT_EVENT,
                 &contract::events::Event::UpdateStatus { status },
             ) {
-                warn!("update", "failed to emit the update-status contract event: {e}");
+                warn!(
+                    "update",
+                    "failed to emit the update-status contract event: {e}"
+                );
             }
         }
         // The `update-status-changed` ping above has already gone out, so a
@@ -306,7 +315,9 @@ fn record_update_result(app: &tauri::AppHandle, found: update::CheckResult) {
 /// the conservative channel is the right answer to "we could not tell", and
 /// the alternative is an install that stops checking because its preferences
 /// table hiccuped.
-fn updater_for_channel(app: &tauri::AppHandle) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
+fn updater_for_channel(
+    app: &tauri::AppHandle,
+) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
     use tauri_plugin_updater::UpdaterExt;
 
     let channel = {
@@ -323,8 +334,10 @@ fn updater_for_channel(app: &tauri::AppHandle) -> tauri_plugin_updater::Result<t
         update::Channel::Stable => app.updater(),
         update::Channel::Alpha => app
             .updater_builder()
-            .endpoints(vec![tauri::Url::parse(update::ALPHA_ENDPOINT)
-                .expect("ALPHA_ENDPOINT is a literal and is unit-tested as a URL")])?
+            .endpoints(vec![
+                tauri::Url::parse(update::ALPHA_ENDPOINT)
+                    .expect("ALPHA_ENDPOINT is a literal and is unit-tested as a URL"),
+            ])?
             .build(),
     }
 }
@@ -369,10 +382,7 @@ async fn run_update_install(app: tauri::AppHandle) {
     let finalized = tauri::async_runtime::spawn_blocking(move || {
         let (supervisor, recorder) = {
             let state = prep_app.state::<AppState>();
-            (
-                Arc::clone(&state.supervisor),
-                Arc::clone(&state.recorder),
-            )
+            (Arc::clone(&state.supervisor), Arc::clone(&state.recorder))
         };
         let finalized = supervisor.finalize_for_shutdown();
 
@@ -424,9 +434,7 @@ async fn run_update_install(app: tauri::AppHandle) {
             Err(e) => {
                 record_update_result(
                     &app,
-                    update::CheckResult::Failed(format!(
-                        "Could not install the update: {e}"
-                    )),
+                    update::CheckResult::Failed(format!("Could not install the update: {e}")),
                 );
                 return;
             }
@@ -594,7 +602,9 @@ pub fn run() {
         },
         Err(e) => eprintln!("[log] no app data directory, so no log file: {e}"),
     }
-    info!("launch", "the window process is starting ({mode:?}): Kage {} ({} build), pid {}",
+    info!(
+        "launch",
+        "the window process is starting ({mode:?}): Kage {} ({} build), pid {}",
         env!("CARGO_PKG_VERSION"),
         daemon::rpc::BUILD,
         std::process::id()
@@ -713,7 +723,11 @@ pub fn run() {
                 // without the library), so print something actionable and
                 // leave quietly.
                 Err(e @ db::DbError::SchemaTooNew { .. }) => {
-                    error!("db", "cannot open the VOD library at {}: {e}", db_path.display());
+                    error!(
+                        "db",
+                        "cannot open the VOD library at {}: {e}",
+                        db_path.display()
+                    );
                     // Kept as a console write on top of the log line: this
                     // is a wall of actionable prose aimed at a person in a
                     // terminal, not a log entry.
@@ -730,7 +744,11 @@ pub fn run() {
                     std::process::exit(1);
                 }
                 Err(e) => {
-                    error!("db", "cannot open the VOD library at {}: {e}", db_path.display());
+                    error!(
+                        "db",
+                        "cannot open the VOD library at {}: {e}",
+                        db_path.display()
+                    );
                     std::process::exit(1);
                 }
             });
@@ -919,9 +937,11 @@ pub fn run() {
             // recorder keeps running in the tray, which is the entire point.
             // An explicit `AppHandle::exit` arrives as `Some(_)` and is
             // allowed through, which is how the tray's Quit gets out.
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
                 api.prevent_exit();
             }
         });
 }
-

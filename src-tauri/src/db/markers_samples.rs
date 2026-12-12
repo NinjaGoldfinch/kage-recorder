@@ -1,7 +1,7 @@
 //! Markers and samples: the row types, and the queries behind them.
 
 use super::{Db, DbError};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 #[derive(Debug, Clone)]
@@ -277,7 +277,10 @@ impl Db {
 /// before game time ever advanced, were resolved against a 1:1 fallback and
 /// need the final answer. Re-inserting is how they get it.
 pub(super) fn delete_markers_in(conn: &Connection, recording_id: i64) -> Result<(), DbError> {
-    conn.execute("DELETE FROM markers WHERE recording_id = ?1", [recording_id])?;
+    conn.execute(
+        "DELETE FROM markers WHERE recording_id = ?1",
+        [recording_id],
+    )?;
     Ok(())
 }
 
@@ -285,7 +288,10 @@ pub(super) fn delete_markers_in(conn: &Connection, recording_id: i64) -> Result<
 /// `delete_markers_in`, for the identical reason: the samples written during
 /// the game were resolved against whatever alignment was known then.
 pub(super) fn delete_samples_in(conn: &Connection, recording_id: i64) -> Result<(), DbError> {
-    conn.execute("DELETE FROM samples WHERE recording_id = ?1", [recording_id])?;
+    conn.execute(
+        "DELETE FROM samples WHERE recording_id = ?1",
+        [recording_id],
+    )?;
     Ok(())
 }
 

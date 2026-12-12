@@ -2,22 +2,24 @@
 //! network, no clock: the time is a number the test passes.
 
 use super::*;
-use crate::cloud::account::{Account, API_BASE_KEY};
-use crate::cloud::transfer::fake::{me, reply, vod as listed, Fake, Pages, Req};
+use crate::cloud::account::{API_BASE_KEY, Account};
 use crate::cloud::report::Report;
 use crate::cloud::transfer::Timing;
+use crate::cloud::transfer::fake::{Fake, Pages, Req, me, reply, vod as listed};
 use crate::db::Db;
+use UploadState::*;
 use serde_json::json;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use UploadState::*;
 
 const T: i64 = 1_000_000;
 
 async fn within<T>(work: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(30), work).await.expect("timed out")
+    tokio::time::timeout(Duration::from_secs(30), work)
+        .await
+        .expect("timed out")
 }
 
 // ---------------------------------------------------------------- reconcile
@@ -37,13 +39,22 @@ fn listing(vods: Vec<Vod>) -> Listing {
     Listing {
         vods,
         plan: plan_of(1000, 500),
-        usage: CloudUsage { used_bytes: 0, reserved_bytes: 0, vod_count: 0 },
+        usage: CloudUsage {
+            used_bytes: 0,
+            reserved_bytes: 0,
+            vod_count: 0,
+        },
         started_at: T,
     }
 }
 
 fn vod(id: &str, client: &str, status: VodStatus, review_is_null: bool) -> Vod {
-    Vod { id: id.into(), client_vod_id: client.into(), status, review_is_null }
+    Vod {
+        id: id.into(),
+        client_vod_id: client.into(),
+        status,
+        review_is_null,
+    }
 }
 
 fn row(id: i64, state: UploadState, done_at: Option<i64>) -> Local {
@@ -66,13 +77,31 @@ fn the_table_one_state_against_one_cloud_shape() {
     let shapes: Vec<(&str, Vec<Vod>)> = vec![
         ("ready, review null", vec![vod("V1", "c1", Ready, true)]),
         ("ready, review set", vec![vod("V1", "c1", Ready, false)]),
-        ("uploading", vec![vod("V1", "c1", VodStatus::Uploading, true)]),
-        ("failed only", vec![vod("V1", "c1", VodStatus::Failed, true)]),
+        (
+            "uploading",
+            vec![vod("V1", "c1", VodStatus::Uploading, true)],
+        ),
+        (
+            "failed only",
+            vec![vod("V1", "c1", VodStatus::Failed, true)],
+        ),
         ("deleting", vec![vod("V1", "c1", Deleting, true)]),
         ("absent", vec![vod("V9", "other", Ready, true)]),
         ("unknown status", vec![vod("V1", "c1", Unknown, true)]),
-        ("failed and ready", vec![vod("V0", "c1", VodStatus::Failed, true), vod("V1", "c1", Ready, true)]),
-        ("deleting and unknown", vec![vod("V0", "c1", Deleting, true), vod("V1", "c1", Unknown, true)]),
+        (
+            "failed and ready",
+            vec![
+                vod("V0", "c1", VodStatus::Failed, true),
+                vod("V1", "c1", Ready, true),
+            ],
+        ),
+        (
+            "deleting and unknown",
+            vec![
+                vod("V0", "c1", Deleting, true),
+                vod("V1", "c1", Unknown, true),
+            ],
+        ),
     ];
     let done_before = Some(T - 1);
     // (state, done_at, expected per shape)
@@ -136,7 +165,11 @@ fn the_table_one_state_against_one_cloud_shape() {
     for (state, done_at, expected) in cases {
         for ((shape, vods), want) in shapes.iter().zip(expected) {
             let got = reconcile(&listing(vods.clone()), &[row(1, state, done_at)], &[]);
-            assert_eq!(got, want.into_iter().collect::<Vec<_>>(), "{state:?} against {shape}");
+            assert_eq!(
+                got,
+                want.into_iter().collect::<Vec<_>>(),
+                "{state:?} against {shape}"
+            );
         }
     }
 }
@@ -162,8 +195,16 @@ fn a_review_is_not_sent_for_a_row_done_since_the_listing_began() {
 
 #[test]
 fn a_busy_row_is_left_to_its_run() {
-    let ready = listing(vec![vod("V1", "c1", Ready, true), vod("V2", "c2", Ready, true)]);
-    let rows = [row(1, Uploading, None), row(2, Uploading, None), row(3, Done, Some(T - 1)), row(4, OverQuota, None)];
+    let ready = listing(vec![
+        vod("V1", "c1", Ready, true),
+        vod("V2", "c2", Ready, true),
+    ]);
+    let rows = [
+        row(1, Uploading, None),
+        row(2, Uploading, None),
+        row(3, Done, Some(T - 1)),
+        row(4, OverQuota, None),
+    ];
     assert_eq!(
         reconcile(&ready, &rows, &[1, 3, 4]),
         vec![Change::MarkDone(2)],
@@ -176,36 +217,67 @@ fn a_vod_with_another_id_than_the_rows_is_not_acted_on() {
     let ready = listing(vec![vod("V2", "c1", Ready, true)]);
     let mut own = row(1, Uploading, None);
     own.vod_id = Some("V1".into());
-    assert_eq!(reconcile(&ready, &[own.clone()], &[]), vec![Change::Mismatch { recording_id: 1, listed: "V2".into() }]);
+    assert_eq!(
+        reconcile(&ready, &[own.clone()], &[]),
+        vec![Change::Mismatch {
+            recording_id: 1,
+            listed: "V2".into()
+        }]
+    );
     own.state = Done;
     own.done_at = Some(T - 1);
-    assert_eq!(reconcile(&ready, &[own.clone()], &[]), vec![Change::Mismatch { recording_id: 1, listed: "V2".into() }]);
+    assert_eq!(
+        reconcile(&ready, &[own.clone()], &[]),
+        vec![Change::Mismatch {
+            recording_id: 1,
+            listed: "V2".into()
+        }]
+    );
     // The same id, or none held, is acted on.
     own.vod_id = Some("V2".into());
-    assert_eq!(reconcile(&ready, &[own.clone()], &[]), vec![Change::SendReview(1)]);
+    assert_eq!(
+        reconcile(&ready, &[own.clone()], &[]),
+        vec![Change::SendReview(1)]
+    );
     own.vod_id = None;
     assert_eq!(reconcile(&ready, &[own], &[]), vec![Change::SendReview(1)]);
 }
 
 #[test]
 fn a_vod_with_no_row_does_nothing() {
-    assert_eq!(reconcile(&listing(vec![vod("V1", "c1", Ready, true)]), &[], &[]), vec![]);
+    assert_eq!(
+        reconcile(&listing(vec![vod("V1", "c1", Ready, true)]), &[], &[]),
+        vec![]
+    );
 }
 
 #[test]
 fn the_ready_vod_wins_over_an_uploading_one_for_the_same_client_id() {
-    let l = listing(vec![vod("V0", "c1", VodStatus::Uploading, true), vod("V1", "c1", Ready, true)]);
-    assert_eq!(reconcile(&l, &[row(1, Uploading, None)], &[]), vec![Change::MarkDone(1)]);
+    let l = listing(vec![
+        vod("V0", "c1", VodStatus::Uploading, true),
+        vod("V1", "c1", Ready, true),
+    ]);
+    assert_eq!(
+        reconcile(&l, &[row(1, Uploading, None)], &[]),
+        vec![Change::MarkDone(1)]
+    );
 }
 
 fn over(id: i64, bytes: i64) -> Local {
-    Local { source_bytes: bytes, ..row(id, OverQuota, None) }
+    Local {
+        source_bytes: bytes,
+        ..row(id, OverQuota, None)
+    }
 }
 
 fn with_room(quota: i64, used: i64, reserved: i64, max_vod: i64) -> Listing {
     Listing {
         plan: plan_of(quota, max_vod),
-        usage: CloudUsage { used_bytes: used, reserved_bytes: reserved, vod_count: 0 },
+        usage: CloudUsage {
+            used_bytes: used,
+            reserved_bytes: reserved,
+            vod_count: 0,
+        },
         ..listing(vec![])
     }
 }
@@ -215,27 +287,45 @@ fn over_quota_rows_take_the_room_oldest_first() {
     let l = with_room(1000, 300, 100, 1000); // room 600
     let rows = [over(1, 400), over(2, 300), over(3, 200), over(4, 100)];
     // 400 fits (200 left); 300 does not; 200 fits (0 left); 100 does not.
-    assert_eq!(reconcile(&l, &rows, &[]), vec![Change::Requeue(1), Change::Requeue(3)]);
+    assert_eq!(
+        reconcile(&l, &rows, &[]),
+        vec![Change::Requeue(1), Change::Requeue(3)]
+    );
 }
 
 #[test]
 fn a_row_that_does_not_fit_leaves_room_for_a_smaller_one_after_it() {
     let l = with_room(1000, 500, 0, 1000);
-    assert_eq!(reconcile(&l, &[over(1, 800), over(2, 500)], &[]), vec![Change::Requeue(2)]);
+    assert_eq!(
+        reconcile(&l, &[over(1, 800), over(2, 500)], &[]),
+        vec![Change::Requeue(2)]
+    );
 }
 
 #[test]
 fn no_room_or_less_than_none_requeues_nothing() {
     let rows = [over(1, 1), over(2, 100)];
-    assert_eq!(reconcile(&with_room(1000, 1000, 0, 1000), &rows, &[]), vec![]);
-    assert_eq!(reconcile(&with_room(1000, 900, 300, 1000), &rows, &[]), vec![]);
-    assert_eq!(reconcile(&with_room(1000, i64::MAX, i64::MAX, 1000), &rows, &[]), vec![]);
+    assert_eq!(
+        reconcile(&with_room(1000, 1000, 0, 1000), &rows, &[]),
+        vec![]
+    );
+    assert_eq!(
+        reconcile(&with_room(1000, 900, 300, 1000), &rows, &[]),
+        vec![]
+    );
+    assert_eq!(
+        reconcile(&with_room(1000, i64::MAX, i64::MAX, 1000), &rows, &[]),
+        vec![]
+    );
 }
 
 #[test]
 fn a_row_larger_than_the_plans_vod_limit_is_never_queued_again() {
     let l = with_room(10_000, 0, 0, 500);
-    assert_eq!(reconcile(&l, &[over(1, 501), over(2, 500)], &[]), vec![Change::Requeue(2)]);
+    assert_eq!(
+        reconcile(&l, &[over(1, 501), over(2, 500)], &[]),
+        vec![Change::Requeue(2)]
+    );
 }
 
 // --------------------------------------------------------------------- when
@@ -256,7 +346,13 @@ fn base() -> Inputs<'static> {
 
 #[test]
 fn a_sync_starts_when_asked_for_or_when_the_timer_is_up() {
-    assert_eq!(when(&Inputs { requested: true, ..base() }), When::Start);
+    assert_eq!(
+        when(&Inputs {
+            requested: true,
+            ..base()
+        }),
+        When::Start
+    );
     assert_eq!(when(&Inputs { now: 500, ..base() }), When::Start);
     assert_eq!(when(&Inputs { now: 900, ..base() }), When::Start);
     assert_eq!(when(&base()), When::WakeAt(500));
@@ -264,36 +360,136 @@ fn a_sync_starts_when_asked_for_or_when_the_timer_is_up() {
 
 #[test]
 fn a_servers_wait_holds_a_sync_until_the_later_of_it_and_the_timer() {
-    assert_eq!(when(&Inputs { requested: true, not_before: 300, ..base() }), When::WakeAt(300));
-    assert_eq!(when(&Inputs { requested: true, not_before: 300, now: 300, ..base() }), When::Start);
-    assert_eq!(when(&Inputs { not_before: 300, ..base() }), When::WakeAt(500));
-    assert_eq!(when(&Inputs { not_before: 800, now: 600, ..base() }), When::WakeAt(800));
-    assert_eq!(when(&Inputs { not_before: 800, now: 800, ..base() }), When::Start);
+    assert_eq!(
+        when(&Inputs {
+            requested: true,
+            not_before: 300,
+            ..base()
+        }),
+        When::WakeAt(300)
+    );
+    assert_eq!(
+        when(&Inputs {
+            requested: true,
+            not_before: 300,
+            now: 300,
+            ..base()
+        }),
+        When::Start
+    );
+    assert_eq!(
+        when(&Inputs {
+            not_before: 300,
+            ..base()
+        }),
+        When::WakeAt(500)
+    );
+    assert_eq!(
+        when(&Inputs {
+            not_before: 800,
+            now: 600,
+            ..base()
+        }),
+        When::WakeAt(800)
+    );
+    assert_eq!(
+        when(&Inputs {
+            not_before: 800,
+            now: 800,
+            ..base()
+        }),
+        When::Start
+    );
 }
 
 #[test]
 fn nothing_starts_unlinked_before_ready_when_too_old_or_in_a_game() {
     use crate::lcu::GameflowPhase as P;
-    let due = Inputs { requested: true, now: 900, ..base() };
-    assert_eq!(when(&Inputs { linked: false, ..due }), When::Idle);
-    assert_eq!(when(&Inputs { ready: false, ..due }), When::Idle);
-    assert_eq!(when(&Inputs { client_too_old: true, ..due }), When::Idle);
-    for game in [P::ChampSelect, P::GameStart, P::InProgress, P::Reconnect, P::WaitingForStats] {
-        assert_eq!(when(&Inputs { phase: Some(&game), ..due }), When::Idle, "{game:?}");
+    let due = Inputs {
+        requested: true,
+        now: 900,
+        ..base()
+    };
+    assert_eq!(
+        when(&Inputs {
+            linked: false,
+            ..due
+        }),
+        When::Idle
+    );
+    assert_eq!(
+        when(&Inputs {
+            ready: false,
+            ..due
+        }),
+        When::Idle
+    );
+    assert_eq!(
+        when(&Inputs {
+            client_too_old: true,
+            ..due
+        }),
+        When::Idle
+    );
+    for game in [
+        P::ChampSelect,
+        P::GameStart,
+        P::InProgress,
+        P::Reconnect,
+        P::WaitingForStats,
+    ] {
+        assert_eq!(
+            when(&Inputs {
+                phase: Some(&game),
+                ..due
+            }),
+            When::Idle,
+            "{game:?}"
+        );
     }
     for calm in [P::Lobby, P::EndOfGame, P::None] {
-        assert_eq!(when(&Inputs { phase: Some(&calm), ..due }), When::Start, "{calm:?}");
+        assert_eq!(
+            when(&Inputs {
+                phase: Some(&calm),
+                ..due
+            }),
+            When::Start,
+            "{calm:?}"
+        );
     }
 }
 
 #[test]
 fn a_sync_in_flight_runs_on_and_is_stopped_by_a_game_or_a_refusal() {
     use crate::lcu::GameflowPhase as P;
-    let running = Inputs { in_flight: true, requested: true, now: 900, ..base() };
+    let running = Inputs {
+        in_flight: true,
+        requested: true,
+        now: 900,
+        ..base()
+    };
     assert_eq!(when(&running), When::Idle);
-    assert_eq!(when(&Inputs { phase: Some(&P::InProgress), ..running }), When::Stop);
-    assert_eq!(when(&Inputs { linked: false, ..running }), When::Stop);
-    assert_eq!(when(&Inputs { client_too_old: true, ..running }), When::Stop);
+    assert_eq!(
+        when(&Inputs {
+            phase: Some(&P::InProgress),
+            ..running
+        }),
+        When::Stop
+    );
+    assert_eq!(
+        when(&Inputs {
+            linked: false,
+            ..running
+        }),
+        When::Stop
+    );
+    assert_eq!(
+        when(&Inputs {
+            client_too_old: true,
+            ..running
+        }),
+        When::Stop
+    );
 }
 
 // -------------------------------------------------------------------- fetch
@@ -310,14 +506,21 @@ struct Env {
 type Handler = dyn Fn(&Req) -> crate::cloud::transfer::fake::Reply + Send + Sync;
 
 impl Env {
-    async fn new(handler: impl Fn(&Req) -> crate::cloud::transfer::fake::Reply + Send + Sync + 'static) -> Env {
+    async fn new(
+        handler: impl Fn(&Req) -> crate::cloud::transfer::fake::Reply + Send + Sync + 'static,
+    ) -> Env {
         let handler: Arc<Handler> = Arc::new(handler);
         let fake = Fake::start(move |_| move |req: &Req| handler(req)).await;
         let db = Arc::new(Db::open_temporary().unwrap());
         db.set_ui_pref(API_BASE_KEY, &fake.base).unwrap();
         let account = Account::new();
         account.link_for_test(&fake.base, TOKEN);
-        Env { db, account: Arc::new(account), fake, clock: Arc::new(AtomicI64::new(T)) }
+        Env {
+            db,
+            account: Arc::new(account),
+            fake,
+            clock: Arc::new(AtomicI64::new(T)),
+        }
     }
 
     async fn paged(pages: Pages) -> Env {
@@ -332,13 +535,24 @@ impl Env {
     async fn fetch(&self) -> Fetched {
         let clock = Arc::clone(&self.clock);
         let now = move || clock.load(Ordering::SeqCst);
-        let ctx = Ctx { account: &self.account, db: &self.db, now: &now, timing: Timing::default(), report: &Report::silent() };
+        let ctx = Ctx {
+            account: &self.account,
+            db: &self.db,
+            now: &now,
+            timing: Timing::default(),
+            report: &Report::silent(),
+        };
         fetch(&ctx).await
     }
 }
 
 fn page(ids: &[&str], next: Option<&str>) -> (Vec<serde_json::Value>, Option<String>) {
-    (ids.iter().map(|id| listed(id, &format!("c-{id}"), "ready", true)).collect(), next.map(str::to_string))
+    (
+        ids.iter()
+            .map(|id| listed(id, &format!("c-{id}"), "ready", true))
+            .collect(),
+        next.map(str::to_string),
+    )
 }
 
 fn incomplete(f: &Fetched) -> bool {
@@ -355,12 +569,25 @@ async fn every_page_is_read_though_the_first_is_short() {
             page(&[], None),
         ]);
         let env = Env::paged(pages).await;
-        let Fetched::Complete(got) = env.fetch().await else { panic!("not complete") };
+        let Fetched::Complete(got) = env.fetch().await else {
+            panic!("not complete")
+        };
         let ids: Vec<_> = got.vods.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(ids, vec!["A", "B", "C"]);
         assert_eq!(got.started_at, T);
-        assert_eq!((got.plan.quota_bytes, got.usage.used_bytes, got.usage.reserved_bytes), (1000, 10, 5));
-        assert!(got.vods.iter().all(|v| !v.review_is_null && v.status == Ready));
+        assert_eq!(
+            (
+                got.plan.quota_bytes,
+                got.usage.used_bytes,
+                got.usage.reserved_bytes
+            ),
+            (1000, 10, 5)
+        );
+        assert!(
+            got.vods
+                .iter()
+                .all(|v| !v.review_is_null && v.status == Ready)
+        );
         // The limit on each call, and the cursor sent back exactly, encoded.
         assert_eq!(
             Pages::asked(&env.fake),
@@ -371,7 +598,10 @@ async fn every_page_is_read_though_the_first_is_short() {
             ]
         );
         let raw = env.fake.calls("GET", "/v1/vods")[1].path.clone();
-        assert!(raw.contains("cursor=cur%2F%2B%3D+%26") || raw.contains("cursor=cur%2F%2B%3D%20%26"), "{raw}");
+        assert!(
+            raw.contains("cursor=cur%2F%2B%3D+%26") || raw.contains("cursor=cur%2F%2B%3D%20%26"),
+            "{raw}"
+        );
     })
     .await;
 }
@@ -392,7 +622,10 @@ async fn a_failing_later_page_is_incomplete() {
         assert!(incomplete(&failing.fetch().await));
         // A cursor the server never handed out is a 404.
         let env = Env::paged(Pages(vec![page(&["A"], Some("c1"))])).await;
-        assert!(incomplete(&env.fetch().await), "a cursor the server does not know");
+        assert!(
+            incomplete(&env.fetch().await),
+            "a cursor the server does not know"
+        );
     })
     .await;
 }
@@ -400,7 +633,13 @@ async fn a_failing_later_page_is_incomplete() {
 #[tokio::test]
 async fn a_401_is_incomplete_and_unlinks_once() {
     within(async {
-        let env = Env::new(|_| reply(401, r#"{"error":{"code":"UNAUTHORIZED","message":"no","requestId":"r"}}"#)).await;
+        let env = Env::new(|_| {
+            reply(
+                401,
+                r#"{"error":{"code":"UNAUTHORIZED","message":"no","requestId":"r"}}"#,
+            )
+        })
+        .await;
         assert!(incomplete(&env.fetch().await));
         assert!(matches!(env.account.link(), Ok(None)));
         assert_eq!(env.fake.requests().len(), 1);
@@ -412,7 +651,8 @@ async fn a_401_is_incomplete_and_unlinks_once() {
 async fn a_429_gives_the_wait_or_none() {
     within(async {
         let limited = |retry: Option<u64>| {
-            let mut e = json!({ "error": { "code": "RATE_LIMITED", "message": "slow", "requestId": "r" } });
+            let mut e =
+                json!({ "error": { "code": "RATE_LIMITED", "message": "slow", "requestId": "r" } });
             if let Some(s) = retry {
                 e["error"]["retryAfter"] = json!(s);
             }
@@ -433,7 +673,13 @@ async fn a_429_gives_the_wait_or_none() {
         // On the listing, after a good `/v1/me`.
         let env = Env::new({
             let body = limited(Some(5));
-            move |req| if req.path.starts_with("/v1/me") { reply(200, &me(1, 0, 0).to_string()) } else { reply(429, &body) }
+            move |req| {
+                if req.path.starts_with("/v1/me") {
+                    reply(200, &me(1, 0, 0).to_string())
+                } else {
+                    reply(429, &body)
+                }
+            }
         })
         .await;
         assert!(matches!(env.fetch().await, Fetched::RateLimited(Some(5))));
@@ -444,13 +690,22 @@ async fn a_429_gives_the_wait_or_none() {
 #[tokio::test]
 async fn a_426_is_the_client_being_too_old() {
     within(async {
-        let env = Env::new(|_| reply(426, r#"{"error":{"code":"CLIENT_TOO_OLD","message":"old","requestId":"r"}}"#)).await;
+        let env = Env::new(|_| {
+            reply(
+                426,
+                r#"{"error":{"code":"CLIENT_TOO_OLD","message":"old","requestId":"r"}}"#,
+            )
+        })
+        .await;
         assert!(matches!(env.fetch().await, Fetched::ClientTooOld));
         let env = Env::new(|req| {
             if req.path.starts_with("/v1/me") {
                 reply(200, &me(1, 0, 0).to_string())
             } else {
-                reply(426, r#"{"error":{"code":"CLIENT_TOO_OLD","message":"old","requestId":"r"}}"#)
+                reply(
+                    426,
+                    r#"{"error":{"code":"CLIENT_TOO_OLD","message":"old","requestId":"r"}}"#,
+                )
             }
         })
         .await;
@@ -504,7 +759,9 @@ async fn an_account_unlinked_or_replaced_during_a_page_is_incomplete() {
 async fn an_unlinked_account_or_a_changed_address_makes_no_call() {
     within(async {
         let env = Env::paged(Pages(vec![page(&["A"], None)])).await;
-        env.db.set_ui_pref(API_BASE_KEY, "http://127.0.0.1:1").unwrap();
+        env.db
+            .set_ui_pref(API_BASE_KEY, "http://127.0.0.1:1")
+            .unwrap();
         assert!(incomplete(&env.fetch().await));
         assert!(env.fake.requests().is_empty());
 
@@ -535,12 +792,17 @@ async fn a_repeated_cursor_or_too_many_pages_is_incomplete() {
             _ => {
                 let mut n = counter.lock().unwrap();
                 *n += 1;
-                reply(200, &json!({ "vods": [], "nextCursor": format!("c{n}") }).to_string())
+                reply(
+                    200,
+                    &json!({ "vods": [], "nextCursor": format!("c{n}") }).to_string(),
+                )
             }
         })
         .await;
         let got = env.fetch().await;
-        let Fetched::Incomplete(why) = got else { panic!("not incomplete") };
+        let Fetched::Incomplete(why) = got else {
+            panic!("not incomplete")
+        };
         assert!(why.contains(&MAX_PAGES.to_string()), "{why}");
         assert_eq!(env.fake.calls("GET", "/v1/vods").len(), MAX_PAGES);
     })
@@ -604,15 +866,24 @@ async fn a_missing_review_key_is_not_a_null_review() {
             }
         })
         .await;
-        let Fetched::Complete(got) = env.fetch().await else { panic!("not complete") };
+        let Fetched::Complete(got) = env.fetch().await else {
+            panic!("not complete")
+        };
         assert_eq!(
-            got.vods.iter().map(|v| (v.review_is_null, v.status)).collect::<Vec<_>>(),
+            got.vods
+                .iter()
+                .map(|v| (v.review_is_null, v.status))
+                .collect::<Vec<_>>(),
             vec![(false, Ready), (true, Ready), (false, Unknown)]
         );
         let l = got;
         let mut r1 = row(1, Done, Some(T - 1));
         r1.client_vod_id = "c1".into();
-        assert_eq!(reconcile(&l, &[r1], &[]), vec![], "no review key: nothing is sent");
+        assert_eq!(
+            reconcile(&l, &[r1], &[]),
+            vec![],
+            "no review key: nothing is sent"
+        );
     })
     .await;
 }

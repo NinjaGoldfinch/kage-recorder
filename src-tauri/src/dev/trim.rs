@@ -13,12 +13,9 @@
 //! trim does (`trim::TailEvidence`, #305): a recording from before they said
 //! how its polls ended is not known to end in post-game, and keeps its end.
 
-use crate::trim::{trim_recording, TrimReport, Trimmed};
+use crate::trim::{TrimReport, Trimmed, trim_recording};
 
-pub fn dev_trim_lead_in(
-    ctx: &crate::core::Ctx,
-    recording_id: i64,
-) -> Result<TrimReport, String> {
+pub fn dev_trim_lead_in(ctx: &crate::core::Ctx, recording_id: i64) -> Result<TrimReport, String> {
     let ffmpeg = ctx
         .ffmpeg
         .as_deref()

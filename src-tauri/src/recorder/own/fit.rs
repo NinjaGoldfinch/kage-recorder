@@ -38,7 +38,10 @@ impl Size {
 
     /// A WGC `SizeInt32`'s two fields; a negative one is no size at all.
     pub fn from_i32(width: i32, height: i32) -> Size {
-        Size { width: width.max(0) as u32, height: height.max(0) as u32 }
+        Size {
+            width: width.max(0) as u32,
+            height: height.max(0) as u32,
+        }
     }
 
     pub fn is_empty(self) -> bool {
@@ -127,9 +130,15 @@ pub fn letterbox(content: Size, output: Size) -> Rect {
     let (ow, oh) = (u64::from(output.width), u64::from(output.height));
     // Cross-multiplied, so the comparison is exact.
     let (width, height) = if cw * oh >= ch * ow {
-        (output.width, scale(output.width, content.height, content.width))
+        (
+            output.width,
+            scale(output.width, content.height, content.width),
+        )
     } else {
-        (scale(output.height, content.width, content.height), output.height)
+        (
+            scale(output.height, content.width, content.height),
+            output.height,
+        )
     };
     let width = even(width.min(output.width));
     let height = even(height.min(output.height));
@@ -180,7 +189,11 @@ pub fn place(source: Rect, texture: Size, output: Size) -> Placement {
         return Placement::Copy;
     }
     let rect = letterbox(content, output);
-    if rect.is_empty() { Placement::Skip } else { Placement::Scale(rect) }
+    if rect.is_empty() {
+        Placement::Skip
+    } else {
+        Placement::Scale(rect)
+    }
 }
 
 /// A rectangle as Windows reports one in screen coordinates: `right` and
@@ -220,7 +233,9 @@ pub struct Insets {
 /// next measurement still lose the right strips.
 pub fn client_insets(window: ScreenRect, client: ScreenRect) -> Option<Insets> {
     let span = |low: i32, high: i32| {
-        u32::try_from(i64::from(high) - i64::from(low)).ok().filter(|&v| v > 0)
+        u32::try_from(i64::from(high) - i64::from(low))
+            .ok()
+            .filter(|&v| v > 0)
     };
     let width = span(window.left, window.right)?;
     let height = span(window.top, window.bottom)?;
@@ -249,19 +264,33 @@ pub fn client_insets(window: ScreenRect, client: ScreenRect) -> Option<Insets> {
 /// ([`MIN_CONTENT`]) or nothing at all. A frame that is not a picture itself
 /// is returned whole, so [`place`] skips it as it always has.
 pub fn source_rect(content: Size, insets: Option<Insets>) -> Rect {
-    let whole = Rect { left: 0, top: 0, width: content.width, height: content.height };
+    let whole = Rect {
+        left: 0,
+        top: 0,
+        width: content.width,
+        height: content.height,
+    };
     let Some(i) = insets else {
         return whole;
     };
     if content.is_too_small() {
         return whole;
     }
-    let width = content.width.checked_sub(i.left).and_then(|w| w.checked_sub(i.right));
-    let height = content.height.checked_sub(i.top).and_then(|h| h.checked_sub(i.bottom));
+    let width = content
+        .width
+        .checked_sub(i.left)
+        .and_then(|w| w.checked_sub(i.right));
+    let height = content
+        .height
+        .checked_sub(i.top)
+        .and_then(|h| h.checked_sub(i.bottom));
     match (width, height) {
-        (Some(width), Some(height)) if !Size::new(width, height).is_too_small() => {
-            Rect { left: i.left, top: i.top, width, height }
-        }
+        (Some(width), Some(height)) if !Size::new(width, height).is_too_small() => Rect {
+            left: i.left,
+            top: i.top,
+            width,
+            height,
+        },
         _ => whole,
     }
 }
@@ -273,7 +302,12 @@ mod tests {
     const HD: Size = Size::new(1920, 1080);
 
     fn rect(left: u32, top: u32, width: u32, height: u32) -> Rect {
-        Rect { left, top, width, height }
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
     }
 
     /// The whole of a frame of `content`: what `place` is handed when there
@@ -283,19 +317,39 @@ mod tests {
     }
 
     fn screen(left: i32, top: i32, right: i32, bottom: i32) -> ScreenRect {
-        ScreenRect { left, top, right, bottom }
+        ScreenRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     fn insets(left: u32, top: u32, right: u32, bottom: u32) -> Insets {
-        Insets { left, top, right, bottom }
+        Insets {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     /// A Windowed-mode window at 1920x1080 client, as Windows 11 draws one at
     /// 100%: a 31 px title bar and nothing at the sides once the invisible
     /// resize borders are left out, which the extended frame bounds do.
     const TITLED: (ScreenRect, ScreenRect) = (
-        ScreenRect { left: 100, top: 50, right: 2020, bottom: 1161 },
-        ScreenRect { left: 100, top: 81, right: 2020, bottom: 1161 },
+        ScreenRect {
+            left: 100,
+            top: 50,
+            right: 2020,
+            bottom: 1161,
+        },
+        ScreenRect {
+            left: 100,
+            top: 81,
+            right: 2020,
+            bottom: 1161,
+        },
     );
 
     #[test]
@@ -303,8 +357,12 @@ mod tests {
         let (window, client) = TITLED;
         assert_eq!(client_insets(window, client), Some(insets(0, 31, 0, 0)));
         // Moving the window changes neither.
-        let shift = |r: ScreenRect| screen(r.left - 700, r.top + 300, r.right - 700, r.bottom + 300);
-        assert_eq!(client_insets(shift(window), shift(client)), Some(insets(0, 31, 0, 0)));
+        let shift =
+            |r: ScreenRect| screen(r.left - 700, r.top + 300, r.right - 700, r.bottom + 300);
+        assert_eq!(
+            client_insets(shift(window), shift(client)),
+            Some(insets(0, 31, 0, 0))
+        );
     }
 
     #[test]
@@ -343,12 +401,19 @@ mod tests {
             (screen(100, 0, 50, 1080), fine),
             (fine, screen(0, 500, 1920, 400)),
             // A minimised window's: off screen, with an empty client area.
-            (screen(-32000, -32000, -31840, -31972), screen(-32000, -32000, -32000, -32000)),
+            (
+                screen(-32000, -32000, -31840, -31972),
+                screen(-32000, -32000, -32000, -32000),
+            ),
             // Insets that meet or cross: nothing of the window is left.
             (fine, screen(5000, 0, 6000, 1080)),
             (fine, screen(0, -500, 1920, -100)),
         ] {
-            assert_eq!(client_insets(window, client), None, "{window:?} / {client:?}");
+            assert_eq!(
+                client_insets(window, client),
+                None,
+                "{window:?} / {client:?}"
+            );
         }
         // Spans past i32 are measured in i64, not wrapped or panicked on.
         let huge = screen(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
@@ -365,7 +430,10 @@ mod tests {
         assert_eq!(source_rect(content, None), rect(0, 0, 1920, 1111));
         // Every side, and odd sizes as a scaled display gives them.
         let i = Some(insets(9, 45, 9, 9));
-        assert_eq!(source_rect(Size::new(1939, 1135), i), rect(9, 45, 1921, 1081));
+        assert_eq!(
+            source_rect(Size::new(1939, 1135), i),
+            rect(9, 45, 1921, 1081)
+        );
     }
 
     #[test]
@@ -381,7 +449,10 @@ mod tests {
         // A frame that is not a picture itself stays whole, so place skips it.
         assert_eq!(source_rect(Size::new(1, 1), i), rect(0, 0, 1, 1));
         assert_eq!(source_rect(Size::new(0, 0), i), rect(0, 0, 0, 0));
-        assert_eq!(place(source_rect(Size::new(1, 1), i), HD, HD), Placement::Skip);
+        assert_eq!(
+            place(source_rect(Size::new(1, 1), i), HD, HD),
+            Placement::Skip
+        );
         // Insets larger than the frame, or leaving under MIN_CONTENT.
         assert_eq!(
             source_rect(Size::new(100, 100), Some(insets(0, 200, 0, 0))),
@@ -401,7 +472,10 @@ mod tests {
             source_rect(Size::new(MIN_CONTENT, MIN_CONTENT + 31), i),
             rect(0, 31, MIN_CONTENT, MIN_CONTENT)
         );
-        assert_eq!(source_rect(at, Some(insets(31, 0, 0, 0))), rect(31, 0, MIN_CONTENT, MIN_CONTENT));
+        assert_eq!(
+            source_rect(at, Some(insets(31, 0, 0, 0))),
+            rect(31, 0, MIN_CONTENT, MIN_CONTENT)
+        );
     }
 
     /// The case #314 is about: the recording is the client size, so a
@@ -415,20 +489,35 @@ mod tests {
         assert_eq!(source, rect(0, 31, 1920, 1080));
         assert_eq!(place(source, content, HD), Placement::Copy);
         // Without the crop it would have been scaled, title bar and all.
-        assert_eq!(place(whole(content), content, HD), Placement::Scale(rect(26, 0, 1866, 1080)));
+        assert_eq!(
+            place(whole(content), content, HD),
+            Placement::Scale(rect(26, 0, 1866, 1080))
+        );
         // Resized to 1280x720 client, before the insets are measured again.
         let content = Size::new(1280, 751);
         let source = source_rect(content, client_insets(window, client));
-        assert_eq!(place(source, content, HD), Placement::Scale(rect(0, 0, 1920, 1080)));
+        assert_eq!(
+            place(source, content, HD),
+            Placement::Scale(rect(0, 0, 1920, 1080))
+        );
     }
 
     #[test]
     fn a_source_outside_its_texture_is_skipped() {
         // A crop measured against a larger window, on a frame from a pool not
         // yet recreated: the source runs off the texture.
-        assert_eq!(place(rect(0, 31, 1920, 1080), Size::new(1920, 1080), HD), Placement::Skip);
-        assert_eq!(place(rect(8, 0, 1920, 1080), Size::new(1920, 1080), HD), Placement::Skip);
-        assert_eq!(place(rect(0, 31, 1920, 1080), Size::new(1920, 1111), HD), Placement::Copy);
+        assert_eq!(
+            place(rect(0, 31, 1920, 1080), Size::new(1920, 1080), HD),
+            Placement::Skip
+        );
+        assert_eq!(
+            place(rect(8, 0, 1920, 1080), Size::new(1920, 1080), HD),
+            Placement::Skip
+        );
+        assert_eq!(
+            place(rect(0, 31, 1920, 1080), Size::new(1920, 1111), HD),
+            Placement::Copy
+        );
     }
 
     #[test]
@@ -451,18 +540,33 @@ mod tests {
     #[test]
     fn taller_content_is_pillarboxed_left_and_right() {
         // 5:4 into 16:9: 1350 x 1080, centred, 284 columns of bar on the left.
-        assert_eq!(letterbox(Size::new(1280, 1024), HD), rect(284, 0, 1350, 1080));
+        assert_eq!(
+            letterbox(Size::new(1280, 1024), HD),
+            rect(284, 0, 1350, 1080)
+        );
         // 4:3.
-        assert_eq!(letterbox(Size::new(1024, 768), HD), rect(240, 0, 1440, 1080));
+        assert_eq!(
+            letterbox(Size::new(1024, 768), HD),
+            rect(240, 0, 1440, 1080)
+        );
     }
 
     #[test]
     fn smaller_content_scales_up_and_larger_scales_down() {
         assert_eq!(letterbox(Size::new(800, 600), HD), rect(240, 0, 1440, 1080));
-        assert_eq!(letterbox(Size::new(3200, 2400), HD), rect(240, 0, 1440, 1080));
+        assert_eq!(
+            letterbox(Size::new(3200, 2400), HD),
+            rect(240, 0, 1440, 1080)
+        );
         // A tall window into a wide frame, and the other way round.
-        assert_eq!(letterbox(Size::new(1080, 1920), HD), rect(656, 0, 608, 1080));
-        assert_eq!(letterbox(HD, Size::new(1080, 1920)), rect(0, 656, 1080, 608));
+        assert_eq!(
+            letterbox(Size::new(1080, 1920), HD),
+            rect(656, 0, 608, 1080)
+        );
+        assert_eq!(
+            letterbox(HD, Size::new(1080, 1920)),
+            rect(0, 656, 1080, 608)
+        );
     }
 
     #[test]
@@ -480,7 +584,10 @@ mod tests {
             for v in [r.left, r.top, r.width, r.height] {
                 assert_eq!(v % 2, 0, "{content:?} into {output:?} gave {r:?}");
             }
-            assert!(r.right() <= output.width && r.bottom() <= output.height, "{r:?}");
+            assert!(
+                r.right() <= output.width && r.bottom() <= output.height,
+                "{r:?}"
+            );
         }
     }
 
@@ -508,8 +615,15 @@ mod tests {
     /// to within the rounding of one side.
     #[test]
     fn every_fit_is_inside_centred_and_keeps_its_aspect() {
-        let sides = [2, 3, 17, 240, 480, 719, 720, 1024, 1080, 1366, 1440, 1920, 2560, 3840];
-        let outputs = [HD, Size::new(1280, 720), Size::new(2560, 1080), Size::new(1024, 768)];
+        let sides = [
+            2, 3, 17, 240, 480, 719, 720, 1024, 1080, 1366, 1440, 1920, 2560, 3840,
+        ];
+        let outputs = [
+            HD,
+            Size::new(1280, 720),
+            Size::new(2560, 1080),
+            Size::new(1024, 768),
+        ];
         for &output in &outputs {
             for &w in &sides {
                 for &h in &sides {
@@ -525,7 +639,10 @@ mod tests {
                     // Centred: the two bars differ by the rounding, at most 3.
                     let (l, rr) = (r.left, output.width - r.right());
                     let (t, b) = (r.top, output.height - r.bottom());
-                    assert!(l.abs_diff(rr) <= 3 && t.abs_diff(b) <= 3, "{content:?} {r:?}");
+                    assert!(
+                        l.abs_diff(rr) <= 3 && t.abs_diff(b) <= 3,
+                        "{content:?} {r:?}"
+                    );
                     // Fills one axis, to within the even rounding.
                     assert!(
                         output.width - r.width <= 1 || output.height - r.height <= 1,
@@ -538,7 +655,10 @@ mod tests {
                     let off = (expect_h - f64::from(r.height))
                         .abs()
                         .min((expect_w - f64::from(r.width)).abs());
-                    assert!(off <= 2.0, "{content:?} into {output:?}: {r:?} is off by {off}");
+                    assert!(
+                        off <= 2.0,
+                        "{content:?} into {output:?}: {r:?} is off by {off}"
+                    );
                 }
             }
         }
@@ -548,7 +668,10 @@ mod tests {
     fn the_output_size_is_copied_and_anything_else_scaled() {
         assert_eq!(place(whole(HD), HD, HD), Placement::Copy);
         // The output was rounded down from an odd window, and still is.
-        assert_eq!(place(whole(Size::new(1921, 1081)), Size::new(1921, 1081), HD), Placement::Copy);
+        assert_eq!(
+            place(whole(Size::new(1921, 1081)), Size::new(1921, 1081), HD),
+            Placement::Copy
+        );
         // A pool texture larger than the content, as while WGC catches up.
         assert_eq!(place(whole(HD), Size::new(2560, 1440), HD), Placement::Copy);
         assert_eq!(
@@ -567,7 +690,10 @@ mod tests {
         assert_eq!(place(whole(Size::new(0, 0)), HD, HD), Placement::Skip);
         // Content larger than its texture: from before the pool was recreated.
         assert_eq!(place(whole(Size::new(2560, 1440)), HD, HD), Placement::Skip);
-        assert_eq!(place(whole(Size::new(100_000, 1)), Size::new(100_000, 1), HD), Placement::Skip);
+        assert_eq!(
+            place(whole(Size::new(100_000, 1)), Size::new(100_000, 1), HD),
+            Placement::Skip
+        );
         assert_eq!(place(whole(HD), HD, Size::new(0, 0)), Placement::Skip);
     }
 
@@ -580,7 +706,10 @@ mod tests {
         assert_eq!(letterbox(Size::new(1, 1), qhd), rect(560, 0, 1440, 1440));
         // What place does instead.
         assert_eq!(place(whole(Size::new(1, 1)), qhd, qhd), Placement::Skip);
-        assert_eq!(place(whole(Size::new(1, 1)), Size::new(1, 1), qhd), Placement::Skip);
+        assert_eq!(
+            place(whole(Size::new(1, 1)), Size::new(1, 1), qhd),
+            Placement::Skip
+        );
         // Under the minimum in either dimension, however large the other.
         for content in [
             Size::new(MIN_CONTENT - 1, MIN_CONTENT - 1),
@@ -589,7 +718,11 @@ mod tests {
             Size::new(2, 2),
         ] {
             assert!(content.is_too_small(), "{content:?}");
-            assert_eq!(place(whole(content), qhd, qhd), Placement::Skip, "{content:?}");
+            assert_eq!(
+                place(whole(content), qhd, qhd),
+                Placement::Skip,
+                "{content:?}"
+            );
         }
     }
 
@@ -597,7 +730,10 @@ mod tests {
     fn content_at_the_minimum_is_still_a_picture() {
         let at = Size::new(MIN_CONTENT, MIN_CONTENT);
         assert!(!at.is_too_small());
-        assert_eq!(place(whole(at), at, HD), Placement::Scale(rect(420, 0, 1080, 1080)));
+        assert_eq!(
+            place(whole(at), at, HD),
+            Placement::Scale(rect(420, 0, 1080, 1080))
+        );
         // A small but real window is scaled as before.
         assert_eq!(
             place(whole(Size::new(640, 480)), Size::new(640, 480), HD),

@@ -19,8 +19,8 @@
 //! `DEFAULT_ON_UNTIL_V1`.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static BASE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -121,7 +121,13 @@ fn sanitize(name: &str) -> String {
     let trimmed = name.trim_start_matches('/');
     let cleaned: String = trimmed
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if cleaned.is_empty() {
         "root".to_string()

@@ -134,7 +134,6 @@ impl Launch {
     pub fn creates_window(self) -> bool {
         matches!(self, Launch::Ui)
     }
-
 }
 
 #[cfg(test)]
@@ -178,7 +177,10 @@ mod tests {
     fn the_devtools_bundle_names_its_own_main_binary() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.devtools.conf.json")).unwrap();
-        assert_eq!(conf["mainBinaryName"].as_str(), conf["productName"].as_str());
+        assert_eq!(
+            conf["mainBinaryName"].as_str(),
+            conf["productName"].as_str()
+        );
     }
 
     #[test]
@@ -211,7 +213,11 @@ mod tests {
     fn daemon_is_recognised_as_its_own_mode() {
         let mode = Launch::from_args(["--daemon"]);
         assert_eq!(mode, Launch::Daemon);
-        assert_ne!(mode, Launch::Ui, "the daemon must not fall back to a window");
+        assert_ne!(
+            mode,
+            Launch::Ui,
+            "the daemon must not fall back to a window"
+        );
         assert!(!mode.creates_window());
     }
 
@@ -248,9 +254,18 @@ mod tests {
     /// open one on the player's screen mid-game.
     #[test]
     fn the_capture_worker_is_its_own_mode_whatever_else_is_passed() {
-        assert_eq!(Launch::from_args(["--capture-worker"]), Launch::CaptureWorker);
-        assert_eq!(Launch::from_args(["--daemon", "--capture-worker"]), Launch::CaptureWorker);
-        assert_eq!(Launch::from_args(["--capture-worker", "--daemon"]), Launch::CaptureWorker);
+        assert_eq!(
+            Launch::from_args(["--capture-worker"]),
+            Launch::CaptureWorker
+        );
+        assert_eq!(
+            Launch::from_args(["--daemon", "--capture-worker"]),
+            Launch::CaptureWorker
+        );
+        assert_eq!(
+            Launch::from_args(["--capture-worker", "--daemon"]),
+            Launch::CaptureWorker
+        );
         assert_eq!(CAPTURE_WORKER_FLAG, "--capture-worker");
     }
 

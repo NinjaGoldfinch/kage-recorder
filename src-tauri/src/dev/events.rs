@@ -26,9 +26,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::tungstenite::Message;
 
 /// How much one capture may write before it stops itself.
 ///
@@ -88,7 +88,10 @@ fn status_locked(held: &Option<Capture>) -> CaptureStatus {
 pub async fn dev_event_capture_start() -> Result<CaptureStatus, String> {
     {
         let held = slot().lock().unwrap();
-        if held.as_ref().is_some_and(|c| !c.stop.load(Ordering::Relaxed)) {
+        if held
+            .as_ref()
+            .is_some_and(|c| !c.stop.load(Ordering::Relaxed))
+        {
             return Err("a capture is already running; stop it first".into());
         }
     }
@@ -125,12 +128,20 @@ pub async fn dev_event_capture_start() -> Result<CaptureStatus, String> {
         }
         task_stop.store(true, Ordering::Relaxed);
         let _ = file.flush();
-        info!("dev-events", "wrote {} frames to {}",
-            task_frames.load(Ordering::Relaxed), task_path.display()
+        info!(
+            "dev-events",
+            "wrote {} frames to {}",
+            task_frames.load(Ordering::Relaxed),
+            task_path.display()
         );
     });
 
-    let capture = Capture { path, stop, frames, bytes };
+    let capture = Capture {
+        path,
+        stop,
+        frames,
+        bytes,
+    };
     let status = status_locked(&Some(Capture {
         path: capture.path.clone(),
         stop: capture.stop.clone(),
@@ -149,12 +160,17 @@ async fn pump(
     frames: &AtomicU64,
     bytes: &AtomicU64,
 ) -> Result<(), String> {
-    let mut request = lockfile.ws_url().into_client_request().map_err(|e| e.to_string())?;
+    let mut request = lockfile
+        .ws_url()
+        .into_client_request()
+        .map_err(|e| e.to_string())?;
     request.headers_mut().insert(
         AUTHORIZATION,
         crate::lcu::client::basic_auth_header(&lockfile.password)
             .parse()
-            .map_err(|e: tokio_tungstenite::tungstenite::http::header::InvalidHeaderValue| e.to_string())?,
+            .map_err(
+                |e: tokio_tungstenite::tungstenite::http::header::InvalidHeaderValue| e.to_string(),
+            )?,
     );
 
     // The client's certificate is self-signed and per-install; the gameflow
@@ -203,13 +219,18 @@ async fn pump(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
                 .unwrap_or(0),
-            if text.trim().is_empty() { "null" } else { text.trim() }
+            if text.trim().is_empty() {
+                "null"
+            } else {
+                text.trim()
+            }
         );
         if file.write_all(line.as_bytes()).is_err() {
             break;
         }
         frames.fetch_add(1, Ordering::Relaxed);
-        if bytes.fetch_add(line.len() as u64, Ordering::Relaxed) + (line.len() as u64) >= MAX_BYTES {
+        if bytes.fetch_add(line.len() as u64, Ordering::Relaxed) + (line.len() as u64) >= MAX_BYTES
+        {
             warn!("dev-events", "hit the {MAX_BYTES}-byte cap; stopping");
             break;
         }
@@ -258,7 +279,10 @@ pub fn event_uris(lines: &str) -> Vec<UriCount> {
         };
         // `[8, "OnJsonApiEvent", {uri, eventType, data}]`, wrapped by the
         // writer in `{at, frame}`.
-        let Some(event) = value.get("frame").and_then(|f| f.as_array()).and_then(|a| a.get(2))
+        let Some(event) = value
+            .get("frame")
+            .and_then(|f| f.as_array())
+            .and_then(|a| a.get(2))
         else {
             continue;
         };
@@ -274,7 +298,11 @@ pub fn event_uris(lines: &str) -> Vec<UriCount> {
 
     let mut found: Vec<UriCount> = counts
         .into_iter()
-        .map(|(uri, (count, event_type))| UriCount { uri, count, event_type })
+        .map(|(uri, (count, event_type))| UriCount {
+            uri,
+            count,
+            event_type,
+        })
         .collect();
     found.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.uri.cmp(&b.uri)));
     found

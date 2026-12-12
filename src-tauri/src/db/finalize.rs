@@ -4,11 +4,11 @@
 //! is pure. This is the thin side of it: the row, its markers and samples and
 //! its game, in a single transaction on the writer connection.
 
-use super::review::{self, GameFacts};
 use super::markers_samples::{
     delete_markers_in, delete_samples_in, insert_markers_in, insert_samples_in,
 };
 use super::recordings::{finish_recording_in, insert_recording_in};
+use super::review::{self, GameFacts};
 use super::settle_states::set_settle_states_in;
 use super::{Db, DbError, NewMarker, NewRecording, NewSample};
 
@@ -68,7 +68,10 @@ impl Db {
         review::finish_game_in(
             &tx,
             game,
-            &GameFacts { recording_id: Some(id), ..f.facts.clone() },
+            &GameFacts {
+                recording_id: Some(id),
+                ..f.facts.clone()
+            },
         )?;
         tx.commit()?;
         Ok(id)
@@ -78,8 +81,8 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::reconcile;
     use crate::db::LiveMatch;
+    use crate::db::reconcile;
     use crate::settle::{States, StepState};
 
     fn marker(video: f64) -> NewMarker {
@@ -92,7 +95,12 @@ mod tests {
     }
 
     fn sample(video: f64) -> NewSample {
-        NewSample { game_time_s: video, video_time_s: video, our_gold: Some(500.0), ..Default::default() }
+        NewSample {
+            game_time_s: video,
+            video_time_s: video,
+            our_gold: Some(500.0),
+            ..Default::default()
+        }
     }
 
     fn finalize(path: &str, opened: Option<i64>, game_id: Option<i64>) -> Finalize {
@@ -126,7 +134,9 @@ mod tests {
     fn ended_at(db: &Db, game: i64) -> Option<i64> {
         db.pool
             .read()
-            .query_row("SELECT ended_at FROM games WHERE id = ?1", [game], |r| r.get(0))
+            .query_row("SELECT ended_at FROM games WHERE id = ?1", [game], |r| {
+                r.get(0)
+            })
             .unwrap()
     }
 
@@ -148,14 +158,20 @@ mod tests {
         db.insert_markers(id, &[marker(1.0)]).unwrap();
         db.insert_samples(id, &[sample(1.0)]).unwrap();
 
-        let written = db.finalize_recording(&finalize("actual.mp4", Some(id), Some(game))).unwrap();
+        let written = db
+            .finalize_recording(&finalize("actual.mp4", Some(id), Some(game)))
+            .unwrap();
 
         assert_eq!(written, id);
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].id, rows[0].path.as_str()), (id, "actual.mp4"));
-        let markers: Vec<f64> =
-            db.get_markers(id).unwrap().iter().map(|m| m.video_time_s).collect();
+        let markers: Vec<f64> = db
+            .get_markers(id)
+            .unwrap()
+            .iter()
+            .map(|m| m.video_time_s)
+            .collect();
         assert_eq!(markers, [20.0, 30.0], "replaced, not appended to");
         assert_eq!(db.get_samples(id).unwrap().len(), 3);
         assert_eq!(ended_at(&db, game), Some(61_000));
@@ -169,13 +185,22 @@ mod tests {
     fn the_settle_states_are_written_with_the_row() {
         let db = Db::open_temporary().unwrap();
         let id = db.begin_recording("expected.mp4", 1_000, None).unwrap();
-        assert_eq!(settle_of(&db, id), States::SETTLED, "an open row owes nothing yet");
+        assert_eq!(
+            settle_of(&db, id),
+            States::SETTLED,
+            "an open row owes nothing yet"
+        );
 
-        db.finalize_recording(&finalize("actual.mp4", Some(id), None)).unwrap();
+        db.finalize_recording(&finalize("actual.mp4", Some(id), None))
+            .unwrap();
 
         assert_eq!(
             settle_of(&db, id),
-            States { remux: StepState::Done, trim: StepState::Pending, summary: StepState::Pending }
+            States {
+                remux: StepState::Done,
+                trim: StepState::Pending,
+                summary: StepState::Pending
+            }
         );
         assert_eq!(db.unsettled_recordings().unwrap(), vec![id]);
     }
@@ -186,24 +211,34 @@ mod tests {
         let id = db.begin_recording("expected.mp4", 1_000, None).unwrap();
         refuse_samples(&db);
 
-        assert!(db.finalize_recording(&finalize("actual.mp4", Some(id), None)).is_err());
+        assert!(
+            db.finalize_recording(&finalize("actual.mp4", Some(id), None))
+                .is_err()
+        );
 
         assert_eq!(settle_of(&db, id), States::SETTLED);
-        assert!(db.unsettled_recordings().unwrap().is_empty(), "and it is unfinished anyway");
+        assert!(
+            db.unsettled_recordings().unwrap().is_empty(),
+            "and it is unfinished anyway"
+        );
     }
 
     #[test]
     fn by_path_it_inserts_the_row_and_makes_and_completes_its_game() {
         let db = Db::open_temporary().unwrap();
 
-        let id = db.finalize_recording(&finalize("only.mp4", None, None)).unwrap();
+        let id = db
+            .finalize_recording(&finalize("only.mp4", None, None))
+            .unwrap();
 
         assert_eq!(db.list_recordings().unwrap()[0].id, id);
         assert_eq!(db.get_markers(id).unwrap().len(), 2);
         let game: i64 = db
             .pool
             .read()
-            .query_row("SELECT id FROM games WHERE recording_id = ?1", [id], |r| r.get(0))
+            .query_row("SELECT id FROM games WHERE recording_id = ?1", [id], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(ended_at(&db, game), Some(61_000));
     }
@@ -221,30 +256,51 @@ mod tests {
         db.insert_samples(id, &[sample(2.0)]).unwrap();
         db.update_live_summary(
             id,
-            &LiveMatch { champion: Some("Ahri".into()), ..Default::default() },
+            &LiveMatch {
+                champion: Some("Ahri".into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         refuse_samples(&db);
 
-        assert!(db.finalize_recording(&finalize(&path, Some(id), Some(game))).is_err());
+        assert!(
+            db.finalize_recording(&finalize(&path, Some(id), Some(game)))
+                .is_err()
+        );
 
         assert!(db.list_recordings().unwrap().is_empty(), "still hidden");
         let unfinished = db.unfinished_recordings().unwrap();
         assert_eq!(unfinished.len(), 1);
         assert_eq!(unfinished[0].id, id);
         assert_eq!(unfinished[0].duration_s, None, "the row was not finished");
-        assert_eq!(db.get_markers(id).unwrap().len(), 1, "the live marker is as it was");
-        assert_eq!(db.get_samples(id).unwrap().len(), 1, "the live sample is as it was");
+        assert_eq!(
+            db.get_markers(id).unwrap().len(),
+            1,
+            "the live marker is as it was"
+        );
+        assert_eq!(
+            db.get_samples(id).unwrap().len(),
+            1,
+            "the live sample is as it was"
+        );
         assert_eq!(ended_at(&db, game), None);
 
         // What the next start gives back.
-        db.pool.write().execute_batch("DROP TRIGGER no_samples").unwrap();
+        db.pool
+            .write()
+            .execute_batch("DROP TRIGGER no_samples")
+            .unwrap();
         let report = reconcile::recover_unfinished(&db, None).unwrap();
         assert_eq!(report.recovered, 1);
         let rows = db.list_recordings().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, id, "the same row");
-        assert_eq!(rows[0].champion.as_deref(), Some("Ahri"), "the live summary");
+        assert_eq!(
+            rows[0].champion.as_deref(),
+            Some("Ahri"),
+            "the live summary"
+        );
         assert_eq!(rows[0].diagnostics_json, None);
         let markers = db.get_markers(id).unwrap();
         assert_eq!((markers.len(), markers[0].video_time_s), (1, 1.0));
@@ -259,12 +315,18 @@ mod tests {
         let db = Db::open_temporary().unwrap();
         refuse_samples(&db);
 
-        assert!(db.finalize_recording(&finalize("only.mp4", None, None)).is_err());
+        assert!(
+            db.finalize_recording(&finalize("only.mp4", None, None))
+                .is_err()
+        );
 
         assert!(db.list_recordings().unwrap().is_empty());
         assert!(db.unfinished_recordings().unwrap().is_empty());
-        let games: i64 =
-            db.pool.read().query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0)).unwrap();
+        let games: i64 = db
+            .pool
+            .read()
+            .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(games, 0);
     }
 }

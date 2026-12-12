@@ -134,8 +134,11 @@ pub fn on_supervisor_event(ctx: &Ctx, event: SupervisorEvent) {
             };
             notify(ctx, NotifyKind::RecordingFinished, "Recording saved", &body);
         }
-        SupervisorEvent::RecordingFailed(message) => {
-            notify(ctx, NotifyKind::RecordingFailed, "Recording problem", &message)
-        }
+        SupervisorEvent::RecordingFailed(message) => notify(
+            ctx,
+            NotifyKind::RecordingFailed,
+            "Recording problem",
+            &message,
+        ),
     }
 }

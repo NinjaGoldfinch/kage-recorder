@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use md5::{Digest, Md5};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::cloud::fake_wire::{reply, Reply, Req};
+use crate::cloud::fake_wire::{Reply, Req, reply};
 
 /// The token the portal links with. Not a secret: the fake knows no other.
 pub const FAKE_TOKEN: &str = "kgd_devtools_fake_server";
@@ -34,7 +34,11 @@ pub enum Answer {
     Reply(Reply),
     /// A store `PUT` the stall holds. The listener waits until `is_held` says
     /// no, then asks `store_part`.
-    Hold { ticket: u64, upload_id: String, part: u32 },
+    Hold {
+        ticket: u64,
+        upload_id: String,
+        part: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -192,8 +196,14 @@ fn error(status: u16, code: &str, message: &str, rid: &str, extra: Value) -> Rep
 
 /// The answer to a body over its cap.
 pub fn too_large_reply() -> Reply {
-    error(400, "VALIDATION", "the request body is too large", "fake-req-oversize", Value::Null)
-        .header("X-Request-Id", "fake-req-oversize")
+    error(
+        400,
+        "VALIDATION",
+        "the request body is too large",
+        "fake-req-oversize",
+        Value::Null,
+    )
+    .header("X-Request-Id", "fake-req-oversize")
 }
 
 /// The store's own refusal: plain, not the API's envelope.
@@ -226,7 +236,9 @@ fn text_up_to(v: &Value, key: &str, max: usize) -> Result<(), String> {
 }
 
 fn client_vod_id_ok(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// What a create request must hold, one message for the first thing wrong.
@@ -236,13 +248,19 @@ fn check_create(body: &Value) -> Result<(u64, f64, i64), String> {
     }
     match body.get("clientVodId").and_then(Value::as_str) {
         Some(s) if client_vod_id_ok(s) => {}
-        _ => return Err("clientVodId must be 1 to 64 characters from A-Z, a-z, 0-9, _ and -".into()),
+        _ => {
+            return Err(
+                "clientVodId must be 1 to 64 characters from A-Z, a-z, 0-9, _ and -".into(),
+            );
+        }
     }
     let size = int_in(body, "sizeBytes", 1, MAX_SAFE_INT)?;
     let duration = positive_number(body, "durationS")?;
     let recorded_at = int_in(body, "recordedAt", 0, MAX_SAFE_INT)?;
     if let Some(sha) = body.get("clientSha256") {
-        let ok = sha.as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        let ok = sha.as_str().is_some_and(|s| {
+            s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        });
         if !ok {
             return Err("clientSha256 must be 64 lower-case hexadecimal digits".into());
         }
@@ -250,13 +268,19 @@ fn check_create(body: &Value) -> Result<(u64, f64, i64), String> {
     if body.get("game").is_some_and(|g| !g.is_object()) {
         return Err("game must be an object".into());
     }
-    let video = body.get("video").filter(|v| v.is_object()).ok_or("video is required")?;
+    let video = body
+        .get("video")
+        .filter(|v| v.is_object())
+        .ok_or("video is required")?;
     text_up_to(video, "codec", 32).map_err(|e| format!("video.{e}"))?;
     int_in(video, "width", 1, 16384).map_err(|e| format!("video.{e}"))?;
     int_in(video, "height", 1, 16384).map_err(|e| format!("video.{e}"))?;
     positive_number(video, "fps").map_err(|e| format!("video.{e}"))?;
     int_in(video, "bitrateKbps", 1, MAX_SAFE_INT).map_err(|e| format!("video.{e}"))?;
-    let audio = body.get("audio").and_then(Value::as_array).ok_or("audio is required")?;
+    let audio = body
+        .get("audio")
+        .and_then(Value::as_array)
+        .ok_or("audio is required")?;
     if !(1..=8).contains(&audio.len()) {
         return Err("audio must have 1 to 8 tracks".into());
     }
@@ -333,7 +357,11 @@ impl FakeApi {
 
     /// Every live upload expires and its VOD fails, which releases its bytes.
     pub fn expire_all(&mut self) {
-        for up in self.uploads.iter_mut().filter(|u| u.state == UploadState::Live) {
+        for up in self
+            .uploads
+            .iter_mut()
+            .filter(|u| u.state == UploadState::Live)
+        {
             up.state = UploadState::Expired;
             if let Some(v) = self.vods.iter_mut().find(|v| v.id == up.vod_id) {
                 v.status = VodStatus::Failed;
@@ -377,22 +405,41 @@ impl FakeApi {
                     has_review: v.review_updated_at.is_some(),
                 })
                 .collect(),
-            held: self.held.iter().map(|h| HeldView { upload_id: h.upload_id.clone(), part: h.part }).collect(),
+            held: self
+                .held
+                .iter()
+                .map(|h| HeldView {
+                    upload_id: h.upload_id.clone(),
+                    part: h.part,
+                })
+                .collect(),
         }
     }
 
     // ---------------------------------------------------------------- usage
 
     fn used_bytes(&self) -> u64 {
-        self.vods.iter().filter(|v| v.status == VodStatus::Ready).map(|v| v.size_bytes).sum()
+        self.vods
+            .iter()
+            .filter(|v| v.status == VodStatus::Ready)
+            .map(|v| v.size_bytes)
+            .sum()
     }
 
     fn reserved_bytes(&self) -> u64 {
-        self.vods.iter().filter(|v| v.status == VodStatus::Uploading).map(|v| v.size_bytes).sum()
+        self.vods
+            .iter()
+            .filter(|v| v.status == VodStatus::Uploading)
+            .map(|v| v.size_bytes)
+            .sum()
     }
 
     fn expire_due(&mut self, now_ms: i64) {
-        for up in self.uploads.iter_mut().filter(|u| u.state == UploadState::Live && now_ms >= u.expires_at) {
+        for up in self
+            .uploads
+            .iter_mut()
+            .filter(|u| u.state == UploadState::Live && now_ms >= u.expires_at)
+        {
             up.state = UploadState::Expired;
             if let Some(v) = self.vods.iter_mut().find(|v| v.id == up.vod_id) {
                 v.status = VodStatus::Failed;
@@ -418,14 +465,25 @@ impl FakeApi {
         let reply = if self.authorised(req) {
             self.api(req, path, now_ms, &rid)
         } else {
-            error(401, "UNAUTHORIZED", "missing or unknown token", &rid, Value::Null)
+            error(
+                401,
+                "UNAUTHORIZED",
+                "missing or unknown token",
+                &rid,
+                Value::Null,
+            )
         };
         Answer::Reply(reply.header("X-Request-Id", &rid))
     }
 
     fn authorised(&self, req: &Req) -> bool {
-        let mut auth = req.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("authorization"));
-        let (Some((_, v)), None) = (auth.next(), auth.next()) else { return false };
+        let mut auth = req
+            .headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("authorization"));
+        let (Some((_, v)), None) = (auth.next(), auth.next()) else {
+            return false;
+        };
         !self.revoked && v.strip_prefix("Bearer ") == Some(FAKE_TOKEN)
     }
 
@@ -453,7 +511,11 @@ impl FakeApi {
         let used = self.used_bytes();
         let reserved = self.reserved_bytes();
         // With the knob on the plan has no room left, so a sync sees none.
-        let quota = if self.quota_exceeded { used + reserved } else { QUOTA_BYTES };
+        let quota = if self.quota_exceeded {
+            used + reserved
+        } else {
+            QUOTA_BYTES
+        };
         json_reply(
             200,
             &json!({
@@ -489,15 +551,25 @@ impl FakeApi {
         };
         let client_vod_id = body["clientVodId"].as_str().unwrap_or_default().to_string();
 
-        let repeat = self
-            .vods
-            .iter()
-            .find(|v| v.client_vod_id == client_vod_id && matches!(v.status, VodStatus::Uploading | VodStatus::Ready));
+        let repeat = self.vods.iter().find(|v| {
+            v.client_vod_id == client_vod_id
+                && matches!(v.status, VodStatus::Uploading | VodStatus::Ready)
+        });
         if let Some(vod) = repeat {
             if vod.size_bytes != size {
-                return error(400, "VALIDATION", "sizeBytes differs from the upload already made", rid, Value::Null);
+                return error(
+                    400,
+                    "VALIDATION",
+                    "sizeBytes differs from the upload already made",
+                    rid,
+                    Value::Null,
+                );
             }
-            let up = self.uploads.iter().rev().find(|u| u.vod_id == vod.id && u.state != UploadState::Cancelled);
+            let up = self
+                .uploads
+                .iter()
+                .rev()
+                .find(|u| u.vod_id == vod.id && u.state != UploadState::Cancelled);
             if let Some(up) = up {
                 return json_reply(200, &self.create_body(vod, up));
             }
@@ -506,11 +578,21 @@ impl FakeApi {
         let part_size = PART_SIZE.min(size.div_ceil(8)).max(1);
         let part_count = size.div_ceil(part_size);
         if size > MAX_VOD_BYTES || part_count > MAX_PARTS {
-            return error(413, "VOD_TOO_LARGE", "the recording is larger than the plan allows", rid, Value::Null);
+            return error(
+                413,
+                "VOD_TOO_LARGE",
+                "the recording is larger than the plan allows",
+                rid,
+                Value::Null,
+            );
         }
         let (used, reserved) = (self.used_bytes(), self.reserved_bytes());
         if self.quota_exceeded || used + reserved + size > QUOTA_BYTES {
-            let quota = if self.quota_exceeded { used + reserved } else { QUOTA_BYTES };
+            let quota = if self.quota_exceeded {
+                used + reserved
+            } else {
+                QUOTA_BYTES
+            };
             return error(
                 409,
                 "QUOTA_EXCEEDED",
@@ -556,11 +638,23 @@ impl FakeApi {
         };
         match self.uploads[i].state {
             UploadState::Live => None,
-            UploadState::Cancelled => Some(error(404, "NOT_FOUND", "no such upload", rid, Value::Null)),
-            UploadState::Expired => Some(error(410, "UPLOAD_EXPIRED", "the upload has expired", rid, Value::Null)),
-            UploadState::Ready if ready_is_forbidden => {
-                Some(error(403, "FORBIDDEN", "the upload has finished", rid, Value::Null))
+            UploadState::Cancelled => {
+                Some(error(404, "NOT_FOUND", "no such upload", rid, Value::Null))
             }
+            UploadState::Expired => Some(error(
+                410,
+                "UPLOAD_EXPIRED",
+                "the upload has expired",
+                rid,
+                Value::Null,
+            )),
+            UploadState::Ready if ready_is_forbidden => Some(error(
+                403,
+                "FORBIDDEN",
+                "the upload has finished",
+                rid,
+                Value::Null,
+            )),
             UploadState::Ready => None,
         }
     }
@@ -577,7 +671,9 @@ impl FakeApi {
         } else {
             up.parts
                 .iter()
-                .map(|(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }))
+                .map(
+                    |(n, (etag, size))| json!({ "partNumber": n, "etag": etag, "sizeBytes": size }),
+                )
                 .collect()
         };
         json_reply(
@@ -595,9 +691,13 @@ impl FakeApi {
         if let Some(refusal) = self.not_live(i, rid, true) {
             return refusal;
         }
-        let Some(i) = i else { return error(404, "NOT_FOUND", "no such upload", rid, Value::Null) };
+        let Some(i) = i else {
+            return error(404, "NOT_FOUND", "no such upload", rid, Value::Null);
+        };
         let bad = |m: &str| error(400, "VALIDATION", m, rid, Value::Null);
-        let Ok(body) = serde_json::from_slice::<Value>(&req.body) else { return bad("the body is not JSON") };
+        let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
+            return bad("the body is not JSON");
+        };
         let Some(list) = body.get("partNumbers").and_then(Value::as_array) else {
             return bad("partNumbers must be an array");
         };
@@ -617,7 +717,8 @@ impl FakeApi {
             .iter()
             .map(|n| json!({ "partNumber": n, "url": format!("http://127.0.0.1:{}/store/{id}/{n}", self.port) }))
             .collect();
-        json_reply(200, &json!({ "urls": urls, "expiresAt": now + URL_TTL_MS })).header("Cache-Control", "no-store")
+        json_reply(200, &json!({ "urls": urls, "expiresAt": now + URL_TTL_MS }))
+            .header("Cache-Control", "no-store")
     }
 
     fn complete_body(&self, up: &Upload) -> Value {
@@ -633,11 +734,14 @@ impl FakeApi {
         if let Some(refusal) = self.not_live(i, rid, false) {
             return refusal;
         }
-        let Some(i) = i else { return error(404, "NOT_FOUND", "no such upload", rid, Value::Null) };
+        let Some(i) = i else {
+            return error(404, "NOT_FOUND", "no such upload", rid, Value::Null);
+        };
         if self.uploads[i].state == UploadState::Ready {
             return json_reply(200, &self.complete_body(&self.uploads[i]));
         }
-        let parts_wrong = |m: &str| error(400, "VALIDATION", &format!("parts: {m}"), rid, Value::Null);
+        let parts_wrong =
+            |m: &str| error(400, "VALIDATION", &format!("parts: {m}"), rid, Value::Null);
         let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
             return error(400, "VALIDATION", "the body is not JSON", rid, Value::Null);
         };
@@ -663,14 +767,24 @@ impl FakeApi {
             }
         }
         let total: u64 = up.parts.values().map(|(_, size)| *size).sum();
-        let declared = self.vods.iter().find(|v| v.id == up.vod_id).map_or(0, |v| v.size_bytes);
+        let declared = self
+            .vods
+            .iter()
+            .find(|v| v.id == up.vod_id)
+            .map_or(0, |v| v.size_bytes);
         if total != declared {
             let vod_id = up.vod_id.clone();
             self.uploads[i].state = UploadState::Expired;
             if let Some(v) = self.vods.iter_mut().find(|v| v.id == vod_id) {
                 v.status = VodStatus::Failed;
             }
-            return error(422, "UPLOAD_MISMATCH", "the object is not the declared size", rid, Value::Null);
+            return error(
+                422,
+                "UPLOAD_MISMATCH",
+                "the object is not the declared size",
+                rid,
+                Value::Null,
+            );
         }
         self.uploads[i].state = UploadState::Ready;
         let vod_id = self.uploads[i].vod_id.clone();
@@ -686,7 +800,13 @@ impl FakeApi {
             return error(404, "NOT_FOUND", "no such upload", rid, Value::Null);
         };
         if self.uploads[i].state == UploadState::Ready {
-            return error(403, "FORBIDDEN", "the upload has finished", rid, Value::Null);
+            return error(
+                403,
+                "FORBIDDEN",
+                "the upload has finished",
+                rid,
+                Value::Null,
+            );
         }
         if self.uploads[i].state == UploadState::Live {
             let vod_id = self.uploads[i].vod_id.clone();
@@ -701,7 +821,15 @@ impl FakeApi {
     fn review(&mut self, req: &Req, id: &str, now: i64, rid: &str) -> Reply {
         match serde_json::from_slice::<Value>(&req.body) {
             Ok(v) if v.is_object() => {}
-            _ => return error(400, "VALIDATION", "the review data must be a JSON object", rid, Value::Null),
+            _ => {
+                return error(
+                    400,
+                    "VALIDATION",
+                    "the review data must be a JSON object",
+                    rid,
+                    Value::Null,
+                );
+            }
         }
         match self.vods.iter_mut().find(|v| v.id == id) {
             Some(v) if matches!(v.status, VodStatus::Uploading | VodStatus::Ready) => {
@@ -731,7 +859,11 @@ impl FakeApi {
         let mut page = Vec::new();
         let mut next = None;
         let mut last_seq = 0;
-        for v in self.vods.iter_mut().filter(|v| v.seq > after && !(v.status == VodStatus::Deleting && v.listed_deleting)) {
+        for v in self
+            .vods
+            .iter_mut()
+            .filter(|v| v.seq > after && !(v.status == VodStatus::Deleting && v.listed_deleting))
+        {
             if page.len() == limit {
                 next = Some(format!("c{last_seq}"));
                 break;
@@ -747,15 +879,20 @@ impl FakeApi {
                 "review": v.review_updated_at.map_or(Value::Null, |t| json!({ "updatedAt": t })),
             }));
         }
-        json_reply(200, &json!({ "vods": page, "nextCursor": next })).header("Cache-Control", "no-store")
+        json_reply(200, &json!({ "vods": page, "nextCursor": next }))
+            .header("Cache-Control", "no-store")
     }
 
     fn delete_vod(&mut self, id: &str, rid: &str) -> Reply {
         match self.vods.iter_mut().find(|v| v.id == id) {
             None => error(404, "NOT_FOUND", "no such VOD", rid, Value::Null),
-            Some(v) if v.status == VodStatus::Uploading => {
-                error(403, "FORBIDDEN", "the VOD is still uploading: cancel the upload", rid, Value::Null)
-            }
+            Some(v) if v.status == VodStatus::Uploading => error(
+                403,
+                "FORBIDDEN",
+                "the VOD is still uploading: cancel the upload",
+                rid,
+                Value::Null,
+            ),
             Some(v) => {
                 v.status = VodStatus::Deleting;
                 reply(204, "")
@@ -791,8 +928,16 @@ impl FakeApi {
         if held {
             let ticket = self.next_ticket;
             self.next_ticket += 1;
-            self.held.push(Held { ticket, upload_id: upload_id.to_string(), part });
-            return Answer::Hold { ticket, upload_id: upload_id.to_string(), part };
+            self.held.push(Held {
+                ticket,
+                upload_id: upload_id.to_string(),
+                part,
+            });
+            return Answer::Hold {
+                ticket,
+                upload_id: upload_id.to_string(),
+                part,
+            };
         }
         Answer::Reply(self.store_part(req, upload_id, part, now))
     }
@@ -808,7 +953,10 @@ impl FakeApi {
         }
         let md5 = base64::engine::general_purpose::STANDARD.encode(Md5::digest(&req.body));
         if req.header("content-md5") != Some(md5.as_str()) {
-            return Some(store_refusal(400, "the Content-MD5 does not match the body"));
+            return Some(store_refusal(
+                400,
+                "the Content-MD5 does not match the body",
+            ));
         }
         None
     }
@@ -822,7 +970,9 @@ impl FakeApi {
         }
         let etag = etag_of(&req.body);
         if let Some(i) = self.upload_index(upload_id) {
-            self.uploads[i].parts.insert(part, (etag.clone(), req.body.len() as u64));
+            self.uploads[i]
+                .parts
+                .insert(part, (etag.clone(), req.body.len() as u64));
         }
         reply(200, "").header("ETag", &etag)
     }

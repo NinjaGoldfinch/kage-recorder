@@ -8,11 +8,11 @@
 
 use super::super::preflight::{self, Refused};
 use super::super::transfer::{AudioInfo, CreateUpload, VideoInfo};
-use crate::db::reconcile::recovered_layout;
 use crate::db::RecordingRow;
+use crate::db::reconcile::recovered_layout;
 use crate::mp4::media;
 use crate::recorder::audio::AudioLayout;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::io::{self, BufReader};
 use std::path::Path;
 
@@ -32,20 +32,33 @@ pub trait Describe: Send + Sync {
     /// The video stream and the audio tracks of the file at `path`, which is
     /// `recording`'s. A figure the reader cannot read is a refusal, never a
     /// guess.
-    fn media(&self, path: &Path, recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal>;
+    fn media(
+        &self,
+        path: &Path,
+        recording: &RecordingRow,
+    ) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal>;
 }
 
 /// The recorder's own reader.
 pub struct OwnReader;
 
 impl Describe for OwnReader {
-    fn media(&self, path: &Path, recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+    fn media(
+        &self,
+        path: &Path,
+        recording: &RecordingRow,
+    ) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
         let declared = match recording.duration_s {
             Some(d) if d.is_finite() && d > 0.0 => d,
-            _ => return Err(Refusal::Unreadable("the recording has no duration".to_string())),
+            _ => {
+                return Err(Refusal::Unreadable(
+                    "the recording has no duration".to_string(),
+                ));
+            }
         };
-        let file = std::fs::File::open(path)
-            .map_err(|e| Refusal::Unreadable(format!("could not read the recording: {}", e.kind())))?;
+        let file = std::fs::File::open(path).map_err(|e| {
+            Refusal::Unreadable(format!("could not read the recording: {}", e.kind()))
+        })?;
         let media = media::read(&mut BufReader::new(file)).map_err(|e| match e.kind() {
             io::ErrorKind::InvalidData => {
                 Refusal::Shape(Refused::unparseable(&e.to_string()).stored())
@@ -78,7 +91,10 @@ fn audio_names(recording: &RecordingRow, tracks: usize) -> Vec<String> {
         .audio_tracks_json
         .as_deref()
         .and_then(|json| serde_json::from_str(json).ok())
-        .unwrap_or(AudioLayout { sources: Vec::new(), tracks: Vec::new() });
+        .unwrap_or(AudioLayout {
+            sources: Vec::new(),
+            tracks: Vec::new(),
+        });
     recovered_layout(&stored, tracks)
         .map(|layout| layout.tracks.into_iter().map(|t| t.label).collect())
         .unwrap_or_default()
@@ -141,7 +157,11 @@ pub(crate) mod fixed {
     pub struct Fixed(pub Result<(VideoInfo, Vec<AudioInfo>), String>);
 
     impl Describe for Fixed {
-        fn media(&self, _path: &Path, _recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+        fn media(
+            &self,
+            _path: &Path,
+            _recording: &RecordingRow,
+        ) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
             self.0.clone().map_err(Refusal::Unreadable)
         }
     }
@@ -150,17 +170,32 @@ pub(crate) mod fixed {
     pub struct Shaped(pub String);
 
     impl Describe for Shaped {
-        fn media(&self, _path: &Path, _recording: &RecordingRow) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
+        fn media(
+            &self,
+            _path: &Path,
+            _recording: &RecordingRow,
+        ) -> Result<(VideoInfo, Vec<AudioInfo>), Refusal> {
             Err(Refusal::Shape(self.0.clone()))
         }
     }
 
     pub fn video() -> VideoInfo {
-        VideoInfo { codec: "h264".into(), width: 1920, height: 1080, fps: 60.0, bitrate_kbps: 8000 }
+        VideoInfo {
+            codec: "h264".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60.0,
+            bitrate_kbps: 8000,
+        }
     }
 
     pub fn audio() -> Vec<AudioInfo> {
-        vec![AudioInfo { index: 0, name: "Everything".into(), codec: "aac".into(), bitrate_kbps: 160 }]
+        vec![AudioInfo {
+            index: 0,
+            name: "Everything".into(),
+            codec: "aac".into(),
+            bitrate_kbps: 160,
+        }]
     }
 }
 
@@ -201,11 +236,16 @@ mod tests {
     }
 
     fn fixture(name: &str) -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/preflight").join(name)
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../fixtures/preflight")
+            .join(name)
     }
 
     fn layout(labels: &[&str]) -> String {
-        let tracks: Vec<Value> = labels.iter().map(|l| json!({"label": l, "sources": []})).collect();
+        let tracks: Vec<Value> = labels
+            .iter()
+            .map(|l| json!({"label": l, "sources": []}))
+            .collect();
         json!({"sources": [], "tracks": tracks}).to_string()
     }
 
@@ -215,7 +255,10 @@ mod tests {
         r.duration_s = Some(0.5);
         r.audio_tracks_json = Some(layout(&["System audio", "Game"]));
         let (video, audio) = OwnReader.media(&fixture("good.mp4"), &r).unwrap();
-        assert_eq!((video.width, video.height, video.bitrate_kbps), (1920, 1080, 720));
+        assert_eq!(
+            (video.width, video.height, video.bitrate_kbps),
+            (1920, 1080, 720)
+        );
         let names: Vec<_> = audio.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["System audio", "Game"]);
         r.audio_tracks_json = Some(layout(&["Only"]));
@@ -223,7 +266,10 @@ mod tests {
         let names: Vec<_> = audio.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Everything", "Track 2"]);
         r.audio_tracks_json = Some("not json".into());
-        assert_eq!(OwnReader.media(&fixture("good.mp4"), &r).unwrap().1.len(), 2);
+        assert_eq!(
+            OwnReader.media(&fixture("good.mp4"), &r).unwrap().1.len(),
+            2
+        );
     }
 
     #[test]
@@ -237,9 +283,15 @@ mod tests {
             ),
             other => panic!("{other:?}"),
         }
-        assert!(matches!(OwnReader.media(&fixture("absent.mp4"), &r), Err(Refusal::Unreadable(_))));
+        assert!(matches!(
+            OwnReader.media(&fixture("absent.mp4"), &r),
+            Err(Refusal::Unreadable(_))
+        ));
         r.duration_s = None;
-        assert!(matches!(OwnReader.media(&fixture("good.mp4"), &r), Err(Refusal::Unreadable(_))));
+        assert!(matches!(
+            OwnReader.media(&fixture("good.mp4"), &r),
+            Err(Refusal::Unreadable(_))
+        ));
     }
 
     fn body(row: &RecordingRow) -> Value {

@@ -53,11 +53,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::problem::{self, StopAnswer};
-use super::{plan, select, stats};
 use super::status::Status;
 use super::worker::client::{OnClose, Worker};
 use super::worker::lifetime::{Action, Call, Lifetime};
 use super::worker::protocol::{CheckRun, Reply, Request, Started};
+use super::{plan, select, stats};
 use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::{
     CaptureProblem, CaptureWatch, CheckConfig, RecordConfig, Recorder, RecorderError,
@@ -183,7 +183,10 @@ impl OwnRecorder {
     /// noticing a worker that has died since the last call.
     fn decide(&mut self, call: Call) -> Action {
         if let Some(why) = self.worker.as_mut().and_then(Worker::exited) {
-            warn!("recorder", "own backend: {why} since it was last asked anything");
+            warn!(
+                "recorder",
+                "own backend: {why} since it was last asked anything"
+            );
             self.worker = None;
             self.lost = Some(why);
         }
@@ -216,7 +219,11 @@ impl OwnRecorder {
         });
         match Worker::spawn(exe, crate::log::dir().as_deref(), Some(on_close)) {
             Ok(worker) => {
-                info!("recorder", "own backend: capture worker up, pid {}", worker.pid());
+                info!(
+                    "recorder",
+                    "own backend: capture worker up, pid {}",
+                    worker.pid()
+                );
                 self.worker = Some(worker);
                 Ok(())
             }
@@ -233,7 +240,9 @@ impl OwnRecorder {
     /// the next `prepare` or `start` spawns a fresh one.
     fn ask(&mut self, request: Request, timeout: Duration) -> Result<Reply, RecorderError> {
         let Some(worker) = self.worker.as_mut() else {
-            return Err(RecorderError::Backend("the capture worker is not running".into()));
+            return Err(RecorderError::Backend(
+                "the capture worker is not running".into(),
+            ));
         };
         worker.ask(&request, timeout).map_err(|e| {
             warn!("recorder", "own backend: {e}");
@@ -260,9 +269,14 @@ impl OwnRecorder {
         path: &Path,
         repair: Option<&Result<crate::mp4::write::Repaired, String>>,
     ) -> Option<f64> {
-        let probed = self.ffmpeg_path.as_ref().and_then(|ffmpeg| crate::probe::duration_s(ffmpeg, path));
+        let probed = self
+            .ffmpeg_path
+            .as_ref()
+            .and_then(|ffmpeg| crate::probe::duration_s(ffmpeg, path));
         probed.or_else(|| match repair {
-            Some(Ok(repaired)) if repaired.duration_ms > 0 => Some(repaired.duration_ms as f64 / 1000.0),
+            Some(Ok(repaired)) if repaired.duration_ms > 0 => {
+                Some(repaired.duration_ms as f64 / 1000.0)
+            }
             _ => None,
         })
     }
@@ -271,7 +285,11 @@ impl OwnRecorder {
     /// for it.
     fn shut_down(&mut self) {
         if let Some(worker) = self.worker.take() {
-            info!("recorder", "own backend: {}", worker.shut_down(SHUTDOWN_WAIT));
+            info!(
+                "recorder",
+                "own backend: {}",
+                worker.shut_down(SHUTDOWN_WAIT)
+            );
         }
     }
 }
@@ -323,13 +341,22 @@ impl Recorder for OwnRecorder {
         self.spawn_for(action)?;
         // The plan crosses the pipe as the layout it describes, which is
         // `CapturePlan::layout`'s exact inverse.
-        let request =
-            Request::Start { path: path.clone(), plan: plan.layout(), video: config.video };
+        let request = Request::Start {
+            path: path.clone(),
+            plan: plan.layout(),
+            video: config.video,
+        };
         let started = match self.ask(request, START_WAIT)? {
             Reply::Started { result } => result,
             other => return Err(self.out_of_step(other)),
         };
-        let Started { status, audio, summary, problems, found_microphone } = match started {
+        let Started {
+            status,
+            audio,
+            summary,
+            problems,
+            found_microphone,
+        } = match started {
             Ok(started) => started,
             Err(e) => {
                 if self.status == Status::Idle {
@@ -343,7 +370,12 @@ impl Recorder for OwnRecorder {
             info!("recorder", "{summary}");
         }
         for problem in &problems {
-            warn!("recorder", "own backend: {}: {}", problem.headline(), problem.reason());
+            warn!(
+                "recorder",
+                "own backend: {}: {}",
+                problem.headline(),
+                problem.reason()
+            );
         }
         if let Some(line) = status.software_announcement(&self.status) {
             warn!("recorder", "{line}");
@@ -360,7 +392,9 @@ impl Recorder for OwnRecorder {
         self.status = status;
 
         // The origin, last: see the doc comment above.
-        let origin = Request::Origin { qpc_hns: device::qpc_hns() };
+        let origin = Request::Origin {
+            qpc_hns: device::qpc_hns(),
+        };
         let sent = self.worker.as_mut().map(|worker| worker.tell(&origin));
         if let Some(Err(e)) = sent {
             warn!("recorder", "own backend: {e}");
@@ -441,14 +475,23 @@ impl Recorder for OwnRecorder {
     /// (`problem::stop_problem`), for the supervisor to store and say.
     fn stop(&mut self) -> Result<RecordingOutput, RecorderError> {
         let action = self.decide(Call::Stop);
-        let Active { path, audio, mut problems, video_bitrate_bps, .. } =
-            self.active.take().ok_or(RecorderError::NotRecording)?;
+        let Active {
+            path,
+            audio,
+            mut problems,
+            video_bitrate_bps,
+            ..
+        } = self.active.take().ok_or(RecorderError::NotRecording)?;
         // Carried out below if the worker is still there to end; a pending
         // release means nothing once nothing is recording.
         self.release_pending = false;
         let answer = match action {
             Action::Send | Action::SendThenShutDown => match self.ask(Request::Stop, STOP_WAIT) {
-                Ok(Reply::Stopped { result, summary, problems: ended }) => {
+                Ok(Reply::Stopped {
+                    result,
+                    summary,
+                    problems: ended,
+                }) => {
                     // The worker logged it to `worker.log`; this is the copy.
                     if let Some(summary) = summary {
                         info!("recorder", "{summary}");
@@ -479,12 +522,18 @@ impl Recorder for OwnRecorder {
         match &answer {
             Some(Ok(None)) => {}
             Some(Ok(Some(problem))) => {
-                warn!("recorder", "own backend: the recording ended before stop: {problem}");
+                warn!(
+                    "recorder",
+                    "own backend: the recording ended before stop: {problem}"
+                );
             }
             // The file is fragmented, so whatever reached the disk before a
             // failed finalize still plays. Hand it over if there is one.
             Some(Err(e)) if has_bytes => {
-                warn!("recorder", "own backend: finalize failed, keeping what was written: {e}");
+                warn!(
+                    "recorder",
+                    "own backend: finalize failed, keeping what was written: {e}"
+                );
             }
             Some(Err(e)) => return Err(RecorderError::Backend(e.clone())),
             None if has_bytes => {
@@ -508,7 +557,11 @@ impl Recorder for OwnRecorder {
         let repair = (!finalized).then(|| {
             let repaired = crate::mp4::write::repair(&path).map_err(|e| e.to_string());
             if let Err(e) = &repaired {
-                warn!("recorder", "own backend: could not repair {}: {e}", path.display());
+                warn!(
+                    "recorder",
+                    "own backend: could not repair {}: {e}",
+                    path.display()
+                );
             }
             repaired
         });
@@ -524,13 +577,22 @@ impl Recorder for OwnRecorder {
             (result, began.elapsed())
         });
         if let Some((Err(e), _)) = &remux {
-            warn!("recorder", "faststart remux failed, keeping original (unseekable) file: {e}");
+            warn!(
+                "recorder",
+                "faststart remux failed, keeping original (unseekable) file: {e}"
+            );
         }
-        info!("recorder", "{}", stats::render_remux(&path, repair.as_ref(), remux.as_ref()));
+        info!(
+            "recorder",
+            "{}",
+            stats::render_remux(&path, repair.as_ref(), remux.as_ref())
+        );
 
         // Where the file ends, when that is not where this stop is (#299):
         // the length the row should have, and the time the problem names.
-        let duration_s = (!clean).then(|| self.file_duration_s(&path, repair.as_ref())).flatten();
+        let duration_s = (!clean)
+            .then(|| self.file_duration_s(&path, repair.as_ref()))
+            .flatten();
         // How the recording ended, for the user. A failed finalize or a dead
         // worker with nothing on disk was the error above instead, which the
         // supervisor reports as not saved, so only a kept file reaches this.
@@ -538,13 +600,15 @@ impl Recorder for OwnRecorder {
             Some(Ok(None)) => StopAnswer::Clean,
             Some(Ok(Some(problem))) => StopAnswer::EndedEarly(problem),
             Some(Err(e)) => StopAnswer::FinalizeFailed(e),
-            None => StopAnswer::WorkerGone { why: self.lost.as_deref(), at_s: duration_s },
+            None => StopAnswer::WorkerGone {
+                why: self.lost.as_deref(),
+                at_s: duration_s,
+            },
         };
         problems.extend(problem::stop_problem(stopped));
 
         // Recorded where it ran: the row does not exist yet.
-        let remux_state =
-            crate::settle::remux_result(remux.as_ref().map(|(result, _)| result));
+        let remux_state = crate::settle::remux_result(remux.as_ref().map(|(result, _)| result));
 
         Ok(RecordingOutput {
             path,
@@ -589,7 +653,9 @@ impl Recorder for OwnRecorder {
     /// The chosen microphone, if this recording found it again under another
     /// endpoint id when it started.
     fn found_microphone(&self) -> Option<MicIdentity> {
-        self.active.as_ref().and_then(|active| active.found_microphone.clone())
+        self.active
+            .as_ref()
+            .and_then(|active| active.found_microphone.clone())
     }
 
     /// Whether a worker has been spawned and not yet seen to end. One that
@@ -624,7 +690,11 @@ impl Recorder for OwnRecorder {
             self.lost = Some(why);
         }
         self.loss_reported = true;
-        Some(self.lost.clone().unwrap_or_else(|| "the capture worker is not running".to_string()))
+        Some(
+            self.lost
+                .clone()
+                .unwrap_or_else(|| "the capture worker is not running".to_string()),
+        )
     }
 
     /// The pre-warm (DEVELOPMENT.md §2.2): spawns the capture worker, and in
