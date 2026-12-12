@@ -37,11 +37,13 @@ export class NoteComposer {
   };
 
   save = async (kind: NoteKind, body: string) => {
-    if (!this.composing) return;
-    const saved = this.composing.note
-      ? await updateNote(this.composing.note.id, kind, body)
-      : await addNote(this.composing.tsMs, kind, body);
-    if (saved) this.composing = null;
+    const open = this.composing;
+    if (!open) return;
+    const saved = open.note
+      ? await updateNote(open.note.id, kind, body)
+      : await addNote(open.tsMs, kind, body);
+    // The editor may have been closed, or opened on another note, meanwhile.
+    if (saved && this.composing === open) this.composing = null;
   };
 
   cancel = () => {

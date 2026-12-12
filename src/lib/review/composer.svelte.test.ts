@@ -82,6 +82,18 @@ describe("saving", () => {
     expect(composer.composing).toEqual({ tsMs: 61000, note });
   });
 
+  it("does not close an editor opened after the save began", async () => {
+    let finish: (v: boolean) => void = () => {};
+    updateNote.mockReturnValue(new Promise<boolean>((r) => (finish = r)));
+    composer.edit(note);
+    const saving = composer.save("note", "x");
+    composer.cancel();
+    composer.edit(note);
+    finish(true);
+    await saving;
+    expect(composer.composing).toEqual({ tsMs: 61000, note });
+  });
+
   it("does nothing when nothing is open", async () => {
     await composer.save("note", "x");
     expect(addNote).not.toHaveBeenCalled();
