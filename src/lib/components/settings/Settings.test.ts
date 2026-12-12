@@ -308,6 +308,7 @@ describe("the section list", () => {
     "Background & tray",
     "Notifications",
     "Storage",
+    "Cloud",
     "Advanced",
     "About",
   ];
@@ -321,10 +322,10 @@ describe("the section list", () => {
     const wrapper = [...el.querySelectorAll("section")]
       .find((s) => s.querySelector("h3")?.textContent?.trim() === (CARDS[title] ?? title))
       ?.closest<HTMLElement>("div[hidden], div");
-    return title === "Capture" ? wrapper?.parentElement : wrapper;
+    return title === "Capture" || title === "Cloud" ? wrapper?.parentElement : wrapper;
   };
 
-  it("lists the eight sections in order, with Appearance shown", async () => {
+  it("lists the nine sections in order, with Appearance shown", async () => {
     const el = render();
     await settle();
     expect(items(el).map((b) => b.textContent?.trim())).toEqual(NAMES);
@@ -336,11 +337,11 @@ describe("the section list", () => {
   it("shows the section that is clicked and hides the rest", async () => {
     const el = render();
     await settle();
-    items(el)[7]?.click();
+    items(el)[8]?.click();
     await settle();
     expect(panel(el, "About")?.hidden).toBe(false);
     expect(panel(el, "Appearance")?.hidden).toBe(true);
-    expect(items(el)[7]?.getAttribute("aria-current")).toBe("true");
+    expect(items(el)[8]?.getAttribute("aria-current")).toBe("true");
     expect(items(el)[0]?.hasAttribute("aria-current")).toBe(false);
   });
 
@@ -357,7 +358,7 @@ describe("the section list", () => {
     const el = render();
     await settle();
     expect(updates.update.offering).toBe(true);
-    expect(items(el)[7]?.textContent).toContain("An update is available");
+    expect(items(el)[8]?.textContent).toContain("An update is available");
     expect(items(el)[0]?.textContent).not.toContain("An update is available");
   });
 });

@@ -36,6 +36,7 @@ import {
 } from "../../../format";
 import { parseScoreboard } from "../../../icons";
 import type { RecordingRow } from "../../../types";
+import type { Badge } from "../../cloud/words";
 import { runesOf } from "../../library/build";
 import { recordedWithout } from "../../library/problems";
 import { laneOpponent, outcomeAttr, selfPlayer } from "../../library/scoreboard";
@@ -46,6 +47,7 @@ import RoleIcon from "./RoleIcon.svelte";
 import RowActions from "./RowActions.svelte";
 import Slot from "./Slot.svelte";
 import StatLine from "./StatLine.svelte";
+import UploadBadge from "./UploadBadge.svelte";
 
 interface Props {
   row: RecordingRow;
@@ -54,9 +56,24 @@ interface Props {
   ondelete: (row: RecordingRow) => void;
   oninspect: (row: RecordingRow) => void;
   showInspect: boolean;
+  /** What the recording's upload says, or null for none. */
+  badge?: Badge | null;
+  /** The recording has no upload, so the row offers one. */
+  canUpload?: boolean;
+  onupload?: (row: RecordingRow) => void;
 }
 
-const { row, onopen, onpin, ondelete, oninspect, showInspect }: Props = $props();
+const {
+  row,
+  onopen,
+  onpin,
+  ondelete,
+  oninspect,
+  showInspect,
+  badge = null,
+  canUpload = false,
+  onupload = () => {},
+}: Props = $props();
 
 const title = $derived(vodTitle(row));
 const queue = $derived(queueOrModeLabel(row));
@@ -114,7 +131,7 @@ function onCardKey(e: KeyboardEvent) {
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
-  class="vod-row card relative col-span-full grid cursor-pointer grid-cols-subgrid items-center py-3 pr-3 pl-5 transition-colors *:min-w-0 hover:border-border-strong hover:bg-raised"
+  class="vod-row group card relative col-span-full grid cursor-pointer grid-cols-subgrid items-center py-3 pr-3 pl-5 transition-colors *:min-w-0 hover:border-border-strong hover:bg-raised"
   role="listitem"
   tabindex="0"
   data-id={row.id}
@@ -217,11 +234,28 @@ function onCardKey(e: KeyboardEvent) {
 
   <Matchup {row} />
 
-  <span class="vod-slack flex justify-end">
+  <span class="vod-slack flex flex-col items-end justify-center gap-0.5">
     {#if without}
-      <span class="vod-without truncate text-xs text-warn" title={without.full}>{without.short}</span>
+      <span class="vod-without max-w-full truncate text-xs text-warn" title={without.full}>{without.short}</span>
+    {/if}
+    {#if badge}
+      <UploadBadge {badge} />
+    {:else if canUpload}
+      <!-- Shown by the row's hover or focus, with no transition: a hover may
+           change colour and background only. Still focusable while hidden. -->
+      <button
+        type="button"
+        class="vod-upload btn btn-ghost h-8 px-3 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+        onclick={(e) => {
+          e.stopPropagation();
+          onupload(row);
+        }}
+        onkeydown={(e) => e.stopPropagation()}
+      >
+        Upload
+      </button>
     {/if}
   </span>
 
-  <RowActions {row} {onpin} {ondelete} {oninspect} {showInspect} />
+  <RowActions {row} {onpin} {ondelete} {oninspect} {showInspect} {canUpload} onupload={onupload} />
 </article>

@@ -18,6 +18,7 @@ import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import { call, hasDevCommands } from "../../../bridge";
 import { showView } from "../../../router";
 import type { RecordingRow } from "../../../types";
+import { badgeFor } from "../../cloud/words";
 import { fillInArt } from "../../stores/icons.svelte";
 import {
   clearFilters,
@@ -29,6 +30,7 @@ import {
   togglePin,
 } from "../../stores/library.svelte";
 import { openRecording } from "../../stores/review.svelte";
+import { enqueueUpload, uploads } from "../../stores/uploads.svelte";
 import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 import StatsBar from "./StatsBar.svelte";
@@ -135,6 +137,15 @@ $effect(() => {
       <Row
         {row}
         {showInspect}
+        badge={badgeFor(
+          uploads.byRecording.get(row.id),
+          uploads.progress[row.id],
+          uploads.status?.plan ?? null,
+        )}
+        canUpload={uploads.entries !== null &&
+          (uploads.byRecording.get(row.id) === undefined ||
+            uploads.byRecording.get(row.id)?.state === "cancelled")}
+        onupload={(r: RecordingRow) => void enqueueUpload(r.id)}
         onopen={(r: RecordingRow) => {
           void openRecording(r);
           showView("review");

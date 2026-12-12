@@ -602,10 +602,14 @@ fn run_capture_check(
     };
 
     let _file = CheckFile { path: &path, dir: &own_dir };
+    // Made before the lock, which holds only the state read, `admit` and the
+    // recorder's calls; the guard removes it on a refusal too.
+    let made = std::fs::create_dir_all(&own_dir)
+        .map_err(|e| format!("could not make the capture check's folder: {e}"));
     let ran = supervisor.with_recorder_and_state(|recorder, state| {
         check::admit(&state(), recorder.is_recording())?;
-        if let Err(e) = std::fs::create_dir_all(&own_dir) {
-            return Ok(Err(format!("could not make the capture check's folder: {e}")));
+        if let Err(e) = made {
+            return Ok(Err(e));
         }
         let ran = recorder.capture_check(config).map_err(|e| e.to_string());
         // The supervisor's own rule: nothing is plausible at Idle, so the

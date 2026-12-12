@@ -6,10 +6,10 @@ import { type Component, mount, unmount } from "svelte";
 // library's visibility was written in places that knew nothing about each
 // other.
 
-// `objectives` is the WS9 list a game is reviewed against; the review form
+// `uploads` is the cloud upload queue. `objectives` is the WS9 list a game is reviewed against; the review form
 // itself is in the player's rail. `review` is never a start fragment: it needs
 // a recording chosen first, and a cold window has nothing chosen.
-export type View = "library" | "review" | "settings" | "objectives";
+export type View = "library" | "uploads" | "review" | "settings" | "objectives";
 
 const views = new Map<View, HTMLElement>();
 const listeners: ((view: View) => void)[] = [];
@@ -29,7 +29,11 @@ export function registerView(name: View, node: HTMLElement) {
 
 function isView(value: string): value is View {
   return (
-    value === "library" || value === "review" || value === "settings" || value === "objectives"
+    value === "library" ||
+    value === "uploads" ||
+    value === "review" ||
+    value === "settings" ||
+    value === "objectives"
   );
 }
 

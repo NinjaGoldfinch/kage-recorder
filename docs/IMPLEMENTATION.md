@@ -750,13 +750,13 @@ Read: `docs/cloud.md` ("What the window shows"),
 `node_modules/ninja-design/DESIGN.md`. After: K1-27, K1-30, R1-08. Checked by:
 the gate.
 
-- [ ] A cloud badge on a library row: uploaded, uploading with a percentage,
+- [x] A cloud badge on a library row: uploaded, uploading with a percentage,
       failed with the reason.
-- [ ] An Upload action on a recording, and an Uploads view of the queue with
+- [x] An Upload action on a recording, and an Uploads view of the queue with
       pause, retry and cancel.
-- [ ] Settings has a Cloud section: link by pasted token, unlink, the plan and a
+- [x] Settings has a Cloud section: link by pasted token, unlink, the plan and a
       usage bar.
-- [ ] Each new view and state is in the screenshot suite.
+- [x] Each new view and state is in the screenshot suite.
 
 ## K1-29 The dev portal's fake server
 

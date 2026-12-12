@@ -1,4 +1,5 @@
 import { expect, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { call } from "./bridge";
 import { useLayoutFonts } from "./layout-fonts";
 import App from "./lib/App.svelte";
@@ -11,7 +12,18 @@ import { loadAudioSettings, loadCaptureCheck, syncFromPrefs } from "./lib/stores
 import { initStatus, stopStatusPolling } from "./lib/stores/status.svelte";
 import { clearToast, toast } from "./lib/stores/toast.svelte";
 import { refreshUpdateStatus } from "./lib/stores/update.svelte";
-import { CAPTURE_CHECK_FIXTURE, mockTransport } from "./lib/transport/mock";
+import {
+  applyCloudEvent,
+  loadCloud,
+  refreshCloudStatus,
+  refreshUploads,
+} from "./lib/stores/uploads.svelte";
+import {
+  CAPTURE_CHECK_FIXTURE,
+  CLOUD_NO_PLAN,
+  CLOUD_UNLINKED,
+  mockTransport,
+} from "./lib/transport/mock";
 import { forgetThemeCache, loadPrefs } from "./prefs";
 import { initRouting, mountApp, showView } from "./router";
 
@@ -117,6 +129,7 @@ export async function boot() {
   whenDaemonReachable(() => {
     void refreshLibrary();
     void refreshDiskUsage();
+    loadCloud();
     void loadPrefs().then((prefs) => {
       syncFromPrefs();
       applyDefaultSort(prefs.defaultSort);
@@ -237,6 +250,45 @@ function clientCard(
   };
 }
 
+/** Back to the mock's own account, which is linked. */
+async function restoreCloudStatus() {
+  overrides.delete("cloud_status");
+  await refreshCloudStatus();
+  await backToLibrary();
+}
+
+const settingsCloudPerSize = settings("Cloud").perSize as () => Promise<void>;
+
+/** The row in flight, as the daemon's `uploadProgress` would say it. */
+function applyFlightProgress() {
+  applyCloudEvent({
+    type: "uploadProgress",
+    recordingId: 14,
+    bytesSent: 893 * 1024 ** 2,
+    sourceBytes: Math.round(1.9 * 1024 ** 3),
+    bytesPerSecond: 4.3 * 1024 ** 2,
+    secondsRemaining: 240,
+  });
+}
+
+async function leaveUploads() {
+  // Drops the progress the state applied; the re-read puts the rows back.
+  applyCloudEvent({
+    type: "uploadStateChanged",
+    recordingId: 14,
+    state: "queued",
+    bytesSent: 0,
+    sourceBytes: 0,
+  });
+  await refreshUploads();
+  await backToLibrary();
+}
+
+const uploadsButton = (word: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("#uploads-view header button")].find(
+    (b) => b.textContent?.trim() === word,
+  );
+
 export const STATES: State[] = [
   {
     name: "library-empty",
@@ -275,6 +327,67 @@ export const STATES: State[] = [
     },
     leave: closeReview,
     mask: reviewMask,
+  },
+  {
+    name: "uploads",
+    enter: async () => {
+      showView("uploads");
+      applyFlightProgress();
+      await pause();
+    },
+    leave: leaveUploads,
+  },
+  {
+    name: "uploads-paused-all",
+    enter: async () => {
+      showView("uploads");
+      applyFlightProgress();
+      await pause();
+      uploadsButton("Pause all")?.click();
+      await vi.waitFor(() => expect(uploadsButton("Resume all")).toBeDefined());
+      await pause();
+    },
+    leave: async () => {
+      uploadsButton("Resume all")?.click();
+      await vi.waitFor(() => expect(uploadsButton("Pause all")).toBeDefined());
+      await leaveUploads();
+    },
+  },
+  {
+    // Nothing in the queue, on a PC that is not linked.
+    name: "uploads-empty-unlinked",
+    enter: async () => {
+      overrides.set("upload_list", () => []);
+      overrides.set("cloud_status", () => CLOUD_UNLINKED);
+      await refreshUploads();
+      await refreshCloudStatus();
+      showView("uploads");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("upload_list");
+      overrides.delete("cloud_status");
+      await refreshUploads();
+      await refreshCloudStatus();
+      await backToLibrary();
+    },
+  },
+  {
+    // A recording with no upload, with the pointer over its row: the Upload
+    // button shows.
+    name: "library-row-upload-hover",
+    enter: () => {},
+    perSize: async () => {
+      const row = $<HTMLElement>('#library-view article[data-id="8"]');
+      if (!row) throw new Error("no row 8");
+      row.scrollIntoView({ block: "center" });
+      await frame();
+      await userEvent.hover(row);
+    },
+    leave: async () => {
+      await userEvent.unhover(document.body);
+      await backToLibrary();
+    },
   },
   settings("Appearance"),
   settings("Background & tray"),
@@ -319,6 +432,55 @@ export const STATES: State[] = [
     },
   },
   settings("Storage"),
+  settings("Cloud"),
+  {
+    // Linked, but the server could not be asked: no plan and no usage.
+    ...settings("Cloud"),
+    name: "settings-cloud-no-plan",
+    enter: async () => {
+      overrides.set("cloud_status", () => CLOUD_NO_PLAN);
+      await refreshCloudStatus();
+      showView("settings");
+      await pause();
+    },
+    leave: restoreCloudStatus,
+  },
+  {
+    ...settings("Cloud"),
+    name: "settings-cloud-not-linked",
+    enter: async () => {
+      overrides.set("cloud_status", () => CLOUD_UNLINKED);
+      await refreshCloudStatus();
+      showView("settings");
+      await pause();
+    },
+    leave: restoreCloudStatus,
+  },
+  {
+    // The same, after a value that is not a device token has been pressed Link.
+    ...settings("Cloud"),
+    name: "settings-cloud-token-error",
+    enter: async () => {
+      overrides.set("cloud_status", () => CLOUD_UNLINKED);
+      await refreshCloudStatus();
+      showView("settings");
+      await pause();
+    },
+    perSize: async () => {
+      await settingsCloudPerSize();
+      const field = $<HTMLInputElement>("#cloud-token");
+      const link = [
+        ...document.querySelectorAll<HTMLButtonElement>("#settings-view form button"),
+      ].find((b) => b.textContent?.trim() === "Link");
+      if (!field || !link) throw new Error("no link form");
+      field.value = "not-a-token";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await frame();
+      link.click();
+      await pause();
+    },
+    leave: restoreCloudStatus,
+  },
   settings("Advanced"),
   { ...settings("About"), name: "settings-about-update-offered" },
   {

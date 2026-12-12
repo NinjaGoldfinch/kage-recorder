@@ -653,17 +653,21 @@ async function mock<T>(command: string, args?: Record<string, unknown>): Promise
  * The token a link is given is only checked for its shape and is never kept or
  * returned, as in the daemon.
  */
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
 const CLOUD_PLAN: CloudPlan = {
   id: "free",
   status: "active",
-  quota_bytes: 5_000_000_000,
-  max_vod_bytes: 2_000_000_000,
+  quota_bytes: 5 * GB,
+  max_vod_bytes: 2 * GB,
   retention_days: null,
   max_devices: 2,
 };
+// The bytes held are the size of the upload in flight (recording 14).
 const CLOUD_USAGE: CloudUsage = {
-  used_bytes: 1_200_000_000,
-  reserved_bytes: 300_000_000,
+  used_bytes: Math.round(1.2 * GB),
+  reserved_bytes: Math.round(1.9 * GB),
   vod_count: 4,
 };
 
@@ -675,13 +679,20 @@ const CLOUD_LINKED: CloudStatus = {
   usage: CLOUD_USAGE,
   error: null,
 };
-const CLOUD_UNLINKED: CloudStatus = {
+export const CLOUD_UNLINKED: CloudStatus = {
   linked: false,
   api_base: "https://api.kagerec.gg",
   display_name: null,
   plan: null,
   usage: null,
   error: null,
+};
+/** Linked, but the server could not be asked: no plan and no usage. */
+export const CLOUD_NO_PLAN: CloudStatus = {
+  ...CLOUD_LINKED,
+  plan: null,
+  usage: null,
+  error: "the server did not answer",
 };
 
 let cloudAccount: CloudStatus = { ...CLOUD_LINKED };
@@ -696,7 +707,7 @@ function upload(
     state,
     reason: "manual",
     queuedAt: 1_764_870_000_000 + recordingId,
-    sourceBytes: 800_000_000,
+    sourceBytes: 800 * MB,
     bytesSent: 0,
     attempts: 0,
     nextAttemptAt: null,
@@ -706,25 +717,73 @@ function upload(
   };
 }
 
-/** One each of uploading, done, failed and queued behind another. */
+// A fixed time of day, so the sentence it is in reads the same wherever the
+// fixtures are drawn.
+const RETRY_AT = Date.parse("2025-08-20T12:14:00Z");
+
+/**
+ * A catalogue of row kinds, keyed to the newest library rows, and not a queue
+ * the daemon would hold at once: with one upload in flight every other row
+ * that could go waits `behind`, and a game pauses the one in flight. Rows 1, 2,
+ * 3 and 8 have no upload, so they show the Upload button.
+ */
 const UPLOADS: UploadEntry[] = [
-  upload(1, "uploading", { bytesSent: 320_000_000 }),
-  upload(2, "done", { bytesSent: 800_000_000 }),
-  upload(3, "failed", {
+  upload(14, "uploading", { bytesSent: 893 * MB, sourceBytes: Math.round(1.9 * GB) }),
+  upload(13, "queued", { waiting: { kind: "behind", recordingId: 14 } }),
+  upload(12, "paused", { waiting: { kind: "game" } }),
+  upload(11, "uploading", {
+    bytesSent: 200 * MB,
+    attempts: 3,
+    nextAttemptAt: RETRY_AT,
+    lastError: "the request timed out",
+    waiting: { kind: "backoff", until: RETRY_AT },
+  }),
+  upload(10, "over_quota", {
+    sourceBytes: Math.round(3.4 * GB),
+    lastError: "QUOTA_EXCEEDED: this recording is larger than the plan allows",
+  }),
+  upload(9, "over_quota", {
+    sourceBytes: 240 * MB,
+    lastError: "QUOTA_EXCEEDED: not enough storage left",
+  }),
+  upload(7, "done", { bytesSent: 800 * MB }),
+  upload(6, "done", { bytesSent: 800 * MB }),
+  upload(5, "queued", { waiting: { kind: "notSettled" } }),
+  upload(4, "failed", {
     attempts: 10,
     lastError: "gave up after 10 failed attempts: the store answered 503",
   }),
-  upload(4, "queued", { waiting: { kind: "behind", recordingId: 1 } }),
 ];
+
+// Queued in the order they are listed above, so the row in flight is the oldest.
+UPLOADS.forEach((u, i) => {
+  u.queuedAt = 1_764_870_000_000 + i * 60_000;
+});
 
 function uploadAt(recordingId: unknown): number {
   return UPLOADS.findIndex((u) => u.recordingId === recordingId);
 }
 
+// What each row waited for before a pause, so a resume puts it back.
+const beforePause = new Map<number, UploadEntry["waiting"]>();
+
 function pauseAll(paused: boolean) {
   for (const u of UPLOADS) {
-    if (u.state === "queued" || u.state === "uploading" || u.state === "paused") {
-      u.waiting = paused ? { kind: "pausedByUser" } : null;
+    const live =
+      u.state === "queued" ||
+      u.state === "preparing" ||
+      u.state === "uploading" ||
+      u.state === "paused" ||
+      u.state === "completing";
+    if (!live) continue;
+    if (paused) {
+      if (u.waiting?.kind !== "pausedByUser") {
+        beforePause.set(u.recordingId, u.waiting);
+        u.waiting = { kind: "pausedByUser" };
+      }
+    } else if (u.waiting?.kind === "pausedByUser") {
+      u.waiting = beforePause.get(u.recordingId) ?? null;
+      beforePause.delete(u.recordingId);
     }
   }
 }
@@ -775,6 +834,11 @@ function cloudMock(
       const u = UPLOADS[at];
       if (u.state === "failed" || u.state === "over_quota") {
         UPLOADS[at] = { ...u, state: "queued", attempts: 0, lastError: null, nextAttemptAt: null };
+        return { value: true };
+      }
+      // A live row waiting to retry or on a read-only account goes now.
+      if (u.waiting?.kind === "backoff" || u.waiting?.kind === "readOnly") {
+        UPLOADS[at] = { ...u, nextAttemptAt: null, waiting: null };
         return { value: true };
       }
       return { value: false };

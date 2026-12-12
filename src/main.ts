@@ -9,6 +9,7 @@ import { quitEverything } from "./lib/stores/quit.svelte";
 import { syncFromPrefs } from "./lib/stores/settings.svelte";
 import { initStatus } from "./lib/stores/status.svelte";
 import { checkOnOpen, onStatusEvent, refreshUpdateStatus } from "./lib/stores/update.svelte";
+import { initUploads, loadCloud } from "./lib/stores/uploads.svelte";
 import { forgetThemeCache, loadPrefs } from "./prefs";
 import { initRouting, mountApp, onViewChange } from "./router";
 
@@ -40,6 +41,8 @@ window.addEventListener("DOMContentLoaded", () => {
   // What the last recording lost to a capture failure (#10). A subscription,
   // like the one above, so it cares nothing for whether the root has mounted.
   initCaptureNotices();
+  // The upload queue and the account, kept current by the `cloud` events.
+  initUploads();
   initStatus();
   void refreshUpdateStatus();
 
@@ -96,6 +99,9 @@ window.addEventListener("DOMContentLoaded", () => {
   whenDaemonReachable(() => {
     void refreshLibrary();
     void refreshDiskUsage();
+    // The only place `cloud_status` is read: a cold cache makes the daemon ask
+    // the server, and the `cloudAccountChanged` event keeps it current after.
+    loadCloud();
 
     // Preferences come from SQLite, so they land a beat after the first
     // paint. Every consumer re-applies rather than waiting on them.

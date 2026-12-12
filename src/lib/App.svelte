@@ -31,12 +31,14 @@ import CaptureStrip from "./components/shell/CaptureStrip.svelte";
 import DaemonStrip from "./components/shell/DaemonStrip.svelte";
 import QuitDialog from "./components/shell/QuitDialog.svelte";
 import Toast from "./components/shell/Toast.svelte";
+import Uploads from "./components/uploads/Uploads.svelte";
 import { setQuitAsker } from "./stores/quit.svelte";
 
 let libraryNode: HTMLElement;
 let reviewNode: HTMLElement;
 let settingsNode: HTMLElement;
 let objectivesNode: HTMLElement;
+let uploadsNode: HTMLElement;
 let quitDialog: ReturnType<typeof QuitDialog> | undefined;
 
 // On mount, not in `main.ts`: these nodes do not exist until this renders,
@@ -47,6 +49,7 @@ let quitDialog: ReturnType<typeof QuitDialog> | undefined;
 // for the `showView` that hid everything else.
 $effect(() => {
   registerView("library", libraryNode);
+  registerView("uploads", uploadsNode);
   registerView("review", reviewNode);
   registerView("settings", settingsNode);
   registerView("objectives", objectivesNode);
@@ -72,6 +75,10 @@ $effect(() => {
   <main class="app-main">
     <section bind:this={libraryNode} id="library-view">
       <Library />
+    </section>
+
+    <section bind:this={uploadsNode} id="uploads-view" class="view" hidden>
+      <Uploads />
     </section>
 
     <section bind:this={reviewNode} id="review-view" class="review-view" hidden>

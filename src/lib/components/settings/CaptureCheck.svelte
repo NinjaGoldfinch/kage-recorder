@@ -39,7 +39,7 @@ const report = $derived(settings.captureCheck);
       <p class="m-0 text-sm font-medium {verdictTone(report)}">{report.verdict}</p>
       <p class="mt-0.5 mb-0 text-13 text-muted">{mutedLine(report)}</p>
       <ul class="m-0 mt-3 list-none space-y-2 p-0">
-        {#each report.parts as part (part.label)}
+        {#each report.parts as part, i (i)}
           <li class="grid grid-cols-[9rem_6rem_minmax(0,1fr)] items-baseline gap-x-3 text-sm">
             <span class="font-medium text-text">{part.label}</span>
             <span class={stateTone(part.state)}>{stateWord(part.state)}</span>

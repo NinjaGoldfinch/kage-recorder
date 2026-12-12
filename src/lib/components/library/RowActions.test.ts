@@ -267,3 +267,28 @@ describe("reviewing", () => {
     expect(el.textContent).not.toContain("\u{1F4DD}");
   });
 });
+
+describe("the Upload item", () => {
+  it("is in the menu only for a recording that can be uploaded, before Pin", async () => {
+    const without = render();
+    await open(without);
+    expect(itemsOf(without).map((i) => i.textContent?.trim())).not.toContain("Upload");
+    await unmount(instance as Record<string, unknown>, { outro: false });
+    without.remove();
+
+    const el = render({ canUpload: true });
+    await open(el);
+    const names = itemsOf(el).map((i) => i.textContent?.trim());
+    expect(names.slice(0, 2)).toEqual(["Upload", "Pin"]);
+  });
+
+  it("asks for the upload and closes the menu", async () => {
+    const onupload = vi.fn();
+    const el = render({ canUpload: true, onupload });
+    await open(el);
+    el.querySelector<HTMLButtonElement>(".upload-btn")?.click();
+    await tick();
+    expect(onupload).toHaveBeenCalledWith(row);
+    expect(menu(el)).toBeNull();
+  });
+});

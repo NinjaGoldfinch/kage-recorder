@@ -2,6 +2,7 @@ import { mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatBytes } from "../../../format";
 import type { RecordingRow } from "../../../types";
+import type { Badge } from "../../cloud/words";
 import Row from "./Row.svelte";
 
 // The badge draws only once its icon is cached, and the cache is filled over
@@ -615,5 +616,57 @@ describe("what a capture failure cost", () => {
     expect(line?.getAttribute("title")).toBe(
       "Recorded without game audio (process-loopback activation for PID 7 was refused: (0x80070005)).",
     );
+  });
+});
+
+describe("the upload badge and the Upload button", () => {
+  const badge = (over: Partial<Badge>): Badge => ({
+    kind: "uploading",
+    word: "Uploading",
+    icon: "cloud-upload",
+    tone: "text-text-2",
+    percent: 45,
+    sub: null,
+    title: "Uploading, 45% sent.",
+    ...over,
+  });
+
+  it("says the one word, with the percentage, in the slack column", () => {
+    const el = render(row(), false, { badge: badge({}) });
+    const b = el.querySelector(".upload-badge");
+    expect(b?.closest(".vod-slack")).not.toBeNull();
+    expect(b?.textContent?.replace(/\s+/g, " ").trim()).toBe("Uploading 45%");
+    expect(b?.className).toContain("text-text-2");
+    expect(el.querySelector(".vod-upload")).toBeNull();
+  });
+
+  it("puts a failure's short reason under the word, in its tone", () => {
+    const el = render(row(), false, {
+      badge: badge({
+        kind: "failed",
+        word: "Upload failed",
+        icon: "alert",
+        tone: "text-loss",
+        percent: null,
+        sub: "Gave up after 10 tries",
+      }),
+    });
+    expect(el.querySelector(".badge-word")?.textContent).toBe("Upload failed");
+    expect(el.querySelector(".badge-sub")?.textContent).toBe("Gave up after 10 tries");
+    expect(el.querySelector(".upload-badge")?.className).toContain("text-loss");
+  });
+
+  it("offers an Upload button that does not open the row", () => {
+    const onopen = vi.fn();
+    const onupload = vi.fn();
+    const r = row({ id: 7 });
+    const el = render(r, false, { canUpload: true, onopen, onupload });
+    el.querySelector<HTMLButtonElement>(".vod-upload")?.click();
+    expect(onupload).toHaveBeenCalledWith(r);
+    expect(onopen).not.toHaveBeenCalled();
+  });
+
+  it("has no Upload button for a recording that cannot be uploaded, or has a badge", () => {
+    expect(render(row()).querySelector(".vod-upload")).toBeNull();
   });
 });

@@ -217,11 +217,26 @@ describe("the tabs", () => {
     expect(current(el)).toBe("Objectives");
   });
 
+  it("lists Library, Uploads and Objectives, in that order", async () => {
+    const el = await render();
+    const names = [...el.querySelectorAll(".app-tab")].map((t) => t.textContent?.trim());
+    expect(names).toEqual(["Library", "Uploads", "Objectives"]);
+  });
+
+  it("marks the uploads tab while the view is showing", async () => {
+    const el = await render();
+    for (const cb of viewListeners) cb("uploads");
+    flushSync();
+    expect(current(el)).toBe("Uploads");
+  });
+
   it("switches views", async () => {
     const el = await render();
     const tabs = el.querySelectorAll<HTMLButtonElement>(".app-tab");
-    tabs[1].click();
+    tabs[2].click();
     expect(showView).toHaveBeenCalledWith("objectives");
+    tabs[1].click();
+    expect(showView).toHaveBeenCalledWith("uploads");
     tabs[0].click();
     expect(showView).toHaveBeenCalledWith("library");
   });

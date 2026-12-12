@@ -41,6 +41,7 @@ flowchart TB
     SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Capture, CaptureCheck, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
     SETS["lib/stores/settings.svelte.ts<br/><small>owns: autostart, audio, capture status,<br/>retention, the folder, mirrored prefs</small>"]
     UPD["lib/stores/update.svelte.ts<br/><small>owns: the update status</small>"]
+    UPLS["lib/stores/uploads.svelte.ts<br/><small>owns: the upload queue and the cloud account,<br/>as the window holds them</small>"]
     TL["lib/timeline/<br/><small>window, clusters, graph, stem,<br/>markers, events, navigate · pure, tested</small>"]
     LIBP["lib/library/<br/><small>filters, sort, stats, scoreboard,<br/>build, problems · pure, tested</small>"]
     SETP["lib/settings/<br/><small>notes, backfill, retention, audio,<br/>capture, video, update, about · pure, tested</small>"]
@@ -546,7 +547,7 @@ would throw away an order the user chose.
 
 ## Views
 
-Four top-level sections in one document, toggled by `router.ts`. Before it
+Five top-level sections in one document, toggled by `router.ts`: the library, the uploads, the review, the settings and the objectives. Before it
 existed, each view flipped its own and its sibling's `hidden` attribute from
 two files that knew nothing about each other.
 
@@ -555,6 +556,9 @@ stateDiagram-v2
     [*] --> library
     library --> review: click a VOD card
     review --> library: back (saves the review first)
+    library --> uploads: Uploads tab
+    uploads --> library: Library tab
+    uploads --> settings: settings button
     library --> objectives: Objectives tab
     objectives --> library: Library tab, or back
     library --> settings: settings button
@@ -1163,8 +1167,8 @@ a shipped build.
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card, About block |
 | `game_state_status` | `SupervisorStatus` | the client pill and card, About block |
-| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | nothing in the UI yet; the dev portal's Commands panel drives them. None returns the device token. `cloud_status` reads the plan and usage from the upload queue's cache and asks the server only when there is none |
-| `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | nothing in the UI yet (the Uploads view is K1-28); the dev portal's Commands panel drives them. Every one is an RPC to the daemon, and `cloud_delete_vod` writes no row and deletes no file |
+| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | Settings → Cloud (`Cloud.svelte`, over `stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. None returns the device token, and the window sends one only through `cloud_link_with_token`, from a field it clears at once. `cloud_status` is read in one place, `main.ts`'s `whenDaemonReachable` block, and `cloudAccountChanged` keeps it current; it reads the plan and usage from the upload queue's cache and asks the server only when there is none |
+| `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | the Uploads view, the library row's Upload button and its menu item (`stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. Every one is an RPC to the daemon, `upload_cancel` is also the view's Remove for a failed or over-quota row, and `cloud_delete_vod` writes no row and deletes no file |
 | `dev_open_portal` | nothing | the header's dev button, and the 🔎 on each library row (which passes a `recordingId` so the portal opens on it) |
 | `get_update_status` | `UpdateStatus` | settings → About (version + changelog), and the badge on the gear |
 | none | the `updateChannel` pref | the channel dropdown rides `get_ui_prefs`/`set_ui_pref`, so it needs no command of its own |
@@ -1249,7 +1253,7 @@ variant be added to an existing topic without a client change.
 | `lcu` | `LcuPhase` | main UI, dev portal |
 | `library` | `LibraryChanged`, `MatchSummaryPatched`, `RetentionRan` | main UI, dev portal |
 | `update` | `UpdateStatus` | main UI, dev portal |
-| `cloud` | `CloudAccountChanged`, `UploadStateChanged`, `UploadProgress` | main UI, dev portal |
+| `cloud` | `CloudAccountChanged`, `UploadStateChanged`, `UploadProgress` | main UI (`stores/uploads.svelte.ts`), dev portal |
 | `daemon` | `DaemonShuttingDown`, `Lagged` | dev portal; the transport handles `Lagged` itself by re-`hello`ing |
 
 Three details are load-bearing:
@@ -1464,7 +1468,7 @@ tray has just created, and a `navigate` event for a window that already exists.
 A `#review` fragment is ignored, because the review view with no recording
 loaded is not a state worth restoring into. `#game`, the review form's
 fragment before it moved into the player, is no longer a view and is ignored
-like any other unknown fragment; `#objectives` opens that list.
+like any other unknown fragment; `#objectives` opens that list and `#uploads` opens the upload queue.
 
 ## The root, and how it mounts
 
@@ -1503,7 +1507,7 @@ the way up cannot take a working frontend down with it. `src/main.boot.test.ts` 
 
 ### What is not a component
 
-`index.html`'s body is one `<div id="app-root">`; `App.svelte` renders the app bar, the daemon and capture strips, the three views, the quit dialog and the toast. State lives in `stores/`, and the shell components are under `shell/`.
+`index.html`'s body is one `<div id="app-root">`; `App.svelte` renders the app bar, the daemon and capture strips, the views, the quit dialog and the toast. State lives in `stores/`, and the shell components are under `shell/`.
 
 Two modules stay vanilla and are meant to: `main.ts` composes, and
 `desktop.ts` suppresses browser behaviours at the document level. None of them is a view and none of them looks up an element.
@@ -1565,7 +1569,7 @@ glyph leaves one focused.
 
 ### Settings, and the three things that outlived it
 
-Settings is a page heading, a list of eight sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds two cards: "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`, and "Capture check" (`CaptureCheck.svelte`, over `lib/settings/captureCheck.ts`), a button that runs `capture_check` and the last report under it, from `loadCaptureCheck` and `runCaptureCheck` in the settings store); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
+Settings is a page heading, a list of nine sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Cloud, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds two cards: "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`, and "Capture check" (`CaptureCheck.svelte`, over `lib/settings/captureCheck.ts`), a button that runs `capture_check` and the last report under it, from `loadCaptureCheck` and `runCaptureCheck` in the settings store); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
 
 A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a native `<select>` with a chevron, whose other props land on the `<select>`.
 
@@ -1617,6 +1621,10 @@ so deleting an empty block turns the importing module's `import` into an
 implicit `any`. The error is reported against the importer and never mentions
 the component.
 
+## Uploads
+
+`stores/uploads.svelte.ts` holds the queue (`upload_list`) and the account (`cloud_status`) as the daemon last said them: both are null before the first answer, and the views say "Reading the queue…" and "Reading the account…". `uploadProgress` sets the row in flight's figures; `uploadStateChanged` with a state of null removes the row, and any other state patches the row and reads the queue again, because the wait is not in the event (reads that pile up are folded into one more); `cloudAccountChanged` replaces the account; `lagged` re-reads both. When the daemon goes away the last answer stays on screen and the actions are disabled while its health is known and is not `connected`. The words are in `lib/cloud/words.ts`, pure and tested: the wait is read before the state, so a row backing off is Retrying whatever its state, and the row in flight is the one with no wait. The window never holds a device token beyond the Link press.
+
 ## Screenshots of every view
 
 `src/lib/App.screenshot.test.ts` mounts the whole window (`App.svelte` over the
@@ -1626,9 +1634,9 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (34 images): the library
-empty and with rows, the review page with markers and with notes, each settings
-section (the About one with the update notice; each image shows one section,
+**What is captured**, each at 960×640 and 1920×1080 (56 images, 28 states): the library
+empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
+section (the About one with the update notice; Cloud linked, linked with no plan, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording, and an info and an error toast. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
@@ -1655,7 +1663,7 @@ relative dates read the same and timers keep running); locale `en-GB`, time zone
 UTC, dark colour scheme and scale factor 1; animation, transitions and the caret
 (a style block, over `reducedMotion`); ids (the window draws none, and the
 mock's counter starts afresh with the file); the pointer (nothing is clicked
-except through the DOM, so no hover state carries over). The art is
+except through the DOM, and only `library-row-upload-hover` moves it, then moves it away, so no hover state carries over). The art is
 placeholder tiles: the mock has no `resolve_icons`, so the suite answers it with
 a flat colour per key. The review's duration is set by the suite
 (`setDuration`, with the row's own length), because no file plays and the timeline would draw
@@ -1667,7 +1675,7 @@ last on one machine, something is not pinned; fix that rather than loosen this.
 
 **Glyphs the images do not show.** The suite loads no system font, so a glyph
 Plex does not have draws as blank space. Look at an image before relying on an
-arrow or an emoji in text; every control and marker is a lucide icon, which
+arrow or an emoji in text (the “→” in “Settings → Cloud” and “Account → Devices” is one that draws as a box here; the words are the owner's and are kept); every control and marker is a lucide icon, which
 draws. No font is added.
 
 **A new state** is an entry in `STATES` in `src/screenshot-states.ts`, which the token test shares; `just screenshots` writes
