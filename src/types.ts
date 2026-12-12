@@ -52,6 +52,11 @@ export interface RecordingRow {
   division: string | null;
   /** LP once the game settled. Not a change — nothing reports one. */
   lp_after: number | null;
+  /**
+   * Whether the daemon still owes the file a remux or a trim, each of which
+   * renames a new file onto `path`. The window opens no file while it is true.
+   */
+  file_pending: boolean;
 }
 
 /** One capturable audio source. Mirrors Rust's `AudioSourceKind`. */

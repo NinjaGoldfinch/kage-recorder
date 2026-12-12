@@ -69,6 +69,21 @@ impl Step {
             Step::Summary => "summary_state",
         }
     }
+
+    /// Whether running this step renames a new file onto the recording's path.
+    pub fn replaces_file(self) -> bool {
+        matches!(self, Step::Remux | Step::Trim)
+    }
+}
+
+/// Whether a recording's file may still be replaced: a remux or a trim is owed.
+///
+/// Both steps swap a new file onto the same path by renaming, and the asset
+/// protocol opens the path again for every range request, so a player that
+/// opened the file before the swap reads the new file's bytes at the old
+/// file's offsets. The summary never touches the file.
+pub fn file_may_change(remux: StepState, trim: StepState) -> bool {
+    remux == StepState::Pending || trim == StepState::Pending
 }
 
 /// The three states of one recording.
@@ -240,6 +255,24 @@ mod tests {
         for (name, s, expected) in cases {
             assert_eq!(next(&s, &without), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn the_file_may_change_while_a_remux_or_a_trim_is_owed() {
+        let all = [Pending, Done, Failed, NotNeeded];
+        for remux in all {
+            for trim in all {
+                let owed = remux == Pending || trim == Pending;
+                assert_eq!(file_may_change(remux, trim), owed, "{remux:?} {trim:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_remux_and_the_trim_replace_the_file() {
+        assert!(Step::Remux.replaces_file());
+        assert!(Step::Trim.replaces_file());
+        assert!(!Step::Summary.replaces_file());
     }
 
     #[test]

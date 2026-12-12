@@ -1597,6 +1597,52 @@ fn a_trim_that_lands_records_itself_as_done_in_the_same_transaction() {
     assert!(db.pending_trim_paths().unwrap().is_empty());
 }
 
+/// The window opens the file only when this is false, so it must follow the
+/// two steps that rename a file onto the path, and from both readers.
+#[test]
+fn the_row_says_whether_its_file_may_still_change() {
+    use crate::settle::{States, Step, StepState};
+    let db = Db::open_temporary().unwrap();
+    let pending = |id: i64| {
+        let listed = db
+            .list_recordings()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .file_pending;
+        assert_eq!(db.get_recording(id).unwrap().unwrap().file_pending, listed);
+        listed
+    };
+    let owing = |path: &str, trim: StepState| {
+        owing_row(
+            &db,
+            path,
+            States {
+                remux: StepState::Done,
+                trim,
+                summary: StepState::NotNeeded,
+            },
+        )
+    };
+
+    let waiting = owing("/waiting.mp4", StepState::Pending);
+    assert!(pending(waiting));
+    for (path, state) in [
+        ("/done.mp4", StepState::Done),
+        ("/failed.mp4", StepState::Failed),
+        ("/not_needed.mp4", StepState::NotNeeded),
+    ] {
+        let id = owing(path, StepState::Pending);
+        db.record_settle_step(id, Step::Trim, state).unwrap();
+        assert!(!pending(id), "{state:?}");
+    }
+    let cut = owing("/cut.mp4", StepState::Pending);
+    db.apply_trim(cut, 10.0, 50.0, 1_000).unwrap();
+    assert!(!pending(cut));
+    assert!(pending(waiting), "another row is unaffected");
+}
+
 /// A recording that never reached match history has nothing to ask for,
 /// so it must not sit in the sweep being retried at every client start.
 #[test]

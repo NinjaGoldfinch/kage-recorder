@@ -36,6 +36,13 @@ let metric = $state<MetricKey>("gold_diff");
  */
 let duration = $state(0);
 
+/**
+ * Counts every open. The same recording is opened again once its file settles,
+ * and the first open's fetch, made before the trim rebased the times, can land
+ * after the second's; the id alone cannot tell them apart.
+ */
+let openSeq = 0;
+
 export const review = {
   get recording() {
     return recording;
@@ -104,6 +111,7 @@ export function setDuration(seconds: number) {
  * timeline and not the video: the recording is the thing the user asked for.
  */
 export async function openRecording(row: RecordingRow): Promise<void> {
+  const seq = ++openSeq;
   recording = row;
   markers = [];
   samples = [];
@@ -114,9 +122,10 @@ export async function openRecording(row: RecordingRow): Promise<void> {
       call<MarkerRow[]>("get_recording_markers", { recordingId: row.id }),
       call<SampleRow[]>("get_recording_samples", { recordingId: row.id }),
     ]);
-    // Discarded if the user has already moved on: two recordings opened in
-    // quick succession would otherwise race, and the slower query would win.
-    if (recording?.id !== row.id) return;
+    // Discarded if the user has already moved on, or opened this recording
+    // again: two opens in quick succession would otherwise race, and the
+    // slower query would win.
+    if (seq !== openSeq || recording?.id !== row.id) return;
     markers = loadedMarkers;
     samples = loadedSamples;
   } catch (err) {

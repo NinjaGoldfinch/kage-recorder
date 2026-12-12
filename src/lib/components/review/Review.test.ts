@@ -1006,3 +1006,79 @@ describe("clicking the video", () => {
     expect(v.paused).toBe(false);
   });
 });
+
+describe("a recording whose file is still being finished", () => {
+  const pending = { ...row, file_pending: true };
+  const settled = { ...row, file_pending: false, duration_s: 540 };
+  const asks = (name: string) => call.mock.calls.filter(([c]) => c === name).length;
+
+  /** Answers the library's list with `rows`, and everything else with `[]`. */
+  function answerLibrary(rows: unknown[]) {
+    call.mockImplementation(async (name: string) => (name === "list_recordings" ? rows : []));
+  }
+
+  it("sets no file and says it is still being finished", async () => {
+    const el = render();
+    await store.openRecording(pending as never);
+    await Promise.resolve();
+    expect(video(el).getAttribute("src")).toBeNull();
+    expect(el.querySelector(".video-finishing")?.textContent).toContain("still being finished");
+  });
+
+  it("opens the trimmed file, and asks for the rebased timeline, once the library says it is final", async () => {
+    const el = render();
+    const { refreshLibrary } = await import("../../stores/library.svelte");
+    await store.openRecording(pending as never);
+    await vi.waitFor(() => expect(client.open_game_for_recording).toHaveBeenCalledTimes(1));
+    const before = asks("get_recording_markers");
+
+    answerLibrary([settled]);
+    await refreshLibrary();
+
+    await vi.waitFor(() => expect(video(el).getAttribute("src")).toContain("1.mp4"));
+    expect(el.querySelector(".video-finishing")).toBeNull();
+    expect(asks("get_recording_markers")).toBe(before + 1);
+    expect(asks("get_recording_samples")).toBe(before + 1);
+    expect(store.review.recording?.duration_s).toBe(540);
+    expect(client.open_game_for_recording).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps waiting while the library still says it is owed", async () => {
+    const el = render();
+    const { refreshLibrary } = await import("../../stores/library.svelte");
+    await store.openRecording(pending as never);
+    answerLibrary([pending]);
+    await refreshLibrary();
+    await Promise.resolve();
+    expect(video(el).getAttribute("src")).toBeNull();
+    expect(el.querySelector(".video-finishing")).not.toBeNull();
+  });
+
+  it("does not reload a settled recording when the library refreshes", async () => {
+    const el = render();
+    const { refreshLibrary } = await import("../../stores/library.svelte");
+    await open();
+    await Promise.resolve();
+    const v = video(el);
+    expect(v.getAttribute("src")).toContain("1.mp4");
+    v.setAttribute("src", "playing.mp4");
+    const markerAsks = asks("get_recording_markers");
+
+    answerLibrary([{ ...row, file_pending: false, pinned: true }]);
+    await refreshLibrary();
+    await Promise.resolve();
+
+    expect(v.getAttribute("src")).toBe("playing.mp4");
+    expect(asks("get_recording_markers")).toBe(markerAsks);
+  });
+
+  it("does not open a note editor", async () => {
+    const el = render();
+    await store.openRecording(pending as never);
+    await vi.waitFor(() => expect(client.get_game_review).toHaveBeenCalled());
+    await Promise.resolve();
+    key("n");
+    await Promise.resolve();
+    expect(el.querySelector(".note-composer")).toBeNull();
+  });
+});

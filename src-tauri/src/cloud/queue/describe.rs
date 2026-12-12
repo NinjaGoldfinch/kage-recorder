@@ -232,6 +232,7 @@ mod tests {
             lp_before: None,
             lp_delta: None,
             platform: Some("OC1".into()),
+            file_pending: false,
         }
     }
 
