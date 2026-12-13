@@ -826,9 +826,9 @@ Read: `src/lib/components/review/Review.svelte` (`teardown`),
 `src/lib/review/player.svelte.ts` (`reset`), `src/lib/review/composer.svelte.ts`.
 After: R0-03. Checked by: the gate.
 
-- [ ] Every way out of the review closes the note editor. A note that was not
+- [x] Every way out of the review closes the note editor. A note that was not
       saved is discarded, as Cancel discards it.
-- [ ] A test opens the editor, leaves the review, opens another recording and
+- [x] A test opens the editor, leaves the review, opens another recording and
       finds no editor.
 
 ## R3-03 The review player and the trim

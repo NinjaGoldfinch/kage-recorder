@@ -78,7 +78,7 @@ const placedNotes = $derived(
 );
 
 /**
- * Tears the session down: the file, the stem, and the store.
+ * Tears the session down: the file, the stem, the note editor, and the store.
  *
  * Separate from `close` because the Back button is not the only way out. The
  * app bar's Objectives and Settings leave the review too, and a session left

@@ -468,8 +468,10 @@ describe("loading and resetting", () => {
     player.menuOpen = true;
     player.playhead = 70;
     player.videoError = { message: "x", detail: "y" };
+    player.composer.edit({ id: 1, ts_ms: 9000 } as never);
 
     player.reset();
+    expect(player.composer.composing).toBeNull();
     expect(video.paused).toBe(true);
     expect(video.hasAttribute("src")).toBe(false);
     expect(player.menuOpen).toBe(false);
