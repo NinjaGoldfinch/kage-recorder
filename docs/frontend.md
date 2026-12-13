@@ -1321,7 +1321,7 @@ discriminant is `type` and that is what a client switches on. The older channels
 | `LcuPhase` | the gameflow watcher, and `stop_gameflow_watch` for `client_present: false` | yes |
 | `RecordingStarted` / `RecordingStopped` | `start_recording` / `stop_recording` | yes |
 | `MarkerAdded` | `on_snapshot`, one per marker a poll produced | yes |
-| `LibraryChanged` | `emit_library_changed` | yes, `Finalized` and `Edited` |
+| `LibraryChanged` | `emit_library_changed`; `settle/run.rs`, after a remux or trim state is stored | yes, `Finalized` and `Edited` |
 | `RetentionRan` | the post-finalize enforcement pass | yes |
 | `UpdateStatus` | `record_update_result` in `lib.rs` | yes |
 | `SampleBatch` | nothing yet | no: the 5 s window needs a *subscriber* to batch for |
@@ -1888,6 +1888,15 @@ and migration 23 deleted the `theme` row from `settings_kv`.
   `composer.svelte.ts` (`NoteComposer`). **A change of speed, volume or mute
   never reloads the file**: the load effect re-runs only when the open
   recording or the element changes.
+- **The page loads no file while the row's `file_pending` is true** (the daemon
+  still owes a remux or a trim, each of which renames a new file onto the
+  path). It shows the "still being finished" panel (`.video-finishing`) and sets
+  no `src`. When a library refresh brings the same row with `file_pending`
+  false (`review/settling.ts`, `settledRow`), the page opens the recording
+  again, which re-reads the markers and samples the trim rebased, and then
+  loads the file. `openRecording` counts its opens so the first one's slower
+  answer cannot replace the second's. Whether WebView2 serves old bytes for an
+  unchanged asset address is unverified, and this does not depend on it.
 - A plain `<video>` element. H.264/AAC MP4 decodes natively in the webview, so
   seeking and playback rate come for free.
 - Video loads through Tauri's asset protocol (`convertFileSrc`), scoped in

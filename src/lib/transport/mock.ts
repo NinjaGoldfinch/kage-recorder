@@ -73,6 +73,7 @@ function row(
     kda_a: 11,
     patch: "15.17",
     pinned: false,
+    file_pending: false,
     size_bytes: 1_900_000_000,
     audio_tracks_json: JSON.stringify(LAYOUTS.game_mic),
     // What the finalize observed, as against what the file holds. Nothing
@@ -209,7 +210,9 @@ const FIXTURE_ROWS: RecordingRow[] = [
   }),
   row(10, "Kled", true, { pinned: true, size_bytes: 3_400_000_000 }),
   row(11, "Zed", false),
-  row(12, "Twisted Fate", true, { duration_s: 880 }),
+  // Still being finished: the review page waits on it. The mock pushes no
+  // events, so it never settles, which is what the screenshot wants.
+  row(12, "Twisted Fate", true, { duration_s: 880, file_pending: true }),
 ];
 
 /**

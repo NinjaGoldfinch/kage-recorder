@@ -844,13 +844,13 @@ Read: `src-tauri/src/trim.rs`, `src-tauri/src/settle/`,
 `docs/recording-pipeline.md`, `src/lib/review/player.svelte.ts`. After: R3-01.
 Checked by: the gate, then the owner's PC.
 
-- [ ] The plan proposes how the window avoids reading a file the trim is about
+- [x] The plan proposes how the window avoids reading a file the trim is about
       to replace, and says whether Chromium keeps serving old bytes for an
       unchanged asset address (unverified today).
-- [ ] A review opened before the trim lands never fails because of it, and ends
+- [x] A review opened before the trim lands never fails because of it, and ends
       up playing the trimmed file.
-- [ ] What decides is a pure function with tests.
-- [ ] The pull request lists what the owner should try: open a recording the
+- [x] What decides is a pure function with tests.
+- [x] The pull request lists what the owner should try: open a recording the
       moment it appears after a game.
 
 ## R3-04 The queue's pause, reported

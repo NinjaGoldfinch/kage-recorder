@@ -184,6 +184,14 @@ impl Settler {
                     "could not record {step:?} for recording {id}: {e}"
                 );
             }
+            if step.replaces_file() {
+                // The card's length and size may have changed, and the window
+                // is waiting on this state to open the file. Sent whatever the
+                // outcome, after the state is stored.
+                (self.publish)(Event::LibraryChanged {
+                    reason: LibraryChangeReason::Finalized,
+                });
+            }
         }
     }
 
@@ -236,10 +244,6 @@ impl Settler {
                     report.removed_s,
                     report.tail_removed_s
                 );
-                // The card's length and size both changed.
-                (self.publish)(Event::LibraryChanged {
-                    reason: LibraryChangeReason::Finalized,
-                });
             }
             // The ordinary "nothing to cut", which is what a reconnect and a
             // client that reported the game late look like.
@@ -346,6 +350,82 @@ mod tests {
         );
         assert_eq!(settled_ids(&seen), vec![id]);
         assert!(db.unsettled_recordings().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_library_changes_once_the_trim_state_is_stored_and_before_the_settle() {
+        let db = Arc::new(Db::open_temporary().unwrap());
+        let id = row(
+            &db,
+            "/a.mp4",
+            1,
+            owing(StepState::Done, StepState::Pending, StepState::Pending),
+        );
+        let seen = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let trim_when_changed = Arc::new(Mutex::new(Vec::new()));
+        let publish: Publisher = {
+            let (db, seen, trim_when_changed) = (
+                Arc::clone(&db),
+                Arc::clone(&seen),
+                Arc::clone(&trim_when_changed),
+            );
+            Arc::new(move |e| {
+                if matches!(e, Event::LibraryChanged { .. }) {
+                    let trim = db.settle_row(id).unwrap().unwrap().states.trim;
+                    trim_when_changed.lock().unwrap().push(trim);
+                }
+                seen.lock().unwrap().push(e);
+            })
+        };
+        let settler = Settler::new(Arc::clone(&db), publish, None, Handle::current());
+
+        settler.settle(id, None).await;
+
+        let events = seen.lock().unwrap();
+        let changed = events
+            .iter()
+            .position(|e| matches!(e, Event::LibraryChanged { .. }))
+            .expect("a library change");
+        let settled = events
+            .iter()
+            .position(|e| matches!(e, Event::RecordingSettled { .. }))
+            .expect("a settle");
+        assert!(changed < settled);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::LibraryChanged { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            *trim_when_changed.lock().unwrap(),
+            vec![StepState::Failed],
+            "the state is stored before the window is told"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_summary_only_pass_does_not_change_the_library() {
+        let db = Arc::new(Db::open_temporary().unwrap());
+        let id = row(
+            &db,
+            "/a.mp4",
+            1,
+            owing(StepState::Done, StepState::NotNeeded, StepState::Pending),
+        );
+        let (publish, seen) = collector();
+        let settler = Settler::new(Arc::clone(&db), publish, None, Handle::current());
+
+        settler.settle(id, None).await;
+
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, Event::LibraryChanged { .. }))
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

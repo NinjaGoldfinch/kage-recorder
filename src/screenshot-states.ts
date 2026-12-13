@@ -317,6 +317,18 @@ export const STATES: State[] = [
   { name: "library-rows", enter: pause },
   { name: "review-markers", enter: openReview, leave: closeReview, mask: reviewMask },
   {
+    // The fixture row whose file the daemon still owes a trim: the page waits.
+    name: "review-finishing",
+    enter: async () => {
+      showView("library");
+      await vi.waitFor(() => expect($('#library-view article[data-id="12"]')).not.toBeNull());
+      $<HTMLElement>('#library-view article[data-id="12"]')?.click();
+      await vi.waitFor(() => expect($(".video-finishing")).not.toBeNull());
+      await pause();
+    },
+    leave: closeReview,
+  },
+  {
     name: "review-notes",
     enter: async () => {
       await openReview();

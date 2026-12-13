@@ -70,6 +70,23 @@ describe("opening a recording", () => {
     expect(store.review.markers).toEqual([]);
   });
 
+  it("keeps the second open's timeline when the first open's answer lands last", async () => {
+    // The same recording is opened again once its trim has rebased the times;
+    // the first fetch's unrebased times must not replace the second's.
+    let resolveFirst: (v: unknown) => void = () => {};
+    call.mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)));
+    call.mockImplementationOnce(() => Promise.resolve([]));
+    const first = store.openRecording(row(1));
+
+    call.mockResolvedValueOnce([{ id: 2, video_time_s: 5 }]).mockResolvedValueOnce([]);
+    await store.openRecording(row(1));
+
+    resolveFirst([{ id: 1, video_time_s: 15 }]);
+    await first;
+
+    expect(store.review.markers).toEqual([{ id: 2, video_time_s: 5 }]);
+  });
+
   it("clears the previous recording's timeline immediately", async () => {
     call.mockResolvedValueOnce([{ id: 1 }]).mockResolvedValueOnce([sample(10, 0)]);
     await store.openRecording(row(1));

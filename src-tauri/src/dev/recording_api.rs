@@ -378,6 +378,7 @@ mod tests {
             lp_before: None,
             lp_delta: None,
             platform: None,
+            file_pending: false,
         }
     }
 

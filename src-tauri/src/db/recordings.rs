@@ -2,6 +2,7 @@
 
 use super::settle_states::set_settle_states_in;
 use super::{Db, DbError};
+use crate::settle::{StepState, file_may_change};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -105,6 +106,14 @@ pub struct RecordingRow {
     /// The match document's `platformId`, as the client spells it. `None`
     /// until match history answers, and always `None` for a custom game.
     pub platform: Option<String>,
+    /// Whether the daemon still owes this recording's file a remux or a trim,
+    /// each of which renames a new file onto `path`. Derived from
+    /// `remux_state` and `trim_state` by `settle::file_may_change`.
+    ///
+    /// **The window must not open the file while this is true**: the asset
+    /// protocol opens the path again for every range request, so a player
+    /// holding the old file's length and `moov` reads the new one's bytes.
+    pub file_pending: bool,
 }
 
 /// The post-game columns `update_match_metadata` may fill in, once the LCU
@@ -212,6 +221,15 @@ fn row_to_recording(row: &rusqlite::Row) -> rusqlite::Result<RecordingRow> {
         lp_before: row.get(23)?,
         lp_delta: row.get(24)?,
         platform: row.get(25)?,
+        // Text that does not parse counts as not pending: the migration's
+        // CHECK rules it out, and failing the list would hide the library.
+        file_pending: {
+            let state = |i: usize| -> rusqlite::Result<StepState> {
+                let text: String = row.get(i)?;
+                Ok(StepState::parse(&text).unwrap_or(StepState::NotNeeded))
+            };
+            file_may_change(state(26)?, state(27)?)
+        },
     })
 }
 
@@ -309,7 +327,8 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta, platform
+                    tier, division, lp_after, lp_before, lp_delta, platform,
+                    remux_state, trim_state
              FROM recordings
              WHERE finished_at IS NULL
              ORDER BY started_at DESC",
@@ -476,7 +495,8 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta, platform
+                    tier, division, lp_after, lp_before, lp_delta, platform,
+                    remux_state, trim_state
              FROM recordings
              -- **In-progress recordings are not library entries** (#150). A
              -- row exists from the moment recording starts so markers have
@@ -783,7 +803,8 @@ impl Db {
             "SELECT id, path, started_at, duration_s, game_id, queue, champion, role,
                     win, kda_k, kda_d, kda_a, patch, pinned, size_bytes,
                     audio_tracks_json, game_mode, diagnostics_json, scoreboard_json, cs,
-                    tier, division, lp_after, lp_before, lp_delta, platform
+                    tier, division, lp_after, lp_before, lp_delta, platform,
+                    remux_state, trim_state
              FROM recordings WHERE id = ?1",
             [id],
             row_to_recording,
