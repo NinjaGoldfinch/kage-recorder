@@ -1,28 +1,22 @@
 /**
- * What the app bar's client pill and its hover card say.
+ * What the app bar's client pill, its hover card and the status bar's recorder
+ * zone say.
  *
  * Pure: `status.svelte.ts` polls, `stores/client.svelte.ts` holds the raw
  * answers, and this turns them into words. The raw values are the LCU's own
  * spellings (`ChampSelect`, `WaitingForStats`) and are never shown as they
  * are; a phase this does not know is split into words rather than printed.
  *
- * **The recorder beats the client.** While a game is being recorded or saved
- * the pill says so, whatever phase the client reports, because that is the
- * thing this app is for.
+ * **The pill shows the account and nothing else.** What the recorder is doing
+ * is `recorderStatus`'s, in the status bar, and the client's phase is the
+ * card's "Phase" row.
  */
 
-import { formatRelative, formatTime } from "../../format";
+import { formatClock, formatRelative, formatTime } from "../../format";
 import type { GameState, LcuStatus, RecordingRow } from "../../types";
 
 /** The pill's colour, which the stylesheet reads from `data-tone`. */
-export type ClientTone =
-  | "checking"
-  | "closed"
-  | "online"
-  | "active"
-  | "recording"
-  | "saving"
-  | "error";
+export type ClientTone = "checking" | "closed" | "online" | "error";
 
 /** What sits at the pill's left: the League glyph, a dot, or a spinner. */
 export type ClientGlyph = "league" | "dot" | "spin";
@@ -31,109 +25,26 @@ export interface ClientPill {
   tone: ClientTone;
   glyph: ClientGlyph;
   label: string;
-  /** Shown after the label: the name on short phases, the clock while
-   *  recording, and nothing where the label is already long. */
+  /** The Riot ID's tag, drawn quieter after the label. */
   detail: string | null;
 }
 
-interface PhaseCopy {
-  /** The pill's label. */
-  pill: string;
-  /** The hover card's "Phase" row, which has room to say more. */
-  card: string;
-  tone: ClientTone;
-  glyph: ClientGlyph;
-  /** Whether the pill has room for the name after the label. */
-  showName: boolean;
-}
-
-const PHASES: Record<string, PhaseCopy> = {
-  None: { pill: "Home", card: "In the client", tone: "online", glyph: "league", showName: true },
-  Lobby: { pill: "In lobby", card: "In a lobby", tone: "online", glyph: "league", showName: true },
-  Matchmaking: {
-    pill: "In queue",
-    card: "Searching for a match",
-    tone: "active",
-    glyph: "league",
-    showName: true,
-  },
-  CheckedIntoTournament: {
-    pill: "Checked in",
-    card: "Checked into a tournament",
-    tone: "active",
-    glyph: "league",
-    showName: false,
-  },
-  ReadyCheck: {
-    pill: "Match found",
-    card: "Accept or decline",
-    tone: "active",
-    glyph: "league",
-    showName: false,
-  },
-  ChampSelect: {
-    pill: "Champion select",
-    card: "Champion select",
-    tone: "active",
-    glyph: "league",
-    showName: false,
-  },
-  GameStart: {
-    pill: "Loading in",
-    card: "Loading screen",
-    tone: "active",
-    glyph: "spin",
-    showName: false,
-  },
-  FailedToLaunch: {
-    pill: "Game didn't launch",
-    card: "The game failed to launch",
-    tone: "error",
-    glyph: "dot",
-    showName: false,
-  },
-  InProgress: {
-    pill: "In game",
-    card: "In game",
-    tone: "active",
-    glyph: "league",
-    showName: false,
-  },
-  Reconnect: {
-    pill: "Reconnecting",
-    card: "Reconnect available",
-    tone: "active",
-    glyph: "league",
-    showName: false,
-  },
-  WaitingForStats: {
-    pill: "Post-game",
-    card: "Waiting for stats",
-    tone: "online",
-    glyph: "league",
-    showName: true,
-  },
-  PreEndOfGame: {
-    pill: "Post-game",
-    card: "Honor and progression",
-    tone: "online",
-    glyph: "league",
-    showName: true,
-  },
-  EndOfGame: {
-    pill: "Post-game",
-    card: "Post-game lobby",
-    tone: "online",
-    glyph: "league",
-    showName: true,
-  },
-  TerminatedInError: {
-    pill: "Game ended in error",
-    card: "The game ended in an error",
-    tone: "error",
-    glyph: "dot",
-    showName: false,
-  },
+/** The hover card's "Phase" row, which has room to say more. */
+const PHASES: Record<string, string> = {
+  None: "In the client",
+  Lobby: "In a lobby",
+  Matchmaking: "Searching for a match",
+  CheckedIntoTournament: "Checked into a tournament",
+  ReadyCheck: "Accept or decline",
+  ChampSelect: "Champion select",
+  GameStart: "Loading screen",
+  FailedToLaunch: "The game failed to launch",
+  InProgress: "In game",
+  Reconnect: "Reconnect available",
+  WaitingForStats: "Waiting for stats",
+  PreEndOfGame: "Honor and progression",
+  EndOfGame: "Post-game lobby",
+  TerminatedInError: "The game ended in an error",
 };
 
 /**
@@ -160,20 +71,11 @@ export function splitWords(value: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function phaseCopy(phase: string | null): PhaseCopy {
-  const raw = rawPhase(phase);
-  if (raw === null) {
-    return { pill: "Connected", card: "Unknown", tone: "online", glyph: "league", showName: true };
-  }
-  const known = PHASES[raw];
-  if (known) return known;
-  const words = splitWords(raw) || "Unknown";
-  return { pill: "Connected", card: words, tone: "online", glyph: "league", showName: true };
-}
-
 /** The card's "Phase" row. */
 export function phaseLabel(phase: string | null): string {
-  return phaseCopy(phase).card;
+  const raw = rawPhase(phase);
+  if (raw === null) return "Unknown";
+  return PHASES[raw] ?? (splitWords(raw) || "Unknown");
 }
 
 /** A Riot ID split at its tag, so the tag can be drawn quieter. */
@@ -185,38 +87,17 @@ export function splitRiotId(summoner: string | null): { name: string; tag: strin
   return { name: summoner.slice(0, at), tag: summoner.slice(at + 1) || null };
 }
 
-export function clientPill(
-  lcu: LcuStatus | null,
-  game: GameState | null,
-  elapsedS: number | null,
-  failed = false,
-): ClientPill {
+/** The pill: the account when there is one, otherwise why there is not. */
+export function clientPill(lcu: LcuStatus | null, failed = false): ClientPill {
   if (failed) return { tone: "error", glyph: "dot", label: "Status unavailable", detail: null };
-  if (game === "Recording") {
-    return {
-      tone: "recording",
-      glyph: "dot",
-      label: "Recording",
-      detail: elapsedS === null ? null : formatTime(elapsedS),
-    };
-  }
-  if (game === "Finalizing") {
-    return { tone: "saving", glyph: "spin", label: "Saving recording…", detail: null };
-  }
   if (lcu === null) {
     return { tone: "checking", glyph: "spin", label: "Checking client…", detail: null };
   }
   if (lcu.error) return { tone: "error", glyph: "dot", label: "Can't reach client", detail: null };
   if (!lcu.connected) return { tone: "closed", glyph: "dot", label: "League closed", detail: null };
-
-  const copy = phaseCopy(lcu.phase);
-  // The client is in game and the recorder has not started yet: that is the
-  // loading screen, whatever the phase is called at this instant.
-  if (game === "WaitingForGame" && rawPhase(lcu.phase) === "InProgress") {
-    return { tone: "active", glyph: "spin", label: "Loading in", detail: null };
-  }
-  const name = copy.showName ? (splitRiotId(lcu.summoner)?.name ?? null) : null;
-  return { tone: copy.tone, glyph: copy.glyph, label: copy.pill, detail: name };
+  const id = splitRiotId(lcu.summoner);
+  if (!id) return { tone: "online", glyph: "league", label: "Connected", detail: null };
+  return { tone: "online", glyph: "league", label: id.name, detail: id.tag ? `#${id.tag}` : null };
 }
 
 /** The steps of the card's progress track. */
@@ -277,6 +158,51 @@ export function recorderLine(
   if (capture?.software)
     return { tone: "warn", text: "Software encoding", title: capture.software };
   return { tone: "ok", text: "Ready", title: null };
+}
+
+export interface RecorderStatus {
+  tone: "idle" | "recording" | "saving" | "warn";
+  glyph: "dot" | "spin";
+  label: string;
+  /** The running time while recording, in tabular figures. */
+  clock: string | null;
+  title: string | null;
+}
+
+/**
+ * The status bar's left zone: what the recorder is doing, in a few words.
+ *
+ * The same facts as `recorderLine`, worded for a bar that always shows them:
+ * "Waiting for a game" where the card says "Ready".
+ */
+export function recorderStatus(
+  game: GameState | null,
+  elapsedS: number | null,
+  daemon: string | undefined,
+  failed: boolean,
+  capture: { problem: string | null; software: string | null } | null,
+): RecorderStatus {
+  const none = { glyph: "dot", clock: null, title: null } as const;
+  if (failed) return { ...none, tone: "warn", label: "Status unavailable" };
+  if (daemon === "reconnecting" || daemon === "skewed") {
+    const line = recorderLine(game, elapsedS, daemon, capture);
+    return { ...none, tone: "warn", label: line.text, title: line.title };
+  }
+  if (game === "Recording") {
+    return {
+      ...none,
+      tone: "recording",
+      label: "Recording",
+      clock: elapsedS === null ? null : formatClock(elapsedS),
+    };
+  }
+  if (game === "Finalizing") {
+    return { ...none, tone: "saving", glyph: "spin", label: "Saving recording…" };
+  }
+  if (capture?.problem) {
+    return { ...none, tone: "warn", label: "Can't record", title: capture.problem };
+  }
+  return { ...none, tone: "idle", label: "Waiting for a game" };
 }
 
 /** The card's "Last saved" row: champion, result and when, never a path. */

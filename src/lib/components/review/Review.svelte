@@ -156,7 +156,7 @@ $effect(() => player.listen(document));
 
 <svelte:window onpointerup={player.endScrub} onpointercancel={player.endScrub} />
 
-<div class="review-header mb-3 flex items-start gap-4">
+<div class="review-header mb-2 flex items-start gap-4">
   <button type="button" class="back-btn btn btn-secondary shrink-0" onclick={close}>
     <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />Library
   </button>

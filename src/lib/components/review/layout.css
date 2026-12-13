@@ -30,9 +30,14 @@
  * the page's usual bottom margin would only be a strip for the window to
  * scroll into. `:has` rather than a class set from the router: the `hidden`
  * attribute is already the one statement of which view is showing, and a
- * second mechanism is one that can disagree with it. */
+ * second mechanism is one that can disagree with it.
+ *
+ * The top padding is short too: the status bar takes 1.75rem of a window that
+ * is only 40rem tall at its smallest, and the player is what gives up height,
+ * so the page's usual 1.5rem above the header gives some of it back. */
 .app-main:has(> .review-view:not([hidden])) {
   max-width: 100rem;
+  padding-top: 0.5rem;
   padding-bottom: 1rem;
 }
 

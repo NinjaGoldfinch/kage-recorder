@@ -110,27 +110,37 @@ describe("the client pill", () => {
     expect(el.querySelector(".client-pill")?.textContent).toContain("Checking client");
   });
 
-  it("words the phase, never the raw value, and colours on the tone", async () => {
+  it("shows the Riot ID, with the tag quieter, and nothing about the phase", async () => {
     const el = await render();
     client.setClientLcu(lcu({ phase: "ChampSelect" }));
     client.setClientGame(supervisor("WaitingForGame"));
     flushSync();
 
     const pill = el.querySelector(".client-pill");
-    expect(pill?.textContent).toContain("Champion select");
+    expect(pill?.textContent).toContain("NinjaGoldfinch");
+    expect(pill?.querySelector(".client-detail")?.textContent).toBe("#OCE");
+    expect(pill?.textContent).not.toContain("Champion select");
     expect(pill?.textContent).not.toContain("ChampSelect");
-    expect(pill?.getAttribute("data-tone")).toBe("active");
+    expect(pill?.getAttribute("data-tone")).toBe("online");
   });
 
-  it("shows the recording clock while recording", async () => {
+  it("says Connected when the client has not said who is signed in", async () => {
+    const el = await render();
+    client.setClientLcu(lcu({ summoner: "" }));
+    flushSync();
+    expect(el.querySelector(".client-pill")?.textContent).toContain("Connected");
+  });
+
+  it("never says Recording or shows the clock: that is the status bar's", async () => {
     const el = await render();
     client.setClientLcu(lcu({ phase: "InProgress" }));
     client.setClientGame(supervisor("Recording", 872));
     flushSync();
 
     const pill = el.querySelector(".client-pill");
-    expect(pill?.getAttribute("data-tone")).toBe("recording");
-    expect(pill?.textContent).toContain("14:32");
+    expect(pill?.textContent).toContain("NinjaGoldfinch");
+    expect(pill?.textContent).not.toContain("Recording");
+    expect(pill?.textContent).not.toContain("14:32");
   });
 });
 

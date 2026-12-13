@@ -26,6 +26,7 @@ import {
 } from "./lib/transport/mock";
 import { forgetThemeCache, loadPrefs } from "./prefs";
 import { initRouting, mountApp, showView } from "./router";
+import { BAR_FIXTURES } from "./status-bar-fixtures";
 
 /**
  * What the screenshot suite and the token test both render: the states of the
@@ -284,6 +285,44 @@ async function leaveUploads() {
   await backToLibrary();
 }
 
+/**
+ * The status bar's upload line, in one of `BAR_FIXTURES`' states, on the
+ * library. The queue and the account are answered from the fixture, as the
+ * daemon would; `leave` puts the mock's own back.
+ */
+function barState(key: keyof typeof BAR_FIXTURES): State {
+  const fixture = BAR_FIXTURES[key];
+  return {
+    name: `status-bar-${key}`,
+    enter: async () => {
+      overrides.set("upload_list", () => fixture.uploads);
+      overrides.set("cloud_status", () => fixture.cloud);
+      await refreshUploads();
+      await refreshCloudStatus();
+      if (fixture.progress) applyCloudEvent(fixture.progress);
+      if (fixture.game) setClientGame(fixture.game);
+      await pause();
+    },
+    leave: async () => {
+      if (fixture.progress) {
+        applyCloudEvent({
+          type: "uploadStateChanged",
+          recordingId: fixture.progress.recordingId,
+          state: null,
+          bytesSent: 0,
+          sourceBytes: 0,
+        });
+      }
+      overrides.delete("upload_list");
+      overrides.delete("cloud_status");
+      await refreshUploads();
+      await refreshCloudStatus();
+      await restoreClient();
+      await pause();
+    },
+  };
+}
+
 const uploadsButton = (word: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("#uploads-view header button")].find(
     (b) => b.textContent?.trim() === word,
@@ -532,6 +571,28 @@ export const STATES: State[] = [
       { state: "Recording", last_finalized: null, recording_elapsed_s: 754 },
     ),
     name: "client-recording",
+  },
+  barState("done"),
+  barState("uploading"),
+  barState("paused-game"),
+  barState("retrying"),
+  barState("failed"),
+  barState("storage-full"),
+  barState("not-linked"),
+  barState("paused-user"),
+  barState("hidden"),
+  {
+    // The mock's own queue, with the popover open over the library.
+    name: "status-bar-queue",
+    enter: async () => {
+      applyFlightProgress();
+      $<HTMLElement>(".upload-line")?.click();
+      await pause();
+    },
+    leave: async () => {
+      $<HTMLElement>(".upload-line")?.click();
+      await leaveUploads();
+    },
   },
   {
     name: "toast-info",

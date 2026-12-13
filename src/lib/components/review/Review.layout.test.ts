@@ -205,6 +205,10 @@ describe("the review page at every window shape", () => {
     host.innerHTML = `<section id="review-view" class="review-view"></section>`;
     scroller.append(host);
     appRoot.append(scroller);
+    // The status bar, 28px, under the scroll box.
+    const bar = document.createElement("footer");
+    bar.className = "h-7 flex-none";
+    appRoot.append(bar);
     document.body.append(appRoot);
 
     const store = await import("../../stores/review.svelte");

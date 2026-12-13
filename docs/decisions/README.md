@@ -65,3 +65,4 @@ Optional.
 | [0029](0029-chosen-microphone-found-stood-in-or-waited-for.md) | A chosen microphone is found again, stood in for, or waited for | accepted | the saved-microphone bug |
 | [0030](0030-free-space-floor-follows-video-level.md) | The free-space floor is one hour of recording at the chosen level | accepted | §6 |
 | [0031](0031-capture-check-records-its-own-window.md) | The capture check records a window of its own, in the capture worker, with no game | accepted | R2-08 |
+| [0032](0032-status-bar.md) | The window has a status bar along the bottom of every view | accepted | R3-05 |

@@ -1401,7 +1401,7 @@ and 44px tall:
 flowchart LR
     BRAND["brand + version"] --> TABS["Library · Objectives<br/><small>tabs; the review lights Library</small>"]
     TABS --> FILL["empty bar<br/><small>drag here</small>"]
-    FILL --> PILL["ClientStatus<br/><small>pill + hover card</small>"]
+    FILL --> PILL["ClientStatus<br/><small>account pill + hover card</small>"]
     PILL --> ICONS["settings (update dot)<br/>dev portal, devtools only"]
     ICONS --> WC["WindowControls<br/><small>minimise · maximise · close</small>"]
 ```
@@ -1425,40 +1425,108 @@ flowchart LR
 
 ### The client pill
 
-One pill replaces the two the header used to have (the Riot ID and "Waiting for
-a game"). `status.svelte.ts` keeps polling and writes the raw `LcuStatus` and
-`SupervisorStatus` to `stores/client.svelte.ts`; `lib/shell/client.ts` words
-them, and **the LCU's own phase names are never shown**:
+The pill shows the account and nothing else: the Riot ID, with the tag drawn
+quieter, or "Connected" when the client has not said who is signed in. Without a
+client it says "Checking client…" (before the first poll), "League closed" (no
+lockfile) or "Can't reach client" (the client refuses); "Status unavailable"
+when the poll itself failed. What the recorder is doing is the status bar's
+([below](#the-status-bar)). `status.svelte.ts` keeps polling and writes the raw
+`LcuStatus` and `SupervisorStatus` to `stores/client.svelte.ts`;
+`lib/shell/client.ts` words them, and **the LCU's own phase names are never
+shown**. The card's "Phase" row is where the phase is:
 
-| LCU phase | Pill | Card's "Phase" row |
-|---|---|---|
-| `None` | Home · name | In the client |
-| `Lobby` | In lobby · name | In a lobby |
-| `Matchmaking` | In queue · name | Searching for a match |
-| `ReadyCheck` | Match found | Accept or decline |
-| `ChampSelect` | Champion select | Champion select |
-| `GameStart` | Loading in | Loading screen |
-| `InProgress` | In game (Loading in until capture starts) | In game |
-| `WaitingForStats` / `PreEndOfGame` / `EndOfGame` | Post-game · name | Waiting for stats / Honor and progression / Post-game lobby |
-| `Reconnect` | Reconnecting | Reconnect available |
-| anything else, including `Unknown("…")` | Connected · name | the value split into words |
-
-**The recorder beats the client**: while it records the pill is red with the
-clock ("Recording · 14:32"), and while it saves it says so. Before the first
-poll it says "Checking client…"; with no lockfile, "League closed"; when the
-client refuses, "Can't reach client".
+| LCU phase | Card's "Phase" row |
+|---|---|
+| `None` | In the client |
+| `Lobby` | In a lobby |
+| `Matchmaking` | Searching for a match |
+| `ReadyCheck` | Accept or decline |
+| `ChampSelect` | Champion select |
+| `GameStart` | Loading screen |
+| `InProgress` | In game |
+| `WaitingForStats` / `PreEndOfGame` / `EndOfGame` | Waiting for stats / Honor and progression / Post-game lobby |
+| `Reconnect` | Reconnect available |
+| anything else, including `Unknown("…")` | the value split into words |
 
 **The card** opens on hover or keyboard focus, and a click pins it until the
 next click, Escape or a click elsewhere. It shows the Riot ID with the tag
 drawn quieter, the account's profile icon, a five-step track (Lobby, Queue,
 Select, In game, Post) outside the home screen, the phase, the recorder, and
 the last recording's champion, result and age. **The recorder row says Ready**
-unless there is something to say: "Recording" or "Saving…", "Not running" or
+unless there is something to say: "Recording" (in `ok`, like the status bar's dot) or "Saving…", "Not running" or
 "Restart needed" when this window has lost the daemon, "Can't record" when the
 capture backend cannot run here (`settings/capture.ts`'s `refusalNote`),
 and "Software encoding" when the own backend fell back (its `softwareNote`).
 The reason is the chip's tooltip. The capture status is read once the daemon
 is reachable, since Settings only reads it when that view opens.
+
+## The status bar
+
+`shell/StatusBar.svelte` is a one-line footer under `.app-scroll`, on every view:
+28px tall (`h-7`), a hairline border on top and the window's `bg` colour, from
+tokens only. The owner approved it in the drafts of 2026-12-11
+([decision 0032](decisions/0032-status-bar.md)). Nothing new crosses the
+boundary: no command, no event.
+
+| Zone | Says | Comes from |
+|---|---|---|
+| Left | a dot and "Waiting for a game"; green and "Recording" with the running time (`24:31`, tabular figures); a spinner and "Saving recording…"; "Can't record", "Not running", "Restart needed" or "Status unavailable" in `warn` | `recorderStatus` in `shell/client.ts`, over `client.game` and `client.elapsed` (the 1.5 s `game_state_status` poll), `daemon.health` and the capture status |
+| Middle | one line about uploads, and the queue popover | `uploadLine` in `cloud/line.ts`, over `uploads.entries`, `uploads.status` and `uploads.progress` |
+| Right | "Disk 199.3 GB free" and, while linked with a plan and a usage, "· Cloud 1.2 GB of 5.0 GB" | `storageParts`: `library.usage.free_bytes` (`get_disk_usage`) and `CloudStatus.usage` and `plan.quota_bytes` |
+
+A divider separates the left zone from the middle. The clock sits outside the
+live region, so a screen reader is not read a new time at every poll. The free
+space is as fresh as the library's disk read (on mount, at a game's end, by the
+60 s sweep and after settings changes), and a volume the daemon cannot read
+reads as "Disk 0 MB free", as the library's own figure does.
+
+**The middle line is one pure function, and the first rule that matches wins.**
+A row's wait is read before its state, with the Uploads view's words
+(`cloud/words.ts`); cancelled rows are ignored.
+
+1. Hidden: nothing before both `upload_list` and `cloud_status` have answered,
+   and nothing when the PC is not linked and there are no upload rows. The
+   window cannot tell "never linked" from "unlinked", so rows are what tell them apart.
+2. Not linked: "This PC is not linked", "N uploads wait", **Link in Settings**.
+3. Failed: "N uploads failed" (`loss`; `warn` when every one is a recording too
+   large for the plan, as its badge is), the first one's name and short reason,
+   **Open Uploads**.
+4. Storage full: "Cloud storage full" (`warn`), "N uploads wait for space · 4.9
+   GB of 5.0 GB used" (the figures only when the plan and usage are known),
+   **Manage**.
+5. Paused by the user: "Uploads paused", "N waiting", **Resume**.
+6. Paused for a game: "Uploads paused for the game", "{name} at 47%".
+7. Uploading: "Uploading {name}", a progress bar, the percent, the rate, the time
+   left and "N more queued".
+8. Retrying: the name and "Attempt 3 did not go through. Next try at 12:14".
+9. Waiting: any other live row (a trim not done, no disk space, an old
+   version, a read-only account, a changed address, or a row behind another
+   with nothing in flight): the name and its sentence.
+10. Done: "All uploads done", or "Nothing in the queue" when nothing has ever
+    finished. It carries no time: `UploadEntry` has no finish time.
+
+**At 960px** the left and right zones are `flex-none whitespace-nowrap`: they
+never shrink or wrap. In the middle the muted detail truncates first, then the
+lead, down to 4rem; the progress bar, the percent and the action button never
+shrink. No zone is hidden. `StatusBar.layout.test.ts` draws every fixture
+(`src/status-bar-fixtures.ts`) from 960 to 1280px and at 1920px and fails if the
+bar is not 28px, if anything but the popover leaves it, if the right zone wraps
+or is clipped, the left is truncated, the action is cut or the lead is under
+4rem. Opening a section of Settings from the bar is `openSettings` in
+`stores/settingsSection.svelte.ts`.
+
+**The popover** opens on a click on the line, never on hover, upward from the
+bar (`card shadow-lg`, 20rem wide). Its header has "Uploads", the Pause all or
+Resume all button and an "Open Uploads" link; below are up to four rows of the
+queue (the recording, then the percent or the state's word, a bar under the
+one in flight, and a muted second line) and "and N more". It closes on Escape,
+on a click outside, or when an action is chosen. The Escape handler is on the
+popover's own root and acts only while it is open, so a closed popover never
+swallows the key the review's hotkeys listen for on `document`. The line's
+Resume and the popover's Pause all / Resume all are disabled while the
+recorder is away (the Uploads view's rule); Open Uploads, Manage and Link in
+Settings only change the view and stay enabled. DESIGN.md has no menus section,
+so the popover's look is the client card's, opened upward.
 
 ## Routing and the tray
 
@@ -1634,11 +1702,11 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (56 images, 28 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (78 images, 39 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
 section (the About one with the update notice; Cloud linked, linked with no plan, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
-closed, in champion select and recording, and an info and an error toast. The
+closed, in champion select and recording, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the 1120px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner

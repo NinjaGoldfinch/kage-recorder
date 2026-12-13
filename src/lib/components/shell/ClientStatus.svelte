@@ -1,9 +1,9 @@
 <!--
   The League client pill, and the card it opens on hover.
 
-  One pill for what used to be two ("NinjaGoldfinch#OCE" and "Waiting for a
-  game"): the client's phase in words, with the recorder taking over while it
-  is recording or saving. The card has the rest: who is signed in, where the
+  The pill shows the account and nothing else: the Riot ID, or why there is
+  none ("League closed"). What the recorder is doing lives in the status bar
+  (`StatusBar.svelte`). The card has the rest: who is signed in, where the
   client is on the way to a game, whether the recorder is ready, and the last
   game it saved.
 
@@ -41,31 +41,25 @@ import { loadCaptureStatus, settings } from "../../stores/settings.svelte";
 
 const CARD_ID = "client-card";
 
-// The tone's colour as utilities. **No token means "recording"**, and `loss`
-// would make a recording look like an error, so a recording is the plain `text`
-// colour and the label says what it is. A closed client is a hollow dot.
+// The tone's colour as utilities. A closed client is a hollow dot. A recording
+// is `ok`, as it is in the status bar: DESIGN.md's rule 3 gives `ok` to a
+// healthy state, and the owner chose it for "the recorder is doing its job".
 const PILL_TEXT: Record<ClientTone, string> = {
   checking: "text-muted",
   closed: "text-muted",
   online: "text-ok",
-  active: "text-text-2",
-  recording: "text-text",
-  saving: "text-text-2",
   error: "text-warn",
 };
 const PILL_DOT: Record<ClientTone, string> = {
   checking: "bg-muted",
   closed: "ring-1 ring-muted ring-inset",
   online: "bg-ok",
-  active: "bg-text-2",
-  recording: "bg-text",
-  saving: "bg-text-2",
   error: "bg-warn",
 };
 const CHIP_TEXT: Record<RecorderTone, string> = {
   ok: "text-ok",
   busy: "text-text-2",
-  recording: "text-text",
+  recording: "text-ok",
   warn: "text-warn",
 };
 
@@ -77,7 +71,7 @@ let root: HTMLElement;
 
 const open = $derived(hovering || focused || pinned);
 
-const pill = $derived(clientPill(client.lcu, client.game, client.elapsed, client.failed));
+const pill = $derived(clientPill(client.lcu, client.failed));
 const riotId = $derived(client.lcu?.connected ? splitRiotId(client.lcu.summoner) : null);
 const step = $derived(phaseStep(client.lcu));
 const capture = $derived.by(() => {
@@ -176,9 +170,9 @@ function openSettings() {
     {:else}
       <span class="size-2 flex-none rounded-full {PILL_DOT[pill.tone]}" aria-hidden="true"></span>
     {/if}
-    <span class="client-label truncate font-medium" role="status" aria-live="polite">{pill.label}</span>
+    <span class="client-label selectable truncate font-medium">{pill.label}</span>
     {#if pill.detail}
-      <span class="client-detail truncate text-muted tabular-nums"><span aria-hidden="true">{"· "}</span>{pill.detail}</span>
+      <span class="client-detail truncate text-muted">{pill.detail}</span>
     {/if}
     <ChevronDown class="flex-none text-muted" size={16} strokeWidth={1.5} aria-hidden="true" />
   </button>

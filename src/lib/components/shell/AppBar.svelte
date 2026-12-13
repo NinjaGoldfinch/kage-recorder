@@ -3,7 +3,8 @@
   so this is where it is dragged from, double-clicked to maximise, and closed.
 
   Left to right: who we are, the top-level views as tabs (Library, Uploads, Objectives), empty bar to
-  drag by, the League client pill, the settings and dev-portal buttons, and the
+  drag by, the League client pill (the account only; the recorder's state is in
+  the status bar), the settings and dev-portal buttons, and the
   window controls.
 
   **The drag region is `deep`**, so a press anywhere in the bar drags the

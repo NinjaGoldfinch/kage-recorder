@@ -7,6 +7,7 @@ import {
   phaseStep,
   rawPhase,
   recorderLine,
+  recorderStatus,
   splitRiotId,
   splitWords,
 } from "./client";
@@ -27,72 +28,95 @@ const lcu = (over: Partial<LcuStatus> = {}): LcuStatus => ({
 
 describe("clientPill", () => {
   it("says it is still checking before the first poll", () => {
-    expect(clientPill(null, null, null)).toMatchObject({
-      tone: "checking",
-      label: "Checking client…",
-    });
+    expect(clientPill(null)).toMatchObject({ tone: "checking", label: "Checking client…" });
   });
 
   it("says the client is closed, and that it cannot reach it", () => {
-    expect(clientPill(lcu({ connected: false }), "Idle", null)).toMatchObject({
+    expect(clientPill(lcu({ connected: false }))).toMatchObject({
       tone: "closed",
       label: "League closed",
     });
-    expect(clientPill(lcu({ error: "refused" }), "Idle", null)).toMatchObject({
+    expect(clientPill(lcu({ error: "refused" }))).toMatchObject({
       tone: "error",
       label: "Can't reach client",
     });
   });
 
-  it("words every phase rather than printing it", () => {
-    const pill = (phase: string) => clientPill(lcu({ phase }), "ClientRunning", null).label;
-    expect(pill("None")).toBe("Home");
-    expect(pill("Matchmaking")).toBe("In queue");
-    expect(pill("ReadyCheck")).toBe("Match found");
-    expect(pill("ChampSelect")).toBe("Champion select");
-    expect(pill("GameStart")).toBe("Loading in");
-    expect(pill("EndOfGame")).toBe("Post-game");
-    expect(pill("Reconnect")).toBe("Reconnecting");
+  it("shows the account, with the tag apart, whatever the phase", () => {
+    for (const phase of ["Lobby", "ChampSelect", "InProgress", 'Unknown("Somewhere")']) {
+      expect(clientPill(lcu({ phase }))).toMatchObject({
+        tone: "online",
+        label: "NinjaGoldfinch",
+        detail: "#OCE",
+      });
+    }
   });
 
-  it("adds the name after a short label, without the tag", () => {
-    expect(clientPill(lcu({ phase: "Lobby" }), "ClientRunning", null)).toMatchObject({
-      label: "In lobby",
-      detail: "NinjaGoldfinch",
+  it("leaves the tag out of an ID without one, and says Connected with no ID", () => {
+    expect(clientPill(lcu({ summoner: "Legacy Name" }))).toMatchObject({
+      label: "Legacy Name",
+      detail: null,
     });
-    expect(clientPill(lcu({ phase: "ChampSelect" }), "WaitingForGame", null).detail).toBeNull();
+    expect(clientPill(lcu({ summoner: "" }))).toMatchObject({ label: "Connected", detail: null });
   });
 
-  it("lets the recorder take over while it records or saves", () => {
-    expect(clientPill(lcu({ phase: "InProgress" }), "Recording", 872)).toEqual({
-      tone: "recording",
+  it("says the status is unavailable when the poll failed", () => {
+    expect(clientPill(lcu(), true)).toMatchObject({
+      tone: "error",
+      label: "Status unavailable",
+    });
+  });
+});
+
+describe("recorderStatus", () => {
+  const fine = { problem: null, software: null };
+
+  it("waits for a game", () => {
+    expect(recorderStatus("ClientRunning", null, "connected", false, fine)).toEqual({
+      tone: "idle",
       glyph: "dot",
-      label: "Recording",
-      detail: "14:32",
+      label: "Waiting for a game",
+      clock: null,
+      title: null,
     });
-    expect(clientPill(lcu({ phase: "InProgress" }), "Recording", null).detail).toBeNull();
-    expect(clientPill(lcu({ phase: "EndOfGame" }), "Finalizing", null)).toMatchObject({
+    expect(recorderStatus(null, null, undefined, false, null).label).toBe("Waiting for a game");
+  });
+
+  it("records with the running time", () => {
+    expect(recorderStatus("Recording", 1471, "connected", false, fine)).toMatchObject({
+      tone: "recording",
+      label: "Recording",
+      clock: "24:31",
+    });
+    expect(recorderStatus("Recording", null, "connected", false, fine).clock).toBeNull();
+    expect(recorderStatus("Recording", 3725, "connected", false, fine).clock).toBe("1:02:05");
+  });
+
+  it("saves with a spinner", () => {
+    expect(recorderStatus("Finalizing", null, "connected", false, fine)).toMatchObject({
       tone: "saving",
+      glyph: "spin",
       label: "Saving recording…",
     });
   });
 
-  it("calls an in-game client the loading screen until capture starts", () => {
-    expect(clientPill(lcu({ phase: "InProgress" }), "WaitingForGame", null).label).toBe(
-      "Loading in",
-    );
+  it("says it cannot record, with the reason as the title", () => {
+    expect(
+      recorderStatus("Idle", null, "connected", false, { problem: "no worker", software: null }),
+    ).toMatchObject({ tone: "warn", label: "Can't record", title: "no worker" });
   });
 
-  it("says Connected for a phase it has no words for", () => {
-    const pill = clientPill(lcu({ phase: 'Unknown("Somewhere")' }), "ClientRunning", null);
-    expect(pill.label).toBe("Connected");
-  });
-
-  it("says the status is unavailable when the poll failed", () => {
-    expect(clientPill(lcu(), "Idle", null, true)).toMatchObject({
-      tone: "error",
+  it("puts a failed poll and a lost daemon before everything", () => {
+    expect(recorderStatus("Recording", 5, "connected", true, fine)).toMatchObject({
+      tone: "warn",
       label: "Status unavailable",
     });
+    expect(recorderStatus("Recording", 5, "reconnecting", false, fine)).toMatchObject({
+      tone: "warn",
+      label: "Not running",
+      title: "Reconnecting to the recorder",
+    });
+    expect(recorderStatus("Idle", null, "skewed", false, fine).label).toBe("Restart needed");
   });
 });
 

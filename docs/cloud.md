@@ -1023,6 +1023,17 @@ row is Queued. Colours: done and uploading `text-2`, queued, paused and
 retrying `muted`, failed `loss`, storage full `warn`; nothing is in the accent.
 A cancelled row has no badge.
 
+**The status bar's upload line** (`StatusBar.svelte`, on every view) says one
+thing about the queue, decided by `cloud/line.ts` in this order: not linked,
+failed (a failed row, or one too large for the plan), storage full, paused by
+the user, paused for a game, uploading, retrying, any other wait, and done. A
+PC that is not linked with no upload rows shows no line. Pressing the line opens
+a short list of the queue with Pause all or Resume all and a way to the Uploads
+view; the buttons read the same flag and the same offline rule as the Uploads
+view. The right of the bar says the cloud's use, "Cloud 1.2 GB of 5.0 GB", from
+`CloudStatus.usage` and the plan's quota, while linked. `docs/frontend.md` ("The
+status bar") has the rest.
+
 **The Upload action** is a ghost button in the same slot for a recording with
 no upload row (or a cancelled one, which `upload_enqueue` requeues). It shows
 when the row is hovered or holds focus, with no transition, and "Upload" is in

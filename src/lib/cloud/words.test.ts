@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { RecordingRow } from "../../types";
 import type { CloudPlan, UploadEntry, UploadWait } from "../contract/types";
 import {
   badgeFor,
@@ -8,10 +9,37 @@ import {
   progressLine,
   queuedWhy,
   rateText,
+  recordingName,
   remainingText,
   usageParts,
   waitWords,
 } from "./words";
+
+describe("recordingName", () => {
+  const board = JSON.stringify({
+    players: [
+      { champion: "Ahri", team: "ORDER", position: "Middle", is_us: true },
+      { champion: "Sylas", team: "CHAOS", position: "Middle" },
+    ],
+  });
+  const row = (over: Partial<RecordingRow>) =>
+    ({
+      champion: "Ahri",
+      scoreboard_json: null,
+      game_mode: null,
+      path: "C:/v/a.mp4",
+      ...over,
+    }) as RecordingRow;
+
+  it("says the matchup, the champion alone, the title, or that it is gone", () => {
+    expect(recordingName(row({ scoreboard_json: board }))).toBe("Ahri vs Sylas");
+    expect(recordingName(row({}))).toBe("Ahri");
+    expect(recordingName(row({ champion: null, path: "C:/v/Some game.mp4" }))).toBe(
+      "Some game.mp4",
+    );
+    expect(recordingName(undefined)).toBe("A recording no longer in the library");
+  });
+});
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
