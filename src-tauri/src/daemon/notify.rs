@@ -1,15 +1,12 @@
-//! Desktop notifications, from the process that knows. WS3 task 3.3.
+//! Desktop notifications, from the process that knows.
 //!
-//! These belong to the daemon and always did: §3.1's ownership table says so,
-//! and the reason is the whole point of the split. A notification exists to
-//! tell someone what happened while they were not looking, which is precisely
-//! when there is no window to look at.
+//! These belong to the daemon: a notification exists to tell someone what
+//! happened while they were not looking, which is precisely when there is no
+//! window to look at. The notifier is built on `notify-rust` directly, because
+//! `tauri-plugin-notification` needs an `AppHandle` and the daemon has none.
 //!
-//! They were briefly missing. WS3.4 moved the supervisor out of the UI and its
-//! event notifier went with it, and the daemon could not raise one because
-//! `tauri-plugin-notification` needs an `AppHandle`. This is that notifier,
-//! rebuilt on `notify-rust` directly, which is the crate the plugin wraps and
-//! was already in the tree through it.
+//! `on_supervisor_event` says what happened to a game, and `on_upload_done`
+//! raises the one-time notification for the first finished upload.
 //!
 //! ## Everything here is best-effort and must stay that way
 //!
@@ -30,11 +27,13 @@
 //! show them unattributed or not at all. That is not a bug and not worth
 //! working around ([docs/windows-verification.md](../../../docs/windows-verification.md)).
 //!
-//! ## No tests
+//! ## Tests
 //!
-//! The decision half is `core::notification_prefs`, which is pure and tested
-//! there. What is left here is a call into the OS, which has nothing to assert
-//! about that would not be asserting that `notify-rust` works.
+//! The decision half of the notifications is `core::notification_prefs`, and
+//! the first-upload decision is `core::first_upload_notice`, both pure and
+//! tested in `core::dispatch`, where the test for `on_upload_done`'s quiet path
+//! also lives. What is left here is a call into the OS, which has nothing to
+//! assert about that would not be asserting that `notify-rust` works.
 
 use crate::core::{self, Ctx, NotifyKind};
 use crate::state_machine::SupervisorEvent;
@@ -64,6 +63,48 @@ pub fn notify(ctx: &Ctx, kind: NotifyKind, title: &str, body: &str) {
 
     if let Err(e) = notification.show() {
         warn!("notify", "could not show a notification: {e}");
+    }
+}
+
+/// Raises the first-upload notification when an upload reaches `done`.
+///
+/// Best-effort, like everything here. The fact that it has been handled is the
+/// `settings_kv` key `FIRST_UPLOAD_KEY`, written before anything is shown, so a
+/// restart, a relink or a deleted cloud copy never repeats it. Every later
+/// upload costs one read of that key.
+pub fn on_upload_done(ctx: &Ctx, recording_id: i64) {
+    let seen = core::notice_seen(ctx, core::FIRST_UPLOAD_KEY);
+    if seen {
+        return;
+    }
+    // An unreadable queue counts as an earlier upload: staying quiet beats
+    // nagging.
+    let done_before = match ctx.db.upload_queue_rows() {
+        Ok(rows) => rows.iter().any(|r| {
+            r.upload.state == crate::db::UploadState::Done && r.upload.recording_id != recording_id
+        }),
+        Err(e) => {
+            warn!("notify", "could not read the upload queue: {e}");
+            true
+        }
+    };
+    let decision = core::first_upload_notice(seen, done_before, core::notification_prefs(ctx));
+    if decision == core::FirstUpload::Nothing {
+        return;
+    }
+    // Written before showing, so a database that cannot be written never
+    // raises this on every upload.
+    if let Err(e) = ctx.db.set_ui_pref(core::FIRST_UPLOAD_KEY, "1") {
+        warn!("notify", "could not record the first upload: {e}");
+        return;
+    }
+    if decision == core::FirstUpload::MarkAndShow {
+        notify(
+            ctx,
+            NotifyKind::CloudFirstUpload,
+            "First upload finished",
+            "Your first recording is in the cloud. Later ones upload without a notification.",
+        );
     }
 }
 

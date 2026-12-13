@@ -1471,6 +1471,7 @@ mod tests {
             NotifyKind::RecordingFailed,
             NotifyKind::CloseToTray,
             NotifyKind::CloudUnlinked,
+            NotifyKind::CloudFirstUpload,
         ] {
             assert!(!p.allows(kind), "{kind:?} should be silenced");
         }
@@ -1495,6 +1496,79 @@ mod tests {
         let p = NotificationPrefs::from_prefs(&prefs);
         assert!(p.allows(NotifyKind::RecordingStarted));
         assert!(!p.allows(NotifyKind::RecordingFinished));
+    }
+
+    #[test]
+    fn the_first_upload_notice_follows_the_recording_finished_setting() {
+        use super::super::{NOTIFY_FINISHED_KEY, NotificationPrefs, NotifyKind};
+        assert!(NotificationPrefs::default().allows(NotifyKind::CloudFirstUpload));
+        let mut prefs = std::collections::HashMap::new();
+        prefs.insert(NOTIFY_FINISHED_KEY.to_string(), "off".to_string());
+        let p = NotificationPrefs::from_prefs(&prefs);
+        assert!(!p.allows(NotifyKind::CloudFirstUpload));
+    }
+
+    #[test]
+    fn first_upload_notice_decisions() {
+        use super::super::{
+            FirstUpload, NOTIFY_FINISHED_KEY, NOTIFY_MASTER_KEY, NotificationPrefs,
+            first_upload_notice,
+        };
+        let allowed = NotificationPrefs::default();
+        let with = |key: &str| {
+            let mut prefs = std::collections::HashMap::new();
+            prefs.insert(key.to_string(), "off".to_string());
+            NotificationPrefs::from_prefs(&prefs)
+        };
+        for done_before in [false, true] {
+            assert_eq!(
+                first_upload_notice(true, done_before, allowed),
+                FirstUpload::Nothing
+            );
+            assert_eq!(
+                first_upload_notice(true, done_before, with(NOTIFY_MASTER_KEY)),
+                FirstUpload::Nothing
+            );
+        }
+        assert_eq!(
+            first_upload_notice(false, true, allowed),
+            FirstUpload::MarkQuietly
+        );
+        assert_eq!(
+            first_upload_notice(false, false, with(NOTIFY_FINISHED_KEY)),
+            FirstUpload::MarkQuietly
+        );
+        assert_eq!(
+            first_upload_notice(false, false, with(NOTIFY_MASTER_KEY)),
+            FirstUpload::MarkQuietly
+        );
+        assert_eq!(
+            first_upload_notice(false, false, allowed),
+            FirstUpload::MarkAndShow
+        );
+    }
+
+    #[test]
+    fn the_first_upload_key_is_unseen_then_seen_on_the_database() {
+        use super::super::{FIRST_UPLOAD_KEY, notice_seen};
+        let ctx = ctx();
+        assert!(!notice_seen(&ctx, FIRST_UPLOAD_KEY));
+        ctx.db.set_ui_pref(FIRST_UPLOAD_KEY, "1").unwrap();
+        assert!(notice_seen(&ctx, FIRST_UPLOAD_KEY));
+    }
+
+    /// The path that shows nothing still records the first upload, and a second
+    /// call changes nothing.
+    #[test]
+    fn the_first_upload_is_recorded_when_notifications_are_off() {
+        use super::super::{FIRST_UPLOAD_KEY, NOTIFY_MASTER_KEY, notice_seen};
+        let ctx = ctx();
+        ctx.db.set_ui_pref(NOTIFY_MASTER_KEY, "off").unwrap();
+        crate::daemon::notify::on_upload_done(&ctx, 1);
+        assert!(notice_seen(&ctx, FIRST_UPLOAD_KEY));
+        let before = ctx.db.get_ui_prefs().unwrap();
+        crate::daemon::notify::on_upload_done(&ctx, 2);
+        assert_eq!(ctx.db.get_ui_prefs().unwrap(), before);
     }
 
     #[tokio::test]

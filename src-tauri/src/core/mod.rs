@@ -311,19 +311,17 @@ pub const NOTIFY_FINISHED_KEY: &str = "notifyRecordingFinished";
 pub const NOTIFY_FAILED_KEY: &str = "notifyRecordingFailed";
 /// Set once the "still running in the tray" notice has been shown.
 pub const NOTICE_CLOSE_TO_TRAY_KEY: &str = "notice.closeToTray.seen";
+/// Set once the first upload on this install has finished. Written by the
+/// daemon only, and not blanked by "Reset one-time notices", which clears
+/// the close-to-tray key alone.
+pub const FIRST_UPLOAD_KEY: &str = "cloud.firstUpload.seen";
 
 /// What a notification is about.
 ///
-/// Three of these are raised by the **daemon** (`daemon::notify`), from the
-/// supervisor's event notifier, because a notification exists to say what
-/// happened while nobody was looking at a window. `CloseToTray` is the
-/// exception and stays in the UI: it is about the window, so it belongs to the
-/// process that has one.
-///
-/// They were briefly unreachable, between WS3.4 moving the supervisor out of
-/// the UI and WS3.3 rebuilding the notifier on `notify-rust`. DEVELOPMENT.md
-/// §12 records that gap rather than letting it be forgotten now that it is
-/// closed.
+/// Four of these are raised by the **daemon** (`daemon::notify`), because a
+/// notification exists to say what happened while nobody was looking at a
+/// window. `CloseToTray` is the exception and stays in the UI: it is about the
+/// window, so it belongs to the process that has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifyKind {
     /// A recording began. Off by default — the header already shows it, and
@@ -340,6 +338,9 @@ pub enum NotifyKind {
     /// The server stopped accepting this PC's device token, so it was
     /// unlinked. Raised once, by the daemon.
     CloudUnlinked,
+    /// The first upload on this install reached `done`. Raised once, by the
+    /// daemon.
+    CloudFirstUpload,
 }
 
 /// Which notifications the user wants.
@@ -397,7 +398,39 @@ impl NotificationPrefs {
             // Not separately configurable: it says uploads have stopped, and
             // the person has no other way to find out.
             NotifyKind::CloudUnlinked => true,
+            // Success feedback about a recording, like "Recording saved", so
+            // someone who turned that off does not want this either. Unlike
+            // `CloudUnlinked`, it is not news they cannot learn another way.
+            NotifyKind::CloudFirstUpload => self.finished,
         }
+    }
+}
+
+/// What to do when an upload reaches `done`, for the first-upload notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstUpload {
+    /// Already handled: do nothing.
+    Nothing,
+    /// Record that the first upload has happened, and show nothing.
+    MarkQuietly,
+    /// Record it, then show the notification.
+    MarkAndShow,
+}
+
+/// Decides the first-upload notice. Pure: no I/O and no clock.
+///
+/// `done_before` is whether another recording's upload had already finished,
+/// which is an install that uploaded before this notice existed. When the
+/// notification is not allowed, the first upload is still the first, so it is
+/// recorded: turning notifications on later must not announce a "first" upload
+/// that is really the tenth.
+pub fn first_upload_notice(seen: bool, done_before: bool, prefs: NotificationPrefs) -> FirstUpload {
+    if seen {
+        FirstUpload::Nothing
+    } else if done_before || !prefs.allows(NotifyKind::CloudFirstUpload) {
+        FirstUpload::MarkQuietly
+    } else {
+        FirstUpload::MarkAndShow
     }
 }
 

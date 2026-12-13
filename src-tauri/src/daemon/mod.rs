@@ -859,7 +859,31 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
             crate::cloud::queue::Timing::default(),
             Arc::new(crate::cloud::report::Report::new({
                 let events = events.clone();
-                Arc::new(move |event| events.publish(event))
+                // A `Weak`, not an `Arc`: `Ctx` holds the queue's `Handle` and
+                // the queue task holds this `Report`, so an `Arc` here would
+                // be a cycle and the task would never end.
+                //
+                // This relies on every `done` row passing through
+                // `Queue::mark_done` and then `row_written`, which publishes
+                // this event. A repeated `Done` is expected (the wait clears
+                // on the next pass) and harmless: the key is set by then.
+                let weak = Arc::downgrade(&ctx);
+                Arc::new(move |event| {
+                    let done = match &event {
+                        Event::UploadStateChanged {
+                            recording_id,
+                            state: Some(db::UploadState::Done),
+                            ..
+                        } => Some(*recording_id),
+                        _ => None,
+                    };
+                    events.publish(event);
+                    if let Some(id) = done
+                        && let Some(ctx) = weak.upgrade()
+                    {
+                        notify::on_upload_done(&ctx, id);
+                    }
+                })
             })),
         );
         let heard = handle.clone();
