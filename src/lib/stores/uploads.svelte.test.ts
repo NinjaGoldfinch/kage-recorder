@@ -50,6 +50,7 @@ const linked: CloudStatus = {
   plan: null,
   usage: null,
   error: null,
+  uploads_paused: false,
 };
 
 const progressEvent = (id: number, sent: number, total: number) =>
@@ -201,11 +202,40 @@ describe("the events", () => {
     await vi.waitFor(() => expect(client.cloud_status).toHaveBeenCalled());
   });
 
-  it("reads Resume all off the rows that wait for the person", async () => {
+  it("reads the pause from cloud_status and from cloudAccountChanged", async () => {
     expect(store.uploads.pausedAll).toBe(false);
+    client.cloud_status.mockResolvedValue({ ...linked, uploads_paused: true });
+    await store.refreshCloudStatus();
+    expect(store.uploads.pausedAll).toBe(true);
+    store.applyCloudEvent({ type: "cloudAccountChanged", status: linked });
+    expect(store.uploads.pausedAll).toBe(false);
+    store.applyCloudEvent({
+      type: "cloudAccountChanged",
+      status: { ...linked, uploads_paused: true },
+    });
+    expect(store.uploads.pausedAll).toBe(true);
+  });
+
+  it("does not guess the pause from a row that waits for the person", async () => {
+    client.cloud_status.mockResolvedValue(linked);
+    await store.refreshCloudStatus();
     client.upload_list.mockResolvedValue([entry(1, { waiting: { kind: "pausedByUser" } })]);
     await store.refreshUploads();
+    expect(store.uploads.pausedAll).toBe(false);
+  });
+
+  it("re-reads cloud_status after Pause all and Resume all", async () => {
+    client.upload_list.mockResolvedValue([]);
+    client.cloud_status.mockResolvedValue({ ...linked, uploads_paused: true });
+    await store.pauseAll();
+    expect(client.upload_pause_all).toHaveBeenCalled();
+    expect(client.cloud_status).toHaveBeenCalled();
     expect(store.uploads.pausedAll).toBe(true);
+
+    client.cloud_status.mockResolvedValue(linked);
+    await store.resumeAll();
+    expect(client.upload_resume_all).toHaveBeenCalled();
+    expect(store.uploads.pausedAll).toBe(false);
   });
 });
 

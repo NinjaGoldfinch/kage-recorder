@@ -347,7 +347,9 @@ contract_events! {
     } => Update,
 
     /// The device account changed: linked, unlinked (also by a `401`), or a
-    /// sync read a different plan or usage. Never carries the token.
+    /// sync read a different plan or usage. Also sent when Pause all or
+    /// Resume all changes `uploads_paused`, which is not about the account;
+    /// the name is kept so that no event is added. Never carries the token.
     CloudAccountChanged {
         status: crate::cloud::account::CloudStatus,
     } => Cloud,
@@ -689,13 +691,14 @@ mod tests {
             want.sort();
             assert_eq!(got, want, "{v}");
         }
-        const STATUS: [&str; 6] = [
+        const STATUS: [&str; 7] = [
             "linked",
             "api_base",
             "display_name",
             "plan",
             "usage",
             "error",
+            "uploads_paused",
         ];
 
         let plan = CloudPlan {
@@ -718,6 +721,7 @@ mod tests {
             plan: Some(plan),
             usage: Some(usage),
             error: None,
+            uploads_paused: false,
         };
         let status_json = serde_json::to_value(&status).unwrap();
         exact(&status_json, &STATUS);

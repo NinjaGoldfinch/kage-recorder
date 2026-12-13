@@ -13,6 +13,21 @@ use std::collections::HashMap;
 /// is what keeps adding a preference a zero-migration change.
 pub(super) const AUDIO_PRESET_KEY: &str = "audio_preset";
 
+/// `settings_kv` key holding "Pause all": `true` or `false`. Written by the
+/// daemon only (`cloud::queue`), never by the window.
+pub const UPLOADS_PAUSED_KEY: &str = "cloud.paused";
+
+/// What a stored `cloud.paused` value says: `Some(true)` for `true`,
+/// `Some(false)` for a missing, empty or `false` value, `None` for anything
+/// else (which the caller reports, then reads as not paused).
+pub(crate) fn uploads_paused_from(raw: Option<&str>) -> Option<bool> {
+    match raw {
+        None | Some("") | Some("false") => Some(false),
+        Some("true") => Some(true),
+        Some(_) => None,
+    }
+}
+
 impl Db {
     /// Every UI preference in one round trip — the frontend reads the whole
     /// set once at boot, so N separate `get_ui_pref` calls would just be
@@ -125,6 +140,31 @@ impl Db {
     pub fn set_capture_check(&self, report: &CaptureCheckReport) -> Result<(), DbError> {
         let json = serde_json::to_string(report).map_err(|e| DbError::Encode(e.to_string()))?;
         self.set_ui_pref(CAPTURE_CHECK_KEY, &json)
+    }
+
+    /// Whether the user paused uploads (Pause all). Not paused when the key
+    /// is absent, and, with a warning, when its value is not recognised.
+    pub fn get_uploads_paused(&self) -> Result<bool, DbError> {
+        let conn = self.pool.read();
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings_kv WHERE key = ?1",
+                [UPLOADS_PAUSED_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(uploads_paused_from(raw.as_deref()).unwrap_or_else(|| {
+            warn!(
+                "db",
+                "unrecognised {UPLOADS_PAUSED_KEY} value, reading it as not paused: {raw:?}"
+            );
+            false
+        }))
+    }
+
+    /// Keeps Pause all as `paused`. The daemon only.
+    pub fn set_uploads_paused(&self, paused: bool) -> Result<(), DbError> {
+        self.set_ui_pref(UPLOADS_PAUSED_KEY, if paused { "true" } else { "false" })
     }
 
     pub fn set_audio_preset(&self, preset: &AudioPreset) -> Result<(), DbError> {

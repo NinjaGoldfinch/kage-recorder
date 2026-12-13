@@ -1047,6 +1047,64 @@ async fn pause_all_holds_every_row_and_resume_all_lets_them_go() {
     .await;
 }
 
+fn raw_paused(env: &Env) -> Option<String> {
+    env.db.get_ui_prefs().unwrap().remove("cloud.paused")
+}
+
+#[tokio::test]
+async fn pause_all_is_kept_across_a_restart() {
+    within(async {
+        let mut env = Env::new(3000, 1000).await;
+        assert_eq!(raw_paused(&env), None);
+        env.handle.pause_all();
+        env.barrier().await;
+        assert_eq!(raw_paused(&env).as_deref(), Some("true"));
+        assert!(env.db.get_uploads_paused().unwrap());
+
+        env.restart().await;
+        env.enqueue().await;
+        env.phase(GameflowPhase::Lobby);
+        let list = env.barrier().await;
+        assert_eq!(list[0].waiting, Some(UploadWait::PausedByUser));
+        assert_eq!(env.requests_but_sync(), 0);
+
+        env.handle.resume_all();
+        env.barrier().await;
+        assert_eq!(raw_paused(&env).as_deref(), Some("false"));
+        assert!(!env.db.get_uploads_paused().unwrap());
+        env.until_state(env.id, UploadState::Done).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pause_all_set_while_unlinked_holds_the_rows_once_linked_after_a_restart() {
+    within(async {
+        let mut env = Env::new(3000, 1000).await;
+        env.account.unlink_for_test();
+        env.handle.pause_all();
+        env.barrier().await;
+        assert_eq!(raw_paused(&env).as_deref(), Some("true"));
+
+        env.restart().await;
+        env.account.link_for_test(&env.fake.base, TOKEN);
+        env.enqueue().await;
+        env.phase(GameflowPhase::Lobby);
+        let list = env.barrier().await;
+        assert_eq!(list[0].waiting, Some(UploadWait::PausedByUser));
+        assert_eq!(env.requests_but_sync(), 0);
+    })
+    .await;
+}
+
+#[test]
+fn a_pause_flag_changes_only_when_the_wish_differs() {
+    assert_eq!(paused_after(false, true), Some(true));
+    assert_eq!(paused_after(true, false), Some(false));
+    assert_eq!(paused_after(true, true), None);
+    assert_eq!(paused_after(false, false), None);
+}
+
 #[tokio::test]
 async fn a_row_deleted_in_flight_frees_the_slot() {
     within(async {

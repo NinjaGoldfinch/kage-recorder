@@ -174,7 +174,7 @@ impl Report {
         }
     }
 
-    /// The account changed: `cloudAccountChanged`.
+    /// The account or the pause changed: `cloudAccountChanged`.
     pub fn account(&self, status: CloudStatus) {
         self.send(Event::CloudAccountChanged { status });
     }

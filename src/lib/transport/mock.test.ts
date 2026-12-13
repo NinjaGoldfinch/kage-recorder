@@ -178,9 +178,15 @@ describe("the cloud over the mock transport", () => {
     await client.upload_pause_all();
     expect(await wait(14)).toEqual({ kind: "pausedByUser" });
     expect(await wait(7)).toBeNull();
+    expect((await client.cloud_status()).uploads_paused).toBe(true);
+    await client.cloud_unlink();
+    expect((await client.cloud_status()).uploads_paused).toBe(true);
+    await client.cloud_link_with_token("kgd_example_token");
+    expect((await client.cloud_status()).uploads_paused).toBe(true);
     await client.upload_resume_all();
     expect(await wait(14)).toBeNull();
     expect(await wait(12)).toEqual(before);
+    expect((await client.cloud_status()).uploads_paused).toBe(false);
   });
 
   it("deletes the cloud copy of a done row only", async () => {

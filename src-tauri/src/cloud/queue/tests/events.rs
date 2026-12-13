@@ -273,6 +273,48 @@ async fn an_unlink_publishes_unlinked_and_a_read_after_it_is_not_kept() {
 }
 
 #[tokio::test]
+async fn a_pause_publishes_once_per_change_and_a_resume_publishes_false() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.handle.pause_all();
+        env.barrier().await;
+        let accounts = env.accounts();
+        assert_eq!(accounts.len(), 1);
+        assert!(accounts[0].uploads_paused);
+
+        env.handle.pause_all();
+        env.barrier().await;
+        assert_eq!(env.accounts().len(), 1, "no change, no event");
+
+        env.handle.resume_all();
+        env.barrier().await;
+        let accounts = env.accounts();
+        assert_eq!(accounts.len(), 2);
+        assert!(!accounts[1].uploads_paused);
+
+        env.handle.resume_all();
+        env.barrier().await;
+        assert_eq!(env.accounts().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unlinked_queue_still_publishes_the_pause() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.account.unlink_for_test();
+        env.handle.pause_all();
+        env.barrier().await;
+        let accounts = env.accounts();
+        assert_eq!(accounts.len(), 1);
+        assert!(!accounts[0].linked);
+        assert!(accounts[0].uploads_paused);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_sync_that_changes_the_plan_or_usage_publishes_and_one_that_does_not_is_silent() {
     within(async {
         let env = Env::new(3000, 1000).await;

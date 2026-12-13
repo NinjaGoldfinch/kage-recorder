@@ -465,7 +465,7 @@ dispatch_table! {
     ctx_result  merge_blocks(into_block_id: i64, from_block_id: i64) -> ();
     /// Imports rows of the review spreadsheet, as the Objectives view parsed them from a CSV, in one transaction. Safe to run twice: rows match existing games within five minutes, and only empty fields are filled.
     ctx_result  import_review_rows(rows: Vec<crate::db::review_import::ImportRow>) -> crate::db::review_import::ImportReport;
-    /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
+    /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, and whether uploads are paused (`uploads_paused`, kept across a restart), linked or not. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
     ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
     /// Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
     ctx_async   cloud_link_with_token(token: String) -> crate::cloud::account::CloudStatus;
@@ -477,9 +477,9 @@ dispatch_table! {
     ctx_async   upload_cancel(recording_id: i64) -> ();
     /// Asks again for a failed or over-quota upload, or ends a live one's wait. Answers whether a row changed.
     ctx_async   upload_retry(recording_id: i64) -> bool;
-    /// Stops uploading until resumed or until the daemon restarts. An upload in flight is given a few seconds to end, then dropped.
+    /// Stops uploading until resumed, also across a daemon restart: the flag is kept in `settings_kv` and reported by `cloud_status`, and a change arrives as `cloudAccountChanged`. An upload in flight is given a few seconds to end, then dropped.
     ctx_async   upload_pause_all() -> ();
-    /// Resumes uploading after pause all, and lifts the read-only and address-changed holds.
+    /// Resumes uploading after pause all, and lifts the read-only and address-changed holds. A change of the pause arrives as `cloudAccountChanged`.
     ctx_async   upload_resume_all() -> ();
     /// Every upload row, with why it waits when it does. Reads the queue, not the server.
     ctx_async   upload_list() -> Vec<crate::cloud::queue::UploadEntry>;
