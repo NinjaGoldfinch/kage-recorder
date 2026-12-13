@@ -1075,8 +1075,10 @@ the progress bar are the window's own: DESIGN.md's Bars draw a share of a
 maximum, and these are proposed extensions of it (a `text-2` fill, a two-part
 usage bar, `warn` when full).
 
-- **Notifications, from the daemon:** one when the first upload finishes, one
-  for "storage is full", one for "this PC was unlinked". Not one per upload.
+- **Notifications, from the daemon:** the first upload finishing is raised, once
+  per install and never again after a restart, a relink or a deleted cloud
+  copy. "This PC was unlinked" is raised. "Storage is full" is specified but
+  not built yet. Not one per upload.
 - *Later*: the verification state on a row, the trigger policy, the audio
   choice and the bandwidth cap in settings, and linking by code.
 

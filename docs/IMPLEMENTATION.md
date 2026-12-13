@@ -905,9 +905,9 @@ Read: `src-tauri/src/daemon/notify.rs`, `src-tauri/src/core/mod.rs`
 (`NotifyKind`, `NotificationPrefs`), `src-tauri/src/cloud/queue/`,
 `docs/cloud.md`. After: R0-03. Checked by: the gate, then Windows CI.
 
-- [ ] One notification when the first upload finishes, and none for later
+- [x] One notification when the first upload finishes, and none for later
       ones. The plan proposes what "first" counts from and where that is kept.
 - [ ] One "storage is full" notification when an upload is refused for quota,
       and not again until an upload has finished since.
-- [ ] When to raise each is decided by a pure function with tests, and each
+- [x] When to raise each is decided by a pure function with tests, and each
       follows the notification settings.

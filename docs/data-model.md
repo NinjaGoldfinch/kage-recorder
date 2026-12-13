@@ -666,6 +666,7 @@ agree**, because either can be the one reading a key the other never wrote.
 | `videoQuality` | `smaller` / `standard` / `sharper` | `standard` | `db::get_video_quality`, at each recording's start. Missing, empty or unrecognised is `standard` (5, 8 and 12 Mbps) |
 | `captureCheck` | JSON `CaptureCheckReport` | none | `db::get_capture_check`. Written by the daemon only (`capture_check`); the window reads it and never writes it. Unparseable reads as none |
 | `cloud.paused` | `true` / `false` | `false` | `db::get_uploads_paused`, by the queue at start and by every `CloudStatus`. Written by the daemon only (`cloud::queue`); the window reads it through `cloud_status` and never writes it. Unrecognised reads as not paused |
+| `cloud.firstUpload.seen` | `1`, absent | absent | `daemon::notify::on_upload_done`, through `core::notice_seen`: an empty or absent value reads as not yet shown. Written by the daemon only; the window never reads or writes it |
 | `capture_backend` | whatever an earlier release stored | none | nothing. Earlier releases chose between two capture backends with it; one is left, and a row still there is ignored |
 | `closeAction` | `close-window` / `hide` / `quit` | `close-window` | `core::CloseAction` |
 | `notifications` | `on` / `off` | `on` | `core::NotificationPrefs` |

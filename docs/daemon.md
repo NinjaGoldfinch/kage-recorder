@@ -210,6 +210,15 @@ device token ([the device account](#the-device-account)). It is gated by the
 master switch only: it says uploads have stopped, and a person has no other way
 to find out. Unlinking by hand raises nothing.
 
+A sixth, **first upload**, is raised when the first upload on this install
+reaches `done`: "Your first recording is in the cloud." Later ones upload
+without a notification. "First" counts per install, so it is kept in the
+`settings_kv` key `cloud.firstUpload.seen` and never repeats: not after a
+restart, a relink, another account or a deleted cloud copy. It follows the
+master switch and "Recording finished", which therefore also governs this one.
+It is set quietly, with nothing shown, when notifications are off at the first
+upload, or when an earlier build had already finished an upload.
+
 "Reset one-time notices" **blanks** the key rather than deleting it: `set_ui_pref`
 only writes, and adding a delete command would mean editing the dispatch table
 and the dev registry for one button. So an empty value counts as unseen. There
@@ -220,7 +229,7 @@ The notice is marked seen *before* it is shown, not after; otherwise a broken
 notification backend would retry on every close forever.
 
 **Where this actually works.** The daemon raises the recording notifications
-(started, saved or problem, failed) itself, through `notify-rust`
+(started, saved or problem, failed) and the cloud ones (unlinked, first upload) itself, through `notify-rust`
 (`src-tauri/src/daemon/notify.rs`): `tauri-plugin-notification` needs an
 `AppHandle`, and the daemon builds no Tauri app. On Windows,
 `daemon::notify::app_id` sets the toast's AppUserModelID to
