@@ -19,6 +19,7 @@ const UNLINKED: CloudStatus = {
   plan: null,
   usage: null,
   error: null,
+  uploads_paused: false,
 };
 const LINKED: CloudStatus = {
   linked: true,
@@ -34,6 +35,7 @@ const LINKED: CloudStatus = {
   },
   usage: { used_bytes: 1024 ** 3, reserved_bytes: 0, vod_count: 2 },
   error: null,
+  uploads_paused: false,
 };
 
 let host: HTMLElement;

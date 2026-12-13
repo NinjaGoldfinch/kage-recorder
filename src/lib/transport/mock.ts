@@ -681,6 +681,7 @@ const CLOUD_LINKED: CloudStatus = {
   plan: CLOUD_PLAN,
   usage: CLOUD_USAGE,
   error: null,
+  uploads_paused: false,
 };
 export const CLOUD_UNLINKED: CloudStatus = {
   linked: false,
@@ -689,6 +690,7 @@ export const CLOUD_UNLINKED: CloudStatus = {
   plan: null,
   usage: null,
   error: null,
+  uploads_paused: false,
 };
 /** Linked, but the server could not be asked: no plan and no usage. */
 export const CLOUD_NO_PLAN: CloudStatus = {
@@ -771,6 +773,7 @@ function uploadAt(recordingId: unknown): number {
 const beforePause = new Map<number, UploadEntry["waiting"]>();
 
 function pauseAll(paused: boolean) {
+  cloudAccount = { ...cloudAccount, uploads_paused: paused };
   for (const u of UPLOADS) {
     const live =
       u.state === "queued" ||
@@ -802,11 +805,11 @@ function cloudMock(
       if (cloudAccount.linked) throw new Error("this PC is already linked; unlink it first");
       const token = String(args?.token ?? "").trim();
       if (!token.startsWith("kgd_")) throw new Error("that is not a device token");
-      cloudAccount = { ...CLOUD_LINKED };
+      cloudAccount = { ...CLOUD_LINKED, uploads_paused: cloudAccount.uploads_paused };
       return { value: { ...cloudAccount } };
     }
     case "cloud_unlink":
-      cloudAccount = { ...CLOUD_UNLINKED };
+      cloudAccount = { ...CLOUD_UNLINKED, uploads_paused: cloudAccount.uploads_paused };
       return { value: { ...cloudAccount } };
     case "upload_list":
       return { value: UPLOADS.map((u) => ({ ...u })) };

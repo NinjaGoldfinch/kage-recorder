@@ -101,7 +101,12 @@ api_base: string, display_name: string | null, plan: CloudPlan | null, usage: Cl
  * Why the server could not be asked, when it could not. The account is
  * still linked then.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Whether the user paused uploads (Pause all), from `cloud.paused`; kept
+ * until Resume all, also across a restart. Reported whether or not linked.
+ */
+uploads_paused: boolean, };
 
 export type CloudUsage = { used_bytes: number, reserved_bytes: number, vod_count: number, };
 

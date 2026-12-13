@@ -395,6 +395,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_reports_the_pause_straight_after_pause_all_and_resume_all() {
+        within(async {
+            let s = setup(Duration::from_secs(3600)).await;
+            assert!(!cloud_status(&s.ctx).await.unwrap().uploads_paused);
+            upload_pause_all(&s.ctx).await.unwrap();
+            assert!(cloud_status(&s.ctx).await.unwrap().uploads_paused);
+            upload_resume_all(&s.ctx).await.unwrap();
+            assert!(!cloud_status(&s.ctx).await.unwrap().uploads_paused);
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn a_link_publishes_one_event_with_the_plan_and_a_refused_link_publishes_nothing() {
         within(async {
             let s = setup(Duration::from_secs(3600)).await;

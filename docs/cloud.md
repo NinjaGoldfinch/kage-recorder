@@ -71,10 +71,11 @@ only carries out the actions it returns.
 `cloud::queue` is one task in the daemon. It keeps in memory the facts the plan
 takes as inputs and nothing else decides: what the server said about a row
 (finished, expired), which rows were started over once, that the server refused
-this build's version, pause all, the game phase, the recordings whose review
-data is due, and the time before which the server asked for no review data. A
-restart forgets pause all, the started-over flag, the due reviews and that
-wait. A `403 ACCOUNT_READ_ONLY` on a create, or a `cloud.api_base` that is no
+this build's version, the game phase, the recordings whose review data is due,
+and the time before which the server asked for no review data. A restart
+forgets the started-over flag, the due reviews and that wait. Pause all is kept
+in `settings_kv` (`cloud.paused`): the queue loads it when it starts and writes
+it on each change, so a restart keeps it. A `403 ACCOUNT_READ_ONLY` on a create, or a `cloud.api_base` that is no
 longer where the token was issued, leaves the row untouched with no attempt
 recorded, and the plan has no input for either. So the queue holds it and feeds
 the plan an unlinked account, which makes every row wait until the user resumes
@@ -866,12 +867,12 @@ event is. The mock transport answers every K1 command from fixtures.
 
 | Command | Does | Phase |
 |---|---|---|
-| `cloud_status` | Linked or not, display name, plan, quota and usage | K1 |
+| `cloud_status` | Linked or not, display name, plan, quota and usage, and whether uploads are paused (`uploads_paused`) | K1 |
 | `cloud_link_with_token` | Accept a pasted device token | K1 only |
 | `cloud_unlink` | Revoke the token on the server, then delete it locally. Deletes it locally even if the server cannot be reached | K1 |
 | `upload_enqueue` | Queue one recording by id | K1 |
 | `upload_cancel`, `upload_retry` | One upload | K1 |
-| `upload_pause_all`, `upload_resume_all` | The whole queue | K1 |
+| `upload_pause_all`, `upload_resume_all` | The whole queue. The pause is kept across a restart, and a change arrives as `cloudAccountChanged` | K1 |
 | `upload_list` | The queue, for the Uploads view | K1 |
 | `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
 | `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
@@ -879,7 +880,7 @@ event is. The mock transport answers every K1 command from fixtures.
 
 | Event | When | Phase |
 |---|---|---|
-| `cloudAccountChanged` | Linked, unlinked, or the plan or quota changed | K1 |
+| `cloudAccountChanged` | Linked, unlinked, the plan or quota changed, or Pause all or Resume all changed `uploads_paused` | K1 |
 | `uploadStateChanged` | Any transition in the state machine | K1 |
 | `uploadProgress` | At most twice a second: bytes sent, rate, time remaining | K1 |
 
@@ -922,7 +923,11 @@ capture backend.
   itself. The queue's next call does (a `401` unlinks, a sync reads the new
   usage), and the event follows. A stored link whose `api_base` is not the
   current `cloud.api_base` answers as it always did, with no plan and the
-  address-changed error, so a cached plan never hides it.
+  address-changed error, so a cached plan never hides it. It also reports
+  `uploads_paused`, read from `settings_kv` (`cloud.paused`) on every answer,
+  linked or not. The queue writes the flag before it publishes and before it
+  plans, so a `cloud_status` asked after `upload_pause_all` (same channel, so
+  handled after it) reads the new value.
 
 ### The events
 
@@ -931,7 +936,11 @@ during an upload, and on `library` it would wake every library listener that
 often.
 
 - **`cloudAccountChanged { status }`** carries the same `CloudStatus` as the
-  command, built from what is stored and cached, with no call.
+  command, built from what is stored and cached, with no call. It is also
+  sent when Pause all or Resume all changes `uploads_paused`, and only on a
+  change. That is not about the account; the name is kept so that no event is
+  added. If the account cannot be read the event is not sent, and the window's
+  re-read after the command covers it.
 - **`uploadStateChanged { recordingId, state, bytesSent, sourceBytes }`**: the
   row changed, its state or why it waits. `state` is `null` when the row is
   gone. The reason it waits is not in the payload: the window reads
@@ -960,7 +969,7 @@ Every place each is published from:
 
 | Event | From |
 |---|---|
-| `cloudAccountChanged` | a link, an unlink and a `401` unlink (`Handle::account_changed`, which the commands call only when the link or unlink succeeded, and the unlinked hook calls); a sync whose plan or usage differs from the cache, including the first after a start |
+| `cloudAccountChanged` | a link, an unlink and a `401` unlink (`Handle::account_changed`, which the commands call only when the link or unlink succeeded, and the unlinked hook calls); a sync whose plan or usage differs from the cache, including the first after a start; pause all or resume all changing the flag (`Msg::PauseAll`, `Msg::ResumeAll`), and only on a change |
 | `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, a pre-flight refusal (`failed`), `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`) and requeue; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
 | `uploadProgress` | transfer: each part stored, and the part list replaced by what the server holds; the queue's timer, for a held figure |
 
@@ -1036,9 +1045,10 @@ Remove on `failed` and `over_quota`, where Remove is `upload_cancel`. A Retry
 on a file the recorder's own check refused is refused by the daemon with its
 reason, which is toasted. A cloud copy the daemon has been told to delete
 stays `done` until the next sync drops it, and its button is disabled
-meanwhile. "Resume all" is read off the rows that wait `pausedByUser`, because
-no command reports the queue's pause flag; a paused queue with no such row
-reads "Pause all".
+meanwhile. "Pause all" / "Resume all" reads `uploads_paused` from `cloud_status` and
+`cloudAccountChanged`, not the rows, so a paused queue with no row waiting
+`pausedByUser` still reads "Resume all". The window re-reads `cloud_status`
+after either command.
 
 **Settings → Cloud** is a section after Storage. Linked: a card "Account"
 ("Linked as <display name>", an Unlink button that asks twice, the server

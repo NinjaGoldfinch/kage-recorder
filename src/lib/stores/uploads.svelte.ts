@@ -48,8 +48,8 @@ const finished = $derived(
     .slice(0, FINISHED_SHOWN),
 );
 const byRecording = $derived(new Map((entries ?? []).map((e) => [e.recordingId, e])));
-// No command reports the queue's pause flag, so it is read off the rows.
-const pausedAll = $derived(queue.some((e) => e.waiting?.kind === "pausedByUser"));
+// The daemon reports the flag in `cloud_status` and `cloudAccountChanged`.
+const pausedAll = $derived(status?.uploads_paused ?? false);
 
 export const uploads = {
   /** Null before the first answer. */
@@ -231,8 +231,19 @@ export const cancelUpload = (recordingId: number) =>
   act("cancel the upload", () => client.upload_cancel(recordingId));
 export const retryUpload = (recordingId: number) =>
   act("retry the upload", () => client.upload_retry(recordingId));
-export const pauseAll = () => act("pause the uploads", () => client.upload_pause_all());
-export const resumeAll = () => act("resume the uploads", () => client.upload_resume_all());
+/**
+ * Pause all and Resume all also re-read `cloud_status`, which holds the flag:
+ * the mock pushes no `cloudAccountChanged`, and the daemon has stored the flag
+ * before it answers that read.
+ */
+async function actOnPause(what: string, run: () => Promise<unknown>): Promise<boolean> {
+  const ok = await act(what, run);
+  await refreshCloudStatus();
+  return ok;
+}
+
+export const pauseAll = () => actOnPause("pause the uploads", () => client.upload_pause_all());
+export const resumeAll = () => actOnPause("resume the uploads", () => client.upload_resume_all());
 
 /** The daemon accepts it and the row stays done until the next sync drops it. */
 export async function deleteCloudCopy(recordingId: number): Promise<void> {

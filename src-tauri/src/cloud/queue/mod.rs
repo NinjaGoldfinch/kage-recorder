@@ -11,7 +11,7 @@
 //! `uploadStateChanged` after every row write and when the reason a row waits
 //! changes, `uploadProgress` as parts are stored (at most twice a second), and
 //! `cloudAccountChanged` when the account is linked, unlinked or its cached
-//! plan or usage changes. The queue owns the timer that sends a figure the
+//! plan or usage changes, and when pause all changes. The queue owns the timer that sends a figure the
 //! rate limit held back.
 //!
 //! ## What is held in memory
@@ -25,7 +25,8 @@
 //!   prepared again at once. A hold is released by resume all, retry, enqueue,
 //!   [`Handle::account_changed`] or a restart;
 //! - that the server refused this build's version, for the life of the process;
-//! - pause all, which a restart forgets;
+//! - pause all, which is loaded from `cloud.paused` at start and written there
+//!   on each change, so a restart keeps it;
 //! - the game phase, as the supervisor publishes it;
 //! - the recordings whose review data is due, and the time before which the
 //!   server asked for none to be sent (a `429` with `retryAfter`);
@@ -368,6 +369,13 @@ pub fn spawn(
 ) -> (Handle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let now_fn = Arc::clone(&now);
+    let paused = db.get_uploads_paused().unwrap_or_else(|e| {
+        warn!(
+            "cloud",
+            "could not read the pause flag, starting unpaused: {e}"
+        );
+        false
+    });
     let queue = Queue {
         db,
         account,
@@ -380,7 +388,7 @@ pub fn spawn(
         started_over: HashSet::new(),
         hold: None,
         client_too_old: false,
-        paused: false,
+        paused,
         phase: None,
         ready: false,
         start_at: Some(Instant::now() + timing.start_grace),
@@ -588,14 +596,10 @@ impl Queue {
             Msg::Retry(id, reply) => {
                 let _ = reply.send(self.retry(id));
             }
-            Msg::PauseAll => {
-                self.paused = true;
-                self.pass();
-            }
+            Msg::PauseAll => self.set_paused(true),
             Msg::ResumeAll => {
-                self.paused = false;
                 self.hold = None;
-                self.pass();
+                self.set_paused(false);
             }
             Msg::AccountChanged(read) => {
                 self.hold = None;
@@ -1437,6 +1441,23 @@ impl Queue {
         self.pass();
     }
 
+    /// Pause all or Resume all. On a change the flag is written to
+    /// `settings_kv` before the event goes out and before the pass, so a
+    /// `cloud_status` the window asks for after the command (same channel,
+    /// handled after this message) reads the new value from the store.
+    fn set_paused(&mut self, want: bool) {
+        if let Some(now) = paused_after(self.paused, want) {
+            self.paused = now;
+            // The user asked to stop, so a failed write keeps the change in
+            // memory.
+            if let Err(e) = self.db.set_uploads_paused(now) {
+                warn!("cloud", "could not write the pause flag: {e}");
+            }
+            self.publish_account();
+        }
+        self.pass();
+    }
+
     /// `uploadStateChanged` for a row the queue just wrote.
     fn row_written(&self, id: i64) {
         self.report.state(&self.db, id, &*self.now);
@@ -1448,10 +1469,20 @@ impl Queue {
             .account
             .status_without_asking(&self.db, self.cloud_cache.clone())
         {
-            Ok(status) => self.report.account(status),
+            Ok(mut status) => {
+                // The queue's own flag, so the event is right even if the
+                // write failed.
+                status.uploads_paused = self.paused;
+                self.report.account(status);
+            }
             Err(e) => warn!("cloud", "could not read the account to publish it: {e}"),
         }
     }
+}
+
+/// The new pause flag when asking for `want` changes it.
+fn paused_after(current: bool, want: bool) -> Option<bool> {
+    (current != want).then_some(want)
 }
 
 /// A row for the log: the recording id, and its VOD id when it has a usable one.

@@ -921,6 +921,42 @@ async fn status_without_asking_makes_no_call_and_says_what_it_knows() {
     .await;
 }
 
+#[tokio::test]
+async fn status_without_asking_reports_the_stored_pause() {
+    within(async {
+        let fake = Fake::server(200, 204).await;
+        let db = db();
+        point_at(&db, &fake.base);
+        let account = Account::new();
+        assert!(
+            !account
+                .status_without_asking(&db, None)
+                .unwrap()
+                .uploads_paused
+        );
+
+        db.set_uploads_paused(true).unwrap();
+        let unlinked = account.status_without_asking(&db, None).unwrap();
+        assert!(!unlinked.linked && unlinked.uploads_paused);
+
+        store_directly(&account, &fake.base, TOKEN);
+        assert!(
+            account
+                .status_without_asking(&db, None)
+                .unwrap()
+                .uploads_paused
+        );
+        db.set_uploads_paused(false).unwrap();
+        assert!(
+            !account
+                .status_without_asking(&db, None)
+                .unwrap()
+                .uploads_paused
+        );
+    })
+    .await;
+}
+
 fn vods_fake(answer_with: u16) -> impl Fn(&Seen) -> Answer + Send + Sync + 'static {
     move |s| match (s.method.as_str(), s.path.as_str()) {
         ("DELETE", "/v1/vods/vod_1") if answer_with == 204 => answer(204, ""),

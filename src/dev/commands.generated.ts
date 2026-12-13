@@ -112,7 +112,7 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: false,
-    description: "Whether this PC is linked to a Kage account, and if so who to, the plan and the usage. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.",
+    description: "Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, and whether uploads are paused (`uploads_paused`, kept across a restart), linked or not. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.",
     args: [],
   },
   {
@@ -161,7 +161,7 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: false,
-    description: "Stops uploading until resumed or until the daemon restarts. An upload in flight is given a few seconds to end, then dropped.",
+    description: "Stops uploading until resumed, also across a daemon restart: the flag is kept in `settings_kv` and reported by `cloud_status`, and a change arrives as `cloudAccountChanged`. An upload in flight is given a few seconds to end, then dropped.",
     args: [],
   },
   {
@@ -170,7 +170,7 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: false,
-    description: "Resumes uploading after pause all, and lifts the read-only and address-changed holds.",
+    description: "Resumes uploading after pause all, and lifts the read-only and address-changed holds. A change of the pause arrives as `cloudAccountChanged`.",
     args: [],
   },
   {

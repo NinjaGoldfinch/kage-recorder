@@ -186,6 +186,9 @@ pub struct CloudStatus {
     /// Why the server could not be asked, when it could not. The account is
     /// still linked then.
     pub error: Option<String>,
+    /// Whether the user paused uploads (Pause all), from `cloud.paused`; kept
+    /// until Resume all, also across a restart. Reported whether or not linked.
+    pub uploads_paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -206,7 +209,7 @@ pub struct CloudUsage {
 }
 
 impl CloudStatus {
-    fn unlinked(api_base: String) -> Self {
+    fn unlinked(api_base: String, uploads_paused: bool) -> Self {
         Self {
             linked: false,
             api_base,
@@ -214,8 +217,18 @@ impl CloudStatus {
             plan: None,
             usage: None,
             error: None,
+            uploads_paused,
         }
     }
+}
+
+/// The stored Pause all, for a status; not paused, with a warning, when the
+/// store cannot be read.
+fn stored_pause(db: &Db) -> bool {
+    db.get_uploads_paused().unwrap_or_else(|e| {
+        warn!("cloud", "could not read the pause flag: {e}");
+        false
+    })
 }
 
 /// `GET /v1/me`, the parts this module reads. Unknown fields are ignored.
@@ -288,7 +301,12 @@ pub(crate) fn plan_and_usage(body: &[u8], token: &DeviceToken) -> Option<(CloudP
     Some((plan, usage))
 }
 
-fn status_from_me(api_base: String, me: MeWire, token: &DeviceToken) -> CloudStatus {
+fn status_from_me(
+    api_base: String,
+    me: MeWire,
+    token: &DeviceToken,
+    uploads_paused: bool,
+) -> CloudStatus {
     let (display_name, plan, usage) = split_me(me, token);
     CloudStatus {
         linked: true,
@@ -297,6 +315,7 @@ fn status_from_me(api_base: String, me: MeWire, token: &DeviceToken) -> CloudSta
         plan: Some(plan),
         usage: Some(usage),
         error: None,
+        uploads_paused,
     }
 }
 
@@ -752,7 +771,7 @@ impl Account {
     ) -> Result<CloudStatus, String> {
         let api_base = current_api_base(db);
         let Some(link) = self.store.load().map_err(|e| e.to_string())? else {
-            return Ok(CloudStatus::unlinked(api_base));
+            return Ok(CloudStatus::unlinked(api_base, stored_pause(db)));
         };
         let (plan, usage, error) = if link.api_base != api_base {
             (None, None, Some(ApiError::AddressChanged.to_string()))
@@ -769,6 +788,7 @@ impl Account {
             plan,
             usage,
             error,
+            uploads_paused: stored_pause(db),
         })
     }
 
@@ -801,7 +821,7 @@ impl Account {
         let api_base = current_api_base(db);
         let link = self.store.load().map_err(|e| e.to_string())?;
         let Some(link) = link else {
-            return Ok(CloudStatus::unlinked(api_base));
+            return Ok(CloudStatus::unlinked(api_base, stored_pause(db)));
         };
         let failed = |why: String| CloudStatus {
             linked: true,
@@ -810,11 +830,13 @@ impl Account {
             plan: None,
             usage: None,
             error: Some(why),
+            uploads_paused: stored_pause(db),
         };
         match self.send(db, Method::GET, "/v1/me", &link, None).await {
             Ok(reply) => match serde_json::from_slice::<MeWire>(&reply.body) {
                 Ok(me) => {
-                    let status = status_from_me(api_base.clone(), me, &link.token);
+                    let status =
+                        status_from_me(api_base.clone(), me, &link.token, stored_pause(db));
                     let name = status.display_name.clone().unwrap_or_default();
                     if !self.cache_name_if_current(db, &link.token, &name) {
                         return Ok(match self.store.load() {
@@ -823,7 +845,7 @@ impl Account {
                                 "this PC was linked again while the server was being asked"
                                     .to_string(),
                             ),
-                            _ => CloudStatus::unlinked(api_base),
+                            _ => CloudStatus::unlinked(api_base, stored_pause(db)),
                         });
                     }
                     Ok(status)
@@ -835,7 +857,7 @@ impl Account {
                 Ok(Some(_)) => Ok(failed(
                     ApiError::Unauthorized { request_id: None }.to_string(),
                 )),
-                _ => Ok(CloudStatus::unlinked(api_base)),
+                _ => Ok(CloudStatus::unlinked(api_base, stored_pause(db))),
             },
             Err(e) => Ok(failed(e.to_string())),
         }
@@ -868,7 +890,7 @@ impl Account {
         };
         let me: MeWire = serde_json::from_slice(&reply.body)
             .map_err(|_| "the server's answer was not understood".to_string())?;
-        let status = status_from_me(api_base.clone(), me, &token);
+        let status = status_from_me(api_base.clone(), me, &token, stored_pause(db));
 
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -928,7 +950,10 @@ impl Account {
         }
         clear_cached_name(db);
         info!("cloud", "unlinked");
-        Ok(CloudStatus::unlinked(current_api_base(db)))
+        Ok(CloudStatus::unlinked(
+            current_api_base(db),
+            stored_pause(db),
+        ))
     }
 }
 

@@ -863,12 +863,12 @@ daemon restart forgets it. The status bar (R3-05) needs it.
 Read: `src-tauri/src/cloud/queue/mod.rs`, `docs/cloud.md` ("Contract additions",
 "What the window shows"). After: R0-03. Checked by: the gate.
 
-- [ ] The daemon reports whether the user paused uploads, in an existing
+- [x] The daemon reports whether the user paused uploads, in an existing
       command's answer, and an existing event carries a change. The plan says
       which and why.
-- [ ] "Pause all" survives a daemon restart: it is stored in `settings_kv`.
-- [ ] The Uploads view reads the reported flag, and `docs/cloud.md` says so.
-- [ ] The contract is regenerated, and the mock transport answers with the flag.
+- [x] "Pause all" survives a daemon restart: it is stored in `settings_kv`.
+- [x] The Uploads view reads the reported flag, and `docs/cloud.md` says so.
+- [x] The contract is regenerated, and the mock transport answers with the flag.
 
 ## R3-05 The status bar
 

@@ -2345,3 +2345,24 @@ fn the_capture_check_report_round_trips_and_a_garbled_one_reads_as_none() {
     db.set_ui_pref(CAPTURE_CHECK_KEY, "{not json").unwrap();
     assert_eq!(db.get_capture_check().unwrap(), None);
 }
+
+#[test]
+fn the_uploads_paused_flag_round_trips_and_an_unrecognised_value_reads_as_not_paused() {
+    use super::settings::{UPLOADS_PAUSED_KEY, uploads_paused_from};
+    let db = Db::open_temporary().unwrap();
+    assert!(!db.get_uploads_paused().unwrap());
+    db.set_uploads_paused(true).unwrap();
+    assert!(db.get_uploads_paused().unwrap());
+    assert_eq!(db.get_ui_prefs().unwrap()[UPLOADS_PAUSED_KEY], "true");
+    db.set_uploads_paused(false).unwrap();
+    assert!(!db.get_uploads_paused().unwrap());
+    assert_eq!(db.get_ui_prefs().unwrap()[UPLOADS_PAUSED_KEY], "false");
+    db.set_ui_pref(UPLOADS_PAUSED_KEY, "maybe").unwrap();
+    assert!(!db.get_uploads_paused().unwrap());
+
+    assert_eq!(uploads_paused_from(None), Some(false));
+    assert_eq!(uploads_paused_from(Some("")), Some(false));
+    assert_eq!(uploads_paused_from(Some("false")), Some(false));
+    assert_eq!(uploads_paused_from(Some("true")), Some(true));
+    assert_eq!(uploads_paused_from(Some("yes")), None);
+}

@@ -186,6 +186,25 @@ describe("pause all", () => {
   });
 });
 
+describe("a reported pause", () => {
+  it("reads Resume all from the flag, with no row waiting for the person", async () => {
+    overrides.set("upload_list", () => []);
+    overrides.set("cloud_status", () => ({
+      linked: true,
+      api_base: "https://x",
+      display_name: "Ada",
+      plan: null,
+      usage: null,
+      error: null,
+      uploads_paused: true,
+    }));
+    const el = await render();
+    const button = el.querySelector<HTMLButtonElement>("header button") as HTMLButtonElement;
+    expect(button.textContent?.trim()).toBe("Resume all");
+    expect(button.disabled).toBe(false);
+  });
+});
+
 describe("the empty and the unlinked page", () => {
   it("says the queue is empty, and that the PC is not linked", async () => {
     overrides.set("upload_list", () => []);
@@ -196,6 +215,7 @@ describe("the empty and the unlinked page", () => {
       plan: null,
       usage: null,
       error: null,
+      uploads_paused: false,
     }));
     const el = await render();
     expect(el.textContent).toContain("Nothing in the queue. Upload a recording from the library.");
@@ -213,6 +233,7 @@ describe("the empty and the unlinked page", () => {
       plan: null,
       usage: null,
       error: "the server did not answer",
+      uploads_paused: false,
     }));
     const el = await render();
     expect(el.textContent).toContain("Not known yet");
