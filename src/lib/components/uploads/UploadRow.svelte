@@ -8,7 +8,7 @@
 -->
 
 <script lang="ts">
-import { formatBytes, formatRelative, queueOrModeLabel, vodTitle } from "../../../format";
+import { formatBytes, formatRelative, queueOrModeLabel } from "../../../format";
 import type { RecordingRow } from "../../../types";
 import {
   badgeFor,
@@ -17,10 +17,10 @@ import {
   percent,
   progressLine,
   queuedWhy,
+  recordingName,
   waitWords,
 } from "../../cloud/words";
 import type { CloudPlan, UploadEntry } from "../../contract/types";
-import { laneOpponent } from "../../library/scoreboard";
 import { library } from "../../stores/library.svelte";
 import { cancelUpload, deleteCloudCopy, retryUpload, uploads } from "../../stores/uploads.svelte";
 import ProgressBar from "../cloud/ProgressBar.svelte";
@@ -45,12 +45,7 @@ const inFlight = $derived(badge?.kind === "uploading");
 const sent = $derived(flight?.bytesSent ?? entry.bytesSent);
 const total = $derived(flight?.sourceBytes ?? entry.sourceBytes);
 
-const matchup = $derived.by(() => {
-  if (!recording) return "A recording no longer in the library";
-  if (recording.champion === null) return vodTitle(recording);
-  const opponent = laneOpponent(recording)?.champion;
-  return opponent ? `${recording.champion} vs ${opponent}` : recording.champion;
-});
+const matchup = $derived(recordingName(recording));
 
 const detail = $derived.by(() => {
   const parts: string[] = [];
@@ -69,10 +64,7 @@ const ahead = $derived.by(() => {
   if (entry.waiting?.kind !== "behind") return null;
   const id = entry.waiting.recordingId;
   const row = library.rows.find((r) => r.id === id);
-  if (!row) return null;
-  if (row.champion === null) return vodTitle(row);
-  const opponent = laneOpponent(row)?.champion;
-  return opponent ? `${row.champion} vs ${opponent}` : row.champion;
+  return row ? recordingName(row) : null;
 });
 
 const sentence = $derived(

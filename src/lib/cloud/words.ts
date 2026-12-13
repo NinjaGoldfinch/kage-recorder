@@ -9,7 +9,8 @@
 // that is not the one in flight waits `behind` while its state is still
 // `uploading`. The row in flight is the one with no wait.
 
-import { formatBytes } from "../../format";
+import { formatBytes, vodTitle } from "../../format";
+import type { RecordingRow } from "../../types";
 import type {
   CloudPlan,
   CloudUsage,
@@ -18,6 +19,7 @@ import type {
   UploadState,
   UploadWait,
 } from "../contract/types";
+import { laneOpponent } from "../library/scoreboard";
 
 /** What `uploadProgress` carries, kept for the row in flight. */
 export interface Progress {
@@ -291,4 +293,16 @@ export function usageParts(plan: CloudPlan, usage: CloudUsage): UsageParts {
 /** The plan's id with its first letter in capitals: "free" is "Free". */
 export function planName(plan: CloudPlan): string {
   return plan.id.charAt(0).toUpperCase() + plan.id.slice(1);
+}
+
+/**
+ * What an upload row calls its recording: "Ahri vs Sylas", the champion alone
+ * when the lane opponent is not known, or the recording's own title when it
+ * has no champion.
+ */
+export function recordingName(row: RecordingRow | undefined): string {
+  if (!row) return "A recording no longer in the library";
+  if (row.champion === null) return vodTitle(row);
+  const opponent = laneOpponent(row)?.champion;
+  return opponent ? `${row.champion} vs ${opponent}` : row.champion;
 }

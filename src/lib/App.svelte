@@ -30,6 +30,7 @@ import AppBar from "./components/shell/AppBar.svelte";
 import CaptureStrip from "./components/shell/CaptureStrip.svelte";
 import DaemonStrip from "./components/shell/DaemonStrip.svelte";
 import QuitDialog from "./components/shell/QuitDialog.svelte";
+import StatusBar from "./components/shell/StatusBar.svelte";
 import Toast from "./components/shell/Toast.svelte";
 import Uploads from "./components/uploads/Uploads.svelte";
 import { setQuitAsker } from "./stores/quit.svelte";
@@ -94,6 +95,8 @@ $effect(() => {
     </section>
   </main>
 </div>
+
+<StatusBar />
 
 <QuitDialog bind:this={quitDialog} />
 <Toast />

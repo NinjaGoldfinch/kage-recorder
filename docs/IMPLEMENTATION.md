@@ -879,19 +879,20 @@ Read: `node_modules/ninja-design/DESIGN.md`, `docs/cloud.md` ("What the window
 shows"), `src/lib/components/shell/`, `src/lib/cloud/words.ts`. After: R3-04,
 K1-28. Checked by: the gate.
 
-- [ ] On the left, what the recorder is doing, moved from the app bar. The app
+- [x] On the left, what the recorder is doing, moved from the app bar. The app
       bar keeps the player's Riot ID.
-- [ ] In the middle, one line about uploads for each state the queue can be
+- [x] In the middle, one line about uploads for each state the queue can be
       in: nothing to do, uploading, paused for a game, retrying, failed,
       storage full, not linked and paused by the user. It reads a row's wait
       before its state, with the Uploads view's words.
-- [ ] Pressing the line opens a short list of the queue, with Pause all or
+- [x] Pressing the line opens a short list of the queue, with Pause all or
       Resume all and a way to the Uploads view.
-- [ ] On the right, free disk space and, while linked, cloud storage used of
+- [x] On the right, free disk space and, while linked, cloud storage used of
       the plan's quota.
-- [ ] A recorder that was never linked and has no upload rows shows no upload
-      line.
-- [ ] Each state is in the screenshot suite, and the layout tests cover a
+- [x] A recorder that was never linked and has no upload rows shows no upload
+      line. (The window cannot tell "never linked" from "unlinked", so the code
+      reads it as: not linked and no upload rows.)
+- [x] Each state is in the screenshot suite, and the layout tests cover a
       960 px window.
 
 ## R3-06 The cloud notifications

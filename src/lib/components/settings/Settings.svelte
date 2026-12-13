@@ -16,6 +16,7 @@ import {
   loadRecordingsDir,
   loadRetentionPolicy,
 } from "../../stores/settings.svelte";
+import { settingsSection } from "../../stores/settingsSection.svelte";
 import { update } from "../../stores/update.svelte";
 import About from "./About.svelte";
 import Advanced from "./Advanced.svelte";
@@ -39,7 +40,9 @@ const SECTIONS = [
   { id: "about", label: "About" },
 ] as const;
 
-let current = $state<(typeof SECTIONS)[number]["id"]>("appearance");
+// The section is held in a store so the status bar can open "Cloud" from
+// outside this view.
+const view = settingsSection;
 
 /**
  * **All five are RPCs, so all five wait for the daemon.**
@@ -79,11 +82,11 @@ $effect(() => {
     {#each SECTIONS as section (section.id)}
       <button
         type="button"
-        class="btn h-8 w-full justify-start px-3 font-normal {current === section.id
+        class="btn h-8 w-full justify-start px-3 font-normal {view.current === section.id
           ? 'btn-secondary'
           : 'btn-ghost'}"
-        aria-current={current === section.id ? "true" : undefined}
-        onclick={() => (current = section.id)}
+        aria-current={view.current === section.id ? "true" : undefined}
+        onclick={() => (view.current = section.id)}
       >
         {section.label}
         <!-- The app bar's dot is the only other announcement of an update, and
@@ -98,14 +101,14 @@ $effect(() => {
   </nav>
 
   <div class="min-w-0">
-    <div hidden={current !== "appearance"}><Appearance /></div>
-    <div hidden={current !== "audio"}><AudioSettings /></div>
-    <div hidden={current !== "capture"}><Capture /></div>
-    <div hidden={current !== "background"}><BackgroundTray /></div>
-    <div hidden={current !== "notifications"}><Notifications /></div>
-    <div hidden={current !== "storage"}><Storage /></div>
-    <div hidden={current !== "cloud"}><Cloud /></div>
-    <div hidden={current !== "advanced"}><Advanced /></div>
-    <div hidden={current !== "about"}><About /></div>
+    <div hidden={view.current !== "appearance"}><Appearance /></div>
+    <div hidden={view.current !== "audio"}><AudioSettings /></div>
+    <div hidden={view.current !== "capture"}><Capture /></div>
+    <div hidden={view.current !== "background"}><BackgroundTray /></div>
+    <div hidden={view.current !== "notifications"}><Notifications /></div>
+    <div hidden={view.current !== "storage"}><Storage /></div>
+    <div hidden={view.current !== "cloud"}><Cloud /></div>
+    <div hidden={view.current !== "advanced"}><Advanced /></div>
+    <div hidden={view.current !== "about"}><About /></div>
   </div>
 </div>

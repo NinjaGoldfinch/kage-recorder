@@ -674,7 +674,7 @@ const CLOUD_USAGE: CloudUsage = {
   vod_count: 4,
 };
 
-const CLOUD_LINKED: CloudStatus = {
+export const CLOUD_LINKED: CloudStatus = {
   linked: true,
   api_base: "https://api.kagerec.gg",
   display_name: "Ada",
