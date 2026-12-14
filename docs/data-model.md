@@ -1008,13 +1008,13 @@ displayed names are **not** trusted markup: `src/dom.ts`'s `escapeHtml` /
 
 ## Retention
 
-`retention::select_for_deletion` is pure: it takes the row set, the policy and
-an injected "now", and returns what would be deleted. That is what makes both
+`retention::select_for_deletion` is pure: it takes the row set, the set of
+uploaded recording ids, the policy and an injected "now", and returns what would be deleted. That is what makes both
 the dry-run preview and the fabricated-clock tests possible.
 
 ```mermaid
 flowchart TB
-    IN["rows + policy + now"] --> AGE{"max_age_days set?"}
+    IN["rows + uploaded set + policy + now"] --> AGE{"max_age_days set?"}
     AGE -->|"yes"| OLD["Select every non-pinned row<br/>older than the limit"]
     AGE -->|"no"| SIZE
     OLD --> SIZE{"max_total_bytes set?"}
@@ -1022,14 +1022,18 @@ flowchart TB
     SIZE -->|"yes"| TOT["Total = ALL rows' size_bytes<br/><small>pinned included, they occupy disk</small>"]
     TOT --> UNDER{"Under the cap?"}
     UNDER -->|"yes"| OUT
-    UNDER -->|"no"| EVICT["Remove oldest non-pinned rows<br/>until under the cap"]
+    UNDER -->|"no"| EVICT["Remove non-pinned rows until under the cap:<br/>uploaded first, oldest first,<br/>then the rest, oldest first"]
     EVICT --> OUT["deletion list"]
     style OUT fill:#ede7f6,stroke:#5e35b1
 ```
 
 Age is checked first: anything past the age limit goes regardless of how
-much room there is. Pinned recordings count toward usage but are never
-candidates.
+much room there is, and whether or not it is uploaded. Pinned recordings count
+toward usage but are never candidates. "Uploaded" means the recording's
+`cloud_uploads` row is `done`, read by `Db::upload_done_ids`; a recorder that
+was never linked has none, so its retention is unchanged. The preview and the
+dev portal's preview read the same set. A `done` row can be stale until the
+next sync removes it; that is accepted.
 
 **When it runs:** app start (after reconcile), after every finalize, and
 immediately when the policy is changed from the settings view, so a tightened

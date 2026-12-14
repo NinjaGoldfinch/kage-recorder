@@ -51,7 +51,8 @@ pub fn dev_retention_preview(
     let now_millis = now_millis.unwrap_or_else(now);
 
     let rows = ctx.db.list_recordings().map_err(|e| e.to_string())?;
-    let selected = retention::select_for_deletion(&rows, &policy, now_millis);
+    let uploaded = ctx.db.upload_done_ids().map_err(|e| e.to_string())?;
+    let selected = retention::select_for_deletion(&rows, &uploaded, &policy, now_millis);
 
     let to_delete: Vec<PreviewRow> = rows
         .iter()

@@ -12,6 +12,7 @@ use crate::db::{Db, DbError, RecordingRow, RetentionPolicy};
 use crate::recorder::video::{self, VideoQuality};
 use crate::{error, warn};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
@@ -36,12 +37,15 @@ pub enum DeleteError {
 /// shape as `state_machine::machine`'s pure transition function.
 ///
 /// Age is checked first (anything over the limit goes regardless of total
-/// size), then size (oldest non-pinned recordings removed until under the
-/// cap). `total` starts from *every* recording's size, pinned included,
-/// since pinned files still occupy disk — only the deletion candidates
-/// themselves exclude pinned rows.
+/// size and of whether it is uploaded), then size. Under the size cap,
+/// non-pinned recordings whose id is in `uploaded` go first, oldest first,
+/// then the rest, oldest first, until the total is under the cap. `total`
+/// starts from *every* recording's size, pinned included, since pinned files
+/// still occupy disk — only the deletion candidates themselves exclude pinned
+/// rows. An id in `uploaded` that is not in `rows` is ignored.
 pub fn select_for_deletion(
     rows: &[RecordingRow],
+    uploaded: &HashSet<i64>,
     policy: &RetentionPolicy,
     now_millis: i64,
 ) -> Vec<i64> {
@@ -62,6 +66,9 @@ pub fn select_for_deletion(
     }
 
     if let Some(max_total_bytes) = policy.max_total_bytes {
+        // The sort is stable and `candidates` is already oldest first, so
+        // each group keeps that order.
+        candidates.sort_by_key(|r| !uploaded.contains(&r.id));
         for row in &candidates {
             if total <= max_total_bytes {
                 break;
@@ -114,7 +121,8 @@ pub fn delete_recording_and_file(db: &Db, row: &RecordingRow) -> Result<(), Dele
 /// careless edit destroys footage.
 pub fn preview(db: &Db, policy: &RetentionPolicy) -> Result<EnforcementReport, DbError> {
     let rows = db.list_recordings()?;
-    let deleted = select_for_deletion(&rows, policy, now_millis());
+    let uploaded = db.upload_done_ids()?;
+    let deleted = select_for_deletion(&rows, &uploaded, policy, now_millis());
     let freed_bytes = deleted
         .iter()
         .filter_map(|id| rows.iter().find(|r| r.id == *id))
@@ -135,7 +143,8 @@ pub fn enforce(
     now_millis: i64,
 ) -> Result<EnforcementReport, DbError> {
     let rows = db.list_recordings()?;
-    let ids = select_for_deletion(&rows, policy, now_millis);
+    let uploaded = db.upload_done_ids()?;
+    let ids = select_for_deletion(&rows, &uploaded, policy, now_millis);
 
     let mut report = EnforcementReport::default();
     for id in ids {
@@ -297,7 +306,7 @@ mod tests {
             max_total_bytes: None,
             max_age_days: None,
         };
-        assert!(select_for_deletion(&rows, &policy, 100 * DAY_MS).is_empty());
+        assert!(select_for_deletion(&rows, &HashSet::new(), &policy, 100 * DAY_MS).is_empty());
     }
 
     #[test]
@@ -311,7 +320,7 @@ mod tests {
             max_total_bytes: None,
             max_age_days: Some(30),
         };
-        let deleted = select_for_deletion(&rows, &policy, 100 * DAY_MS);
+        let deleted = select_for_deletion(&rows, &HashSet::new(), &policy, 100 * DAY_MS);
         assert_eq!(deleted, vec![1]);
     }
 
@@ -326,7 +335,7 @@ mod tests {
             max_total_bytes: Some(700), // must drop below 700 total (1500 now)
             max_age_days: None,
         };
-        let deleted = select_for_deletion(&rows, &policy, 0);
+        let deleted = select_for_deletion(&rows, &HashSet::new(), &policy, 0);
         // Dropping id 1 alone leaves 1000 (> 700); also drop id 2 -> 500 (<= 700).
         assert_eq!(deleted, vec![1, 2]);
     }
@@ -343,7 +352,7 @@ mod tests {
         };
         // Total is 1000, over budget, but only id 2 can be deleted — even
         // deleting it only gets to 500, still under 700, so it's enough.
-        let deleted = select_for_deletion(&rows, &policy, 0);
+        let deleted = select_for_deletion(&rows, &HashSet::new(), &policy, 0);
         assert_eq!(deleted, vec![2]);
     }
 
@@ -356,7 +365,7 @@ mod tests {
         };
         // Nothing non-pinned exists to delete, so the policy simply can't
         // be satisfied — not an error, just no candidates.
-        assert!(select_for_deletion(&rows, &policy, 0).is_empty());
+        assert!(select_for_deletion(&rows, &HashSet::new(), &policy, 0).is_empty());
     }
 
     #[test]
@@ -369,7 +378,7 @@ mod tests {
             max_total_bytes: Some(100),
             max_age_days: Some(30),
         };
-        let deleted = select_for_deletion(&rows, &policy, 100 * DAY_MS);
+        let deleted = select_for_deletion(&rows, &HashSet::new(), &policy, 100 * DAY_MS);
         assert_eq!(deleted, vec![1, 2]);
     }
 
@@ -404,6 +413,180 @@ mod tests {
         assert_eq!(report.freed_bytes, 4);
         assert!(!path.exists());
         assert!(db.list_recordings().unwrap().is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn ids(v: &[i64]) -> HashSet<i64> {
+        v.iter().copied().collect()
+    }
+
+    fn size_policy(max: i64) -> RetentionPolicy {
+        RetentionPolicy {
+            max_total_bytes: Some(max),
+            max_age_days: None,
+        }
+    }
+
+    #[test]
+    fn size_limit_sheds_an_uploaded_newer_row_before_an_older_one() {
+        let rows = vec![
+            row(1, 0, 500, false), // oldest, not uploaded
+            row(2, 10, 500, false),
+            row(3, 20, 500, false), // newest, uploaded
+        ];
+        let deleted = select_for_deletion(&rows, &ids(&[3]), &size_policy(1000), 0);
+        assert_eq!(deleted, vec![3]);
+    }
+
+    #[test]
+    fn size_limit_goes_oldest_first_within_uploaded_then_the_rest() {
+        let rows = vec![
+            row(1, 0, 500, false),
+            row(2, 10, 500, false),
+            row(3, 20, 500, false), // uploaded
+            row(4, 30, 500, false), // uploaded
+            row(5, 40, 500, false),
+        ];
+        let uploaded = ids(&[3, 4]);
+        let deleted = select_for_deletion(&rows, &uploaded, &size_policy(1000), 0);
+        assert_eq!(deleted, vec![3, 4, 1]);
+    }
+
+    #[test]
+    fn size_limit_never_deletes_a_pinned_row_even_if_uploaded_and_oldest() {
+        let rows = vec![
+            row(1, 0, 500, true), // oldest, uploaded, pinned
+            row(2, 10, 500, false),
+            row(3, 20, 500, false),
+        ];
+        let deleted = select_for_deletion(&rows, &ids(&[1]), &size_policy(1000), 0);
+        // The pinned 500 still counts: 1500 -> 1000 needs only one deletion.
+        assert_eq!(deleted, vec![2]);
+        let deleted = select_for_deletion(&rows, &ids(&[1]), &size_policy(400), 0);
+        assert_eq!(deleted, vec![2, 3]);
+    }
+
+    #[test]
+    fn age_limit_ignores_upload_state() {
+        let rows = vec![
+            row(1, 0, 100, false),           // old, not uploaded
+            row(2, 90 * DAY_MS, 100, false), // young, uploaded
+        ];
+        let policy = RetentionPolicy {
+            max_total_bytes: None,
+            max_age_days: Some(30),
+        };
+        let deleted = select_for_deletion(&rows, &ids(&[2]), &policy, 100 * DAY_MS);
+        assert_eq!(deleted, vec![1]);
+    }
+
+    #[test]
+    fn both_limits_select_old_rows_then_uploaded_ones_without_repeats() {
+        let rows = vec![
+            row(1, 0, 500, false),           // over age, not uploaded
+            row(2, 1, 500, false),           // over age, uploaded
+            row(3, 90 * DAY_MS, 500, false), // young
+            row(4, 91 * DAY_MS, 500, false), // young, uploaded
+            row(5, 92 * DAY_MS, 500, false), // young
+        ];
+        let policy = RetentionPolicy {
+            max_total_bytes: Some(1000),
+            max_age_days: Some(30),
+        };
+        let deleted = select_for_deletion(&rows, &ids(&[2, 4]), &policy, 100 * DAY_MS);
+        // Age takes 1 and 2 (2500 -> 1500); size then takes uploaded 4.
+        assert_eq!(deleted, vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn an_uploaded_id_that_is_not_in_the_rows_is_ignored() {
+        let rows = vec![row(1, 0, 500, false), row(2, 10, 500, false)];
+        let deleted = select_for_deletion(&rows, &ids(&[99]), &size_policy(500), 0);
+        assert_eq!(deleted, vec![1]);
+    }
+
+    fn insert(db: &Db, dir: &Path, name: &str, started_at: i64) -> (i64, std::path::PathBuf) {
+        let path = dir.join(name);
+        std::fs::write(&path, b"data").unwrap();
+        let id = db
+            .insert_recording(&crate::db::NewRecording {
+                path: path.display().to_string(),
+                started_at,
+                size_bytes: 4,
+                finished_at: Some(started_at + 1),
+                ..Default::default()
+            })
+            .unwrap();
+        (id, path)
+    }
+
+    fn enqueue(db: &Db, id: i64) {
+        db.upload_enqueue(
+            id,
+            &format!("vod-{id}"),
+            "a.mp4",
+            4,
+            crate::db::UploadReason::Manual,
+            1,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn upload_done_ids_counts_only_done_rows() {
+        use crate::db::UploadState;
+        let db = Db::open_temporary().unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "kage-retention-test-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(db.upload_done_ids().unwrap().is_empty());
+
+        let (queued, _) = insert(&db, &dir, "a.mp4", 1);
+        let (failed, _) = insert(&db, &dir, "b.mp4", 2);
+        let (cancelled, _) = insert(&db, &dir, "c.mp4", 3);
+        let (done, _) = insert(&db, &dir, "d.mp4", 4);
+        for id in [queued, failed, cancelled, done] {
+            enqueue(&db, id);
+        }
+        db.upload_set_state(failed, UploadState::Failed).unwrap();
+        db.upload_mark_cancelled(cancelled).unwrap();
+        assert!(db.upload_done_ids().unwrap().is_empty());
+
+        db.upload_mark_done(done, 10).unwrap();
+        assert_eq!(db.upload_done_ids().unwrap(), ids(&[done]));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn preview_agrees_with_enforce_and_sheds_the_uploaded_recording_first() {
+        let db = Db::open_temporary().unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "kage-retention-test-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (older, older_path) = insert(&db, &dir, "older.mp4", 1);
+        let (uploaded, uploaded_path) = insert(&db, &dir, "uploaded.mp4", 2);
+        enqueue(&db, uploaded);
+        db.upload_mark_done(uploaded, 10).unwrap();
+
+        let policy = size_policy(5); // two 4-byte files: one must go
+        let previewed = preview(&db, &policy).unwrap();
+        assert_eq!(previewed.deleted, vec![uploaded]);
+
+        let report = enforce(&db, &policy, 100).unwrap();
+        assert_eq!(report.deleted, previewed.deleted);
+        assert_eq!(report.freed_bytes, previewed.freed_bytes);
+        assert!(!uploaded_path.exists());
+        assert!(older_path.exists());
+        let left: Vec<i64> = db.list_recordings().unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(left, vec![older]);
 
         std::fs::remove_dir_all(&dir).ok();
     }

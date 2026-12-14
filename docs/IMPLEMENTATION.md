@@ -957,12 +957,12 @@ exist in the cloud first.
 Read: `src-tauri/src/retention.rs`, `docs/data-model.md` (retention),
 `docs/cloud.md` ("Tables"). After: R3-06. Checked by: the gate.
 
-- [ ] Under the size limit, a recording whose upload is done is deleted before
+- [x] Under the size limit, a recording whose upload is done is deleted before
       one that is not. The plan proposes the order within each group, and
       whether the age limit changes (the proposal here: it does not).
-- [ ] `select_for_deletion` stays pure: it is given which recordings are
+- [x] `select_for_deletion` stays pure: it is given which recordings are
       uploaded, and tests cover a mixed library, pins and both limits.
-- [ ] `docs/data-model.md` and `docs/cloud.md` say so.
+- [x] `docs/data-model.md` and `docs/cloud.md` say so.
 
 ## K2-09 Bandwidth cap and metered connections
 
