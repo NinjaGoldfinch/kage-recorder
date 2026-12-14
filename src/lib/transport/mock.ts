@@ -31,6 +31,7 @@ import type {
   CaptureCheckReport,
   CaptureStatus,
   CloudPlan,
+  CloudPolicy,
   CloudStatus,
   CloudUsage,
   Enqueued,
@@ -649,9 +650,10 @@ async function mock<T>(command: string, args?: Record<string, unknown>): Promise
 // ------------------------------------------------------------------- cloud
 
 /**
- * The device account and the upload queue, from fixtures. All ten K1 commands:
- * the three account commands and the seven upload ones. State is held here and
- * mutates, so a view sees what the real daemon would.
+ * The device account and the upload queue, from fixtures. All ten K1 commands
+ * (the three account commands and the seven upload ones) and the two that read
+ * and set the automatic upload policy. State is held here and mutates, so a
+ * view sees what the real daemon would.
  *
  * The token a link is given is only checked for its shape and is never kept or
  * returned, as in the daemon.
@@ -701,6 +703,7 @@ export const CLOUD_NO_PLAN: CloudStatus = {
 };
 
 let cloudAccount: CloudStatus = { ...CLOUD_LINKED };
+let cloudPolicy: CloudPolicy = { trigger: "off", min_duration_s: 300, include_custom: false };
 
 function upload(
   recordingId: number,
@@ -801,6 +804,19 @@ function cloudMock(
   switch (command) {
     case "cloud_status":
       return { value: { ...cloudAccount } };
+    case "cloud_get_policy":
+      return { value: { ...cloudPolicy } };
+    case "cloud_set_policy": {
+      const next = args?.policy as CloudPolicy;
+      if (!Number.isInteger(next.min_duration_s) || next.min_duration_s < 0) {
+        throw new Error("the shortest game must be a whole number of seconds");
+      }
+      if (next.min_duration_s > 3600) {
+        throw new Error("the shortest game can be at most 60 minutes");
+      }
+      cloudPolicy = { ...next };
+      return { value: { ...cloudPolicy } };
+    }
     case "cloud_link_with_token": {
       if (cloudAccount.linked) throw new Error("this PC is already linked; unlink it first");
       const token = String(args?.token ?? "").trim();

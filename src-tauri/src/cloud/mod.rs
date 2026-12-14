@@ -1,6 +1,7 @@
 //! Uploading a recording to `kage-api`: see docs/cloud.md.
 
 pub mod account;
+pub mod auto;
 #[cfg(any(test, feature = "devtools"))]
 pub(crate) mod fake_wire;
 pub mod plan;

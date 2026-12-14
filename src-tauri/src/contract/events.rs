@@ -741,6 +741,17 @@ mod tests {
             &["used_bytes", "reserved_bytes", "vod_count"],
         );
 
+        let policy = serde_json::to_value(crate::cloud::auto::CloudPolicy::default()).unwrap();
+        exact(&policy, &["trigger", "min_duration_s", "include_custom"]);
+        for t in [
+            crate::cloud::auto::UploadTrigger::Off,
+            crate::cloud::auto::UploadTrigger::Pinned,
+            crate::cloud::auto::UploadTrigger::Ranked,
+            crate::cloud::auto::UploadTrigger::Everything,
+        ] {
+            assert_eq!(serde_json::to_value(t).unwrap(), t.as_str());
+        }
+
         let account = serde_json::to_value(Event::CloudAccountChanged { status }).unwrap();
         exact(&account, &["type", "status"]);
         assert_eq!(account["type"], "cloudAccountChanged");

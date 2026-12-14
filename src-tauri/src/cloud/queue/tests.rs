@@ -1213,8 +1213,183 @@ fn only_the_three_events_the_queue_acts_on_are_passed_on() {
         Ok(Msg::Phase(GameflowPhase::Lobby))
     ));
     assert!(matches!(rx.try_recv(), Ok(Msg::Idle)));
-    assert!(matches!(rx.try_recv(), Ok(Msg::Settled)));
+    assert!(matches!(rx.try_recv(), Ok(Msg::Settled(1))));
     assert!(rx.try_recv().is_err());
+}
+
+// ------------------------------------------------------- automatic upload
+
+fn policy(trigger: crate::cloud::auto::UploadTrigger) -> crate::cloud::auto::CloudPolicy {
+    crate::cloud::auto::CloudPolicy {
+        trigger,
+        min_duration_s: 300,
+        include_custom: false,
+    }
+}
+
+fn reason_of(env: &Env, id: i64) -> UploadReason {
+    env.db
+        .upload_queue_rows()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.upload.recording_id == id)
+        .unwrap()
+        .reason
+}
+
+fn state_changes(env: &Env, id: i64) -> usize {
+    env.events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(
+            |e| matches!(e, Event::UploadStateChanged { recording_id, .. } if *recording_id == id),
+        )
+        .count()
+}
+
+#[tokio::test]
+async fn a_settle_under_everything_queues_an_auto_row_and_says_so() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.db
+            .set_cloud_policy(&policy(crate::cloud::auto::UploadTrigger::Everything))
+            .unwrap();
+        env.settled();
+        env.barrier().await;
+        let row = env.db.upload_queue_rows().unwrap().remove(0);
+        assert_eq!(row.upload.recording_id, env.id);
+        assert_eq!(row.reason, UploadReason::Auto);
+        assert!(state_changes(&env, env.id) >= 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_settle_under_off_queues_nothing_and_still_lets_a_waiting_row_go() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.db
+            .record_settle_step(env.id, Step::Trim, StepState::Pending)
+            .unwrap();
+        env.enqueue().await;
+        env.phase(GameflowPhase::Lobby);
+        let other = env.recording(10);
+        assert_eq!(env.barrier().await[0].waiting, Some(UploadWait::NotSettled));
+        env.db
+            .record_settle_step(env.id, Step::Trim, StepState::Done)
+            .unwrap();
+        env.handle.on_event(&Event::RecordingSettled {
+            recording_id: other,
+        });
+        env.settled();
+        env.until_state(env.id, UploadState::Done).await;
+        assert!(env.db.upload_row(other).unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_row_is_not_queued_again_by_a_settle_or_a_pin() {
+    within(async {
+        use crate::cloud::auto::UploadTrigger::{Everything, Pinned};
+        let env = Env::new(3000, 1000).await;
+        env.enqueue().await;
+        env.handle.cancel(env.id).await.unwrap();
+        env.until_state(env.id, UploadState::Cancelled).await;
+        env.db.set_pinned(env.id, true).unwrap();
+        for p in [Everything, Pinned] {
+            env.db.set_cloud_policy(&policy(p)).unwrap();
+            env.settled();
+            env.handle.pinned(env.id);
+            env.barrier().await;
+            assert_eq!(env.state(env.id), UploadState::Cancelled);
+            assert_eq!(reason_of(&env, env.id), UploadReason::Manual);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pre_flight_refusal_is_not_queued_again_by_a_settle() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.db
+            .set_cloud_policy(&policy(crate::cloud::auto::UploadTrigger::Everything))
+            .unwrap();
+        env.db
+            .put_upload_row(env.id, "refused", &env.path(env.id).to_string_lossy(), 3000);
+        env.db
+            .upload_preflight_refused(env.id, "why", Some((3000, 1)))
+            .unwrap();
+        env.settled();
+        env.barrier().await;
+        assert_eq!(env.state(env.id), UploadState::Failed);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pin_under_pinned_only_queues_and_an_unpin_cancels_nothing() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        env.db
+            .set_cloud_policy(&policy(crate::cloud::auto::UploadTrigger::Pinned))
+            .unwrap();
+        // A settle of an unpinned recording does nothing.
+        env.settled();
+        env.barrier().await;
+        assert!(env.db.upload_row(env.id).unwrap().is_none());
+
+        env.db.set_pinned(env.id, true).unwrap();
+        env.handle.pinned(env.id);
+        env.barrier().await;
+        assert_eq!(reason_of(&env, env.id), UploadReason::Auto);
+
+        env.db.set_pinned(env.id, false).unwrap();
+        env.barrier().await;
+        assert_ne!(env.state(env.id), UploadState::Cancelled);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pin_under_ranked_or_everything_queues_nothing() {
+    within(async {
+        use crate::cloud::auto::UploadTrigger::{Everything, Ranked};
+        let env = Env::new(3000, 1000).await;
+        env.db.set_pinned(env.id, true).unwrap();
+        for p in [Ranked, Everything] {
+            env.db.set_cloud_policy(&policy(p)).unwrap();
+            env.handle.pinned(env.id);
+            env.barrier().await;
+            assert!(env.db.upload_row(env.id).unwrap().is_none());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_done_row_the_sync_removed_is_queued_again_by_a_pin_only_under_pinned_only() {
+    within(async {
+        use crate::cloud::auto::UploadTrigger::{Everything, Pinned};
+        let env = Env::new(3000, 1000).await;
+        env.uploaded().await;
+        let _ = env.db.upload_remove_done(env.id, i64::MAX).unwrap();
+        env.db.set_pinned(env.id, true).unwrap();
+
+        // A settle comes once, and a pin is no trigger under Everything.
+        env.db.set_cloud_policy(&policy(Everything)).unwrap();
+        env.handle.pinned(env.id);
+        env.barrier().await;
+        assert!(env.db.upload_row(env.id).unwrap().is_none());
+
+        env.db.set_cloud_policy(&policy(Pinned)).unwrap();
+        env.handle.pinned(env.id);
+        env.barrier().await;
+        assert_eq!(reason_of(&env, env.id), UploadReason::Auto);
+    })
+    .await;
 }
 
 // ------------------------------------------------------------- review data

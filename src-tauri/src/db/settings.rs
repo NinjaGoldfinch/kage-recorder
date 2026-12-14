@@ -2,6 +2,7 @@
 
 use super::{Db, DbError};
 use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
+use crate::cloud::auto::{CloudPolicy, UploadTrigger};
 use crate::recorder::audio::AudioPreset;
 use crate::recorder::video::{VIDEO_QUALITY_KEY, VideoQuality};
 use crate::warn;
@@ -26,6 +27,45 @@ pub(crate) fn uploads_paused_from(raw: Option<&str>) -> Option<bool> {
         Some("true") => Some(true),
         Some(_) => None,
     }
+}
+
+/// `settings_kv` keys of the automatic upload policy. Written by the daemon
+/// only, through `cloud_set_policy`.
+pub const CLOUD_POLICY_KEY: &str = "cloud.policy";
+pub const CLOUD_MIN_DURATION_KEY: &str = "cloud.min_duration_s";
+pub const CLOUD_INCLUDE_CUSTOM_KEY: &str = "cloud.include_custom";
+
+/// What the three stored values say. A missing or empty value is its default;
+/// an unrecognised one is its default too, and is named in the warnings.
+pub(crate) fn cloud_policy_from(
+    trigger: Option<&str>,
+    min_duration: Option<&str>,
+    include_custom: Option<&str>,
+) -> (CloudPolicy, Vec<String>) {
+    let mut warnings = Vec::new();
+    let mut policy = CloudPolicy::default();
+    if let Some(v) = trigger.filter(|v| !v.is_empty()) {
+        match UploadTrigger::parse(v) {
+            Some(t) => policy.trigger = t,
+            None => warnings.push(format!("unrecognised {CLOUD_POLICY_KEY} value: {v}")),
+        }
+    }
+    if let Some(v) = min_duration.filter(|v| !v.is_empty()) {
+        match v.parse::<u32>() {
+            Ok(n) => policy.min_duration_s = n,
+            Err(_) => warnings.push(format!("unrecognised {CLOUD_MIN_DURATION_KEY} value: {v}")),
+        }
+    }
+    if let Some(v) = include_custom.filter(|v| !v.is_empty()) {
+        match v {
+            "true" => policy.include_custom = true,
+            "false" => policy.include_custom = false,
+            _ => warnings.push(format!(
+                "unrecognised {CLOUD_INCLUDE_CUSTOM_KEY} value: {v}"
+            )),
+        }
+    }
+    (policy, warnings)
 }
 
 impl Db {
@@ -165,6 +205,58 @@ impl Db {
     /// Keeps Pause all as `paused`. The daemon only.
     pub fn set_uploads_paused(&self, paused: bool) -> Result<(), DbError> {
         self.set_ui_pref(UPLOADS_PAUSED_KEY, if paused { "true" } else { "false" })
+    }
+
+    /// The automatic upload policy: off, a five-minute minimum and no custom
+    /// games when nothing is stored, and each unrecognised value read as its
+    /// default, with a warning.
+    pub fn get_cloud_policy(&self) -> Result<CloudPolicy, DbError> {
+        let conn = self.pool.read();
+        let read = |key: &str| -> Result<Option<String>, DbError> {
+            Ok(conn
+                .query_row("SELECT value FROM settings_kv WHERE key = ?1", [key], |r| {
+                    r.get(0)
+                })
+                .optional()?)
+        };
+        let (trigger, min, custom) = (
+            read(CLOUD_POLICY_KEY)?,
+            read(CLOUD_MIN_DURATION_KEY)?,
+            read(CLOUD_INCLUDE_CUSTOM_KEY)?,
+        );
+        let (policy, warnings) =
+            cloud_policy_from(trigger.as_deref(), min.as_deref(), custom.as_deref());
+        for w in warnings {
+            warn!("db", "{w}, reading it as its default");
+        }
+        Ok(policy)
+    }
+
+    /// Keeps the policy, all three keys in one transaction. The daemon only.
+    pub fn set_cloud_policy(&self, policy: &CloudPolicy) -> Result<(), DbError> {
+        let mut conn = self.pool.write();
+        let tx = conn.transaction()?;
+        for (key, value) in [
+            (CLOUD_POLICY_KEY, policy.trigger.as_str().to_string()),
+            (CLOUD_MIN_DURATION_KEY, policy.min_duration_s.to_string()),
+            (
+                CLOUD_INCLUDE_CUSTOM_KEY,
+                if policy.include_custom {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
+            ),
+        ] {
+            tx.execute(
+                "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn set_audio_preset(&self, preset: &AudioPreset) -> Result<(), DbError> {

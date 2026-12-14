@@ -934,19 +934,19 @@ additions", "What the window shows"), `src-tauri/src/cloud/queue/`,
 `src-tauri/src/match_summary.rs`, `src-tauri/src/db/recordings.rs`. After: R3-06.
 Checked by: the gate.
 
-- [ ] The policy (off, pinned only, ranked only, everything) and both filters
+- [x] The policy (off, pinned only, ranked only, everything) and both filters
       are settings, stored in `settings_kv` under the keys `docs/cloud.md`
       names, and off by default.
-- [ ] Whether a settled recording is queued is decided by a pure function with
+- [x] Whether a settled recording is queued is decided by a pure function with
       a test for each policy and filter. The plan proposes where "ranked",
       "custom" and "Practice Tool" are read from, since the recordings table
       holds no queue id today, and what happens when that is known only after
       the recording settles.
-- [ ] Turning a policy on queues nothing recorded before it. The plan says so,
+- [x] Turning a policy on queues nothing recorded before it. The plan says so,
       or proposes otherwise.
-- [ ] Settings → Cloud sets the policy and the filters, through a new command;
+- [x] Settings → Cloud sets the policy and the filters, through a new command;
       the contract is regenerated and the mock transport answers it.
-- [ ] Each new state is in the screenshot suite.
+- [x] Each new state is in the screenshot suite.
 
 ## K2-10 Retention sheds uploaded recordings first
 

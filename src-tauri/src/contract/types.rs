@@ -72,6 +72,8 @@ macro_rules! all_boundary_types {
             crate::cloud::account::CloudPlan,
             crate::cloud::account::CloudStatus,
             crate::cloud::account::CloudUsage,
+            crate::cloud::auto::CloudPolicy,
+            crate::cloud::auto::UploadTrigger,
             crate::cloud::queue::UploadEntry,
             crate::cloud::queue::UploadWait,
             crate::contract::events::Event,
@@ -204,7 +206,7 @@ mod tests {
         }
         let n = all_boundary_types!(check);
         assert_eq!(
-            n, 72,
+            n, 74,
             "the boundary type list changed; update the count deliberately"
         );
     }

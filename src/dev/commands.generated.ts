@@ -96,6 +96,26 @@ export const COMMANDS: PortalCommand[] = [
     ],
   },
   {
+    name: "cloud_get_policy",
+    group: "Cloud",
+    dev: false,
+    overRpc: true,
+    danger: false,
+    description: "The automatic upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds and whether custom games count. Off, 300 and false until set. It applies only to recordings that settle, or are pinned, from now on.",
+    args: [],
+  },
+  {
+    name: "cloud_set_policy",
+    group: "Cloud",
+    dev: false,
+    overRpc: true,
+    danger: true,
+    description: "Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds. It applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. The Practice Tool is never queued by it.",
+    args: [
+      { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False}", help: "", optional: false },
+    ],
+  },
+  {
     name: "cloud_link_with_token",
     group: "Cloud",
     dev: false,

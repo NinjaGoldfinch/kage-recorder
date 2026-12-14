@@ -30,8 +30,9 @@ pub use dispatch::{command_names, dispatch, dispatch_blocking, is_async_command}
 
 mod cloud;
 pub use cloud::{
-    cloud_delete_vod, cloud_link_with_token, cloud_status, cloud_unlink, upload_cancel,
-    upload_enqueue, upload_list, upload_pause_all, upload_resume_all, upload_retry,
+    cloud_delete_vod, cloud_get_policy, cloud_link_with_token, cloud_set_policy, cloud_status,
+    cloud_unlink, upload_cancel, upload_enqueue, upload_list, upload_pause_all, upload_resume_all,
+    upload_retry,
 };
 
 mod review;
@@ -837,7 +838,12 @@ pub fn delete_recording(ctx: &Ctx, recording_id: i64) -> Result<(), String> {
 pub fn set_pinned(ctx: &Ctx, recording_id: i64, pinned: bool) -> Result<(), String> {
     ctx.db
         .set_pinned(recording_id, pinned)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // A pin is a trigger under "pinned only"; an unpin cancels nothing.
+    if pinned && let Some(uploads) = ctx.uploads.get() {
+        uploads.pinned(recording_id);
+    }
+    Ok(())
 }
 
 // --------------------------------------------------------------- retention

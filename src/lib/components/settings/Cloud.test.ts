@@ -1,7 +1,7 @@
 import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudStatus } from "../../contract/types";
-import { refreshCloudStatus } from "../../stores/uploads.svelte";
+import type { CloudPolicy, CloudStatus } from "../../contract/types";
+import { refreshCloudPolicy, refreshCloudStatus } from "../../stores/uploads.svelte";
 import { mockTransport } from "../../transport/mock";
 import Cloud from "./Cloud.svelte";
 
@@ -70,6 +70,7 @@ async function render(status: CloudStatus | null) {
     overrides.set("cloud_status", () => status);
     await refreshCloudStatus();
   }
+  await refreshCloudPolicy();
   instance = mount(Cloud, { target: host });
   await settle();
   return host;
@@ -170,6 +171,19 @@ describe("not linked", () => {
     );
     expect(host.textContent).not.toContain("kgd_refused");
   });
+
+  it("takes the daemon's refusal away once the person types again", async () => {
+    overrides.set("cloud_link_with_token", () => {
+      throw new Error("the server did not accept that token");
+    });
+    await render(UNLINKED);
+    await typeAndLink("kgd_refused");
+    expect(host.querySelector(".cloud-token-error")).not.toBeNull();
+    field().value = "k";
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    expect(host.querySelector(".cloud-token-error")).toBeNull();
+  });
 });
 
 describe("linked", () => {
@@ -210,5 +224,105 @@ describe("linked", () => {
     await settle();
     expect(calls("cloud_unlink")).toHaveLength(1);
     expect(host.textContent).toContain("Link this PC");
+  });
+
+  describe("automatic upload", () => {
+    const OFF: CloudPolicy = { trigger: "off", min_duration_s: 300, include_custom: false };
+    const radio = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement;
+    const minutesField = () =>
+      host.querySelector<HTMLInputElement>('input[type="number"]') as HTMLInputElement;
+    const customSwitch = () =>
+      host.querySelector<HTMLInputElement>('input[role="switch"]') as HTMLInputElement;
+    const change = async (el: HTMLInputElement, value: string) => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+
+    it("shows only while linked", async () => {
+      await render(LINKED);
+      expect(host.textContent).toContain("Automatic upload");
+      await unmount(instance, { outro: false });
+      host.innerHTML = "";
+      await render(UNLINKED);
+      expect(host.textContent).not.toContain("Automatic upload");
+    });
+
+    it("disables the filters while the policy is off", async () => {
+      overrides.set("cloud_get_policy", () => OFF);
+      await render(LINKED);
+      expect(radio("Off").getAttribute("aria-checked")).toBe("true");
+      expect(minutesField().disabled).toBe(true);
+      expect(customSwitch().disabled).toBe(true);
+      expect(radio("Ranked").disabled).toBe(false);
+    });
+
+    it("sends the whole struct when a policy is chosen", async () => {
+      overrides.set("cloud_get_policy", () => OFF);
+      await render(LINKED);
+      radio("Ranked").click();
+      await settle();
+      expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
+        policy: { trigger: "ranked", min_duration_s: 300, include_custom: false },
+      });
+      expect(radio("Ranked").getAttribute("aria-checked")).toBe("true");
+      expect(minutesField().disabled).toBe(false);
+    });
+
+    it("sends minutes as seconds", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...OFF, trigger: "everything" }));
+      await render(LINKED);
+      await change(minutesField(), "10");
+      expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
+        policy: { trigger: "everything", min_duration_s: 600, include_custom: false },
+      });
+    });
+
+    it("shows a stored half minute rounded and sends nothing until it is changed", async () => {
+      overrides.set("cloud_get_policy", () => ({
+        ...OFF,
+        trigger: "everything",
+        min_duration_s: 90,
+      }));
+      await render(LINKED);
+      expect(minutesField().value).toBe("2");
+      await change(minutesField(), "2");
+      expect(calls("cloud_set_policy")).toHaveLength(0);
+      await change(minutesField(), "3");
+      expect(calls("cloud_set_policy")).toHaveLength(1);
+    });
+
+    it("sends the custom games switch with the rest of the struct", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...OFF, trigger: "pinned" }));
+      await render(LINKED);
+      customSwitch().click();
+      await settle();
+      expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
+        policy: { trigger: "pinned", min_duration_s: 300, include_custom: true },
+      });
+    });
+
+    it("puts back the stored value when the daemon refuses", async () => {
+      overrides.set("cloud_get_policy", () => OFF);
+      overrides.set("cloud_set_policy", () => {
+        throw new Error("the shortest game can be at most 60 minutes");
+      });
+      await render(LINKED);
+      radio("Everything").click();
+      await settle();
+      expect(radio("Off").getAttribute("aria-checked")).toBe("true");
+      expect(radio("Everything").getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("reverts a minimum that is not a number in range", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...OFF, trigger: "everything" }));
+      await render(LINKED);
+      await change(minutesField(), "99");
+      expect(calls("cloud_set_policy")).toHaveLength(0);
+      expect(minutesField().value).toBe("5");
+    });
   });
 });

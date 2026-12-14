@@ -17,7 +17,7 @@
 
 import { client } from "../../bridge";
 import type { Progress } from "../cloud/words";
-import type { CloudStatus, Event, UploadEntry } from "../contract/types";
+import type { CloudPolicy, CloudStatus, Event, UploadEntry } from "../contract/types";
 import { IN_TAURI } from "../transport/invoke";
 import { subscribe } from "../transport/pipe";
 import { daemon } from "./daemon.svelte";
@@ -28,6 +28,8 @@ let status = $state<CloudStatus | null>(null);
 let progress = $state<Record<number, Progress>>({});
 let listError = $state<string | null>(null);
 let statusError = $state<string | null>(null);
+/** The automatic upload policy as the daemon stores it. Null until read. */
+let policy = $state<CloudPolicy | null>(null);
 let linkError = $state<string | null>(null);
 let linking = $state(false);
 /** Rows whose cloud copy the daemon has been told to delete and that are still shown. */
@@ -58,6 +60,9 @@ export const uploads = {
   },
   get status() {
     return status;
+  },
+  get policy() {
+    return policy;
   },
   get progress() {
     return progress;
@@ -147,11 +152,35 @@ export async function refreshCloudStatus(): Promise<void> {
   }
 }
 
+export async function refreshCloudPolicy(): Promise<void> {
+  try {
+    policy = await client.cloud_get_policy();
+  } catch {
+    // The card stays disabled until a read succeeds.
+  }
+}
+
+/**
+ * Stores a new policy. The value shows at once; the daemon's answer replaces it,
+ * and a refusal puts back what was stored, with the daemon's words.
+ */
+export async function setCloudPolicy(next: CloudPolicy): Promise<void> {
+  const stored = policy;
+  policy = next;
+  try {
+    policy = await client.cloud_set_policy(next);
+  } catch (err) {
+    policy = stored;
+    toast(`Couldn't change automatic upload: ${message(err)}`, "error");
+  }
+}
+
 /** On connect and on every reconnect. */
 export function loadCloud() {
   deleting = {};
   void refreshUploads();
   void refreshCloudStatus();
+  void refreshCloudPolicy();
 }
 
 /** Applies one `cloud` event. Anything else is ignored. */

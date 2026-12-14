@@ -8,6 +8,8 @@ use crate::cloud::account::CloudStatus;
 use crate::cloud::queue::{Handle, UploadEntry};
 use crate::db::{Enqueued, UploadState};
 
+use crate::cloud::auto::CloudPolicy;
+
 const NO_QUEUE: &str = "the upload queue is not running";
 
 fn queue(ctx: &Ctx) -> Result<&Handle, String> {
@@ -24,6 +26,21 @@ pub async fn cloud_status(ctx: &Ctx) -> Result<CloudStatus, String> {
         return ctx.cloud.status_without_asking(&ctx.db, Some(cached));
     }
     ctx.cloud.status(&ctx.db).await
+}
+
+/// The automatic upload policy, as stored.
+pub fn cloud_get_policy(ctx: &Ctx) -> Result<CloudPolicy, String> {
+    ctx.db.get_cloud_policy().map_err(|e| e.to_string())
+}
+
+/// Stores the policy and answers what is stored. It applies to recordings that
+/// settle, or are pinned, from now on: nothing already recorded is queued.
+pub fn cloud_set_policy(ctx: &Ctx, policy: CloudPolicy) -> Result<CloudPolicy, String> {
+    policy.validate()?;
+    ctx.db
+        .set_cloud_policy(&policy)
+        .map_err(|e| e.to_string())?;
+    ctx.db.get_cloud_policy().map_err(|e| e.to_string())
 }
 
 pub async fn cloud_link_with_token(ctx: &Ctx, token: String) -> Result<CloudStatus, String> {
@@ -231,6 +248,55 @@ mod tests {
             dir,
             id,
         }
+    }
+
+    #[tokio::test]
+    async fn the_policy_commands_store_and_refuse_and_a_pin_reaches_the_queue() {
+        use crate::cloud::auto::{CloudPolicy, UploadTrigger};
+        within(async {
+            let s = setup(Duration::from_secs(3600)).await;
+            assert_eq!(cloud_get_policy(&s.ctx).unwrap(), CloudPolicy::default());
+            let bad = CloudPolicy {
+                min_duration_s: 3601,
+                ..CloudPolicy::default()
+            };
+            assert!(cloud_set_policy(&s.ctx, bad).is_err());
+            assert_eq!(cloud_get_policy(&s.ctx).unwrap(), CloudPolicy::default());
+            let pinned = CloudPolicy {
+                trigger: UploadTrigger::Pinned,
+                min_duration_s: 0,
+                include_custom: false,
+            };
+            assert_eq!(cloud_set_policy(&s.ctx, pinned).unwrap(), pinned);
+
+            let file = s.dir.join("second.mp4");
+            std::fs::write(&file, vec![1u8; 100]).unwrap();
+            let id = s
+                .ctx
+                .db
+                .insert_recording(&NewRecording {
+                    path: file.to_string_lossy().to_string(),
+                    started_at: 1,
+                    finished_at: Some(1),
+                    duration_s: Some(1800.0),
+                    ..Default::default()
+                })
+                .unwrap();
+            // Unpinning queues nothing; a pin does.
+            crate::core::set_pinned(&s.ctx, id, false).unwrap();
+            assert!(s.ctx.db.upload_row(id).unwrap().is_none());
+            crate::core::set_pinned(&s.ctx, id, true).unwrap();
+            for _ in 0..200 {
+                if s.ctx.db.upload_row(id).unwrap().is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let rows = s.ctx.db.upload_queue_rows().unwrap();
+            let row = rows.iter().find(|r| r.upload.recording_id == id).unwrap();
+            assert_eq!(row.reason, UploadReason::Auto);
+        })
+        .await;
     }
 
     async fn within<T>(work: impl std::future::Future<Output = T>) -> T {
