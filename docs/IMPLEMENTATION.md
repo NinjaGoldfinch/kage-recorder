@@ -7,8 +7,9 @@ makes the repository Kage and gives it a gate the factory can run, restyles the
 window from
 [`ninja-design`](https://github.com/NinjaGoldfinch/ninja-design), and reworks the
 parts of the daemon that cloud upload will lean on. The cloud work itself comes
-next, and the last section holds what the first upload left: fixes the owner met
-in real use, gaps the K1 reviews found, and the status bar.
+next, then what the first upload left: fixes the owner met in real use, gaps the
+K1 reviews found, and the status bar. The last section is the recorder's part of
+the planning repository's second phase.
 
 **Most of the recorder is kept.** Capture, the MP4 writer, the state machine, the
 game event parsing, the daemon and its RPC, the generated contract and the
@@ -33,8 +34,8 @@ frontend's stores and logic are not rewritten by anything in this file.
     way are merged on the other checks and tried by hand before the next
     release, not one by one.
 - **Ids.** `R` tasks are new in this file and are not yet in the planning
-  repository. `K1` tasks carry the planning repository's ids, so a pull request
-  citing `K1-23` means the same thing in both places.
+  repository. `K1` and `K2` tasks carry the planning repository's ids, so a pull
+  request citing `K1-23` means the same thing in both places.
 - If a task cannot be done as written, or the code disagrees with it, do not
   quietly pick one. Say so in the plan you propose.
 
@@ -911,3 +912,70 @@ Read: `src-tauri/src/daemon/notify.rs`, `src-tauri/src/core/mod.rs`
       and not again until an upload has finished since.
 - [x] When to raise each is decided by a pure function with tests, and each
       follows the notification settings.
+
+---
+
+# K2: the recorder's part of review
+
+The planning repository's recorder tasks for its second phase that need nothing
+new from `kage-api`. What each builds is what [`docs/cloud.md`](cloud.md) marks
+*later*; the task moves that text out of *later* in the same change.
+
+The rules of K1 still hold: a recorder that is never linked makes no call to
+`kage-api` and behaves exactly as before.
+
+## K2-07 Automatic upload
+
+`docs/cloud.md` describes a trigger policy, off by default, and two filters.
+Only the user's Upload action queues a recording today.
+
+Read: `docs/cloud.md` ("What triggers an upload", "Settings", "Contract
+additions", "What the window shows"), `src-tauri/src/cloud/queue/`,
+`src-tauri/src/match_summary.rs`, `src-tauri/src/db/recordings.rs`. After: R3-06.
+Checked by: the gate.
+
+- [ ] The policy (off, pinned only, ranked only, everything) and both filters
+      are settings, stored in `settings_kv` under the keys `docs/cloud.md`
+      names, and off by default.
+- [ ] Whether a settled recording is queued is decided by a pure function with
+      a test for each policy and filter. The plan proposes where "ranked",
+      "custom" and "Practice Tool" are read from, since the recordings table
+      holds no queue id today, and what happens when that is known only after
+      the recording settles.
+- [ ] Turning a policy on queues nothing recorded before it. The plan says so,
+      or proposes otherwise.
+- [ ] Settings → Cloud sets the policy and the filters, through a new command;
+      the contract is regenerated and the mock transport answers it.
+- [ ] Each new state is in the screenshot suite.
+
+## K2-10 Retention sheds uploaded recordings first
+
+`retention::select_for_deletion` removes the oldest unpinned recordings when the
+size limit is passed. `docs/cloud.md` says it should shed the ones that already
+exist in the cloud first.
+
+Read: `src-tauri/src/retention.rs`, `docs/data-model.md` (retention),
+`docs/cloud.md` ("Tables"). After: R3-06. Checked by: the gate.
+
+- [ ] Under the size limit, a recording whose upload is done is deleted before
+      one that is not. The plan proposes the order within each group, and
+      whether the age limit changes (the proposal here: it does not).
+- [ ] `select_for_deletion` stays pure: it is given which recordings are
+      uploaded, and tests cover a mixed library, pins and both limits.
+- [ ] `docs/data-model.md` and `docs/cloud.md` say so.
+
+## K2-09 Bandwidth cap and metered connections
+
+Read: `docs/cloud.md` ("Settings", "The upload state machine"),
+`src-tauri/src/cloud/transfer/`, `src-tauri/src/cloud/queue/`. After: K2-07.
+Checked by: Windows CI, then the owner's PC.
+
+- [ ] A cap on the upload rate, none by default, holds across every part sent
+      at once. The plan proposes how it is measured and tested.
+- [ ] On a connection Windows marks as metered, the queue pauses (the
+      default) or carries on, as `cloud.metered` says, and resumes when the
+      connection is no longer metered. The reason is shown on the row.
+- [ ] Settings → Cloud sets both, through the command K2-07 added; the
+      contract is regenerated and the mock transport answers it.
+- [ ] The pull request lists what the owner should try: a cap on a real
+      upload, and a Wi-Fi network marked metered.
