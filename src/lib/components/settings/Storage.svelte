@@ -68,9 +68,11 @@ function submit(e: Event) {
   <div class="py-3">
     <span class="text-sm font-medium">Retention policy</span>
     <p class="mt-0.5 mb-0 text-13 text-muted">
-      Pinned recordings are exempt from both limits. When a limit is hit, the
-      oldest <span class="whitespace-nowrap">non-pinned</span> recordings are removed first &mdash; checked on app
-      start and after every recording finishes.
+      Pinned recordings are exempt from both limits. Past the age limit a
+      recording is removed whether or not it is uploaded. Over the size limit,
+      recordings already uploaded to the cloud are removed first, oldest first,
+      then the others, oldest first. Checked on app start and after every
+      recording finishes.
     </p>
 
     <form class="mt-3 flex flex-wrap items-center gap-4" onsubmit={submit}>

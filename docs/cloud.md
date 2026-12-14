@@ -253,8 +253,9 @@ erDiagram
 - `source_path` is the recording itself in K1. *Later*, when an audio choice
   needs a remux, it is a copy written beside the recording as
   `<stem>.upload.tmp`, deleted once the upload is done or cancelled.
-- *Later*: retention's `select_for_deletion` gains "uploaded" as a tie-breaker,
-  so a full disk sheds recordings that exist elsewhere first.
+- Under the size limit, retention sheds recordings whose upload is `done`
+  first, oldest first, then the others, oldest first. The age limit ignores
+  upload state. A local delete never deletes the cloud copy.
 
 ## Creating an upload
 

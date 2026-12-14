@@ -1,9 +1,11 @@
-//! The retention policy. These queries read and write the single-row
-//! `settings` table; the key-value store is in `settings.rs`.
+//! The retention policy and the one fact retention needs from the cloud
+//! tables. The policy queries read and write the single-row `settings` table;
+//! the key-value store is in `settings.rs`.
 
 use super::{Db, DbError};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Disk retention policy (DEVELOPMENT.md §6): `None` means that
 /// dimension is unbounded. Mirrors the single-row `settings` table.
@@ -25,6 +27,19 @@ impl Db {
             |r| r.get(0),
         )
         .map_err(DbError::from)
+    }
+
+    /// Ids of the recordings whose upload is `done`. A done row is the best
+    /// local knowledge that a cloud copy exists: `cloud::sync` removes the row
+    /// when the copy is gone, so it can be stale until the next sync.
+    pub fn upload_done_ids(&self) -> Result<HashSet<i64>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt =
+            conn.prepare("SELECT recording_id FROM cloud_uploads WHERE state = 'done'")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(ids)
     }
 
     pub fn get_retention_policy(&self) -> Result<RetentionPolicy, DbError> {
