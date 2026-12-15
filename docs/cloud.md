@@ -513,6 +513,7 @@ milliseconds; identifiers are 26-character ULIDs. Every answer carries
 ```
 
 - The quota is `plan.quotaBytes`; used and reserved bytes are in `usage`.
+- A plan with no storage limit sends a very large `plan.quotaBytes` (about 2^53) rather than a marker, and the recorder reads any `quotaBytes` of 2^50 (1 PiB) or more as no limit.
 - `plan.maxVodBytes` is the limit behind `413 VOD_TOO_LARGE`, whose body carries
   no figures. `plan.retentionDays` may be `null`.
 - `limits` are the server's current values. `partSize` and `uploadIdleExpiryH`
@@ -1074,8 +1075,8 @@ the user, paused for a game, uploading, retrying, any other wait, and done. A
 PC that is not linked with no upload rows shows no line. Pressing the line opens
 a short list of the queue with Pause all or Resume all and a way to the Uploads
 view; the buttons read the same flag and the same offline rule as the Uploads
-view. The right of the bar says the cloud's use, "Cloud 1.2 GB of 5.0 GB", from
-`CloudStatus.usage` and the plan's quota, while linked. `docs/frontend.md` ("The
+view. The right of the bar says the cloud's use, "Cloud 1.2 GB of 5.0 GB" ("Cloud 4.7 GB · no limit"
+when the plan has no limit), from `CloudStatus.usage` and the plan's quota, while linked. `docs/frontend.md` ("The
 status bar") has the rest.
 
 **The Upload action** is a ghost button in the same slot for a recording with
@@ -1087,7 +1088,7 @@ the row's ⋯ menu too.
 all" / "Resume all"; one muted line, "One recording at a time, oldest first.
 Nothing is sent from champion select until the end-of-game screen."; a card
 with the plan's name and a usage bar (used, held for the upload in progress,
-free); "In the queue", a table of recording (the matchup, and a muted line of
+free; a plan with no limit draws no bar); "In the queue", a table of recording (the matchup, and a muted line of
 queue, result and when), state (an icon and one word), progress (a bar and a
 percentage, then the sentence that says why a row waits, or a failure's plain
 words with the server's text under it), size and actions; and "Finished", the
@@ -1107,8 +1108,9 @@ after either command.
 
 **Settings → Cloud** is a section after Storage. Linked: a card "Account"
 ("Linked as <display name>", an Unlink button that asks twice, the server
-address read-only), and a card "Plan and storage" (plan, storage, largest VOD,
-devices and the usage bar) and a card "Automatic upload", laid out as Capture
+address read-only), and a card "Plan and storage" (plan, storage, largest upload (the
+plan's `maxVodBytes`, the limit on one VOD), devices and the usage bar; a plan with no
+limit reads "N GB used · no limit" and draws no bar) and a card "Automatic upload", laid out as Capture
 is: "Upload automatically" (Off, Pinned, Ranked, Everything), "Shortest game" in
 whole minutes (0 to 60; a stored value that is not a whole minute shows
 rounded, and is sent back only when the person changes the field) and "Custom

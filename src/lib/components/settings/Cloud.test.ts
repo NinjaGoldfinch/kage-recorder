@@ -196,9 +196,26 @@ describe("linked", () => {
     expect(host.querySelector(".cloud-server")?.textContent).toBe("https://api.kagerec.gg");
     expect(host.textContent).toContain("Plan and storage");
     expect(host.textContent?.replace(/\s+/g, " ")).toContain("1.0 GB of 5.0 GB used");
+    expect(host.textContent).toContain("Largest upload");
+    expect(host.textContent).not.toContain("Largest VOD");
     expect(host.textContent).toContain("2.0 GB");
     expect(host.textContent).toContain("Up to 2");
     expect(host.querySelector(".usage-line")).not.toBeNull();
+    expect(host.querySelector(".usage-track")).not.toBeNull();
+  });
+
+  it("says no limit and draws no track on a plan with no limit", async () => {
+    await render({
+      ...LINKED,
+      plan: { ...(LINKED.plan as NonNullable<CloudStatus["plan"]>), quota_bytes: 2 ** 53 },
+      usage: { used_bytes: Math.round(4.7 * 1024 ** 3), reserved_bytes: 0, vod_count: 2 },
+    });
+    const text = host.textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text).toContain("4.7 GB used · no limit");
+    expect(text).not.toContain(" of ");
+    expect(text).not.toContain("free of");
+    expect(host.querySelector(".usage-line")).not.toBeNull();
+    expect(host.querySelector(".usage-track")).toBeNull();
   });
 
   it("says Not known yet, with no bar, when the server could not be asked", async () => {

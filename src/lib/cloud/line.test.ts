@@ -316,6 +316,21 @@ function flightRow() {
   return row(1, "uploading", { bytesSent: 0 });
 }
 
+describe("no limit", () => {
+  const owner: CloudStatus = {
+    ...linked,
+    plan: { ...plan, quota_bytes: 2 ** 53 },
+    usage: { used_bytes: Math.round(4.7 * GB), reserved_bytes: 0, vod_count: 3 },
+  };
+  it("says no limit in the status bar", () => {
+    expect(storageParts(1 * GB, owner).cloud).toBe("Cloud 4.7 GB · no limit");
+  });
+  it("leaves the quota out of the storage-full detail", () => {
+    const l = line([row(1, "over_quota")], { plan: owner.plan, usage: owner.usage });
+    expect(l?.detail).toBe("1 upload waits for space · 4.7 GB used");
+  });
+});
+
 describe("storageParts", () => {
   it("says the disk and, while linked with a plan and usage, the cloud", () => {
     expect(storageParts(199.3 * GB, linked)).toEqual({
