@@ -5,6 +5,15 @@
 //! facts `plan::next` takes as inputs, which only it can know, and carries out
 //! every action in order.
 //!
+//! ## Automatic upload
+//!
+//! A settle (`RecordingSettled`) and a pin ([`Handle::pinned`]) each make the
+//! queue read the policy and the recording's facts and ask
+//! [`auto::decide`]; a yes queues the recording with reason `auto`. A settle
+//! plans afterwards whatever the answer, and also when the policy or the facts
+//! could not be read, so a row waiting for its recording to settle is let go.
+//! A no is logged at debug level only.
+//!
 //! ## Events
 //!
 //! The queue and transfer tell the window through one [`Report`]:
@@ -102,6 +111,7 @@ pub(crate) use describe::fixed::Fixed;
 pub use describe::{Describe, OwnReader, Refusal};
 
 use super::account::{Account, CloudPlan, CloudUsage};
+use super::auto;
 use super::plan::{self, Action, Answer, WaitReason};
 use super::report::Report;
 use super::review::{self, Sent};
@@ -111,7 +121,7 @@ use crate::contract::events::Event;
 use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
 use crate::lcu::GameflowPhase;
 use crate::state_machine::machine::GameState;
-use crate::{info, retention, warn};
+use crate::{debug, info, retention, warn};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -239,7 +249,10 @@ enum Msg {
     List(oneshot::Sender<Result<Vec<UploadEntry>, String>>),
     Phase(GameflowPhase),
     Idle,
-    Settled,
+    /// A recording finished settling.
+    Settled(i64),
+    /// A recording was pinned.
+    Pinned(i64),
     ReviewChanged(Vec<i64>),
     CachedAccount(oneshot::Sender<Option<(CloudPlan, CloudUsage)>>),
 }
@@ -274,6 +287,12 @@ impl Handle {
     /// wait. Answers whether a row changed.
     pub async fn retry(&self, recording_id: i64) -> Result<bool, String> {
         self.ask(|r| Msg::Retry(recording_id, r)).await?
+    }
+
+    /// A recording was pinned: under "pinned only" the queue queues it.
+    /// Unpinning is not reported, because it cancels nothing.
+    pub fn pinned(&self, recording_id: i64) {
+        let _ = self.tx.send(Msg::Pinned(recording_id));
     }
 
     pub fn pause_all(&self) {
@@ -327,7 +346,7 @@ impl Handle {
                 state: GameState::Idle,
                 ..
             } => Msg::Idle,
-            Event::RecordingSettled { .. } => Msg::Settled,
+            Event::RecordingSettled { recording_id } => Msg::Settled(*recording_id),
             _ => return,
         };
         let _ = self.tx.send(msg);
@@ -633,7 +652,16 @@ impl Queue {
                 self.phase = None;
                 self.pass();
             }
-            Msg::Settled => self.pass(),
+            Msg::Settled(id) => {
+                self.auto(id, auto::Trigger::Settled);
+                // Planning follows whatever the policy said, so a row waiting
+                // for this recording to settle is let go.
+                self.pass();
+            }
+            Msg::Pinned(id) => {
+                self.auto(id, auto::Trigger::Pinned);
+                self.pass();
+            }
             Msg::ReviewChanged(ids) => {
                 self.review_changed(&ids);
                 self.pass();
@@ -668,6 +696,57 @@ impl Queue {
     // ------------------------------------------------------------ the user
 
     fn enqueue(&mut self, id: i64) -> Result<Enqueued, String> {
+        let result = self.enqueue_as(id, UploadReason::Manual)?;
+        self.pass();
+        Ok(result)
+    }
+
+    /// Queues the recording itself when the policy says so. Reads the policy
+    /// and the row's facts now, and does nothing on a refusal or an error: the
+    /// person's own Upload still works. Quiet when the answer is no.
+    fn auto(&mut self, id: i64, trigger: auto::Trigger) {
+        let policy = match self.db.get_cloud_policy() {
+            Ok(policy) => policy,
+            Err(e) => {
+                warn!("cloud", "automatic upload: could not read the policy: {e}");
+                return;
+            }
+        };
+        let facts = match self.db.upload_auto_facts(id) {
+            Ok(Some(facts)) => facts,
+            Ok(None) => {
+                debug!("cloud", "automatic upload: recording {id} is gone");
+                return;
+            }
+            Err(e) => {
+                warn!(
+                    "cloud",
+                    "automatic upload: could not read recording {id}: {e}"
+                );
+                return;
+            }
+        };
+        let linked = matches!(self.account.link(), Ok(Some(_)));
+        if !auto::decide(&policy, trigger, &facts, linked) {
+            debug!(
+                "cloud",
+                "automatic upload: recording {id} not queued ({})",
+                trigger.as_str()
+            );
+            return;
+        }
+        match self.enqueue_as(id, UploadReason::Auto) {
+            Ok(_) => info!(
+                "cloud",
+                "automatic upload: queued recording {id} ({})",
+                trigger.as_str()
+            ),
+            Err(e) => warn!("cloud", "automatic upload: recording {id} not queued: {e}"),
+        }
+    }
+
+    /// Writes the row and tells the window; planning is the caller's.
+    fn enqueue_as(&mut self, id: i64, reason: UploadReason) -> Result<Enqueued, String> {
         // The abort's answer decides what the row is (`AlreadyFinished`
         // makes it `done`), and a new create would clear the upload it is
         // aborting.
@@ -696,7 +775,7 @@ impl Queue {
                 &uuid::Uuid::new_v4().to_string(),
                 &source.0,
                 bytes,
-                UploadReason::Manual,
+                reason,
                 (self.now)(),
             )
             .map_err(|e| e.to_string())?;
@@ -705,7 +784,6 @@ impl Queue {
             self.hold = None;
             self.row_written(id);
         }
-        self.pass();
         Ok(result)
     }
 

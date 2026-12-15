@@ -108,7 +108,7 @@ One row in `cloud_uploads` for each recording that is or was queued.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> queued: the user clicks Upload
+    [*] --> queued: the user clicks Upload, or an automatic policy
     queued --> preparing: no game in progress, linked, settled
     preparing --> uploading: pre-flight passed, server accepted, bytes reserved
     preparing --> over_quota: 409 QUOTA_EXCEEDED or 413 VOD_TOO_LARGE
@@ -136,9 +136,9 @@ stateDiagram-v2
 The states are exactly these nine: `queued`, `preparing`, `uploading`,
 `paused`, `completing`, `done`, `failed`, `over_quota`, `cancelled`.
 
-In K1 the only way into `queued` is the user asking. Automatic policies, which
-queue a recording when it settles, are *later*
-(see "What triggers an upload").
+The ways into `queued` are the user asking and an automatic policy, which
+queues a recording itself, with reason `auto`, when it settles or is pinned (see
+"What triggers an upload"). A policy only ever creates a row where none exists.
 
 ### The order of a cancel
 
@@ -184,21 +184,63 @@ K1-22 has a test case, as data, for every row.
 
 ## What triggers an upload
 
-**In K1: only the user.** The Upload action on a recording calls
-`upload_enqueue`. Linking an account does not start uploading anything.
+The Upload action on a recording calls `upload_enqueue` and always works,
+whatever the policy. Linking an account does not start uploading anything.
 
-*Later*: a trigger policy, off by default.
+An automatic policy, off by default (`cloud.policy`):
 
 | Policy | Uploads |
 |---|---|
-| **Off** (default) | Nothing automatically. The Upload action works |
+| **Off** (default) | Nothing automatically |
 | **Pinned only** | A recording when it is pinned |
-| **Ranked only** | Finished ranked games |
-| **Everything** | Every finished recording that is a real game, not the Practice Tool |
+| **Ranked only** | A finished ranked solo/duo or flex game, when it settles |
+| **Everything** | Every finished recording when it settles |
 
-Filters that would apply to every automatic policy: a minimum duration (default
-5 minutes, which drops remakes), and "not custom games" (on by default). An
-automatic policy queues a recording when `recordingSettled` arrives for it.
+Two filters apply to every automatic policy: a shortest game
+(`cloud.min_duration_s`, default 5 minutes, which drops remakes; 0 turns it off)
+and custom games (`cloud.include_custom`, default off). The Practice Tool is
+excluded under every automatic policy, not only Everything. The shortest game is
+limited to 3600 seconds: a chosen bound, not a measurement.
+
+**What is proposed here, and not measured:** the rules below are the
+recorder's own. Where the facts come from, and what a missing fact does, are
+decisions of K2-07.
+
+- **Where the facts come from.** All are read from the recording's row when the
+  decision is made. *Ranked* is a `queue` of 420 or 440
+  (`lcu::ranked::queue_type_for`); a recording with no queue id is not ranked.
+  *Custom* is a `queue` of 0, or `is_custom` in the row's diagnostics (JSON that
+  is missing or does not parse counts as not custom). The *Practice Tool* is
+  `game_mode = 'PRACTICETOOL'`. `game_mode` comes only from Live Client Data, so
+  a recording with none is caught by the custom flag alone (the League client
+  marks the Practice Tool as a custom game): **with "custom games" on, a
+  Practice Tool recording with no live data may be queued.** No other source is
+  read. An unknown duration does not pass a shortest game above 0.
+- **Once.** The decision is made when `recordingSettled` arrives, or when the
+  recording is pinned, with what the row holds then. A queue id or duration that
+  arrives later queues nothing. Under Ranked only and Everything a pin is not a
+  trigger, so a recording the filters refused at settle is not queued by a later
+  pin.
+- **Nothing is back-filled.** Turning a policy on, or linking an account, queues
+  nothing already recorded. Pinned only is the exception the pin makes: pinning
+  a recording queues it, whenever it was recorded.
+- **Unpinning cancels nothing.** An upload that a pin queued carries on.
+- **An existing row is never queued again by a policy.** A row in any state
+  (cancelled, failed, refused by the recorder's own check, over quota, done)
+  stops the policy for that recording; the person's Upload or Retry is the way
+  back. A `done` row that a sync removed because the cloud copy is gone leaves
+  no row, so under Pinned only, unpinning and pinning that recording uploads it
+  again: the pin is the act. Under Ranked only and Everything nothing happens,
+  because a settle comes once.
+- **Not while unlinked.** An unlinked PC queues nothing.
+- **No event, no automatic upload.** `recordingSettled` is not published for a
+  recording that finalize or recovery wrote with nothing pending, nor after a
+  crash between the last state write and the event, so such a recording is never
+  queued by Ranked only or Everything. A start-up scan would fix that, and would
+  also back-fill old recordings, which is ruled out.
+- **Quiet when the answer is no.** The queue logs a refusal at debug level
+  only, a row it queues at info, and a policy or a row it cannot read as a
+  warning.
 
 ## Tables
 
@@ -842,7 +884,7 @@ that cannot be opened or read is not a refusal of the shape: the row is
 modified time (unix millis) on the row, in `refused_bytes` and `refused_mtime`,
 only when both were the same before and after the read. `queue::
 refused_file_unchanged` is the one function every way into the queue asks
-(`enqueue` and `retry`; a later automatic policy must too): while the file's
+(`enqueue`, `retry` and the automatic policy's own queueing): while the file's
 size and modified time equal the stamp it answers `the file has not changed
 since it was refused: <last_error>` and writes nothing. A file replaced by one
 of the same size and modified time is not seen as changed; the server's own
@@ -877,7 +919,8 @@ event is. The mock transport answers every K1 command from fixtures.
 | `upload_list` | The queue, for the Uploads view | K1 |
 | `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
 | `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
-| `cloud_set_policy` | Trigger policy, filters, audio choice, bandwidth cap | *later* |
+| `cloud_get_policy` | The automatic upload policy as stored: trigger, shortest game in seconds, custom games | K2 |
+| `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds. Trigger and filters now; the audio choice (K2-08), the bandwidth cap and the metered choice (K2-09) add fields to the same struct, which the window sends back whole | K2 |
 
 | Event | When | Phase |
 |---|---|---|
@@ -889,7 +932,7 @@ The token goes in through `cloud_link_with_token` and never comes back out: no
 command or event carries it, and no command logs its arguments. A test pins
 every field of every type that crosses (`CloudStatus`, `CloudPlan`,
 `CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
-`UploadReason` and the payload of each event) and fails when one is added.
+`UploadReason`, `CloudPolicy`, `UploadTrigger` and the payload of each event) and fails when one is added.
 
 All of these are RPCs to the daemon. The window never links the queue or the
 capture backend.
@@ -991,9 +1034,9 @@ Stored in `settings_kv`, as the other preferences are.
 | Key | Default | Meaning | Phase |
 |---|---|---|---|
 | `cloud.api_base` | `https://api.kagerec.gg` | Where `kage-api` is. Overridable for development and self-hosting | K1 |
-| `cloud.policy` | `off` | The trigger policy | *later* |
-| `cloud.min_duration_s` | `300` | Shortest recording uploaded automatically | *later* |
-| `cloud.include_custom` | `false` | Whether custom games upload automatically | *later* |
+| `cloud.policy` | `off` | The trigger policy: `off`, `pinned`, `ranked` or `everything` | K2 |
+| `cloud.min_duration_s` | `300` | Shortest recording uploaded automatically, in whole seconds | K2 |
+| `cloud.include_custom` | `false` | Whether custom games upload automatically: `true` or `false` | K2 |
 | `cloud.audio` | `mix` | Which audio tracks are uploaded: `mix`, `game`, or `all` | *later* |
 | `cloud.max_upload_kbps` | none | A cap on upload rate; none means unlimited | *later* |
 | `cloud.metered` | `pause` | What to do on a connection Windows marks as metered | *later* |
@@ -1065,7 +1108,13 @@ after either command.
 **Settings → Cloud** is a section after Storage. Linked: a card "Account"
 ("Linked as <display name>", an Unlink button that asks twice, the server
 address read-only), and a card "Plan and storage" (plan, storage, largest VOD,
-devices and the usage bar); when the server could not be asked there is no plan
+devices and the usage bar) and a card "Automatic upload", laid out as Capture
+is: "Upload automatically" (Off, Pinned, Ranked, Everything), "Shortest game" in
+whole minutes (0 to 60; a stored value that is not a whole minute shows
+rounded, and is sent back only when the person changes the field) and "Custom
+games". The filters are disabled while the policy is Off, and every control
+while the daemon is away or the policy is not read yet; a refusal from the
+daemon puts the stored value back and is toasted. When the server could not be asked there is no plan
 and no usage, and the rows say "Not known yet" in place of the bar. Not linked:
 a card "Link this PC" with a password field, so the pasted token is not drawn
 on screen, and a Link button; a value that does not start with `kgd_` is
@@ -1080,7 +1129,7 @@ usage bar, `warn` when full).
   per install and never again after a restart, a relink or a deleted cloud
   copy. "This PC was unlinked" is raised. "Storage is full" is specified but
   not built yet. Not one per upload.
-- *Later*: the verification state on a row, the trigger policy, the audio
+- *Later*: the verification state on a row, the audio
   choice and the bandwidth cap in settings, and linking by code.
 
 Each new view and state is in the screenshot suite. `UploadEntry` has no

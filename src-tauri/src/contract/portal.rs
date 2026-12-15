@@ -748,6 +748,18 @@ macro_rules! production_form_table {
             { name: "recordingId", kind: "number", default: "", help: "", optional: false },
         ],
     }
+    cloud_get_policy {
+        group: "Cloud",
+        danger: false,
+        args: [],
+    }
+    cloud_set_policy {
+        group: "Cloud",
+        danger: true,
+        args: [
+            { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False}", help: "", optional: false },
+        ],
+    }
     cloud_link_with_token {
         group: "Cloud",
         danger: true,

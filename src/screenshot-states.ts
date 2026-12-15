@@ -15,6 +15,7 @@ import { refreshUpdateStatus } from "./lib/stores/update.svelte";
 import {
   applyCloudEvent,
   loadCloud,
+  refreshCloudPolicy,
   refreshCloudStatus,
   refreshUploads,
 } from "./lib/stores/uploads.svelte";
@@ -484,6 +485,26 @@ export const STATES: State[] = [
   },
   settings("Storage"),
   settings("Cloud"),
+  {
+    // The automatic upload card with every policy control in use.
+    ...settings("Cloud"),
+    name: "settings-cloud-automatic",
+    enter: async () => {
+      overrides.set("cloud_get_policy", () => ({
+        trigger: "everything",
+        min_duration_s: 300,
+        include_custom: true,
+      }));
+      await refreshCloudPolicy();
+      showView("settings");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("cloud_get_policy");
+      await refreshCloudPolicy();
+      await backToLibrary();
+    },
+  },
   {
     // Linked, but the server could not be asked: no plan and no usage.
     ...settings("Cloud"),

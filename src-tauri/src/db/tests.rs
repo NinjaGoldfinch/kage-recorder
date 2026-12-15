@@ -2366,3 +2366,35 @@ fn the_uploads_paused_flag_round_trips_and_an_unrecognised_value_reads_as_not_pa
     assert_eq!(uploads_paused_from(Some("true")), Some(true));
     assert_eq!(uploads_paused_from(Some("yes")), None);
 }
+
+#[test]
+fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default() {
+    use super::settings::{
+        CLOUD_INCLUDE_CUSTOM_KEY, CLOUD_MIN_DURATION_KEY, CLOUD_POLICY_KEY, cloud_policy_from,
+    };
+    use crate::cloud::auto::{CloudPolicy, UploadTrigger};
+    let db = Db::open_temporary().unwrap();
+    assert_eq!(db.get_cloud_policy().unwrap(), CloudPolicy::default());
+    let policy = CloudPolicy {
+        trigger: UploadTrigger::Ranked,
+        min_duration_s: 90,
+        include_custom: true,
+    };
+    db.set_cloud_policy(&policy).unwrap();
+    assert_eq!(db.get_cloud_policy().unwrap(), policy);
+    let kv = db.get_ui_prefs().unwrap();
+    assert_eq!(kv[CLOUD_POLICY_KEY], "ranked");
+    assert_eq!(kv[CLOUD_MIN_DURATION_KEY], "90");
+    assert_eq!(kv[CLOUD_INCLUDE_CUSTOM_KEY], "true");
+
+    db.set_ui_pref(CLOUD_POLICY_KEY, "always").unwrap();
+    db.set_ui_pref(CLOUD_MIN_DURATION_KEY, "-4").unwrap();
+    db.set_ui_pref(CLOUD_INCLUDE_CUSTOM_KEY, "yes").unwrap();
+    assert_eq!(db.get_cloud_policy().unwrap(), CloudPolicy::default());
+
+    let (p, warnings) = cloud_policy_from(None, Some(""), None);
+    assert_eq!(p, CloudPolicy::default());
+    assert!(warnings.is_empty());
+    let (_, warnings) = cloud_policy_from(Some("x"), Some("y"), Some("z"));
+    assert_eq!(warnings.len(), 3);
+}

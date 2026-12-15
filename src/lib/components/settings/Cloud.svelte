@@ -13,7 +13,14 @@
 <script lang="ts">
 import { formatBytes } from "../../../format";
 import { planName } from "../../cloud/words";
-import { clearLinkError, linkCloud, unlinkCloud, uploads } from "../../stores/uploads.svelte";
+import type { UploadTrigger } from "../../contract/types";
+import {
+  clearLinkError,
+  linkCloud,
+  setCloudPolicy,
+  unlinkCloud,
+  uploads,
+} from "../../stores/uploads.svelte";
 import UsageBar from "../cloud/UsageBar.svelte";
 import SettingRow from "./SettingRow.svelte";
 import SettingsSection from "./SettingsSection.svelte";
@@ -24,6 +31,37 @@ const usage = $derived(status?.usage ?? null);
 
 // An earlier refusal is not this visit's.
 clearLinkError();
+
+const TRIGGERS: { value: UploadTrigger; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "pinned", label: "Pinned" },
+  { value: "ranked", label: "Ranked" },
+  { value: "everything", label: "Everything" },
+];
+
+const policy = $derived(uploads.policy);
+// The controls wait for the daemon's answer, and while it is away.
+const policyLocked = $derived(policy === null || uploads.offline);
+const filtersLocked = $derived(policyLocked || policy?.trigger === "off");
+// Shown in whole minutes. A stored value that is not one (the portal can write
+// 90 s) shows rounded, and is sent back only when the person changes the field.
+const minutes = $derived(policy ? Math.round(policy.min_duration_s / 60) : 0);
+
+function chooseTrigger(trigger: UploadTrigger) {
+  if (!policy || trigger === policy.trigger) return;
+  void setCloudPolicy({ ...policy, trigger });
+}
+
+function commitMinutes(e: Event) {
+  const input = e.currentTarget as HTMLInputElement;
+  const value = input.valueAsNumber;
+  if (!policy || !Number.isInteger(value) || value < 0 || value > 60) {
+    input.value = String(minutes);
+    return;
+  }
+  if (value === minutes) return;
+  void setCloudPolicy({ ...policy, min_duration_s: value * 60 });
+}
 
 let token = $state("");
 let shapeError = $state<string | null>(null);
@@ -113,6 +151,58 @@ $effect(() => () => clearTimeout(armTimer));
         <p class="m-0 py-3 text-sm text-muted">Not known yet</p>
       {/if}
     </SettingsSection>
+
+    <SettingsSection title="Automatic upload">
+      <SettingRow
+        label="Upload automatically"
+        hint="Applies to recordings that finish, or that you pin, from now on. Nothing already recorded is queued. The Upload button always works."
+      >
+        <div class="segmented" role="radiogroup" aria-label="Upload automatically">
+          {#each TRIGGERS as t (t.value)}
+            <button
+              type="button"
+              role="radio"
+              class="btn h-7 px-3 font-normal {policy?.trigger === t.value ? 'btn-secondary' : 'btn-ghost'}"
+              aria-checked={policy?.trigger === t.value}
+              disabled={policyLocked}
+              onclick={() => chooseTrigger(t.value)}>{t.label}</button
+            >
+          {/each}
+        </div>
+      </SettingRow>
+      <SettingRow
+        label="Shortest game"
+        hint="Shorter recordings, such as remakes, are not uploaded automatically."
+      >
+        <div class="flex items-center gap-2">
+          <input
+            type="number"
+            class="control h-8 w-20 px-2 text-sm tabular-nums"
+            aria-label="Shortest game, in minutes"
+            min="0"
+            max="60"
+            step="1"
+            value={minutes}
+            disabled={filtersLocked}
+            onchange={commitMinutes}
+          />
+          <span class="text-sm text-muted">min</span>
+        </div>
+      </SettingRow>
+      <SettingRow label="Custom games" hint="The Practice Tool is never uploaded automatically.">
+        <input
+          type="checkbox"
+          role="switch"
+          class="switch"
+          aria-label="Upload custom games"
+          checked={policy?.include_custom ?? false}
+          disabled={filtersLocked}
+          onchange={(e) => {
+            if (policy) void setCloudPolicy({ ...policy, include_custom: (e.currentTarget as HTMLInputElement).checked });
+          }}
+        />
+      </SettingRow>
+    </SettingsSection>
 {:else}
     <SettingsSection title="Link this PC">
       <form class="py-3" onsubmit={link}>
@@ -133,7 +223,10 @@ $effect(() => () => clearTimeout(armTimer));
             aria-invalid={error ? "true" : undefined}
             aria-describedby={error ? errorId : undefined}
             bind:value={token}
-            oninput={() => (shapeError = null)}
+            oninput={() => {
+              shapeError = null;
+              clearLinkError();
+            }}
           />
           <button type="submit" class="btn btn-primary" disabled={uploads.linking || uploads.offline}>Link</button>
         </div>

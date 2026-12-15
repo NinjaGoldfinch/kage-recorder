@@ -110,6 +110,19 @@ uploads_paused: boolean, };
 
 export type CloudUsage = { used_bytes: number, reserved_bytes: number, vod_count: number, };
 
+export type CloudPolicy = { trigger: UploadTrigger, 
+/**
+ * Recordings shorter than this are not uploaded automatically. 0 turns
+ * the filter off.
+ */
+min_duration_s: number, 
+/**
+ * Whether custom games may be uploaded automatically.
+ */
+include_custom: boolean, };
+
+export type UploadTrigger = "off" | "pinned" | "ranked" | "everything";
+
 export type UploadEntry = { recordingId: number, state: UploadState, reason: UploadReason, queuedAt: number, sourceBytes: number, 
 /**
  * Finished parts only.

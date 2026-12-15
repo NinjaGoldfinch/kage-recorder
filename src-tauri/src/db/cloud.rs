@@ -448,6 +448,49 @@ impl Db {
         }
     }
 
+    /// What the automatic upload decision needs of a recording, in one read.
+    /// `None` when there is no such recording. `is_custom` comes from the
+    /// diagnostics JSON, and counts as false when that is missing or does not
+    /// parse.
+    pub fn upload_auto_facts(
+        &self,
+        recording_id: i64,
+    ) -> Result<Option<crate::cloud::auto::AutoFacts>, DbError> {
+        #[derive(serde::Deserialize)]
+        struct Diagnostics {
+            #[serde(default)]
+            is_custom: bool,
+        }
+        let conn = self.pool.read();
+        let found = conn.query_row(
+            "SELECT r.finished_at IS NOT NULL, r.pinned, r.duration_s, r.queue, r.game_mode,
+                    r.diagnostics_json, u.recording_id IS NOT NULL
+               FROM recordings r
+               LEFT JOIN cloud_uploads u ON u.recording_id = r.id
+              WHERE r.id = ?1",
+            [recording_id],
+            |r| {
+                let diagnostics: Option<String> = r.get(5)?;
+                Ok(crate::cloud::auto::AutoFacts {
+                    finished: r.get(0)?,
+                    pinned: r.get(1)?,
+                    duration_s: r.get(2)?,
+                    queue: r.get(3)?,
+                    game_mode: r.get(4)?,
+                    is_custom: diagnostics
+                        .and_then(|j| serde_json::from_str::<Diagnostics>(&j).ok())
+                        .is_some_and(|d| d.is_custom),
+                    has_upload_row: r.get(6)?,
+                })
+            },
+        );
+        match found {
+            Ok(facts) => Ok(Some(facts)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(DbError::from(e)),
+        }
+    }
+
     /// Queues a recording. No row: a new one. A `cancelled` row starts fresh
     /// under the same `client_vod_id`: nothing of its old upload is kept, so a
     /// recording trimmed after the cancel is measured again. A `failed` or
@@ -674,6 +717,56 @@ mod tests {
             "INSERT INTO cloud_upload_parts (recording_id, part_number, etag, md5) VALUES (?1, ?2, 'e', 'm')",
             rusqlite::params![id, n],
         )
+    }
+
+    #[test]
+    fn the_auto_facts_read_the_row_and_its_upload() {
+        let db = db();
+        assert_eq!(db.upload_auto_facts(99).unwrap(), None);
+
+        let plain = db
+            .insert_recording(&NewRecording {
+                path: "a.mp4".into(),
+                started_at: 1,
+                finished_at: Some(2),
+                duration_s: Some(1800.0),
+                queue: Some(420),
+                game_mode: Some("CLASSIC".into()),
+                pinned: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let f = db.upload_auto_facts(plain).unwrap().unwrap();
+        assert!(f.finished && f.pinned && !f.is_custom && !f.has_upload_row);
+        assert_eq!(f.duration_s, Some(1800.0));
+        assert_eq!(f.queue, Some(420));
+        assert_eq!(f.game_mode.as_deref(), Some("CLASSIC"));
+
+        let custom = db
+            .insert_recording(&NewRecording {
+                path: "b.mp4".into(),
+                started_at: 1,
+                queue: Some(0),
+                diagnostics_json: Some(r#"{"is_custom":true,"polls":3}"#.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let f = db.upload_auto_facts(custom).unwrap().unwrap();
+        assert!(!f.finished && f.is_custom);
+        assert_eq!(f.queue, Some(0));
+
+        let broken = db
+            .insert_recording(&NewRecording {
+                path: "c.mp4".into(),
+                started_at: 1,
+                diagnostics_json: Some("{not json".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!db.upload_auto_facts(broken).unwrap().unwrap().is_custom);
+
+        put_upload(&db, plain, "c1", "cancelled", "manual").unwrap();
+        assert!(db.upload_auto_facts(plain).unwrap().unwrap().has_upload_row);
     }
 
     #[test]

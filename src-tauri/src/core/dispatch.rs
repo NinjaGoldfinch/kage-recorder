@@ -465,6 +465,10 @@ dispatch_table! {
     ctx_result  merge_blocks(into_block_id: i64, from_block_id: i64) -> ();
     /// Imports rows of the review spreadsheet, as the Objectives view parsed them from a CSV, in one transaction. Safe to run twice: rows match existing games within five minutes, and only empty fields are filled.
     ctx_result  import_review_rows(rows: Vec<crate::db::review_import::ImportRow>) -> crate::db::review_import::ImportReport;
+    /// The automatic upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds and whether custom games count. Off, 300 and false until set. It applies only to recordings that settle, or are pinned, from now on.
+    ctx_result  cloud_get_policy() -> crate::cloud::auto::CloudPolicy;
+    /// Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds. It applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. The Practice Tool is never queued by it.
+    ctx_result  cloud_set_policy(policy: crate::cloud::auto::CloudPolicy) -> crate::cloud::auto::CloudPolicy;
     /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, and whether uploads are paused (`uploads_paused`, kept across a restart), linked or not. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
     ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
     /// Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
@@ -944,6 +948,9 @@ mod tests {
             // token. A well-formed one would make this suite call the
             // production server.
             "cloud_link_with_token" => json!({ "token": "not-a-device-token" }),
+            "cloud_set_policy" => json!({
+                "policy": { "trigger": "off", "min_duration_s": 300, "include_custom": false }
+            }),
             // The test `Ctx` has no upload queue, so these refuse before
             // they reach a row or the network.
             "upload_enqueue" | "upload_cancel" | "upload_retry" | "cloud_delete_vod" => {
