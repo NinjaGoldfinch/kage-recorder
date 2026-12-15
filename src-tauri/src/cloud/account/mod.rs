@@ -605,7 +605,7 @@ impl Account {
         body: Vec<u8>,
         content_md5: &str,
         timeout: Duration,
-        pace: Option<Arc<Pace>>,
+        pace: Option<(Arc<Pace>, u32)>,
     ) -> Result<PartAnswer, ApiError> {
         check_store_url(url).map_err(ApiError::Local)?;
         let client = self.client()?;
@@ -615,9 +615,9 @@ impl Account {
             .timeout(timeout);
         let request = match pace {
             None => request.body(body),
-            Some(pace) => request
+            Some((pace, kbps)) => request
                 .header(reqwest::header::CONTENT_LENGTH, body.len())
-                .body(reqwest::Body::wrap_stream(pace::paced(body, pace))),
+                .body(reqwest::Body::wrap_stream(pace::paced(body, pace, kbps))),
         };
         let response = request
             .send()

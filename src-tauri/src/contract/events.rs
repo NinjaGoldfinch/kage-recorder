@@ -760,6 +760,13 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(t).unwrap(), t.as_str());
         }
+        for (m, word) in [
+            (crate::cloud::auto::MeteredChoice::Pause, "pause"),
+            (crate::cloud::auto::MeteredChoice::Upload, "upload"),
+        ] {
+            assert_eq!(serde_json::to_value(m).unwrap(), word);
+            assert_eq!(m.as_str(), word);
+        }
 
         let account = serde_json::to_value(Event::CloudAccountChanged { status }).unwrap();
         exact(&account, &["type", "status"]);

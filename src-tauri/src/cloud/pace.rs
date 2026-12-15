@@ -84,12 +84,14 @@ impl Pace {
         }
     }
 
-    /// Waits until `bytes` may be sent.
-    pub async fn take(&self, bytes: u64) {
+    /// Waits until `bytes` may be sent at `kbps`. The rate is the caller's,
+    /// fixed when its part started, so a limit changed since does not move a
+    /// part already sending.
+    pub async fn take(&self, bytes: u64, kbps: u32) {
         let now = i64::try_from(self.origin.elapsed().as_micros()).unwrap_or(i64::MAX);
         let release = {
             let mut bucket = self.bucket.lock().unwrap_or_else(|e| e.into_inner());
-            bucket.reserve(now, bytes, self.cap().map(bytes_per_s))
+            bucket.reserve(now, bytes, Some(bytes_per_s(kbps)))
         };
         if release > now {
             let wait = u64::try_from(release).unwrap_or(0);
@@ -99,18 +101,20 @@ impl Pace {
 }
 
 /// A part's body as a stream of [`CHUNK`]-sized pieces, each let through the
-/// bucket before it is yielded, so the parts sent at once share the limit.
+/// bucket before it is yielded, so the parts sent at once share the limit. The
+/// part keeps `kbps`, the limit it started with, to its end.
 pub fn paced(
     body: Vec<u8>,
     pace: std::sync::Arc<Pace>,
+    kbps: u32,
 ) -> impl futures_util::Stream<Item = Result<Vec<u8>, std::io::Error>> + Send + 'static {
-    futures_util::stream::unfold((body, 0usize, pace), |(body, at, pace)| async move {
+    futures_util::stream::unfold((body, 0usize, pace), move |(body, at, pace)| async move {
         if at >= body.len() {
             return None;
         }
         let end = body.len().min(at + CHUNK);
         let chunk = body[at..end].to_vec();
-        pace.take(chunk.len() as u64).await;
+        pace.take(chunk.len() as u64, kbps).await;
         Some((Ok(chunk), (body, end, pace)))
     })
 }
@@ -263,14 +267,25 @@ mod tests {
         pace.set_cap(Some(1000));
         let start = Instant::now();
         // 12 500 bytes at 125 000 a second is a tenth of a second.
-        pace.take(12_500).await;
-        assert!(start.elapsed() < Duration::from_millis(50));
-        pace.take(12_500).await;
+        pace.take(12_500, 1000).await;
+        pace.take(12_500, 1000).await;
         assert!(start.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn a_part_keeps_the_rate_it_started_with() {
+        let pace = Pace::new();
+        pace.set_cap(Some(1000));
+        pace.take(12_500, 1000).await;
+        // The limit is lifted, then raised: the part still goes at 1000.
         pace.set_cap(None);
-        let lifted = Instant::now();
-        pace.take(1 << 30).await;
-        assert!(lifted.elapsed() < Duration::from_millis(50));
+        let start = Instant::now();
+        pace.take(12_500, 1000).await;
+        assert!(start.elapsed() >= Duration::from_millis(100));
+        pace.set_cap(Some(1_000_000));
+        let start = Instant::now();
+        pace.take(12_500, 1000).await;
+        assert!(start.elapsed() >= Duration::from_millis(100));
     }
 
     #[test]

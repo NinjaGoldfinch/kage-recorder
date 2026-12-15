@@ -862,7 +862,7 @@ impl<'a, 'c> Work<'a, 'c> {
                     concurrency,
                     self.geometry.len(number),
                 ),
-                cap.map(|_| self.ctx.pace.clone()),
+                cap.map(|kbps| (self.ctx.pace.clone(), kbps)),
             )
             .await
             .map_err(|e| retry(format!("part {number}: {e}")))?;
