@@ -28,6 +28,7 @@
 //! carries champion, KDA and outcome from the live path — a missing queue
 //! id is not worth interrupting somebody's next game over.
 
+use crate::db::documents::DocumentKind;
 use crate::db::{Db, MatchMetadata, NewSample};
 use crate::lcu::timeline::GoldPoint;
 use crate::lcu::{self, MatchDataError, MatchSummary};
@@ -317,7 +318,20 @@ async fn write_scoreboard(
     recording_id: i64,
     game_id: i64,
 ) -> bool {
-    let participants = match lcu::fetch_participants(client, game_id).await {
+    // The archived end-of-game block, which the archive step keeps only when
+    // it is this game's. Read from there, not fetched again, so the
+    // re-derivation from the archive reads the same text.
+    let eog = match db.get_document(recording_id, DocumentKind::Eog) {
+        Ok(text) => text,
+        Err(e) => {
+            debug!(
+                "match-summary",
+                "no archived end-of-game block for {recording_id}: {e}"
+            );
+            None
+        }
+    };
+    let participants = match lcu::fetch_participants(client, game_id, eog.as_deref()).await {
         Ok(participants) => participants,
         Err(e) => {
             debug!("match-summary", "no participants for game {game_id}: {e}");
@@ -337,8 +351,9 @@ async fn write_scoreboard(
     // capture did** — the same rule `cs` already follows through this write,
     // applied to the thing that was quietly losing it.
     //
-    // `position` comes from Riot's `lane`/`role` pair here, which is an
-    // inference and is sometimes absent or a pair nothing recognises. Live
+    // `position` comes from the end-of-game block's `detectedTeamPosition`
+    // where it joins, and otherwise from Riot's `lane`/`role` pair, which is
+    // an inference and is sometimes absent or a pair nothing recognises. Live
     // Client Data reports the position the game assigned, and it is the
     // better source. Replacing the whole scoreboard threw it away, and a row
     // with no positions has no lane opponent — so the matchup silently
@@ -444,8 +459,6 @@ pub(crate) async fn archive_lcu_documents(
     game_id: i64,
     now_ms: i64,
 ) -> Archived {
-    use crate::db::documents::DocumentKind;
-
     let fetches = [
         (
             DocumentKind::Summoner,
@@ -1566,6 +1579,23 @@ mod tests {
         let mut rebuilt = vec![us("Viego", "ORDER", None)];
         carry_live_fields(&mut rebuilt, &live);
         assert_eq!(rebuilt[0].position, None);
+    }
+
+    /// A previous board that never knew who we were still gives us our
+    /// entry by team and champion.
+    #[test]
+    fn with_no_previous_entry_marked_us_we_match_on_champion() {
+        let live = vec![
+            board_player("Viego", "ORDER", Some("Jungle")),
+            board_player("Gangplank", "ORDER", Some("Top")),
+        ];
+        let mut rebuilt = vec![
+            us("Viego", "ORDER", None),
+            board_player("Gangplank", "ORDER", None),
+        ];
+        carry_live_fields(&mut rebuilt, &live);
+        assert_eq!(rebuilt[0].position.as_deref(), Some("Jungle"));
+        assert_eq!(rebuilt[1].position.as_deref(), Some("Top"));
     }
 
     /// **The matchup bug.** The LCU rebuild takes `position` from Riot's

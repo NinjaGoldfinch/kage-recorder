@@ -1,0 +1,101 @@
+{
+  "gameId": 711444953,
+  "championId": 234,
+  "summonerId": 22222222,
+  "teams": [
+    {
+      "teamId": 200,
+      "isPlayerTeam": false,
+      "isWinningTeam": false,
+      "players": [
+        {
+          "puuid": "00000000-0000-5000-8000-000000000010",
+          "summonerId": 1010101010,
+          "championId": 26,
+          "selectedPosition": "",
+          "detectedTeamPosition": "UTILITY",
+          "stats": { "CHAMPIONS_KILLED": 2, "NUM_DEATHS": 3, "ASSISTS": 12 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000006",
+          "summonerId": 66666666,
+          "championId": 48,
+          "selectedPosition": "",
+          "detectedTeamPosition": "TOP",
+          "stats": { "CHAMPIONS_KILLED": 4, "NUM_DEATHS": 14, "ASSISTS": 3 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000009",
+          "summonerId": 99999999,
+          "championId": 29,
+          "selectedPosition": "",
+          "detectedTeamPosition": "BOTTOM",
+          "stats": { "CHAMPIONS_KILLED": 7, "NUM_DEATHS": 10, "ASSISTS": 3 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000007",
+          "summonerId": 77777777,
+          "championId": 246,
+          "selectedPosition": "",
+          "detectedTeamPosition": "JUNGLE",
+          "stats": { "CHAMPIONS_KILLED": 5, "NUM_DEATHS": 4, "ASSISTS": 4 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000008",
+          "summonerId": 88888888,
+          "championId": 80,
+          "selectedPosition": "",
+          "detectedTeamPosition": "MIDDLE",
+          "stats": { "CHAMPIONS_KILLED": 6, "NUM_DEATHS": 8, "ASSISTS": 3 }
+        }
+      ]
+    },
+    {
+      "teamId": 100,
+      "isPlayerTeam": true,
+      "isWinningTeam": true,
+      "players": [
+        {
+          "puuid": "00000000-0000-5000-8000-000000000004",
+          "summonerId": 44444444,
+          "championId": 429,
+          "selectedPosition": "",
+          "detectedTeamPosition": "BOTTOM",
+          "stats": { "CHAMPIONS_KILLED": 7, "NUM_DEATHS": 4, "ASSISTS": 8 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000005",
+          "summonerId": 55555555,
+          "championId": 223,
+          "selectedPosition": "",
+          "detectedTeamPosition": "UTILITY",
+          "stats": { "CHAMPIONS_KILLED": 1, "NUM_DEATHS": 5, "ASSISTS": 14 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000001",
+          "summonerId": 11111111,
+          "championId": 106,
+          "selectedPosition": "",
+          "detectedTeamPosition": "TOP",
+          "stats": { "CHAMPIONS_KILLED": 16, "NUM_DEATHS": 5, "ASSISTS": 3 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000003",
+          "summonerId": 33333333,
+          "championId": 910,
+          "selectedPosition": "",
+          "detectedTeamPosition": "MIDDLE",
+          "stats": { "CHAMPIONS_KILLED": 4, "NUM_DEATHS": 7, "ASSISTS": 11 }
+        },
+        {
+          "puuid": "00000000-0000-5000-8000-000000000002",
+          "summonerId": 22222222,
+          "championId": 234,
+          "selectedPosition": "",
+          "detectedTeamPosition": "JUNGLE",
+          "stats": { "CHAMPIONS_KILLED": 11, "NUM_DEATHS": 3, "ASSISTS": 5 }
+        }
+      ]
+    }
+  ]
+}

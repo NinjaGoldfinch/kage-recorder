@@ -10,7 +10,8 @@
 //! archive, for rows the match document reached before the column existed. It
 //! has no version: it is filled where it is missing and never replaced.
 //!
-//! The scoreboard is the first derivation. It is derived exactly as the live
+//! The scoreboard is the first derivation. It is derived from the live
+//! snapshot, match, summoner and end-of-game documents, exactly as the live
 //! path builds it: the live snapshot's board, replaced by the match-history
 //! board where there is one, which takes what only the live capture knew
 //! through `match_summary::carry_live_fields`. The pieces are the ones the
@@ -35,7 +36,10 @@ use std::collections::{HashMap, HashSet};
 ///
 /// 2: our own entry is carried by `is_us`, so a Viego whose last live poll
 /// named the champion he possessed keeps his live position.
-pub const SCOREBOARD_VERSION: i64 = 2;
+///
+/// 3: positions come from the end-of-game block's `detectedTeamPosition`
+/// where it is joined, before the lane/role guess.
+pub const SCOREBOARD_VERSION: i64 = 3;
 
 /// The documents a scoreboard is derived from, as the text they were archived as.
 #[derive(Debug, Default, Clone)]
@@ -43,6 +47,7 @@ pub struct Sources {
     pub live: Option<String>,
     pub match_doc: Option<String>,
     pub summoner: Option<String>,
+    pub eog: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,9 +79,11 @@ pub fn derive_scoreboard(
         .and_then(|snapshot| live_client::scoreboard(&snapshot));
 
     let lcu_participants = match (sources.summoner.as_deref(), sources.match_doc.as_deref()) {
-        (Some(summoner), Some(game)) => crate::lcu::participants_from_documents(summoner, game)
-            .ok()
-            .filter(|p| !p.is_empty()),
+        (Some(summoner), Some(game)) => {
+            crate::lcu::participants_from_documents(summoner, game, sources.eog.as_deref())
+                .ok()
+                .filter(|p| !p.is_empty())
+        }
         _ => None,
     };
 
@@ -244,6 +251,7 @@ fn rederive_one(
         live: db.get_document(id, DocumentKind::Live)?,
         match_doc: db.get_document(id, DocumentKind::Match)?,
         summoner: db.get_document(id, DocumentKind::Summoner)?,
+        eog: db.get_document(id, DocumentKind::Eog)?,
     };
     let previous = db
         .get_recording(id)?
@@ -284,6 +292,10 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../fixtures/lcu/match-history-paired.json"
     ));
+    const EOG: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/lcu/eog-stats-block-paired.json"
+    ));
     /// Participant 2's synthetic identity in the paired match document.
     const SUMMONER: &str =
         r#"{"puuid": "00000000-0000-5000-8000-000000000002", "summonerId": 22222222}"#;
@@ -311,7 +323,47 @@ mod tests {
             live: Some(LIVE.into()),
             match_doc: Some(MATCH.into()),
             summoner: Some(SUMMONER.into()),
+            eog: Some(EOG.into()),
         }
+    }
+
+    fn position_of<'a>(b: &'a Scoreboard, champion: &str) -> Option<&'a str> {
+        b.players
+            .iter()
+            .find(|p| p.champion == champion)
+            .unwrap()
+            .position
+            .as_deref()
+    }
+
+    /// With no live snapshot and no previous board, the end-of-game block is
+    /// the only source of positions, and it names all ten despite the two
+    /// jungle guesses on each side. Without it, both sides are empty.
+    #[test]
+    fn the_end_of_game_block_gives_the_positions_when_nothing_else_does() {
+        let with = Sources {
+            live: None,
+            ..all_sources()
+        };
+        let b = board(derive_scoreboard(&with, None, &names()));
+        for (champion, position) in [
+            ("Volibear", "Top"),
+            ("Viego", "Jungle"),
+            ("Hwei", "Middle"),
+            ("Kalista", "Bottom"),
+            ("Tahm Kench", "Support"),
+            ("Trundle", "Top"),
+            ("Qiyana", "Jungle"),
+            ("Pantheon", "Middle"),
+            ("Twitch", "Bottom"),
+            ("Zilean", "Support"),
+        ] {
+            assert_eq!(position_of(&b, champion), Some(position), "{champion}");
+        }
+
+        let without = Sources { eog: None, ..with };
+        let b = board(derive_scoreboard(&without, None, &names()));
+        assert!(b.players.iter().all(|p| p.position.is_none()));
     }
 
     fn board(derived: Derived) -> Scoreboard {
@@ -473,6 +525,7 @@ mod tests {
         db.put_document(id, DocumentKind::Match, MATCH, 0).unwrap();
         db.put_document(id, DocumentKind::Summoner, SUMMONER, 0)
             .unwrap();
+        db.put_document(id, DocumentKind::Eog, EOG, 0).unwrap();
         db.put_champion_names(&names()).unwrap();
 
         let first = rederive_outdated(&db);

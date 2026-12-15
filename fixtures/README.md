@@ -24,6 +24,11 @@ recording backend.
 - LCU / Live Client Data JSON fixtures land here — every response shape
   the app depends on gets captured the first time it's seen, per
   [docs/league-client.md](../docs/league-client.md#fixtures).
+- `lcu/eog-stats-block-paired.json`: constructed, not captured. It has the
+  shape of an end-of-game block captured on 2026-12-15, with the synthetic
+  identities and the ten players of `lcu/match-history-paired.json`, and
+  positions copied from the paired live capture. Replace it with a trimmed
+  real block when one is available.
 - `fonts/screenshots.fonts.conf`: the fontconfig file the screenshot suite
   starts Chromium with. It declares no font, so every glyph comes from the IBM
   Plex the window bundles.
