@@ -37,6 +37,8 @@ export interface HotkeyContext {
   onArrowControl: boolean;
   /** The speed and track menu is open. */
   menuOpen: boolean;
+  /** Focus is on an `<option>` of an open select list. */
+  inOptionList: boolean;
 }
 
 /**
@@ -74,6 +76,13 @@ export const SEEK_STEP_S = 5;
  */
 export function hotkeyAction(key: string, ctx: HotkeyContext, ctrl = false): HotkeyAction | null {
   if (!ctx.reviewOpen) return null;
+
+  // **An open select list owns the keyboard.** With `appearance: base-select`
+  // focus moves onto an `<option>` while the list is open, not the `<select>`,
+  // so Space chooses, letters type ahead and Escape closes it. Answering any
+  // of them, Escape included, would play, mute or `preventDefault` the key
+  // away from the list.
+  if (ctx.inOptionList) return null;
 
   // **The two keys that work while typing**, so notes can be written without
   // reaching for the mouse. Ctrl+Space plays and pauses from inside a field,
@@ -142,6 +151,7 @@ export function hotkeyContext(
     onFormControl: ownsSpace(active),
     onArrowControl: active?.tagName === "SELECT",
     menuOpen,
+    inOptionList: active?.tagName === "OPTION" && !!active.closest("select"),
   };
 }
 

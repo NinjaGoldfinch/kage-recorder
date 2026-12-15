@@ -16,10 +16,10 @@ When the capture check reports a problem, narrow it down from `src-tauri` on a W
 Kage installs to a new folder with a new uninstall key and update address, so it never installs over a release that had libobs. These are the checks from the old §10.1 that Kage can still show, and one more.
 
 - [ ] **ffmpeg is found.** A recording made by the first build scrubs in the review player, and `daemon.log` has its remux line.
-- [ ] **The backend row is read-only.** Settings → Advanced shows "In use now: own (…)" and offers no choice.
+- [ ] **The backend row is read-only.** Settings → Advanced shows "Windows capture, hardware encoder" (or "Windows capture. The encoder is chosen when League opens." before the client has opened), with the daemon's line "own (…)" under it to copy for a bug report, and offers no choice.
 - [ ] **Uninstall** leaves no install directory behind.
 - [ ] **A fresh install** on a machine that never had the app records a game and scrubs.
-- [ ] **One game with the software encoder forced.** Run the devtools build (`kage-dev`) with `KAGE_FORCE_SOFTWARE_ENCODER=1` and record a game. `daemon.log` has the forced-fallback warning, the recording's `diagnostics_json.backend` begins `own (software encoding:`, Settings → Advanced shows the notice about extra CPU, and the file plays and scrubs.
+- [ ] **One game with the software encoder forced.** Run the devtools build (`kage-dev`) with `KAGE_FORCE_SOFTWARE_ENCODER=1` and record a game. `daemon.log` has the forced-fallback warning, the recording's `diagnostics_json.backend` begins `own (software encoding:`, Settings → Advanced reads "Windows capture, software encoder" and shows the notice about extra CPU, and the file plays and scrubs.
 
 ## What was dropped from the old §10.1
 

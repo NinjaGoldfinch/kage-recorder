@@ -40,22 +40,10 @@ function submit(e: Event) {
     <button type="button" class="btn h-8 btn-secondary px-3" onclick={() => void openRecordingsFolder()}>Open folder</button>
   </SettingRow>
 
-  <SettingRow label="Fill in missing match data">
-    {#snippet copy()}
-      <p class="mt-0.5 mb-0 text-13 text-muted">
-        Recordings made before Kage could read match data &mdash; and
-        anything imported by a rescan &mdash; show &ldquo;&mdash;&rdquo; for
-        champion and result. This matches them against your League client&rsquo;s
-        match history by when they were played. Needs the client running, and
-        only reaches back as far as its history does.
-      </p>
-      <p class="mt-2 mb-0 text-13 text-muted">
-        It cannot bring back the timeline. Kills, objectives and the kill and CS
-        curves were only ever seen by watching the game as it happened, so
-        recordings made before that watching existed keep an empty timeline no
-        matter how complete their row becomes.
-      </p>
-    {/snippet}
+  <SettingRow
+    label="Fill in missing match data"
+    hint="Adds champion and result to older recordings from your League client’s match history, which needs the client running. It cannot add a timeline to a recording that has none."
+  >
     <button type="button" class="btn h-8 btn-secondary px-3" disabled={settings.backfillBusy} onclick={() => void runBackfill()}>
       Fill in
     </button>
@@ -68,11 +56,8 @@ function submit(e: Event) {
   <div class="py-3">
     <span class="text-sm font-medium">Retention policy</span>
     <p class="mt-0.5 mb-0 text-13 text-muted">
-      Pinned recordings are exempt from both limits. Past the age limit a
-      recording is removed whether or not it is uploaded. Over the size limit,
-      recordings already uploaded to the cloud are removed first, oldest first,
-      then the others, oldest first. Checked on app start and after every
-      recording finishes.
+      Pinned recordings are never removed. Over the size limit, uploaded
+      recordings go first, oldest first, and past the age limit any recording goes.
     </p>
 
     <form class="mt-3 flex flex-wrap items-center gap-4" onsubmit={submit}>

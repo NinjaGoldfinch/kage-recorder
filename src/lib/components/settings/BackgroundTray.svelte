@@ -43,29 +43,10 @@ const CLOSE_ACTIONS: { value: CloseActionPref; label: string }[] = [
     />
   </SettingRow>
 
-  <SettingRow label="Close button">
-    {#snippet copy()}
-      <p class="mt-0.5 mb-0 text-13 text-muted">
-        The recorder runs as its own background process, so closing the window
-        and quitting are not the same thing.
-      </p>
-      <ul class="m-0 mt-2 list-disc space-y-1 pl-5 text-13 text-muted">
-        <li>
-          <strong class="font-medium text-text-2">Close the window</strong> frees the memory the window was using.
-          Recording carries on, and the tray icon reopens it.
-        </li>
-        <li>
-          <strong class="font-medium text-text-2">Hide the window</strong> keeps it loaded so reopening is instant,
-          at the cost of its memory the whole time. Recording carries on.
-        </li>
-        <li>
-          <strong class="font-medium text-text-2">Quit Kage</strong> stops the recorder too.
-          <strong class="font-medium text-text-2">Nothing is recorded in the background afterwards</strong>, until
-          you open the app again. If a game is being recorded it asks first, and
-          finishes saving that recording before exiting.
-        </li>
-      </ul>
-    {/snippet}
+  <SettingRow
+    label="Close button"
+    hint="Closing or hiding the window keeps recording, and hiding reopens faster but keeps using memory. Quitting stops recording until you open Kage again."
+  >
     <!--
       Fire-and-forget, unlike the audio preset: this only decides what the
       close button does, and Rust re-reads it from SQLite on every close, so a

@@ -8,7 +8,12 @@ import { initDaemonStatus, whenDaemonReachable } from "./lib/stores/daemon.svelt
 import { addNote } from "./lib/stores/gameReview.svelte";
 import { applyDefaultSort, refreshDiskUsage, refreshLibrary } from "./lib/stores/library.svelte";
 import { review, setDuration } from "./lib/stores/review.svelte";
-import { loadAudioSettings, loadCaptureCheck, syncFromPrefs } from "./lib/stores/settings.svelte";
+import {
+  loadAudioSettings,
+  loadCaptureCheck,
+  refreshCaptureStatus,
+  syncFromPrefs,
+} from "./lib/stores/settings.svelte";
 import { initStatus, stopStatusPolling } from "./lib/stores/status.svelte";
 import { clearToast, toast } from "./lib/stores/toast.svelte";
 import { refreshUpdateStatus } from "./lib/stores/update.svelte";
@@ -140,7 +145,7 @@ export async function boot() {
     });
   });
 
-  // One poll's worth, the real one, so About reads what `npm run dev` shows.
+  // One poll's worth, the real one, so the client pill reads what `npm run dev` shows.
   initStatus();
   await vi.waitFor(() => expect(client.game).not.toBeNull());
   stopStatusPolling();
@@ -157,6 +162,8 @@ export interface State {
   /** Run before each size, for what has a timer of its own. */
   perSize?: () => Promise<void> | void;
   leave?: () => Promise<void> | void;
+  /** Leave focus where the state put it, instead of blurring before the capture. */
+  keepFocus?: boolean;
   /** Elements whose text varies between machines. */
   mask?: () => Element[];
 }
@@ -293,6 +300,7 @@ async function restoreCloudStatus() {
 }
 
 const settingsCloudPerSize = settings("Cloud").perSize as () => Promise<void>;
+const settingsBackgroundPerSize = settings("Background").perSize as () => Promise<void>;
 
 /** The row in flight, as the daemon's `uploadProgress` would say it. */
 function applyFlightProgress() {
@@ -643,7 +651,26 @@ export const STATES: State[] = [
     },
     leave: restoreCloudStatus,
   },
-  settings("Advanced"),
+  {
+    // The mock's daemon records with the stub, which no user sees. This is the
+    // line a Windows build with a graphics card encoder reports.
+    ...settings("Advanced"),
+    enter: async () => {
+      overrides.set("get_capture_status", () => ({
+        active: "own (ready: NVIDIA H.264 Encoder MFT [VEN_10DE])",
+        software_encoding: null,
+        unavailable: null,
+      }));
+      await refreshCaptureStatus();
+      showView("settings");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("get_capture_status");
+      await refreshCaptureStatus();
+      await backToLibrary();
+    },
+  },
   { ...settings("About"), name: "settings-about-update-offered" },
   {
     name: "objectives",
@@ -722,5 +749,30 @@ export const STATES: State[] = [
     enter: () => {},
     perSize: () => toast("Couldn't delete the recording: the file is in use.", "error"),
     leave: () => clearToast(),
+  },
+  // Last: the click moves the pointer, and a state after this one would show
+  // the row under it hovered.
+  {
+    // The open list of a Select, which is not in DESIGN.md. Opened once per
+    // size: a second click on an open select closes it.
+    ...settings("Background"),
+    name: "settings-close-button-open",
+    keepFocus: true,
+    perSize: async () => {
+      await settingsBackgroundPerSize();
+      const select = $<HTMLSelectElement>('select[aria-label="Close button"]');
+      if (!select) throw new Error("no Close button select");
+      if (select.matches(":open")) {
+        await userEvent.keyboard("{Escape}");
+        await pause();
+      }
+      await userEvent.click(select);
+      await pause();
+      if (!select.matches(":open")) throw new Error("the Close button list did not open");
+    },
+    leave: async () => {
+      await userEvent.keyboard("{Escape}");
+      await backToLibrary();
+    },
   },
 ];

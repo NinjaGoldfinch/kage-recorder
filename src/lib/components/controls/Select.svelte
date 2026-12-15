@@ -1,6 +1,9 @@
 <!--
   DESIGN.md's Select: a native `<select>` with the platform arrow replaced by a
-  chevron. Everything but the options goes onto the `<select>` itself, so a
+  chevron. The closed control is that. The open list is not in DESIGN.md: where
+  the webview supports it (`appearance: base-select`) it is the customizable
+  select, drawn from tokens by `.select-base` in main.css, and elsewhere it is
+  the native list. Everything but the options goes onto the `<select>` itself, so a
   label, `disabled` or a change handler lands where a test or a screen reader
   looks for it.
 
@@ -23,7 +26,7 @@ let { value = $bindable(), children, class: extra = "", ...rest }: Props = $prop
 
 <span class="relative inline-flex">
   <select
-    class="h-8 appearance-none control pr-8 pl-3 text-sm {extra}"
+    class="select-base h-8 items-center control pr-8 pl-3 text-sm {extra}"
     bind:value
     {...rest}
   >

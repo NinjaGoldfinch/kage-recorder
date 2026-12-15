@@ -63,7 +63,9 @@ describe("every view", () => {
         await page.viewport(width, height);
         await state.perSize?.();
         await pause();
-        (document.activeElement as HTMLElement | null)?.blur();
+        // An open select list is closed by a blur, so a state that shows one
+        // keeps its focus.
+        if (!state.keepFocus) (document.activeElement as HTMLElement | null)?.blur();
         const mask = (state.mask?.() ?? []).map((el) => page.elementLocator(el));
         await expect
           .element(page.elementLocator(document.body))

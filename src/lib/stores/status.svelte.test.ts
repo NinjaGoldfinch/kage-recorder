@@ -23,7 +23,6 @@ const refreshCaptureStatus = vi.hoisted(() => vi.fn());
 vi.mock("./settings.svelte", () => ({ refreshCaptureStatus }));
 
 let status: typeof import("./status.svelte");
-let about: typeof import("./about.svelte");
 let client: typeof import("./client.svelte");
 
 const supervisor = (state: GameState, over: Record<string, unknown> = {}) => ({
@@ -57,7 +56,6 @@ beforeEach(async () => {
   refreshUpdateStatus.mockReset();
   refreshCaptureStatus.mockReset();
 
-  about = await import("./about.svelte");
   client = await import("./client.svelte");
   status = await import("./status.svelte");
 });
@@ -73,14 +71,13 @@ const settle = async () => {
 };
 
 describe("the first tick", () => {
-  it("fills in the client store and the About lines", async () => {
+  it("fills in the client store", async () => {
     backend(supervisor("Idle"));
     status.initStatus();
     await settle();
 
     expect(client.client.lcu?.summoner).toBe("Ninja");
     expect(client.client.game).toBe("Idle");
-    expect(about.about.gameState).toBe("Idle");
   });
 
   it("asks the expensive command once, alongside the cheap one", async () => {
@@ -222,7 +219,6 @@ describe("when the backend cannot answer", () => {
     await settle();
 
     expect(client.client.failed).toBe(true);
-    expect(about.about.gameState).toContain("Failed to read");
   });
 
   it("keeps polling afterwards", async () => {

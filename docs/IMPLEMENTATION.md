@@ -1149,24 +1149,24 @@ Read: `src/lib/components/settings/`, `src/lib/components/controls/Select.svelte
 `node_modules/ninja-design/DESIGN.md` ("Select", "States"). After: R4-02.
 Checked by: the gate.
 
-- [ ] About keeps the version, the update channel, updates and the notices
+- [x] About keeps the version, the update channel, updates and the notices
       line. The League Client, Game state and Last recording rows are removed,
       and anything that fed only them (the `about` store's lines, their poll)
       goes too. The plan lists what else reads them.
-- [ ] Advanced names the backend in words (for example "Windows capture,
+- [x] Advanced names the backend in words (for example "Windows capture,
       hardware encoder"), with the daemon's string kept selectable for a bug
       report. `docs/windows-verification.md` says what to look for instead.
-- [ ] Audio's tracks are plain text, not a box that looks like a field.
-- [ ] Every hint is one or two short sentences in the window's voice: the
+- [x] Audio's tracks are plain text, not a box that looks like a field.
+- [x] Every hint is one or two short sentences in the window's voice: the
       close button, the fill-in-match-data and retention hints, and the
       notification hints. No em dash stands in for punctuation. The plan
       lists each old and new string.
-- [ ] `Select` opts in to the customizable select (`appearance: base-select`
+- [x] `Select` opts in to the customizable select (`appearance: base-select`
       on the select and `::picker(select)`), drawn from tokens: `surface` list,
       `raised` for the highlighted and the chosen option, `border-strong` edge,
       the ring on focus. A webview without it keeps the native list. One
       screenshot shows a select open.
-- [ ] Every settings image in the suite is rewritten, and `docs/frontend.md`
+- [x] Every settings image in the suite is rewritten, and `docs/frontend.md`
       matches.
 
 ## R4-04 Fewer settings sections

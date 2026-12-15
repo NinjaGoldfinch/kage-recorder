@@ -32,7 +32,6 @@ flowchart TB
     CAPS["lib/stores/capture.svelte.ts<br/><small>owns: what the last recording lost</small>"]
     QUITS["lib/stores/quit.svelte.ts<br/><small>owns: the two-process quit flow</small>"]
     TOASTS["lib/stores/toast.svelte.ts<br/><small>owns: the transient message</small>"]
-    ABOUT["lib/stores/about.svelte.ts<br/><small>owns: the three live About lines</small>"]
     LIBV["lib/components/library/<br/><small>Library, Row, Toolbar, StatsBar,<br/>Perks, Build, StatLine, Matchup,<br/>Slot, RoleIcon, RowActions</small>"]
     LIBS["lib/stores/library.svelte.ts<br/><small>owns: the row set + every control</small>"]
     ICONS["lib/stores/icons.svelte.ts<br/><small>owns: when art has arrived</small>"]
@@ -74,7 +73,6 @@ flowchart TB
     BRIDGE --> TYPES
     STATUS --> LIBS
     STATUS --> UPD
-    STATUS --> ABOUT
     STATUS --> CLIENTS
     STATUS --> BRIDGE
     APP --> SHELL
@@ -130,7 +128,6 @@ flowchart TB
     SETV --> SETS
     SETV --> SETP
     SETV --> UPD
-    SETV --> ABOUT
     SETV --> LIBS
     SETS --> PREFS
     SETS --> BRIDGE
@@ -146,7 +143,6 @@ flowchart TB
     style CAPS fill:#fff3e0,stroke:#ef6c00
     style QUITS fill:#fff3e0,stroke:#ef6c00
     style TOASTS fill:#fff3e0,stroke:#ef6c00
-    style ABOUT fill:#fff3e0,stroke:#ef6c00
     style CLIENTS fill:#fff3e0,stroke:#ef6c00
     style SHELLP fill:#e8f5e9,stroke:#2e7d32
     style REVV fill:#fff3e0,stroke:#ef6c00
@@ -603,6 +599,11 @@ flowchart LR
   have (`review/hotkeys.ts`, `typing`), so the form can sit beside a player
   that answers Space and the arrows. Two keys still work from inside a field:
   Ctrl+Space plays and pauses, and Escape hands focus back to the player.
+- **They also stand down while a select's list is open.** With the customizable
+  select, focus moves onto an `<option>`, not the `<select>`, so
+  `hotkeyContext` reads an option inside a select as `inOptionList` and no key
+  answers, Escape included: Space chooses, letters type ahead, and the list
+  closes itself on Escape.
 - **Space stands down on a focused button or select, except the timeline's.**
   Space is how a browser presses a focused button, so the player leaves it to
   one (`ownsSpace`). A marker glyph or note pin is a button too. A pointer press
@@ -1175,8 +1176,8 @@ a shipped build.
 | `capture_check` | `CaptureCheckOutcome` | settings → capture → "Capture check". Takes about fifteen seconds and holds the recorder, so the window's other calls wait; a refusal is an answer |
 | `get_capture_check` | `CaptureCheckReport` or null | the same card: the last report, kept by the daemon |
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
-| `lcu_status` | `LcuStatus` | the title bar's client pill and card, About block |
-| `game_state_status` | `SupervisorStatus` | the client pill and card, About block |
+| `lcu_status` | `LcuStatus` | the title bar's client pill and card |
+| `game_state_status` | `SupervisorStatus` | the client pill and card |
 | `cloud_get_policy` / `cloud_set_policy` | `CloudPolicy` | Settings → Cloud's "Automatic upload" card, over `stores/uploads.svelte.ts` (`policy`, read on connect; the window sends the whole struct back with each change and puts the stored value back on a refusal) |
 | `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | Settings → Cloud (`Cloud.svelte`, over `stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. None returns the device token, and the window sends one only through `cloud_link_with_token`, from a field it clears at once. `cloud_status` is read in one place, `main.ts`'s `whenDaemonReachable` block, and `cloudAccountChanged` keeps it current; it reads the plan and usage from the upload queue's cache and asks the server only when there is none |
 | `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | the Uploads view, the library row's Upload button and its menu item (`stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. Every one is an RPC to the daemon, `upload_cancel` is also the view's Remove for a failed or over-quota row, and `cloud_delete_vod` writes no row and deletes no file |
@@ -1206,8 +1207,14 @@ the build has no autostart control or the read failed.
 **The capture row is read-only.** `Settings.svelte` renders the Advanced
 group, which holds only this row, in every build. There is one capture
 backend, so there is nothing to choose: `Advanced.svelte` renders what
-`get_capture_status` reports, which is the backend actually live
-(`CaptureStatus::active`) and the two warnings below. Earlier releases offered
+`get_capture_status` reports, which is the backend actually live. The row names
+it in words ("Windows capture, hardware encoder", "Windows capture, software
+encoder", "Cannot record on this PC", or "Windows capture. The encoder is chosen
+when League opens." while the worker is idle), worked out by `settings/capture.ts`'s
+`backendWords` from the structured fields and the prefix of
+`CaptureStatus::active`. Under it, "For a bug report:" and the daemon's own
+string (`CaptureStatus::active`), selectable so it can be copied. An unknown
+string shows only that line. The two warnings are below. Earlier releases offered
 a choice between two backends here and stored it under `capture_backend` in
 `settings_kv`; nothing reads that key now, and a row left there is ignored.
 
@@ -1219,8 +1226,8 @@ shows a warning callout: "Nothing will be recorded", with the daemon's reason
 **The software-encoding notice.** When `CaptureStatus` has
 `software_encoding` set, the row shows a warning callout
 (`settings/capture.ts`'s `softwareNote`) that recording is encoding in
-software, because of the reason that field carries (the one "In use now"
-gives, #296), and costs more CPU: the UI's third of [capture.md](capture.md#encoders-and-defaults)'s rule that
+software, because of the reason that field carries (the one the daemon's
+line gives, #296), and costs more CPU: the UI's third of [capture.md](capture.md#encoders-and-defaults)'s rule that
 the own backend's software fallback is never silent. The own backend only
 learns its encoder when the League client opens, long after the view first
 reads the status, so `status.svelte.ts` calls `refreshCaptureStatus` on every
@@ -1650,11 +1657,11 @@ reached with Tab is one.
 
 Settings is a page heading, a list of nine sections down the left and the chosen section on the right as a card with a header. The list is Appearance, Audio, Capture, Background & tray, Notifications, Storage, Cloud, Advanced and About, each button holding the component of the same name (`Capture.svelte` holds two cards: "Video", with the video quality control and a table of what each level costs, over `lib/settings/video.ts`, and "Capture check" (`CaptureCheck.svelte`, over `lib/settings/captureCheck.ts`), a button that runs `capture_check` and the last report under it, from `loadCaptureCheck` and `runCaptureCheck` in the settings store); About holds `Update.svelte` and `UpdateNotes.svelte` too, over `lib/stores/update.svelte.ts`. The current section is local state in `Settings.svelte`, `Appearance` first. Every section stays mounted and the others are `hidden`, so each keeps its effects and timers (the Storage preview's debounce, the daemon-gated loads). While an update is on offer the About item carries the app bar's dot, since the view opens on a section that does not show it.
 
-A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a native `<select>` with a chevron, whose other props land on the `<select>`.
+A section is `SettingsSection` (the card and its header), its rows are `SettingRow` (label and hint left, control right), and a note inside one is `Callout`. `controls/Select.svelte` is the select Settings and Objectives use: a `<select>` with a chevron, whose other props land on the `<select>`. Where the webview has the customizable select (`appearance: base-select`, Chromium 135) the open list is drawn from tokens by `.select-base` in `main.css`: a `surface` list, a `border-strong` edge, `raised` on the highlighted option, and on the chosen one `raised` with its inset ring. The open list is new and not in DESIGN.md. A webview without it keeps the native list and the chevron. Focus moves onto an `<option>` while the list is open; Enter, Space, Alt+ArrowDown, ArrowUp and ArrowDown open it (ArrowDown no longer changes the value of a closed select), type-ahead and the arrows move the highlight, Enter chooses and fires `change` once, and Escape closes with the value unchanged and focus back on the select (`Select.layout.test.ts`). The focused option keeps the `accent` focus ring, a mouse-opened list included. The library toolbar's two selects and the note editor's kind select are raw `<select>`s and keep the native list.
 
 Three things sit beside it that are not part of the view:
 
-**`status.ts` owns the poll timer and the app bar's two pills.** It also publishes three lines to `lib/stores/about.svelte.ts`; the wording lives in `lib/settings/about.ts`, where it can be tested.
+**`status.ts` owns the poll timer and the app bar's two pills.**
 
 **`appbar.svelte.ts` exists because the header is not a view.** The settings button and the update dot belong to the app bar, so a plain module toggles them. It uses `$effect.root`, which is what lets a plain module read a rune; the root is never torn down, which is right for elements that live as long as the window.
 
@@ -1713,11 +1720,11 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (94 images, 47 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (96 images, 48 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
 section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card and with the Network card in view, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
-closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
+closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open,, the Close button's list open (`settings-close-button-open`), and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the 1120px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner
@@ -1887,7 +1894,7 @@ the Tag (the review's "auto"). **New, and not in `DESIGN.md`:**
   selection is not lavender), and the knob jumps rather than slides. There is no
   slider and no path picker: Storage shows the folder with an "Open folder"
   button.
-- `Select`, the native select with a `chevron-down`.
+- `Select`, the customizable select (`appearance: base-select`) with a `chevron-down`: a `surface` list with a `border-strong` edge, `raised` on the highlighted option and on the chosen one with its inset ring. The open list is new and not in DESIGN.md. A webview without it keeps the native list.
 - `segmented`, the container only, with `btn` items: `btn-secondary` for the
   current one, `btn-ghost` for the rest, `font-normal`.
 - The callout: a `raised` block with a ring inside a card, `warn`-tinted for a

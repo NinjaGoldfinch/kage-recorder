@@ -1,7 +1,5 @@
 import { call } from "../../bridge";
 import type { GameState, LcuStatus, SupervisorStatus } from "../../types";
-import { finalizedLine, lcuLine } from "../settings/about";
-import { setAboutGameState, setAboutLastFinalized, setAboutLcu } from "./about.svelte";
 import { setClientFailed, setClientGame, setClientLcu } from "./client.svelte";
 import { refreshDiskUsage, refreshLibrary } from "./library.svelte";
 import { refreshCaptureStatus } from "./settings.svelte";
@@ -71,8 +69,8 @@ async function tick() {
   let state: GameState = prevState ?? "Idle";
   try {
     state = await pollOnce();
-  } catch (err) {
-    renderError(err);
+  } catch {
+    renderError();
   }
   if (stopped) return;
   const delay = document.hidden ? HIDDEN_INTERVAL : INTERVALS[state];
@@ -133,24 +131,19 @@ async function pollOnce(): Promise<GameState> {
   return status.state;
 }
 
-// The About lines are worded in `lib/settings/about.ts`; the app bar's client
-// pill takes the raw answers and words them itself (`lib/shell/client.ts`),
-// because the pill and its hover card say different things about one answer.
-// This module keeps the poll, which is the thing it was always for.
+// The app bar's client pill takes the raw answers and words them itself
+// (`lib/shell/client.ts`), because the pill and its hover card say different
+// things about one answer.
 function renderLcu(status: LcuStatus) {
   setClientLcu(status);
-  setAboutLcu(lcuLine(status));
 }
 
 function renderGame(status: SupervisorStatus) {
   setClientGame(status);
-  setAboutGameState(status.state);
-  setAboutLastFinalized(finalizedLine(status));
 }
 
-function renderError(err: unknown) {
+function renderError() {
   setClientFailed();
-  setAboutGameState(`Failed to read: ${err}`);
 }
 
 // Without this, every hot reload leaves its poll loop running and the
