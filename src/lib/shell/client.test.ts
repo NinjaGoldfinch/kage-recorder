@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LcuStatus, RecordingRow } from "../../types";
+import type { CloudStatus } from "../contract/types";
 import {
   clientPill,
+  kageAccountRow,
   lastSavedLine,
   phaseLabel,
   phaseStep,
@@ -224,5 +226,57 @@ describe("lastSavedLine", () => {
 
   it("is null for an empty library", () => {
     expect(lastSavedLine([])).toBeNull();
+  });
+});
+
+describe("kageAccountRow", () => {
+  const account = (over: Partial<CloudStatus> = {}): CloudStatus => ({
+    linked: true,
+    api_base: "https://api.example",
+    display_name: "Ada",
+    plan: null,
+    usage: null,
+    error: null,
+    uploads_paused: false,
+    ...over,
+  });
+
+  it("names a linked account and offers Manage", () => {
+    expect(kageAccountRow(account())).toEqual({ text: "Ada", action: "Manage" });
+  });
+
+  it("says Linked when there is no name, or a blank one", () => {
+    const linked = { text: "Linked", action: "Manage" };
+    expect(kageAccountRow(account({ display_name: null }))).toEqual(linked);
+    expect(kageAccountRow(account({ display_name: "  " }))).toEqual(linked);
+  });
+
+  it("keeps a linked account linked when the server could not be asked", () => {
+    expect(kageAccountRow(account({ error: "offline" }))).toEqual({
+      text: "Ada",
+      action: "Manage",
+    });
+    expect(kageAccountRow(account({ error: "offline", display_name: null }))).toEqual({
+      text: "Linked",
+      action: "Manage",
+    });
+  });
+
+  it("offers Link to Kage when not linked", () => {
+    expect(kageAccountRow(account({ linked: false, display_name: null }))).toEqual({
+      text: null,
+      action: "Link to Kage",
+    });
+  });
+
+  it("claims neither state before the daemon has answered", () => {
+    expect(kageAccountRow(null)).toEqual({ text: "Not known yet", action: null });
+  });
+
+  it("never says Sign in", () => {
+    for (const s of [account(), account({ linked: false }), null]) {
+      const row = kageAccountRow(s);
+      expect(`${row.text} ${row.action}`).not.toContain("Sign in");
+    }
   });
 });

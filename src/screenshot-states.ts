@@ -21,6 +21,7 @@ import {
 } from "./lib/stores/uploads.svelte";
 import {
   CAPTURE_CHECK_FIXTURE,
+  CLOUD_LINKED,
   CLOUD_NO_PLAN,
   CLOUD_UNLIMITED,
   CLOUD_UNLINKED,
@@ -248,6 +249,37 @@ function clientCard(
     leave: async () => {
       $<HTMLElement>(".client-pill")?.click();
       await restoreClient();
+      await pause();
+    },
+  };
+}
+
+/**
+ * The client card over an account the mock does not have. The other client
+ * states show the mock's own account, which is linked and named.
+ */
+function kageCard(status: () => unknown): State {
+  const card = clientCard(
+    {
+      connected: true,
+      phase: "ChampSelect",
+      summoner: "FixtureSummoner#OCE",
+      profile_icon_id: 29,
+      error: null,
+    },
+    { state: "ClientRunning", last_finalized: null, recording_elapsed_s: null },
+  );
+  return {
+    ...card,
+    enter: async () => {
+      overrides.set("cloud_status", status);
+      await refreshCloudStatus();
+      await card.enter();
+    },
+    leave: async () => {
+      await card.leave?.();
+      overrides.delete("cloud_status");
+      await refreshCloudStatus();
       await pause();
     },
   };
@@ -651,6 +683,11 @@ export const STATES: State[] = [
     ),
     name: "client-recording",
   },
+  {
+    ...kageCard(() => ({ ...CLOUD_LINKED, display_name: null })),
+    name: "client-kage-unnamed",
+  },
+  { ...kageCard(() => CLOUD_UNLINKED), name: "client-kage-not-linked" },
   barState("done"),
   barState("uploading"),
   barState("paused-game"),

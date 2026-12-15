@@ -9,7 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const call = vi.hoisted(() => vi.fn());
 const hasDevCommands = vi.hoisted(() => vi.fn());
-vi.mock("../../../bridge", () => ({ call, hasDevCommands, assetUrl: (p: string) => p }));
+vi.mock("../../../bridge", () => ({
+  call,
+  client: {},
+  hasDevCommands,
+  assetUrl: (p: string) => p,
+}));
+vi.mock("../../transport/pipe", () => ({ subscribe: vi.fn() }));
 const showView = vi.hoisted(() => vi.fn());
 const viewListeners = vi.hoisted(() => [] as ((view: string) => void)[]);
 vi.mock("../../../router", () => ({
@@ -49,6 +55,8 @@ let instance: Record<string, unknown> | null = null;
 let AppBar: Component;
 let client: typeof import("../../stores/client.svelte");
 let update: typeof import("../../stores/update.svelte");
+let uploads: typeof import("../../stores/uploads.svelte");
+let section: typeof import("../../stores/settingsSection.svelte");
 type Svelte = typeof import("svelte");
 let svelte: Svelte;
 
@@ -69,6 +77,8 @@ beforeEach(async () => {
   svelte = await import("svelte");
   client = await import("../../stores/client.svelte");
   update = await import("../../stores/update.svelte");
+  uploads = await import("../../stores/uploads.svelte");
+  section = await import("../../stores/settingsSection.svelte");
   AppBar = (await import("./AppBar.svelte")).default;
 
   host = document.createElement("div");
@@ -207,6 +217,97 @@ describe("the client card", () => {
     daemonState.health = { state: "reconnecting" };
     const el = await render();
     expect(el.querySelector(".client-chip")?.textContent).toBe("Not running");
+  });
+
+  describe("the Kage account row", () => {
+    const status = (over: Record<string, unknown> = {}) => ({
+      linked: true,
+      api_base: "https://api.example",
+      display_name: "Ada",
+      plan: null,
+      usage: null,
+      error: null,
+      uploads_paused: false,
+      ...over,
+    });
+    const answer = (over: Record<string, unknown> = {}) => {
+      uploads.applyCloudEvent({
+        type: "cloudAccountChanged",
+        status: status(over),
+      } as Parameters<typeof uploads.applyCloudEvent>[0]);
+      flushSync();
+    };
+    const row = (el: HTMLElement) => el.querySelector<HTMLElement>(".client-account");
+    const action = (el: HTMLElement) =>
+      el.querySelector<HTMLButtonElement>(".client-account-action");
+
+    async function pinned() {
+      const el = await render();
+      el.querySelector<HTMLButtonElement>(".client-pill")?.click();
+      flushSync();
+      expect(card(el)?.hidden).toBe(false);
+      return el;
+    }
+
+    beforeEach(() => {
+      section.settingsSection.current = "appearance";
+    });
+
+    it("names a linked account, and Manage opens Settings → Cloud and closes the card", async () => {
+      const el = await pinned();
+      answer();
+      expect(el.querySelector(".client-account-name")?.textContent).toBe("Ada");
+      expect(el.querySelector(".client-account-name")?.getAttribute("title")).toBe("Ada");
+      expect(action(el)?.textContent?.trim()).toBe("Manage");
+
+      action(el)?.click();
+      flushSync();
+      expect(showView).toHaveBeenCalledWith("settings");
+      expect(section.settingsSection.current).toBe("cloud");
+      expect(card(el)?.hidden).toBe(true);
+    });
+
+    it("says Linked when the account has no name", async () => {
+      const el = await render();
+      answer({ display_name: null });
+      expect(el.querySelector(".client-account-name")?.textContent).toBe("Linked");
+      expect(action(el)?.textContent?.trim()).toBe("Manage");
+    });
+
+    it("offers Link to Kage when not linked, and never says Sign in", async () => {
+      const el = await pinned();
+      answer({ linked: false, display_name: null });
+      expect(el.querySelector(".client-account-name")).toBeNull();
+      expect(action(el)?.textContent?.trim()).toBe("Link to Kage");
+      expect(card(el)?.textContent).not.toContain("Sign in");
+
+      action(el)?.click();
+      flushSync();
+      expect(showView).toHaveBeenCalledWith("settings");
+      expect(section.settingsSection.current).toBe("cloud");
+      expect(card(el)?.hidden).toBe(true);
+    });
+
+    it("replaces Recording settings", async () => {
+      const el = await render();
+      answer();
+      expect(card(el)?.textContent).not.toContain("Recording settings");
+      expect(row(el)?.textContent).toContain("Kage account");
+    });
+
+    it("sends no cloud or upload command of its own", async () => {
+      const el = await pinned();
+      answer({ linked: false, display_name: null });
+      const sent = call.mock.calls.map((c) => String(c[0]));
+      expect(sent.filter((n) => n.startsWith("cloud_") || n.startsWith("upload_"))).toEqual([]);
+      expect(row(el)).not.toBeNull();
+    });
+
+    it("claims neither state before the daemon has answered", async () => {
+      const el = await render();
+      expect(row(el)?.textContent).toContain("Not known yet");
+      expect(action(el)).toBeNull();
+    });
   });
 });
 

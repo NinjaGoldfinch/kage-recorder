@@ -9,11 +9,12 @@
  *
  * **The pill shows the account and nothing else.** What the recorder is doing
  * is `recorderStatus`'s, in the status bar, and the client's phase is the
- * card's "Phase" row.
+ * card's "Phase" row. The card's Kage account row is worded here too.
  */
 
 import { formatClock, formatRelative, formatTime } from "../../format";
 import type { GameState, LcuStatus, RecordingRow } from "../../types";
+import type { CloudStatus } from "../contract/types";
 
 /** The pill's colour, which the stylesheet reads from `data-tone`. */
 export type ClientTone = "checking" | "closed" | "online" | "error";
@@ -216,4 +217,26 @@ export function lastSavedLine(rows: readonly RecordingRow[]): string | null {
   if (newest.win !== null) parts.push(newest.win ? "Win" : "Loss");
   parts.push(formatRelative(newest.started_at));
   return parts.join(" · ");
+}
+
+/** The client card's Kage account row: some text, and the button beside it. */
+export interface KageAccountRow {
+  text: string | null;
+  action: "Manage" | "Link to Kage" | null;
+}
+
+/**
+ * The card's Kage account row, from the cloud store's status as it stands.
+ *
+ * It only reads what the store already holds. Before the daemon has answered
+ * (`null`) the card claims neither state and offers no button. A linked
+ * account stays linked when the server could not be asked (`status.error`).
+ * The button says "Link to Kage", not "Sign in", because linking is a pasted
+ * device token. The display name comes from the server: the caller
+ * interpolates it as text.
+ */
+export function kageAccountRow(status: CloudStatus | null): KageAccountRow {
+  if (status === null) return { text: "Not known yet", action: null };
+  if (status.linked) return { text: status.display_name?.trim() || "Linked", action: "Manage" };
+  return { text: null, action: "Link to Kage" };
 }

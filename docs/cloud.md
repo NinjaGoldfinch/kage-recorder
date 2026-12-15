@@ -1107,6 +1107,17 @@ A wait of `metered` is Paused too, with its own words as the badge's title
 metered, or choose to upload on metered connections in Settings → Cloud."),
 not "when you resume". A cancelled row has no badge.
 
+**The client card's Kage account row** ends the card, under Last saved, in
+place of the old "Recording settings" link. It reads `uploads.status` as the
+cloud store holds it and fetches nothing. Linked, it shows the display name
+("Linked" when there is none) and a Manage button, and a linked account whose
+server could not be asked is still linked. Not linked, it shows a "Link to
+Kage" button. Both open Settings → Cloud and close a pinned card. Before the
+daemon has answered, the row says "Not known yet" and has no button, so the
+card never claims linked or not linked early. The button says "Link to Kage",
+not "Sign in", because linking is a pasted device token. A long name is
+truncated, with the whole name as its title.
+
 **Settings → Cloud** has a Network card below Automatic upload, while linked,
 which applies to every upload and so is locked only while the policy is unread
 or the daemon is away. "Limit upload speed" is a switch and a whole number of

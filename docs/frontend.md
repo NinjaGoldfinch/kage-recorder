@@ -1713,11 +1713,11 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (86 images, 43 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (94 images, 47 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
 section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card and with the Network card in view, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
-closed, in champion select and recording, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
+closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the 1120px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner

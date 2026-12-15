@@ -1121,15 +1121,15 @@ Read: `src/lib/components/shell/ClientStatus.svelte`, `src/lib/shell/client.ts`,
 `src/lib/stores/uploads.svelte.ts`, `src/lib/stores/settingsSection.svelte.ts`,
 `docs/cloud.md` ("What the window shows"). After: R4-01. Checked by: the gate.
 
-- [ ] "Recording settings" is removed from the card.
-- [ ] In its place, a row for the Kage account: while linked, the account's
+- [x] "Recording settings" is removed from the card.
+- [x] In its place, a row for the Kage account: while linked, the account's
       display name (or "Linked" when it has none) and a Manage link that opens
       Settings → Cloud; while not linked, a "Link to Kage" button that opens the
       same section. The wording is the window's, worked out in a pure, tested
       function beside the card's other words.
-- [ ] Nothing new is fetched for it: the row reads the cloud store as it
+- [x] Nothing new is fetched for it: the row reads the cloud store as it
       stands. A recorder that is not linked makes no call to `kage-api`.
-- [ ] Each state (linked with a name, linked without, not linked) is in the
+- [x] Each state (linked with a name, linked without, not linked) is in the
       screenshot suite with the card open, and `docs/cloud.md` names the row.
 
 ## R4-03 Settings, tidied
