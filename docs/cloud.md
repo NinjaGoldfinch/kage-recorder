@@ -170,6 +170,7 @@ K1-22 has a test case, as data, for every row.
 | Rule | Detail |
 |---|---|
 | **Never during a game** | From champion select until the end-of-game screen, nothing is sent. A part in flight when a game starts is allowed to finish or is dropped after 5 seconds, whichever comes first. The Supervisor already knows the phase |
+| **Not on a metered connection, if so chosen** | While Windows says the connection is metered and `cloud.metered` is `pause` (the default), nothing is sent, an upload in flight pauses and review data is held. The row waits `metered`. It is after the person's own pause and before the game in the order of reasons: client too old, unlinked, paused by the user, metered, game. A sync only reads and still runs. See "The upload cap and metered connections" under Settings |
 | **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
 | Review data | After `done`, and again when a rewritten scoreboard or gold curve is reported, one `PUT` per recording, one at a time, in a slot of its own that does not wait for an upload. The blockers above hold it: a game, pause all, unlinked, too old. One in flight when one comes up is stopped after the grace and is due again. A `429` wait holds it until the time the server named, six hours at most |
 | One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
@@ -920,7 +921,7 @@ event is. The mock transport answers every K1 command from fixtures.
 | `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
 | `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
 | `cloud_get_policy` | The automatic upload policy as stored: trigger, shortest game in seconds, custom games | K2 |
-| `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds. Trigger and filters now; the audio choice (K2-08), the bandwidth cap and the metered choice (K2-09) add fields to the same struct, which the window sends back whole | K2 |
+| `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds and an upload limit outside 1000 to 1000000 kbps. Trigger, filters, the upload limit and the metered choice now; the audio choice (K2-08) adds a field to the same struct, which the window sends back whole. The limit and the metered choice apply to every upload at once; the trigger and filters apply to recordings from now on | K2 |
 
 | Event | When | Phase |
 |---|---|---|
@@ -932,7 +933,7 @@ The token goes in through `cloud_link_with_token` and never comes back out: no
 command or event carries it, and no command logs its arguments. A test pins
 every field of every type that crosses (`CloudStatus`, `CloudPlan`,
 `CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
-`UploadReason`, `CloudPolicy`, `UploadTrigger` and the payload of each event) and fails when one is added.
+`UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice` and the payload of each event) and fails when one is added.
 
 All of these are RPCs to the daemon. The window never links the queue or the
 capture backend.
@@ -945,7 +946,7 @@ capture backend.
   whether a row changed), **`upload_pause_all`**, **`upload_resume_all`**.
 - **`upload_list`** answers one `UploadEntry` per row, with the state, the
   finished bytes, the attempts and the reason the row waits, when it does:
-  `clientTooOld`, `unlinked`, `pausedByUser`, `game`, `notSettled`,
+  `clientTooOld`, `unlinked`, `pausedByUser`, `metered`, `game`, `notSettled`,
   `noDiskSpace`, `backoff` (until), `behind` (the recording), `readOnly` or
   `addressChanged`.
 - **`cloud_delete_vod(recordingId)`** is for a recording whose row is `done` and
@@ -1038,11 +1039,46 @@ Stored in `settings_kv`, as the other preferences are.
 | `cloud.min_duration_s` | `300` | Shortest recording uploaded automatically, in whole seconds | K2 |
 | `cloud.include_custom` | `false` | Whether custom games upload automatically: `true` or `false` | K2 |
 | `cloud.audio` | `mix` | Which audio tracks are uploaded: `mix`, `game`, or `all` | *later* |
-| `cloud.max_upload_kbps` | none | A cap on upload rate; none means unlimited | *later* |
-| `cloud.metered` | `pause` | What to do on a connection Windows marks as metered | *later* |
+| `cloud.max_upload_kbps` | none | A cap on the upload rate, in kilobits a second, 1000 to 1000000 (1 to 1000 Mbit/s); none (no key) means as fast as the connection allows. A value outside that reads as none | K2 |
+| `cloud.metered` | `pause` | What to do on a connection Windows marks as metered: `pause` or `upload` | K2 |
 
 `cloud.api_base` being a setting is deliberate. The recorder is open source and
 someone may point it at their own server.
+
+### The upload cap and metered connections
+
+This is what K2-09 proposes; none of it is measured.
+
+**The cap.** One bucket (`cloud/pace.rs`) is shared by every part sent at once,
+so the limit is for the upload as a whole. A part body is streamed in 64 KiB
+chunks, and each chunk waits for its turn: the bucket answers when the bytes may
+go (`release = max(now, next_free)`, then `next_free = release + bytes / rate`).
+It holds no credit, so idle time earns no burst, and over any window the bytes
+released are at most the rate times the window plus one chunk. The decision is
+pure (the time is an argument) and tested with four simulated parts; the thin
+wrapper reads the clock and sleeps. Only part bodies are paced. API calls and
+review data are not. The cap is on bytes handed to the request body, not on the
+wire, so socket buffers may let the rate you see run above it for a moment.
+A paced part is sent with a fixed `Content-Length`, as an unpaced one is, so the
+store sees the same kind of `PUT`. A part gets the larger of the 30 minute
+timeout and twice the time the cap alone needs for every part in flight
+(`2 x parts at once x part size x 8 / cap`), so a slow cap cannot fail every
+part on every attempt. A cap set or changed applies from the next part to
+start, to every upload, a manual one too. The bounds (1 to 1000 Mbit/s) and the
+window's starting value (10 Mbit/s) are chosen, not measured; the floor keeps
+four 16 MiB parts sharing it, which take about 537 seconds, inside the timeout.
+
+**Metered connections.** `cloud.metered` is `pause` or `upload`. Windows is
+asked through `Windows.Networking.Connectivity`: the internet connection
+profile's cost is metered when its type is `Fixed` or `Variable`, or when it is
+roaming or over its data limit; `Unrestricted` and `Unknown` are not, and no
+profile, or any error, is not metered. Off Windows a connection is never
+metered. The queue reads this on every pass, and `NetworkStatusChanged` makes it
+pass at once; while any upload row is live it also asks again every 60 seconds,
+so a missed event costs at most a minute either way. The change is logged
+("the connection is metered: uploads wait", "the connection is no longer
+metered"). The check compiles only on Windows, and Windows CI and the owner's PC
+are its test.
 
 ### Which audio is uploaded (*later*)
 
@@ -1065,12 +1101,24 @@ Retrying whatever the state, `pausedByUser` or the `paused` state is Paused,
 `uploading` or `completing` with no wait is Uploading, and every other live
 row is Queued. Colours: done and uploading `text-2`, queued, paused and
 retrying `muted`, failed `loss`, storage full `warn`; nothing is in the accent.
-A cancelled row has no badge.
+A wait of `metered` is Paused too, with its own words as the badge's title
+("Paused on a metered connection. It carries on when the connection is not
+metered, or choose to upload on metered connections in Settings → Cloud."),
+not "when you resume". A cancelled row has no badge.
+
+**Settings → Cloud** has a Network card below Automatic upload, while linked,
+which applies to every upload and so is locked only while the policy is unread
+or the daemon is away. "Limit upload speed" is a switch and a whole number of
+Mbit/s from 1 to 1000, sent as kilobits (turning it on starts at 10 Mbit/s);
+under the field it says what the limit is in MB/s, the unit the progress is
+shown in, and a stored limit that is not a whole number of Mbit/s shows rounded
+and is sent back only when the field is edited. "On a metered connection" is
+Pause or Upload.
 
 **The status bar's upload line** (`StatusBar.svelte`, on every view) says one
 thing about the queue, decided by `cloud/line.ts` in this order: not linked,
 failed (a failed row, or one too large for the plan), storage full, paused by
-the user, paused for a game, uploading, retrying, any other wait, and done. A
+the user, paused on a metered connection, paused for a game, uploading, retrying, any other wait, and done. A
 PC that is not linked with no upload rows shows no line. Pressing the line opens
 a short list of the queue with Pause all or Resume all and a way to the Uploads
 view; the buttons read the same flag and the same offline rule as the Uploads

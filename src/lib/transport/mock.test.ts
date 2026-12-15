@@ -189,6 +189,22 @@ describe("the cloud over the mock transport", () => {
     expect((await client.cloud_status()).uploads_paused).toBe(false);
   });
 
+  it("keeps the upload limit and the metered choice, and refuses a limit out of range", async () => {
+    const was = await client.cloud_get_policy();
+    expect(was).toMatchObject({ max_upload_kbps: null, metered: "pause" });
+    for (const bad of [0, 999, 1_000_001, 2500.5]) {
+      await expect(client.cloud_set_policy({ ...was, max_upload_kbps: bad })).rejects.toThrow(
+        "the upload limit must be between 1 and 1000 Mbit/s",
+      );
+    }
+    expect(await client.cloud_get_policy()).toEqual(was);
+    for (const kbps of [1000, 1_000_000]) {
+      const next = { ...was, max_upload_kbps: kbps, metered: "upload" as const };
+      expect(await client.cloud_set_policy(next)).toEqual(next);
+    }
+    expect(await client.cloud_set_policy(was)).toEqual(was);
+  });
+
   it("deletes the cloud copy of a done row only", async () => {
     await expect(client.cloud_delete_vod(14)).rejects.toThrow("has not finished");
     await expect(client.cloud_delete_vod(12345)).rejects.toThrow();

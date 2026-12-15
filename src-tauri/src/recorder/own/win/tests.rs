@@ -15,7 +15,7 @@
 //! **The CI gate step puts the staged ffmpeg on `PATH`**, so `decode` runs
 //! there: every stream of each encoder test's file is decoded, with no error.
 //!
-//! What a hosted runner can run is the encoding half: a WARP device, a
+//! What the gate runs on a hosted runner is the encoding half: a WARP device, a
 //! synthetic frame and **the software H.264 MFT, synchronous**, plus one AAC
 //! MFT per audio track, through the same `output::Output` a recording uses,
 //! into our own MP4 writer (#239). The runner image may not have Media

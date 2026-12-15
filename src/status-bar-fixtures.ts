@@ -137,6 +137,13 @@ const RAW: Record<string, BarFixture> = {
     ],
     cloud: { ...CLOUD_LINKED, uploads_paused: true },
   },
+  "paused-metered": {
+    uploads: [
+      row(13, "queued", { waiting: { kind: "metered" } }),
+      row(5, "queued", { waiting: { kind: "metered" } }),
+    ],
+    cloud: CLOUD_LINKED,
+  },
   hidden: { uploads: [], cloud: CLOUD_UNLINKED },
 };
 

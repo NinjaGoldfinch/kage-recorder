@@ -135,6 +135,22 @@ describe("uploadLine, one case per state", () => {
     });
   });
 
+  it("paused on a metered connection, after a pause by the user", () => {
+    const rows = [
+      row(1, "queued", wait({ kind: "metered" })),
+      row(2, "queued", wait({ kind: "metered" })),
+    ];
+    expect(line(rows)).toMatchObject({
+      kind: "pausedMetered",
+      icon: "pause",
+      lead: "Uploads paused on a metered connection",
+      detail: "2 waiting",
+      action: "manageCloud",
+    });
+    expect(line(rows)?.title).toContain("Settings → Cloud");
+    expect(line(rows, { uploads_paused: true })?.kind).toBe("pausedByUser");
+  });
+
   it("paused for a game, naming the row that has sent the most", () => {
     const l = line([
       row(1, "uploading", { ...wait({ kind: "game" }, "uploading"), bytesSent: 376 * MB }),

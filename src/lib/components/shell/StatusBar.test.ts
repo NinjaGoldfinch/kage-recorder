@@ -137,6 +137,7 @@ describe("the upload line", () => {
     expect(await lead("storage-full")).toContain("Cloud storage full");
     expect(await lead("not-linked")).toContain("This PC is not linked");
     expect(await lead("paused-user")).toBe("Uploads paused 3 waiting");
+    expect(await lead("paused-metered")).toBe("Uploads paused on a metered connection 2 waiting");
   });
 
   it("shows a progress bar and the percent while uploading", async () => {

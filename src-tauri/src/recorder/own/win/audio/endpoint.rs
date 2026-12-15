@@ -2,7 +2,7 @@
 //! Ported from `spikes/p0c-video/src/win/audio.rs`, which captured both on
 //! the box for #8, and whose loopback figures are §16's drift row.
 //!
-//! Two differences from the spike, both:
+//! Two differences from the spike:
 //!
 //! - **No mix format, no resampler.** The spike asked `GetMixFormat` and
 //!   refused a device that was not at 44.1 or 48 kHz. Here the client is

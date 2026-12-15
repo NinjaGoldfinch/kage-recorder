@@ -299,6 +299,7 @@ impl Env {
             now: &*self.now,
             timing: self.timing,
             report: &self.report,
+            pace: Default::default(),
         }
     }
 
@@ -387,6 +388,41 @@ fn create() -> CreateUpload {
 }
 
 // ------------------------------------------------------------------- sending
+
+#[tokio::test]
+async fn a_capped_upload_arrives_whole_with_a_fixed_length_and_no_faster_than_the_cap() {
+    within(async {
+        // 256 KiB in four 64 KiB parts, at 1 Mbit/s (125 000 bytes a second).
+        let env = Env::new(256 * 1024, 64 * 1024).await;
+        let ctx = env.ctx();
+        ctx.pace.set_cap(Some(1000));
+        let started = std::time::Instant::now();
+        assert_eq!(prepare(&ctx, env.id, &create()).await, Outcome::Finished);
+        let took = started.elapsed();
+
+        // Every part is whole: the store's ETag matched each one's MD5.
+        assert_eq!(env.put_numbers(), vec![1, 2, 3, 4]);
+        for put in env.fake.puts() {
+            let n: usize = put
+                .path
+                .split('?')
+                .next()
+                .unwrap()
+                .trim_start_matches("/store/")
+                .parse()
+                .unwrap();
+            assert_eq!(put.body, env.slice(n, 64 * 1024), "part {n}");
+            assert_eq!(put.header("content-length"), Some("65536"));
+            assert_eq!(put.header("transfer-encoding"), None);
+        }
+        assert_eq!(env.parts().len(), 4);
+        // The first chunk goes at once; the rest wait for their share. A lower
+        // bound only, so a slow machine cannot fail it.
+        let least = Duration::from_micros((256 * 1024 - 64 * 1024) * 1_000_000 / 125_000);
+        assert!(took >= least, "{took:?} < {least:?}");
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn parts_go_in_parallel_and_each_carries_its_own_md5() {
@@ -763,7 +799,11 @@ fn inputs(rows: &[plan::Row], now_ms: i64) -> plan::Inputs<'_> {
     plan::Inputs {
         rows,
         phase: None,
-        settings: plan::Settings { paused: false },
+        settings: plan::Settings {
+            paused: false,
+            on_metered: crate::cloud::auto::MeteredChoice::Pause,
+        },
+        metered: false,
         account: plan::AccountState::Linked,
         client_too_old: false,
         free_disk_bytes: u64::MAX,
@@ -1161,6 +1201,7 @@ async fn abort_has_its_own_four_results_and_writes_nothing() {
             now: &*env.now,
             timing: env.timing,
             report: &env.report,
+            pace: Default::default(),
         };
         let calls = env.fake.requests().len();
         assert_eq!(abort(&ctx, env.id).await, AbortResult::NotLinked);
@@ -1182,6 +1223,7 @@ async fn nothing_is_sent_with_no_link() {
             now: &*env.now,
             timing: env.timing,
             report: &env.report,
+            pace: Default::default(),
         };
         assert_eq!(prepare(&ctx, env.id, &create()).await, Outcome::Unlinked);
         assert_eq!(start_over(&ctx, env.id, &create()).await, Outcome::Unlinked);

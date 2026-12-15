@@ -559,6 +559,13 @@ through `Account::send`, so the `401` rule applies, and the object store through
 - **A part is stored as it finishes.** Its ETag, as received, is checked against
   the part's MD5 first. Dropping a run loses only the parts in flight. After the
   first failure no new part starts, and the ones in flight finish.
+- **The upload cap paces part bodies only.** With `cloud.max_upload_kbps` set,
+  a part body is streamed in 64 KiB chunks, each let through one bucket shared
+  by the parts in flight, with a fixed `Content-Length` so the store sees the
+  same `PUT` as an unpaced one. The part timeout is the larger of 30 minutes and
+  twice the time the cap alone needs for every part in flight. API calls and
+  review data are not paced, and a cap set while a part is sending applies from
+  the next part.
 - **What it writes to the row.** Stored parts and the sent byte count; an
   attempt, with the time from `plan::retry_at`, when a run is to be tried again;
   `failed` and `over_quota`, because the plan function has no input for a

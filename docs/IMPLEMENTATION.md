@@ -970,12 +970,12 @@ Read: `docs/cloud.md` ("Settings", "The upload state machine"),
 `src-tauri/src/cloud/transfer/`, `src-tauri/src/cloud/queue/`. After: K2-07.
 Checked by: Windows CI, then the owner's PC.
 
-- [ ] A cap on the upload rate, none by default, holds across every part sent
+- [x] A cap on the upload rate, none by default, holds across every part sent
       at once. The plan proposes how it is measured and tested.
-- [ ] On a connection Windows marks as metered, the queue pauses (the
+- [x] On a connection Windows marks as metered, the queue pauses (the
       default) or carries on, as `cloud.metered` says, and resumes when the
       connection is no longer metered. The reason is shown on the row.
-- [ ] Settings → Cloud sets both, through the command K2-07 added; the
+- [x] Settings → Cloud sets both, through the command K2-07 added; the
       contract is regenerated and the mock transport answers it.
-- [ ] The pull request lists what the owner should try: a cap on a real
+- [x] The pull request lists what the owner should try: a cap on a real
       upload, and a Wi-Fi network marked metered.

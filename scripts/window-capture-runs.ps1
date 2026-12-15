@@ -6,8 +6,8 @@
 .DESCRIPTION
   CI runs this: the `test` job's window step runs it after the gate with
   `-Runs 1`. A person can run it with more runs on a Windows box, to count.
-  Each run is one
-  `cargo test` process, so nothing carries over from one to the next:
+  Each run is one `cargo test` process, so nothing carries over from one to
+  the next:
 
     KAGE_TEST_RECORDING_DIR=<Folder>/run-NN
     cargo test --locked --features devtools --tests own_backend_records_a_window -- --ignored --nocapture

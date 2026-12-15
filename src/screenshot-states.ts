@@ -494,9 +494,54 @@ export const STATES: State[] = [
         trigger: "everything",
         min_duration_s: 300,
         include_custom: true,
+        max_upload_kbps: null,
+        metered: "pause",
       }));
       await refreshCloudPolicy();
       showView("settings");
+      await pause();
+    },
+    // The card is below the fold at the small size: bring it into view.
+    perSize: async () => {
+      await settingsCloudPerSize();
+      const card = [...document.querySelectorAll("#settings-view section.card")].find(
+        (s) => s.querySelector("h3")?.textContent?.trim() === "Automatic upload",
+      );
+      if (!card) throw new Error("no automatic upload card");
+      card.scrollIntoView({ block: "end" });
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("cloud_get_policy");
+      await refreshCloudPolicy();
+      await backToLibrary();
+    },
+  },
+  {
+    // The Network card with a limit on and the upload choice made.
+    ...settings("Cloud"),
+    name: "settings-cloud-network",
+    enter: async () => {
+      overrides.set("cloud_get_policy", () => ({
+        trigger: "off",
+        min_duration_s: 300,
+        include_custom: false,
+        max_upload_kbps: 10000,
+        metered: "upload",
+      }));
+      await refreshCloudPolicy();
+      showView("settings");
+      await pause();
+    },
+    // The card is further below the fold than Automatic upload at the small
+    // size: bring it into view.
+    perSize: async () => {
+      await settingsCloudPerSize();
+      const card = [...document.querySelectorAll("#settings-view section.card")].find(
+        (s) => s.querySelector("h3")?.textContent?.trim() === "Network",
+      );
+      if (!card) throw new Error("no network card");
+      card.scrollIntoView({ block: "end" });
       await pause();
     },
     leave: async () => {
@@ -601,6 +646,7 @@ export const STATES: State[] = [
   barState("storage-full"),
   barState("not-linked"),
   barState("paused-user"),
+  barState("paused-metered"),
   barState("hidden"),
   {
     // The mock's own queue, with the popover open over the library.

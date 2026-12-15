@@ -119,7 +119,18 @@ min_duration_s: number,
 /**
  * Whether custom games may be uploaded automatically.
  */
-include_custom: boolean, };
+include_custom: boolean, 
+/**
+ * The most an upload sends, in kilobits a second; none sends as fast as
+ * the connection allows. It applies to every upload, manual included.
+ */
+max_upload_kbps: number | null, 
+/**
+ * What to do on a metered connection.
+ */
+metered: MeteredChoice, };
+
+export type MeteredChoice = "pause" | "upload";
 
 export type UploadTrigger = "off" | "pinned" | "ranked" | "everything";
 
@@ -133,7 +144,7 @@ bytesSent: number, attempts: number, nextAttemptAt: number | null,
  */
 lastError: string | null, waiting: UploadWait | null, };
 
-export type UploadWait = { "kind": "clientTooOld" } | { "kind": "unlinked" } | { "kind": "pausedByUser" } | { "kind": "game" } | { "kind": "notSettled" } | { "kind": "noDiskSpace" } | { "kind": "backoff", until: number, } | { "kind": "behind", recordingId: number, } | { "kind": "readOnly" } | { "kind": "addressChanged" };
+export type UploadWait = { "kind": "clientTooOld" } | { "kind": "unlinked" } | { "kind": "pausedByUser" } | { "kind": "metered" } | { "kind": "game" } | { "kind": "notSettled" } | { "kind": "noDiskSpace" } | { "kind": "backoff", until: number, } | { "kind": "behind", recordingId: number, } | { "kind": "readOnly" } | { "kind": "addressChanged" };
 
 export type Event = { "type": "stateChanged", state: GameState, 
 /**

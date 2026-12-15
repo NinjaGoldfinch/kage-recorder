@@ -18,7 +18,7 @@ use md5::{Digest, Md5};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 const TOKEN: &str = "kgd_queue_test_token";
 const NOW: i64 = 1_700_000_000_000;
@@ -211,6 +211,8 @@ struct Env {
     fake: Fake,
     knobs: Arc<Mutex<Knobs>>,
     clock: Arc<AtomicI64>,
+    /// What the connection probe answers.
+    metered: Arc<AtomicBool>,
     dir: PathBuf,
     /// The first recording, queued by `enqueue`.
     id: i64,
@@ -235,6 +237,7 @@ fn timing(start_grace: Duration) -> Timing {
         stop_grace: Duration::from_millis(400),
         start_grace,
         sync_every: Duration::from_secs(30 * 60),
+        metered_every: Duration::from_secs(60),
         transfer: TransferTiming {
             part_timeout: Duration::from_secs(10),
             url_margin_ms: 5 * 60 * 1000,
@@ -313,6 +316,7 @@ impl Env {
             fake,
             knobs,
             clock,
+            metered: Arc::new(AtomicBool::new(false)),
             dir,
             id: 0,
             handle: Handle {
@@ -349,6 +353,7 @@ impl Env {
 
     fn start(&mut self) {
         let clock = Arc::clone(&self.clock);
+        let metered = Arc::clone(&self.metered);
         let (handle, task) = spawn(
             Arc::clone(&self.db),
             Arc::clone(&self.account),
@@ -357,6 +362,7 @@ impl Env {
             Arc::new(move || clock.load(Ordering::SeqCst)),
             self.timing,
             Arc::clone(&self.report),
+            Arc::new(move || metered.load(Ordering::SeqCst)),
         );
         self.handle = handle;
         self.task = task;
@@ -1224,6 +1230,7 @@ fn policy(trigger: crate::cloud::auto::UploadTrigger) -> crate::cloud::auto::Clo
         trigger,
         min_duration_s: 300,
         include_custom: false,
+        ..Default::default()
     }
 }
 
@@ -1720,5 +1727,6 @@ async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
 }
 
 mod events;
+mod metered;
 mod preflight;
 mod syncing;

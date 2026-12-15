@@ -285,18 +285,31 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
         format!("{} and {}", earlier.join(", "), span(last))
     };
     let back = last.back.map(at);
-    let how = match (last.at_start, &back, last.stand_in) {
-        (true, Some(back), false) => {
-            format!(
-                "its device was not connected when the recording started, and was captured from {back}"
-            )
+    // "Not connected" is a chosen microphone with nothing to use. A device
+    // that was only resetting as the recording started was there, and not
+    // ready.
+    let state = |o: &Outage| {
+        if o.reason.contains(NOT_CONNECTED) {
+            "connected"
+        } else {
+            "ready"
         }
+    };
+    let how = match (last.at_start, &back, last.stand_in) {
+        (true, Some(back), false) => format!(
+            "its device was not {} when the recording started, and was captured from {back}",
+            state(last)
+        ),
         (true, Some(back), true) => format!(
-            "its device was not connected when the recording started, and Windows default was \
-             captured in its place from {back}"
+            "its device was not {} when the recording started, and Windows default was captured \
+             in its place from {back}",
+            state(last)
         ),
         (true, None, _) => {
-            "its device was not connected when the recording started, and never was".to_string()
+            format!(
+                "its device was not {} when the recording started, and never was",
+                state(last)
+            )
         }
         (false, Some(back), true) => {
             format!(
@@ -309,12 +322,13 @@ pub fn outages(name: &str, outages: &[Outage], origin: i64) -> Option<CapturePro
         (false, None, _) => "its device went away and did not come back".to_string(),
     };
     // An earlier outage that began at the start is not the last one's story.
-    let began_absent = !last.at_start && earlier.iter().any(|o| o.at_start);
-    let also = if began_absent {
-        "; it was also not connected when the recording started"
-    } else {
-        ""
-    };
+    let began = earlier
+        .iter()
+        .find(|o| o.at_start)
+        .filter(|_| !last.at_start);
+    let also = began.map_or(String::new(), |o| {
+        format!("; it was also not {} when the recording started", state(o))
+    });
     let reason = format!("silent {spans}: {how}{also} ({})", last.reason);
     Some(
         if last.at_start && name == "microphone" && last.reason.contains(NOT_CONNECTED) {
@@ -669,10 +683,39 @@ mod tests {
             at_start: true,
             ..outage(-1, Some(2), INVALIDATED)
         };
-        let Some(problem) = outages("microphone", &[reset], ORIGIN) else {
+        let Some(problem) = outages("microphone", &[reset.clone()], ORIGIN) else {
             panic!()
         };
         assert_eq!(problem.explained().and_then(|e| e.fix.as_deref()), None);
+        // It was there and resetting: "not ready", never "not connected".
+        assert!(
+            problem
+                .reason()
+                .contains("was not ready when the recording started"),
+            "{}",
+            problem.reason()
+        );
+        assert!(
+            !problem.reason().contains("not connected"),
+            "{}",
+            problem.reason()
+        );
+        let then_lost = [reset, outage(20, Some(30), INVALIDATED)];
+        let Some(problem) = outages("desktop", &then_lost, ORIGIN) else {
+            panic!()
+        };
+        assert!(
+            problem
+                .reason()
+                .contains("also not ready when the recording started"),
+            "{}",
+            problem.reason()
+        );
+        assert!(
+            !problem.reason().contains("not connected"),
+            "{}",
+            problem.reason()
+        );
     }
 
     #[test]

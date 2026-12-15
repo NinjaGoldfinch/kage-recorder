@@ -24,6 +24,7 @@
 //! old leave the row alone and record no attempt.
 
 use super::account::{Account, ApiError, check_store_url};
+use super::pace::{self, Pace};
 use super::plan;
 use super::report::Report;
 use crate::db::{Db, DbError, UploadPart, UploadRow, UploadState};
@@ -35,6 +36,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -88,6 +90,9 @@ pub struct Ctx<'a> {
     pub timing: Timing,
     /// Told after every row write that changes what a client shows.
     pub report: &'a Report,
+    /// The upload speed limit, shared by every part sent at once. Part bodies
+    /// only: API calls are not paced.
+    pub pace: Arc<Pace>,
 }
 
 /// What `POST /v1/uploads` takes beyond `clientVodId` and `sizeBytes`, which
@@ -797,7 +802,9 @@ impl<'a, 'c> Work<'a, 'c> {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                let result = self.send_part(number, missing, urls, run).await;
+                let result = self
+                    .send_part(number, missing, urls, run, concurrency)
+                    .await;
                 if result.is_err() {
                     stop.store(true, Ordering::SeqCst);
                 }
@@ -830,6 +837,7 @@ impl<'a, 'c> Work<'a, 'c> {
         missing: &[u32],
         urls: &tokio::sync::Mutex<Urls>,
         run: Run,
+        concurrency: usize,
     ) -> Result<(), Fail> {
         let url = self.url_for(number, missing, urls, run).await?;
         let data = load_part(
@@ -839,6 +847,8 @@ impl<'a, 'c> Work<'a, 'c> {
         )
         .await?;
         let expected = format!("\"{}\"", data.md5_hex);
+        // A limit set while a part is sending applies from the next part.
+        let cap = self.ctx.pace.cap();
         let answer = self
             .ctx
             .account
@@ -846,7 +856,13 @@ impl<'a, 'c> Work<'a, 'c> {
                 &url,
                 data.bytes,
                 &data.md5_b64,
-                self.ctx.timing.part_timeout,
+                pace::part_timeout(
+                    self.ctx.timing.part_timeout,
+                    cap,
+                    concurrency,
+                    self.geometry.len(number),
+                ),
+                cap.map(|_| self.ctx.pace.clone()),
             )
             .await
             .map_err(|e| retry(format!("part {number}: {e}")))?;

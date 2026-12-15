@@ -983,6 +983,7 @@ fn env() -> Env {
         Arc::new(|| 1_700_000_000_000),
         timing,
         report,
+        Arc::new(|| false),
     );
     std::mem::forget(task);
     assert!(ctx.uploads.set(handle).is_ok());

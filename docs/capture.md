@@ -188,8 +188,8 @@ source's packets on the video's clock with its own `clock::Aligner`
 The other three kinds of source are mixed:
 
 - **The microphone and the desktop come from their WASAPI endpoints**, The microphone is `eCapture`, and "Windows
-  default" is `eCommunications`, exactly as the picker resolves it; a chosen microphone is opened by the
-  endpoint id the picker stored, through `GetDevice`. The desktop is the
+  default" is `eCommunications`, exactly as the picker resolves it; a chosen microphone is resolved from the
+  endpoint id the picker stored, starting with `GetDevice` ([A chosen microphone](#a-chosen-microphone)). The desktop is the
   default output in loopback, with a silent keep-alive stream so a
   quiet machine still delivers packets. Both are initialised with
   `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY`
@@ -219,7 +219,7 @@ Every packet is placed by its QPC stamp, the clock the video's ticks are laid on
 
 ## Capture problems
 
-A source that fails to open or dies part-way is told to the user, and a source that was never there is not ([0011](decisions/0011-failure-shown-absence-not.md)). The classification is `own::problem`, pure and tested; `own::problem::explain` recognises failures that are not bugs by their HRESULT (`AUDCLNT_E_DEVICE_INVALIDATED` on any source, `E_ACCESSDENIED` on the microphone only) and words them plainly. A device that comes back mid-recording is reattached by the recovery Microsoft documents, and the gap is still reported. What the user is shown, and where, is in [recording-pipeline.md](recording-pipeline.md#what-the-recording-lost-and-who-is-told).
+A source that fails to open or dies part-way is told to the user, and a source that was never there is not ([0011](decisions/0011-failure-shown-absence-not.md)). A chosen microphone is the exception: it is found again, stood in for or waited for, and the last two are told ([0029](decisions/0029-chosen-microphone-found-stood-in-or-waited-for.md)). The classification is `own::problem`, pure and tested; `own::problem::explain` recognises failures that are not bugs by their HRESULT (`AUDCLNT_E_DEVICE_INVALIDATED` on any source, `E_ACCESSDENIED` on the microphone only) and words them plainly. A device that comes back mid-recording is reattached by the recovery Microsoft documents, and the gap is still reported. What the user is shown, and where, is in [recording-pipeline.md](recording-pipeline.md#what-the-recording-lost-and-who-is-told).
 
 ## A chosen microphone
 
@@ -370,9 +370,10 @@ ffmpeg that the gate step puts on `PATH`. The window test,
 `test` job runs it in a step after the gate, through
 `scripts/window-capture-runs.ps1`, with the software encoder forced
 ([ci-and-releases.md](ci-and-releases.md#the-window-test-runs-in-ci)). On the
-runner the backend comes up on the Basic Render Driver without video support
-and converts on the CPU. The test never changes its window's size, so it shows
-the CPU conversion on the backend's own device and does not show the crop.
+runner the backend comes up on a Basic Render Driver device made without asking
+for video support, and converts on the CPU. The test never changes its window's
+size, so it shows the CPU conversion on the backend's own device and does not
+show the crop.
 The asynchronous hardware path cannot run on a runner; its test is `#[ignore]`d
 and runs on the box.
 

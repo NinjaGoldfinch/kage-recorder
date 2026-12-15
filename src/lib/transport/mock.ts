@@ -703,7 +703,13 @@ export const CLOUD_NO_PLAN: CloudStatus = {
 };
 
 let cloudAccount: CloudStatus = { ...CLOUD_LINKED };
-let cloudPolicy: CloudPolicy = { trigger: "off", min_duration_s: 300, include_custom: false };
+let cloudPolicy: CloudPolicy = {
+  trigger: "off",
+  min_duration_s: 300,
+  include_custom: false,
+  max_upload_kbps: null,
+  metered: "pause",
+};
 
 function upload(
   recordingId: number,
@@ -813,6 +819,10 @@ function cloudMock(
       }
       if (next.min_duration_s > 3600) {
         throw new Error("the shortest game can be at most 60 minutes");
+      }
+      const cap = next.max_upload_kbps;
+      if (cap !== null && (!Number.isInteger(cap) || cap < 1000 || cap > 1_000_000)) {
+        throw new Error("the upload limit must be between 1 and 1000 Mbit/s");
       }
       cloudPolicy = { ...next };
       return { value: { ...cloudPolicy } };

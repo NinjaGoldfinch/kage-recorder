@@ -101,7 +101,7 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: false,
-    description: "The automatic upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds and whether custom games count. Off, 300 and false until set. It applies only to recordings that settle, or are pinned, from now on.",
+    description: "The upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds, whether custom games count, the upload speed limit in kilobits a second (`max_upload_kbps`, none until set) and what to do on a metered connection (`metered`: `pause` or `upload`). Off, 300, false, none and pause until set. The first three apply only to recordings that settle, or are pinned, from now on; the limit and the metered choice apply to every upload, a manual one too.",
     args: [],
   },
   {
@@ -110,9 +110,9 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: true,
-    description: "Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds. It applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. The Practice Tool is never queued by it.",
+    description: "Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds, and a speed limit outside 1000 to 1000000 kilobits a second (1 to 1000 Mbit/s; none sends as fast as the connection allows). The limit is shared by the parts sent at once, covers part bodies only, and applies from the start of each part, so a part in flight finishes at the old one. `metered` is `pause` (uploads wait while Windows says the connection is metered) or `upload`; both apply to every upload, a manual one too, as soon as they are stored. The automatic part applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. A recording the Live Client named the Practice Tool is never queued by it; one with no live data is held back only as a custom game.",
     args: [
-      { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False}", help: "", optional: false },
+      { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False, 'max_upload_kbps': None, 'metered': 'pause'}", help: "", optional: false },
     ],
   },
   {

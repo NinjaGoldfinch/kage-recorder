@@ -2,7 +2,9 @@
 
 use super::{Db, DbError};
 use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
-use crate::cloud::auto::{CloudPolicy, UploadTrigger};
+use crate::cloud::auto::{
+    CloudPolicy, MAX_UPLOAD_KBPS, MIN_UPLOAD_KBPS, MeteredChoice, UploadTrigger,
+};
 use crate::recorder::audio::AudioPreset;
 use crate::recorder::video::{VIDEO_QUALITY_KEY, VideoQuality};
 use crate::warn;
@@ -35,12 +37,18 @@ pub const CLOUD_POLICY_KEY: &str = "cloud.policy";
 pub const CLOUD_MIN_DURATION_KEY: &str = "cloud.min_duration_s";
 pub const CLOUD_INCLUDE_CUSTOM_KEY: &str = "cloud.include_custom";
 
-/// What the three stored values say. A missing or empty value is its default;
-/// an unrecognised one is its default too, and is named in the warnings.
+pub const CLOUD_MAX_UPLOAD_KBPS_KEY: &str = "cloud.max_upload_kbps";
+pub const CLOUD_METERED_KEY: &str = "cloud.metered";
+
+/// What the stored values say. A missing or empty value is its default; an
+/// unrecognised one (or a cap outside its bounds) is its default too, and is
+/// named in the warnings.
 pub(crate) fn cloud_policy_from(
     trigger: Option<&str>,
     min_duration: Option<&str>,
     include_custom: Option<&str>,
+    max_upload_kbps: Option<&str>,
+    metered: Option<&str>,
 ) -> (CloudPolicy, Vec<String>) {
     let mut warnings = Vec::new();
     let mut policy = CloudPolicy::default();
@@ -63,6 +71,22 @@ pub(crate) fn cloud_policy_from(
             _ => warnings.push(format!(
                 "unrecognised {CLOUD_INCLUDE_CUSTOM_KEY} value: {v}"
             )),
+        }
+    }
+    if let Some(v) = max_upload_kbps.filter(|v| !v.is_empty()) {
+        match v.parse::<u32>() {
+            Ok(n) if (MIN_UPLOAD_KBPS..=MAX_UPLOAD_KBPS).contains(&n) => {
+                policy.max_upload_kbps = Some(n)
+            }
+            _ => warnings.push(format!(
+                "unrecognised {CLOUD_MAX_UPLOAD_KBPS_KEY} value: {v}"
+            )),
+        }
+    }
+    if let Some(v) = metered.filter(|v| !v.is_empty()) {
+        match MeteredChoice::parse(v) {
+            Some(m) => policy.metered = m,
+            None => warnings.push(format!("unrecognised {CLOUD_METERED_KEY} value: {v}")),
         }
     }
     (policy, warnings)
@@ -219,13 +243,20 @@ impl Db {
                 })
                 .optional()?)
         };
-        let (trigger, min, custom) = (
+        let (trigger, min, custom, cap, metered) = (
             read(CLOUD_POLICY_KEY)?,
             read(CLOUD_MIN_DURATION_KEY)?,
             read(CLOUD_INCLUDE_CUSTOM_KEY)?,
+            read(CLOUD_MAX_UPLOAD_KBPS_KEY)?,
+            read(CLOUD_METERED_KEY)?,
         );
-        let (policy, warnings) =
-            cloud_policy_from(trigger.as_deref(), min.as_deref(), custom.as_deref());
+        let (policy, warnings) = cloud_policy_from(
+            trigger.as_deref(),
+            min.as_deref(),
+            custom.as_deref(),
+            cap.as_deref(),
+            metered.as_deref(),
+        );
         for w in warnings {
             warn!("db", "{w}, reading it as its default");
         }
@@ -248,12 +279,29 @@ impl Db {
                 }
                 .to_string(),
             ),
+            (CLOUD_METERED_KEY, policy.metered.as_str().to_string()),
         ] {
             tx.execute(
                 "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![key, value],
             )?;
+        }
+        // No cap is an absent key, so a later read finds the default.
+        match policy.max_upload_kbps {
+            Some(kbps) => {
+                tx.execute(
+                    "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![CLOUD_MAX_UPLOAD_KBPS_KEY, kbps.to_string()],
+                )?;
+            }
+            None => {
+                tx.execute(
+                    "DELETE FROM settings_kv WHERE key = ?1",
+                    params![CLOUD_MAX_UPLOAD_KBPS_KEY],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
