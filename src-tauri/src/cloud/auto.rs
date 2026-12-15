@@ -3,9 +3,10 @@
 //!
 //! [`decide`] reads no clock and does no I/O: the queue gathers the facts and
 //! carries out the answer. A recording is decided once, when it settles or when
-//! it is pinned; nothing is queued for a recording recorded before the policy
-//! was chosen, and a recording that already has an upload row (in any state) is
-//! never queued by the policy, so a cancelled or refused row stays so.
+//! it is pinned. Choosing a policy queues nothing already recorded; under
+//! "pinned only" a later pin queues its recording, whenever it was recorded. A
+//! recording that already has an upload row (in any state) is never queued by
+//! the policy, so a cancelled or refused row stays so.
 
 use crate::lcu::ranked::queue_type_for;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,40 @@ impl UploadTrigger {
     }
 }
 
+/// The slowest and fastest upload limit accepted, in kilobits a second (1 and
+/// 1000 Mbit/s). Chosen, not measured: the floor keeps four 16 MiB parts
+/// sharing it inside the part timeout.
+pub const MIN_UPLOAD_KBPS: u32 = 1_000;
+pub const MAX_UPLOAD_KBPS: u32 = 1_000_000;
+
+/// What the queue does on a connection Windows marks as metered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MeteredChoice {
+    /// Uploads wait until the connection is not metered.
+    #[default]
+    Pause,
+    /// Uploads carry on as if it were not metered.
+    Upload,
+}
+
+impl MeteredChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Upload => "upload",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "pause" => Self::Pause,
+            "upload" => Self::Upload,
+            _ => return None,
+        })
+    }
+}
+
 /// The automatic upload settings. The window sends the whole struct back with
 /// every change, so a field added later travels with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -67,6 +102,11 @@ pub struct CloudPolicy {
     pub min_duration_s: u32,
     /// Whether custom games may be uploaded automatically.
     pub include_custom: bool,
+    /// The most an upload sends, in kilobits a second; none sends as fast as
+    /// the connection allows. It applies to every upload, manual included.
+    pub max_upload_kbps: Option<u32>,
+    /// What to do on a metered connection.
+    pub metered: MeteredChoice,
 }
 
 impl Default for CloudPolicy {
@@ -75,6 +115,8 @@ impl Default for CloudPolicy {
             trigger: UploadTrigger::Off,
             min_duration_s: DEFAULT_MIN_DURATION_S,
             include_custom: false,
+            max_upload_kbps: None,
+            metered: MeteredChoice::Pause,
         }
     }
 }
@@ -87,6 +129,11 @@ impl CloudPolicy {
                 "the shortest game can be at most {} minutes",
                 MAX_MIN_DURATION_S / 60
             ));
+        }
+        if let Some(kbps) = self.max_upload_kbps
+            && !(MIN_UPLOAD_KBPS..=MAX_UPLOAD_KBPS).contains(&kbps)
+        {
+            return Err("the upload limit must be between 1 and 1000 Mbit/s".to_string());
         }
         Ok(())
     }
@@ -169,6 +216,7 @@ mod tests {
             trigger,
             min_duration_s: 300,
             include_custom: false,
+            ..CloudPolicy::default()
         }
     }
 
@@ -421,7 +469,28 @@ mod tests {
         let json = serde_json::to_value(CloudPolicy::default()).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"trigger": "off", "min_duration_s": 300, "include_custom": false})
+            serde_json::json!({"trigger": "off", "min_duration_s": 300, "include_custom": false,
+                "max_upload_kbps": null, "metered": "pause"})
+        );
+        for m in [MeteredChoice::Pause, MeteredChoice::Upload] {
+            assert_eq!(MeteredChoice::parse(m.as_str()), Some(m));
+        }
+        assert_eq!(MeteredChoice::parse("Pause"), None);
+        // The upload limit is none, or 1 to 1000 Mbit/s.
+        let mut p = CloudPolicy::default();
+        for (kbps, ok) in [
+            (0, false),
+            (999, false),
+            (1000, true),
+            (1_000_000, true),
+            (1_000_001, false),
+        ] {
+            p.max_upload_kbps = Some(kbps);
+            assert_eq!(p.validate().is_ok(), ok, "{kbps}");
+        }
+        assert_eq!(
+            p.validate().unwrap_err(),
+            "the upload limit must be between 1 and 1000 Mbit/s"
         );
     }
 }

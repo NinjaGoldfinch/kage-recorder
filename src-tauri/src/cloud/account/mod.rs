@@ -36,14 +36,15 @@ pub mod store;
 #[cfg(target_os = "windows")]
 pub mod credential_manager;
 
+use super::pace::{self, Pace};
 use crate::db::Db;
 use crate::{info, warn};
 use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{DeviceToken, MemoryStore, StoredLink, TokenStore};
 
@@ -595,21 +596,30 @@ impl Account {
     /// nowhere near it: no `Authorization`, no `X-Kage-Client`. The URL must be
     /// `https`, or `http` to this machine, and no redirect is followed. An error
     /// never carries the URL, which holds the store's credentials.
-    /// `Content-Length` is the body's, set by the client.
+    /// `Content-Length` is the body's: set by the client, or, for a body paced
+    /// through `pace`, by us, so the store sees a fixed-length `PUT` and not a
+    /// chunked one.
     pub(crate) async fn put_part(
         &self,
         url: &str,
         body: Vec<u8>,
         content_md5: &str,
         timeout: Duration,
+        pace: Option<(Arc<Pace>, u32)>,
     ) -> Result<PartAnswer, ApiError> {
         check_store_url(url).map_err(ApiError::Local)?;
         let client = self.client()?;
-        let response = client
+        let request = client
             .put(url)
             .header("content-md5", content_md5)
-            .timeout(timeout)
-            .body(body)
+            .timeout(timeout);
+        let request = match pace {
+            None => request.body(body),
+            Some((pace, kbps)) => request
+                .header(reqwest::header::CONTENT_LENGTH, body.len())
+                .body(reqwest::Body::wrap_stream(pace::paced(body, pace, kbps))),
+        };
+        let response = request
             .send()
             .await
             .map_err(|e| ApiError::Network(describe(e)))?;

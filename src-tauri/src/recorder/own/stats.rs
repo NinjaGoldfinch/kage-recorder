@@ -80,7 +80,7 @@ pub fn render_start(
                 Outcome::Opened(what) => format!("{}={what}", s.name),
                 Outcome::Absent(why) => format!("{}=left out ({why})", s.name),
                 Outcome::Failed(why) => format!("{}=failed ({why})", s.name),
-                Outcome::Waiting(who) => format!("{}=waiting for {who}", s.name),
+                Outcome::Waiting(who) => format!("{}={}", s.name, super::mic::waiting(who)),
             })
             .collect();
         each.join(", ")

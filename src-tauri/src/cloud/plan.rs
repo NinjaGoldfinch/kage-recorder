@@ -7,6 +7,10 @@
 //! calls it and does what it says. docs/cloud.md ("The rules `plan::next`
 //! encodes") has the rules and this file has a test case for each.
 //!
+//! A metered connection is an input like the others (`Inputs::metered`, read
+//! by the queue; this file reads no connection): with the choice to pause, it
+//! blocks after a pause by the user and before a game.
+//!
 //! The review data sent after an upload is `done` is planned here too, in a
 //! slot of its own: [`Action::SendReview`] and [`Action::StopReview`]. Which
 //! recordings are due is the queue's, held in memory; a restart forgets them.
@@ -14,6 +18,7 @@
 //! The backoff schedule lives here too, so nothing else decides when to
 //! retry.
 
+use super::auto::MeteredChoice;
 use crate::db::{UploadReason, UploadState};
 use crate::lcu::GameflowPhase;
 use crate::settle;
@@ -79,6 +84,8 @@ pub enum AccountState {
 pub struct Settings {
     /// The user paused every upload.
     pub paused: bool,
+    /// What a metered connection does to the queue.
+    pub on_metered: MeteredChoice,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +95,8 @@ pub struct Inputs<'a> {
     /// which is not `GameflowPhase::None`.
     pub phase: Option<&'a GameflowPhase>,
     pub settings: Settings,
+    /// Windows says the connection is metered. Read by the queue, never here.
+    pub metered: bool,
     pub account: AccountState,
     /// The server refused this build's version.
     pub client_too_old: bool,
@@ -111,6 +120,8 @@ pub enum WaitReason {
     ClientTooOld,
     Unlinked,
     PausedByUser,
+    /// The connection is metered and the person chose to pause on one.
+    Metered,
     Game,
     NotSettled,
     NoDiskSpace,
@@ -239,6 +250,8 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
         Some(WaitReason::Unlinked)
     } else if inputs.settings.paused {
         Some(WaitReason::PausedByUser)
+    } else if inputs.metered && inputs.settings.on_metered == MeteredChoice::Pause {
+        Some(WaitReason::Metered)
     } else if in_game(inputs.phase) {
         Some(WaitReason::Game)
     } else {
@@ -411,6 +424,7 @@ mod tests {
         rows: Vec<Row>,
         phase: Option<GameflowPhase>,
         settings: Settings,
+        metered: bool,
         account: AccountState,
         client_too_old: bool,
         free_disk_bytes: u64,
@@ -425,7 +439,11 @@ mod tests {
             World {
                 rows: Vec::new(),
                 phase: None,
-                settings: Settings { paused: false },
+                settings: Settings {
+                    paused: false,
+                    on_metered: MeteredChoice::Pause,
+                },
+                metered: false,
                 account: AccountState::Linked,
                 client_too_old: false,
                 free_disk_bytes: 1_000,
@@ -443,6 +461,7 @@ mod tests {
                 rows: &self.rows,
                 phase: self.phase.as_ref(),
                 settings: self.settings,
+                metered: self.metered,
                 account: self.account,
                 client_too_old: self.client_too_old,
                 free_disk_bytes: self.free_disk_bytes,
@@ -1058,7 +1077,10 @@ mod tests {
             (
                 "paused by the user comes after",
                 World {
-                    settings: Settings { paused: true },
+                    settings: Settings {
+                        paused: true,
+                        on_metered: MeteredChoice::Pause,
+                    },
                     ..w(vec![row(1)])
                 },
                 vec![wait(1, WaitReason::ClientTooOld)],
@@ -1067,11 +1089,126 @@ mod tests {
         check(vec![(
             "paused by the user",
             World {
-                settings: Settings { paused: true },
+                settings: Settings {
+                    paused: true,
+                    on_metered: MeteredChoice::Pause,
+                },
                 ..world(vec![with_state(1, Uploading), row(2)])
             },
             vec![Action::Pause(1), wait(2, WaitReason::PausedByUser)],
         )]);
+    }
+
+    #[test]
+    fn metered() {
+        let on = |on_metered| World {
+            metered: true,
+            settings: Settings {
+                paused: false,
+                on_metered,
+            },
+            ..World::default()
+        };
+        let pause = || on(MeteredChoice::Pause);
+        check(vec![
+            (
+                "pause choice holds a queued row and stops the one sending",
+                World {
+                    rows: vec![with_state(1, Uploading), row(2)],
+                    in_flight: Some(1),
+                    ..pause()
+                },
+                vec![Action::Pause(1), wait(2, WaitReason::Metered)],
+            ),
+            (
+                "pause choice pauses an uploading row that is not in flight",
+                World {
+                    rows: vec![with_state(1, Uploading), row(2)],
+                    ..pause()
+                },
+                vec![Action::Pause(1), wait(2, WaitReason::Metered)],
+            ),
+            (
+                "the upload choice goes on a metered connection",
+                World {
+                    rows: vec![row(1)],
+                    ..on(MeteredChoice::Upload)
+                },
+                vec![Action::Prepare(1)],
+            ),
+            (
+                "pause choice, not metered, goes",
+                World {
+                    rows: vec![row(1)],
+                    metered: false,
+                    ..pause()
+                },
+                vec![Action::Prepare(1)],
+            ),
+            (
+                "a person's own pause is the stronger reason",
+                World {
+                    rows: vec![row(1)],
+                    settings: Settings {
+                        paused: true,
+                        on_metered: MeteredChoice::Pause,
+                    },
+                    ..pause()
+                },
+                vec![wait(1, WaitReason::PausedByUser)],
+            ),
+            (
+                "metered comes before the game",
+                World {
+                    rows: vec![row(1)],
+                    phase: Some(GameflowPhase::InProgress),
+                    ..pause()
+                },
+                vec![wait(1, WaitReason::Metered)],
+            ),
+            (
+                "unlinked and too old come first",
+                World {
+                    rows: vec![row(1)],
+                    account: AccountState::Unlinked,
+                    ..pause()
+                },
+                vec![wait(1, WaitReason::Unlinked)],
+            ),
+            (
+                "the review is held",
+                World {
+                    reviews_due: vec![7],
+                    ..pause()
+                },
+                vec![],
+            ),
+            (
+                "the review in flight is stopped",
+                World {
+                    review_in_flight: Some(7),
+                    ..pause()
+                },
+                vec![Action::StopReview(7)],
+            ),
+            (
+                "the review is sent when the choice is upload",
+                World {
+                    reviews_due: vec![7],
+                    ..on(MeteredChoice::Upload)
+                },
+                vec![Action::SendReview(7)],
+            ),
+            (
+                "the row resumes once the connection is not metered",
+                World {
+                    rows: vec![with_state(1, Paused)],
+                    metered: false,
+                    ..pause()
+                },
+                vec![Action::Resume(1)],
+            ),
+        ]);
     }
 
     #[test]
@@ -1205,7 +1342,10 @@ mod tests {
                     &[7],
                     None,
                     World {
-                        settings: Settings { paused: true },
+                        settings: Settings {
+                            paused: true,
+                            on_metered: MeteredChoice::Pause,
+                        },
                         ..clear.clone()
                     },
                 ),
@@ -1241,7 +1381,10 @@ mod tests {
                     &[],
                     Some(7),
                     World {
-                        settings: Settings { paused: true },
+                        settings: Settings {
+                            paused: true,
+                            on_metered: MeteredChoice::Pause,
+                        },
                         ..clear.clone()
                     },
                 ),
@@ -1411,7 +1554,13 @@ mod tests {
             for phase in &phases {
                 for unlinked in [false, true] {
                     for too_old in [false, true] {
-                        for paused in [false, true] {
+                        for (paused, metered, on_metered) in [
+                            (false, false, MeteredChoice::Pause),
+                            (true, false, MeteredChoice::Pause),
+                            (false, true, MeteredChoice::Pause),
+                            (false, true, MeteredChoice::Upload),
+                            (true, true, MeteredChoice::Pause),
+                        ] {
                             for in_flight in [None, Some(1), Some(99)] {
                                 for answer in answers {
                                     for settle in settles {
@@ -1434,7 +1583,8 @@ mod tests {
                                                             with_state(3, Done),
                                                         ],
                                                         phase: phase.clone(),
-                                                        settings: Settings { paused },
+                                                        settings: Settings { paused, on_metered },
+                                                        metered,
                                                         account: if unlinked {
                                                             AccountState::Unlinked
                                                         } else {
@@ -1468,6 +1618,7 @@ mod tests {
         let blocked = w.client_too_old
             || w.account == AccountState::Unlinked
             || w.settings.paused
+            || (w.metered && w.settings.on_metered == MeteredChoice::Pause)
             || in_game(w.phase.as_ref());
 
         // At most one action per row, exactly one for a live row that is not

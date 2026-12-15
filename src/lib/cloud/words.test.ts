@@ -81,6 +81,9 @@ describe("waitWords", () => {
     expect(say({ kind: "clientTooOld" })).toContain("too old");
     expect(say({ kind: "unlinked" })).toContain("Settings → Cloud");
     expect(say({ kind: "pausedByUser" })).toBe("Paused. It carries on when you resume.");
+    expect(say({ kind: "metered" })).toBe(
+      "Paused on a metered connection. It carries on when the connection is not metered, or choose to upload on metered connections in Settings → Cloud.",
+    );
     expect(say({ kind: "game" })).toContain("champion select or a game");
     expect(say({ kind: "notSettled" })).toBe(
       "The recording is still being trimmed. It goes once the trim is done.",
@@ -195,6 +198,13 @@ describe("badgeFor", () => {
       "Paused",
     );
     expect(word(entry({ state: "paused", waiting: { kind: "game" } }))?.word).toBe("Paused");
+    // A metered pause was not made by the person: its title says what ends it.
+    for (const state of ["queued", "uploading", "paused"] as const) {
+      const metered = word(entry({ state, waiting: { kind: "metered" } }));
+      expect(metered).toMatchObject({ kind: "paused", word: "Paused", icon: "pause" });
+      expect(metered?.title).toContain("metered connection");
+      expect(metered?.title).not.toContain("when you resume");
+    }
     expect(word(entry({ state: "queued", waiting: { kind: "notSettled" } }))?.word).toBe("Queued");
     expect(word(entry({ state: "preparing" }))?.word).toBe("Queued");
   });

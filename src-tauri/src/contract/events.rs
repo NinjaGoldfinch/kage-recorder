@@ -742,7 +742,16 @@ mod tests {
         );
 
         let policy = serde_json::to_value(crate::cloud::auto::CloudPolicy::default()).unwrap();
-        exact(&policy, &["trigger", "min_duration_s", "include_custom"]);
+        exact(
+            &policy,
+            &[
+                "trigger",
+                "min_duration_s",
+                "include_custom",
+                "max_upload_kbps",
+                "metered",
+            ],
+        );
         for t in [
             crate::cloud::auto::UploadTrigger::Off,
             crate::cloud::auto::UploadTrigger::Pinned,
@@ -750,6 +759,13 @@ mod tests {
             crate::cloud::auto::UploadTrigger::Everything,
         ] {
             assert_eq!(serde_json::to_value(t).unwrap(), t.as_str());
+        }
+        for (m, word) in [
+            (crate::cloud::auto::MeteredChoice::Pause, "pause"),
+            (crate::cloud::auto::MeteredChoice::Upload, "upload"),
+        ] {
+            assert_eq!(serde_json::to_value(m).unwrap(), word);
+            assert_eq!(m.as_str(), word);
         }
 
         let account = serde_json::to_value(Event::CloudAccountChanged { status }).unwrap();
@@ -831,6 +847,7 @@ mod tests {
             (UploadWait::ClientTooOld, json!({"kind": "clientTooOld"})),
             (UploadWait::Unlinked, json!({"kind": "unlinked"})),
             (UploadWait::PausedByUser, json!({"kind": "pausedByUser"})),
+            (UploadWait::Metered, json!({"kind": "metered"})),
             (UploadWait::Game, json!({"kind": "game"})),
             (UploadWait::NotSettled, json!({"kind": "notSettled"})),
             (UploadWait::NoDiskSpace, json!({"kind": "noDiskSpace"})),

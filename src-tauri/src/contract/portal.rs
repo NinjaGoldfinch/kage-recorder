@@ -757,7 +757,7 @@ macro_rules! production_form_table {
         group: "Cloud",
         danger: true,
         args: [
-            { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False}", help: "", optional: false },
+            { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False, 'max_upload_kbps': None, 'metered': 'pause'}", help: "", optional: false },
         ],
     }
     cloud_link_with_token {

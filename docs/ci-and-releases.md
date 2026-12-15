@@ -66,8 +66,9 @@ run; the frame step and the upload still run.
 
 **ffmpeg is staged before the gate and is on `PATH` for two steps only**: the
 gate and the window step. `PATH` is set inside each step, not in
-`$GITHUB_PATH`, and each step fails unless `ffmpeg` resolves to the staged `ffmpeg.exe`, so a missing one
-fails loudly and not as a test's "no ffmpeg on PATH" line. What the later
+`$GITHUB_PATH`, and each step fails unless `ffmpeg` resolves to the staged
+`ffmpeg.exe`, so a missing one fails loudly and not as a test's
+"no ffmpeg on PATH" line. What the later
 steps see is the copy beside the binary: the crate's
 build script (`tauri_build`) copies each file under the `target/ffmpeg`
 resource folder to `target/<profile>/ffmpeg/` when it runs, which is once per
@@ -135,9 +136,10 @@ holds `game-mic.mp4`, `streams.txt` and `frame.png`, and a `window/` folder
 with `runs.md` and `run-01/` (`window.mp4`, `streams.txt`, `frame.png`,
 `test.log` and `worker-devtools.log`), or whichever exist. On a
 pull request `<sha>` is the merge commit GitHub tested, not the head of the
-branch. The frame should show eight vertical colour bars at 320 by 240. The
-gate's own `decode` also decodes every stream of the file, with the same
-ffmpeg.
+branch. The four-track file's frame, the `frame.png` beside `game-mic.mp4`,
+should show eight vertical colour bars at 320 by 240; what the window's frame
+should show is [below](#the-window-test-runs-in-ci). The gate's own `decode`
+also decodes every stream of `game-mic.mp4`, with the same ffmpeg.
 
 The ffmpeg is the one `build` stages, from the same script and pin, under the
 same cache path and key, so a pull request can restore the entry `build` saved

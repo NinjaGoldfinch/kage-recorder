@@ -244,7 +244,13 @@ describe("linked", () => {
   });
 
   describe("automatic upload", () => {
-    const OFF: CloudPolicy = { trigger: "off", min_duration_s: 300, include_custom: false };
+    const OFF: CloudPolicy = {
+      trigger: "off",
+      min_duration_s: 300,
+      include_custom: false,
+      max_upload_kbps: null,
+      metered: "pause",
+    };
     const radio = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
         (b) => b.textContent?.trim() === label,
@@ -283,7 +289,13 @@ describe("linked", () => {
       radio("Ranked").click();
       await settle();
       expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
-        policy: { trigger: "ranked", min_duration_s: 300, include_custom: false },
+        policy: {
+          trigger: "ranked",
+          min_duration_s: 300,
+          include_custom: false,
+          max_upload_kbps: null,
+          metered: "pause",
+        },
       });
       expect(radio("Ranked").getAttribute("aria-checked")).toBe("true");
       expect(minutesField().disabled).toBe(false);
@@ -294,7 +306,13 @@ describe("linked", () => {
       await render(LINKED);
       await change(minutesField(), "10");
       expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
-        policy: { trigger: "everything", min_duration_s: 600, include_custom: false },
+        policy: {
+          trigger: "everything",
+          min_duration_s: 600,
+          include_custom: false,
+          max_upload_kbps: null,
+          metered: "pause",
+        },
       });
     });
 
@@ -318,7 +336,13 @@ describe("linked", () => {
       customSwitch().click();
       await settle();
       expect(calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args).toEqual({
-        policy: { trigger: "pinned", min_duration_s: 300, include_custom: true },
+        policy: {
+          trigger: "pinned",
+          min_duration_s: 300,
+          include_custom: true,
+          max_upload_kbps: null,
+          metered: "pause",
+        },
       });
     });
 
@@ -340,6 +364,114 @@ describe("linked", () => {
       await change(minutesField(), "99");
       expect(calls("cloud_set_policy")).toHaveLength(0);
       expect(minutesField().value).toBe("5");
+    });
+  });
+  describe("network", () => {
+    const POLICY: CloudPolicy = {
+      trigger: "off",
+      min_duration_s: 300,
+      include_custom: false,
+      max_upload_kbps: null,
+      metered: "pause",
+    };
+    const limitSwitch = () =>
+      host.querySelector<HTMLInputElement>(
+        'input[aria-label="Limit upload speed"]',
+      ) as HTMLInputElement;
+    const limitField = () =>
+      host.querySelector<HTMLInputElement>(
+        'input[aria-label="Upload speed limit, in megabits a second"]',
+      ) as HTMLInputElement;
+    const meteredRadio = (label: string) =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>(
+          '[aria-label="On a metered connection"] [role="radio"]',
+        ),
+      ].find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+    const lastPolicy = () => calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args;
+    const change = async (el: HTMLInputElement, value: string) => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    };
+
+    it("shows only while linked", async () => {
+      await render(LINKED);
+      expect(host.textContent).toContain("Limit upload speed");
+      await unmount(instance, { outro: false });
+      host.innerHTML = "";
+      await render(UNLINKED);
+      expect(host.textContent).not.toContain("Limit upload speed");
+    });
+
+    it("starts with no limit and the pause choice", async () => {
+      overrides.set("cloud_get_policy", () => POLICY);
+      await render(LINKED);
+      expect(limitSwitch().checked).toBe(false);
+      expect(limitField().disabled).toBe(true);
+      expect(meteredRadio("Pause").getAttribute("aria-checked")).toBe("true");
+      expect(host.textContent).not.toContain("About");
+    });
+
+    it("turns the limit on at 10 Mbit/s, sent as kilobits, and says it in MB/s", async () => {
+      overrides.set("cloud_get_policy", () => POLICY);
+      await render(LINKED);
+      limitSwitch().click();
+      await settle();
+      expect(lastPolicy()).toEqual({ policy: { ...POLICY, max_upload_kbps: 10000 } });
+      expect(limitField().value).toBe("10");
+      expect(host.textContent).toContain("About 1.2 MB/s");
+    });
+
+    it("sends a new limit in whole Mbit/s as kilobits", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...POLICY, max_upload_kbps: 10000 }));
+      await render(LINKED);
+      await change(limitField(), "2");
+      expect(lastPolicy()).toEqual({ policy: { ...POLICY, max_upload_kbps: 2000 } });
+    });
+
+    it("turns the limit off by sending none", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...POLICY, max_upload_kbps: 10000 }));
+      await render(LINKED);
+      limitSwitch().click();
+      await settle();
+      expect(lastPolicy()).toEqual({ policy: POLICY });
+    });
+
+    it("reverts a limit that is not a whole number from 1 to 1000", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...POLICY, max_upload_kbps: 10000 }));
+      await render(LINKED);
+      for (const bad of ["0", "1001", "2.5", ""]) {
+        await change(limitField(), bad);
+        expect(limitField().value).toBe("10");
+      }
+      expect(calls("cloud_set_policy")).toHaveLength(0);
+    });
+
+    it("shows a stored limit that is not whole rounded and sends nothing until it is changed", async () => {
+      overrides.set("cloud_get_policy", () => ({ ...POLICY, max_upload_kbps: 2500 }));
+      await render(LINKED);
+      expect(limitField().value).toBe("3");
+      await change(limitField(), "3");
+      expect(calls("cloud_set_policy")).toHaveLength(0);
+      // 2500 kilobits is 312 500 bytes a second, about 0.3 MB/s, as stored.
+      expect(host.textContent).toContain("About 0.3 MB/s");
+    });
+
+    it("sends the metered choice with the rest of the struct", async () => {
+      overrides.set("cloud_get_policy", () => POLICY);
+      await render(LINKED);
+      meteredRadio("Upload").click();
+      await settle();
+      expect(lastPolicy()).toEqual({ policy: { ...POLICY, metered: "upload" } });
+      expect(meteredRadio("Upload").getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("works whatever the automatic upload policy is", async () => {
+      overrides.set("cloud_get_policy", () => POLICY);
+      await render(LINKED);
+      expect(limitSwitch().disabled).toBe(false);
+      expect(meteredRadio("Upload").disabled).toBe(false);
     });
   });
 });

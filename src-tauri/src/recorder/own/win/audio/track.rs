@@ -4,7 +4,7 @@
 //! these and calls it on each pass of its loop; the decisions are all in
 //! `own::mix`, `own::feed` and `own::plan`, which are tested on any host.
 //!
-//! **Each source is captured once and fed to every track that sums it**
+//! **Each source is captured once and fed to every track that sums it.**
 //! Game + mic + Discord opens three sources and mixes four tracks:
 //! track 0 sums all three, and each stem is one of them alone
 //! (`own::mix::TrackMix`).
@@ -382,8 +382,8 @@ impl AudioTracks {
     }
 
     /// Captures the game's audio from the process that owns `hwnd`, a game
-    /// window the session has just attached to after losing the last one
-    /// before it. Returns what happened, for the log, or `None` when there is
+    /// window the session has just attached to after losing the last one.
+    /// Returns what happened, for the log, or `None` when there is
     /// nothing to do: no game source opened at start (so the file has no
     /// place for one), or it already captures that process.
     ///

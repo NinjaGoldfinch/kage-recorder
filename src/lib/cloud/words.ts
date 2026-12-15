@@ -54,6 +54,8 @@ export function waitWords(
       return "This PC is not linked. Link it in Settings → Cloud and it carries on.";
     case "pausedByUser":
       return "Paused. It carries on when you resume.";
+    case "metered":
+      return "Paused on a metered connection. It carries on when the connection is not metered, or choose to upload on metered connections in Settings → Cloud.";
     case "game":
       return "League is in champion select or a game. It goes after the end-of-game screen.";
     case "notSettled":
@@ -195,6 +197,16 @@ export function badgeFor(
       icon: "rotate-cw",
       tone: "text-muted",
       title: "The last attempt did not go through. Kage tries again by itself.",
+    };
+  }
+  if (entry.waiting?.kind === "metered") {
+    return {
+      ...base,
+      kind: "paused",
+      word: "Paused",
+      icon: "pause",
+      tone: "text-muted",
+      title: waitWords(entry.waiting, entry, { clock: () => "" }),
     };
   }
   if (kind === "pausedByUser" || entry.state === "paused") {

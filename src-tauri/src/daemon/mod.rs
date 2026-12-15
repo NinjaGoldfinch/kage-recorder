@@ -885,7 +885,15 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                     }
                 })
             })),
+            Arc::new(crate::cloud::metered::connection_is_metered),
         );
+        // Windows says when the network changes; the queue also asks again
+        // every minute while an upload is live. The guard lives as long as the
+        // daemon.
+        let network = handle.clone();
+        Box::leak(Box::new(crate::cloud::metered::watch(move || {
+            network.network_changed()
+        })));
         let heard = handle.clone();
         events.set_tap(Box::new(move |event| heard.on_event(event)));
         // A rewritten scoreboard or gold curve of an uploaded recording is

@@ -30,6 +30,7 @@ export type LineKind =
   | "failed"
   | "storageFull"
   | "pausedByUser"
+  | "pausedMetered"
   | "pausedForGame"
   | "uploading"
   | "retrying"
@@ -180,6 +181,21 @@ export function uploadLine(input: LineInput): UploadLine | null {
       lead: "Uploads paused",
       detail: live.length > 0 ? `${live.length} waiting` : null,
       action: "resume",
+    };
+  }
+
+  // 4b. Paused on a metered connection.
+  const meteredRows = live.filter((e) => e.waiting?.kind === "metered");
+  if (meteredRows.length > 0) {
+    return {
+      ...base,
+      kind: "pausedMetered",
+      icon: "pause",
+      tone: "text-text",
+      lead: "Uploads paused on a metered connection",
+      detail: `${live.length} waiting`,
+      title: waitWords({ kind: "metered" }, meteredRows[0], { clock }),
+      action: "manageCloud",
     };
   }
 

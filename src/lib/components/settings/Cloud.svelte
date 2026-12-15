@@ -12,8 +12,8 @@
 
 <script lang="ts">
 import { formatBytes } from "../../../format";
-import { planName, storageWords } from "../../cloud/words";
-import type { UploadTrigger } from "../../contract/types";
+import { planName, rateText, storageWords } from "../../cloud/words";
+import type { MeteredChoice, UploadTrigger } from "../../contract/types";
 import {
   clearLinkError,
   linkCloud,
@@ -39,6 +39,14 @@ const TRIGGERS: { value: UploadTrigger; label: string }[] = [
   { value: "everything", label: "Everything" },
 ];
 
+const METERED: { value: MeteredChoice; label: string }[] = [
+  { value: "pause", label: "Pause" },
+  { value: "upload", label: "Upload" },
+];
+
+// What turning the limit on starts at. A chosen value, not a measurement.
+const DEFAULT_LIMIT_MBIT = 10;
+
 const policy = $derived(uploads.policy);
 // The controls wait for the daemon's answer, and while it is away.
 const policyLocked = $derived(policy === null || uploads.offline);
@@ -46,6 +54,38 @@ const filtersLocked = $derived(policyLocked || policy?.trigger === "off");
 // Shown in whole minutes. A stored value that is not one (the portal can write
 // 90 s) shows rounded, and is sent back only when the person changes the field.
 const minutes = $derived(policy ? Math.round(policy.min_duration_s / 60) : 0);
+
+// The limit is stored in kilobits a second and shown in whole Mbit/s. A stored
+// value that is not one (the portal can write any) shows rounded, and is sent
+// back only when the person changes the field.
+const limitMbit = $derived(
+  policy?.max_upload_kbps != null ? Math.round(policy.max_upload_kbps / 1000) : null,
+);
+// The same MB/s as the progress the person watches: kilobits to bytes, times 125.
+const limitRate = $derived(
+  policy?.max_upload_kbps != null ? rateText(policy.max_upload_kbps * 125) : null,
+);
+
+function setLimit(mbit: number | null) {
+  if (!policy) return;
+  void setCloudPolicy({ ...policy, max_upload_kbps: mbit === null ? null : mbit * 1000 });
+}
+
+function commitLimit(e: Event) {
+  const input = e.currentTarget as HTMLInputElement;
+  const value = input.valueAsNumber;
+  if (!policy || !Number.isInteger(value) || value < 1 || value > 1000) {
+    input.value = String(limitMbit ?? "");
+    return;
+  }
+  if (value === limitMbit) return;
+  setLimit(value);
+}
+
+function chooseMetered(metered: MeteredChoice) {
+  if (!policy || metered === policy.metered) return;
+  void setCloudPolicy({ ...policy, metered });
+}
 
 function chooseTrigger(trigger: UploadTrigger) {
   if (!policy || trigger === policy.trigger) return;
@@ -153,7 +193,7 @@ $effect(() => () => clearTimeout(armTimer));
     <SettingsSection title="Automatic upload">
       <SettingRow
         label="Upload automatically"
-        hint="Applies to recordings that finish, or that you pin, from now on. Nothing already recorded is queued. The Upload button always works."
+        hint="Applies to recordings that finish, or that you pin, from now on. Turning it on queues nothing already recorded. The Upload button always works."
       >
         <div class="segmented" role="radiogroup" aria-label="Upload automatically">
           {#each TRIGGERS as t (t.value)}
@@ -187,7 +227,7 @@ $effect(() => () => clearTimeout(armTimer));
           <span class="text-sm text-muted">min</span>
         </div>
       </SettingRow>
-      <SettingRow label="Custom games" hint="The Practice Tool is never uploaded automatically.">
+      <SettingRow label="Custom games" hint="While this is off, the Practice Tool is never uploaded automatically.">
         <input
           type="checkbox"
           role="switch"
@@ -199,6 +239,59 @@ $effect(() => () => clearTimeout(armTimer));
             if (policy) void setCloudPolicy({ ...policy, include_custom: (e.currentTarget as HTMLInputElement).checked });
           }}
         />
+      </SettingRow>
+    </SettingsSection>
+
+    <SettingsSection title="Network">
+      <SettingRow
+        label="Limit upload speed"
+        hint="Applies to every upload, from its next part. Off sends as fast as the connection allows."
+      >
+        <div class="flex flex-col items-end gap-1">
+          <div class="flex items-center gap-2">
+            <input
+              type="checkbox"
+              role="switch"
+              class="switch"
+              aria-label="Limit upload speed"
+              checked={limitMbit !== null}
+              disabled={policyLocked}
+              onchange={(e) => setLimit((e.currentTarget as HTMLInputElement).checked ? DEFAULT_LIMIT_MBIT : null)}
+            />
+            <input
+              type="number"
+              class="control h-8 w-20 px-2 text-sm tabular-nums"
+              aria-label="Upload speed limit, in megabits a second"
+              min="1"
+              max="1000"
+              step="1"
+              value={limitMbit ?? ""}
+              disabled={policyLocked || limitMbit === null}
+              onchange={commitLimit}
+            />
+            <span class="text-sm text-muted">Mbit/s</span>
+          </div>
+          {#if limitRate}
+            <span class="text-sm text-muted tabular-nums">About {limitRate}</span>
+          {/if}
+        </div>
+      </SettingRow>
+      <SettingRow
+        label="On a metered connection"
+        hint="Windows marks some connections as metered, such as a phone hotspot. Paused uploads carry on once the connection is not metered."
+      >
+        <div class="segmented" role="radiogroup" aria-label="On a metered connection">
+          {#each METERED as m (m.value)}
+            <button
+              type="button"
+              role="radio"
+              class="btn h-7 px-3 font-normal {policy?.metered === m.value ? 'btn-secondary' : 'btn-ghost'}"
+              aria-checked={policy?.metered === m.value}
+              disabled={policyLocked}
+              onclick={() => chooseMetered(m.value)}>{m.label}</button
+            >
+          {/each}
+        </div>
       </SettingRow>
     </SettingsSection>
 {:else}

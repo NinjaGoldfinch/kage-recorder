@@ -209,10 +209,11 @@ impl AudioPreset {
     /// The same preset with the microphone's name and container set from the
     /// daemon's own lookup of its id, never from what the window sent.
     ///
-    /// If the lookup failed (`looked_up` is `None`, or names another id) and
-    /// `previous` saved the same microphone id, what was saved is kept: saving
-    /// the preset while the microphone is unplugged must not erase it. Any
-    /// other case leaves the name and container empty. A preset without a
+    /// Whatever the lookup could not read (all of it when `looked_up` is `None`
+    /// or names another id; one field when an endpoint that is not active
+    /// keeps its property store shut) is kept from `previous`, if that saved
+    /// the same microphone id: saving the preset while the microphone is
+    /// unplugged must not erase it. Any other case leaves it empty. A preset without a
     /// microphone is returned as it is.
     pub fn remember_mic(
         self,
@@ -222,14 +223,16 @@ impl AudioPreset {
         let Some((Some(id), ..)) = self.mic() else {
             return self.without_mic_details();
         };
+        let (kept_name, kept_container) = match previous.mic() {
+            Some((Some(old), name, container)) if old == id => (name.clone(), container.clone()),
+            _ => (None, None),
+        };
         let (name, container) = match looked_up.filter(|found| &found.id == id) {
-            Some(found) => (found.name, found.container_id),
-            None => match previous.mic() {
-                Some((Some(old), name, container)) if old == id => {
-                    (name.clone(), container.clone())
-                }
-                _ => (None, None),
-            },
+            Some(found) => (
+                found.name.or(kept_name),
+                found.container_id.or(kept_container),
+            ),
+            None => (kept_name, kept_container),
         };
         self.with_mic_details(name, container)
     }
@@ -675,6 +678,22 @@ mod tests {
             saved(&discord),
             (Some("id"), Some("Blue Yeti"), Some("{c1}"))
         );
+        // The endpoint was found but its property store stayed shut, as it
+        // may for one that is not active: each field it could not read is kept.
+        let unread = MicIdentity {
+            id: "id".into(),
+            name: None,
+            container_id: None,
+        };
+        let shut = mic("id").remember_mic(Some(unread), &previous);
+        assert_eq!(saved(&shut), (Some("id"), Some("Blue Yeti"), Some("{c1}")));
+        let renamed = MicIdentity {
+            id: "id".into(),
+            name: Some("Yeti X".into()),
+            container_id: None,
+        };
+        let half = mic("id").remember_mic(Some(renamed), &previous);
+        assert_eq!(saved(&half), (Some("id"), Some("Yeti X"), Some("{c1}")));
         // Another microphone does not inherit them.
         let other = mic("other").remember_mic(None, &previous);
         assert_eq!(saved(&other), (Some("other"), None, None));

@@ -541,6 +541,7 @@ impl Env {
             now: &now,
             timing: Timing::default(),
             report: &Report::silent(),
+            pace: Default::default(),
         };
         fetch(&ctx).await
     }

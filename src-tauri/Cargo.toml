@@ -129,7 +129,10 @@ log = { version = "0.4", features = ["std"] }
 # the stop has to be graceful — an in-flight recording is finalized rather than
 # dropped, which is the difference between a library row and an orphan file.
 tokio = { version = "1", features = ["time", "sync", "macros", "rt", "rt-multi-thread", "net", "io-util", "signal"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+# `stream`: a part's body is streamed through the upload cap
+# (`cloud/account/mod.rs`, `cloud/pace.rs`). Tauri and its updater already
+# enable it, so it adds no crate.
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "stream"] }
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 native-tls = "0.2"
 futures-util = "0.3"
@@ -268,6 +271,9 @@ windows = { version = "0.62", features = [
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
     "Foundation",
+    # Whether the connection is metered, and the change event
+    # (`cloud/metered.rs`).
+    "Networking_Connectivity",
     # `ApiInformation`, to ask whether the border can be turned off (#219).
     "Foundation_Metadata",
     # The status `GraphicsCaptureAccess::RequestAccessAsync` returns: the

@@ -465,9 +465,9 @@ dispatch_table! {
     ctx_result  merge_blocks(into_block_id: i64, from_block_id: i64) -> ();
     /// Imports rows of the review spreadsheet, as the Objectives view parsed them from a CSV, in one transaction. Safe to run twice: rows match existing games within five minutes, and only empty fields are filled.
     ctx_result  import_review_rows(rows: Vec<crate::db::review_import::ImportRow>) -> crate::db::review_import::ImportReport;
-    /// The automatic upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds and whether custom games count. Off, 300 and false until set. It applies only to recordings that settle, or are pinned, from now on.
+    /// The upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds, whether custom games count, the upload speed limit in kilobits a second (`max_upload_kbps`, none until set) and what to do on a metered connection (`metered`: `pause` or `upload`). Off, 300, false, none and pause until set. The first three apply only to recordings that settle, or are pinned, from now on; the limit and the metered choice apply to every upload, a manual one too.
     ctx_result  cloud_get_policy() -> crate::cloud::auto::CloudPolicy;
-    /// Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds. It applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. The Practice Tool is never queued by it.
+    /// Stores the whole automatic upload policy and answers what is stored. Refuses a shortest game over 3600 seconds, and a speed limit outside 1000 to 1000000 kilobits a second (1 to 1000 Mbit/s; none sends as fast as the connection allows). The limit is shared by the parts sent at once, covers part bodies only, and applies from the start of each part, so a part in flight finishes at the old one. `metered` is `pause` (uploads wait while Windows says the connection is metered) or `upload`; both apply to every upload, a manual one too, as soon as they are stored. The automatic part applies only to recordings that settle, or are pinned, from now on: turning it on queues nothing already recorded, and it never queues a recording that already has an upload row. A recording the Live Client named the Practice Tool is never queued by it; one with no live data is held back only as a custom game.
     ctx_result  cloud_set_policy(policy: crate::cloud::auto::CloudPolicy) -> crate::cloud::auto::CloudPolicy;
     /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, and whether uploads are paused (`uploads_paused`, kept across a restart), linked or not. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
     ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
@@ -949,7 +949,7 @@ mod tests {
             // production server.
             "cloud_link_with_token" => json!({ "token": "not-a-device-token" }),
             "cloud_set_policy" => json!({
-                "policy": { "trigger": "off", "min_duration_s": 300, "include_custom": false }
+                "policy": { "trigger": "off", "min_duration_s": 300, "include_custom": false, "max_upload_kbps": null, "metered": "pause" }
             }),
             // The test `Ctx` has no upload queue, so these refuse before
             // they reach a row or the network.

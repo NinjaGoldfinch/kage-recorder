@@ -33,13 +33,19 @@ pub fn cloud_get_policy(ctx: &Ctx) -> Result<CloudPolicy, String> {
     ctx.db.get_cloud_policy().map_err(|e| e.to_string())
 }
 
-/// Stores the policy and answers what is stored. It applies to recordings that
-/// settle, or are pinned, from now on: nothing already recorded is queued.
+/// Stores the policy and answers what is stored. The automatic upload part
+/// applies to recordings that settle, or are pinned, from now on: choosing it
+/// queues nothing already recorded. The upload limit and the metered choice
+/// apply to every upload at once, from its next part.
 pub fn cloud_set_policy(ctx: &Ctx, policy: CloudPolicy) -> Result<CloudPolicy, String> {
     policy.validate()?;
     ctx.db
         .set_cloud_policy(&policy)
         .map_err(|e| e.to_string())?;
+    // The speed limit and the metered choice apply to uploads already queued.
+    if let Some(uploads) = ctx.uploads.get() {
+        uploads.policy_changed();
+    }
     ctx.db.get_cloud_policy().map_err(|e| e.to_string())
 }
 
@@ -237,6 +243,7 @@ mod tests {
             Arc::new(|| 1_700_000_000_000),
             timing,
             report,
+            Arc::new(|| false),
         );
         std::mem::forget(task);
         assert!(ctx.uploads.set(handle).is_ok());
@@ -266,6 +273,7 @@ mod tests {
                 trigger: UploadTrigger::Pinned,
                 min_duration_s: 0,
                 include_custom: false,
+                ..CloudPolicy::default()
             };
             assert_eq!(cloud_set_policy(&s.ctx, pinned).unwrap(), pinned);
 

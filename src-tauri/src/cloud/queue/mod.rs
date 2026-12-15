@@ -37,6 +37,11 @@
 //! - pause all, which is loaded from `cloud.paused` at start and written there
 //!   on each change, so a restart keeps it;
 //! - the game phase, as the supervisor publishes it;
+//! - whether the connection is metered, as the probe last said, and the choice
+//!   and the upload limit from the stored policy (read at start and when
+//!   [`Handle::policy_changed`] says it was stored). The probe is read on every
+//!   pass, [`Handle::network_changed`] makes a pass, and while any upload is
+//!   live it is read again every [`Timing::metered_every`];
 //! - the recordings whose review data is due, and the time before which the
 //!   server asked for none to be sent (a `429` with `retryAfter`);
 //! - the sync's schedule (asked for, due at, not before), and the plan and
@@ -112,6 +117,7 @@ pub use describe::{Describe, OwnReader, Refusal};
 
 use super::account::{Account, CloudPlan, CloudUsage};
 use super::auto;
+use super::pace::Pace;
 use super::plan::{self, Action, Answer, WaitReason};
 use super::report::Report;
 use super::review::{self, Sent};
@@ -147,6 +153,10 @@ pub struct Timing {
     pub start_grace: Duration,
     /// How often a sync runs while linked. docs/cloud.md says thirty minutes.
     pub sync_every: Duration,
+    /// How often the connection is asked again whether it is metered, while an
+    /// upload is live: the event is the fast path, and this catches one that
+    /// was missed.
+    pub metered_every: Duration,
     pub transfer: TransferTiming,
 }
 
@@ -156,6 +166,7 @@ impl Default for Timing {
             stop_grace: Duration::from_secs(5),
             start_grace: Duration::from_secs(10),
             sync_every: Duration::from_secs(30 * 60),
+            metered_every: Duration::from_secs(60),
             transfer: TransferTiming::default(),
         }
     }
@@ -171,6 +182,8 @@ pub enum UploadWait {
     /// No account is linked.
     Unlinked,
     PausedByUser,
+    /// The connection is metered, and the setting says to wait on one.
+    Metered,
     /// A game is on.
     Game,
     NotSettled,
@@ -196,6 +209,7 @@ impl UploadWait {
             WaitReason::ClientTooOld => Self::ClientTooOld,
             WaitReason::Unlinked => Self::Unlinked,
             WaitReason::PausedByUser => Self::PausedByUser,
+            WaitReason::Metered => Self::Metered,
             WaitReason::Game => Self::Game,
             WaitReason::NotSettled => Self::NotSettled,
             WaitReason::NoDiskSpace => Self::NoDiskSpace,
@@ -254,6 +268,10 @@ enum Msg {
     /// A recording was pinned.
     Pinned(i64),
     ReviewChanged(Vec<i64>),
+    /// The stored policy changed: read the cap and the metered choice again.
+    PolicyChanged,
+    /// Windows says the network changed.
+    NetworkChanged,
     CachedAccount(oneshot::Sender<Option<(CloudPlan, CloudUsage)>>),
 }
 
@@ -329,6 +347,18 @@ impl Handle {
         }
     }
 
+    /// The upload policy was stored: the speed limit and the metered choice
+    /// apply from now (a part in flight finishes at the old limit).
+    pub fn policy_changed(&self) {
+        let _ = self.tx.send(Msg::PolicyChanged);
+    }
+
+    /// Windows says the network changed, so the connection may have become
+    /// metered, or stopped being so.
+    pub fn network_changed(&self) {
+        let _ = self.tx.send(Msg::NetworkChanged);
+    }
+
     /// The plan and usage the last complete sync read, or `None` before one,
     /// after the account changed, and whenever no account is linked.
     pub async fn cached_account(&self) -> Result<Option<(CloudPlan, CloudUsage)>, String> {
@@ -375,8 +405,13 @@ enum RunKind {
     Resume,
 }
 
+/// Whether the connection is metered now: a probe like the clock, so a test
+/// decides it.
+pub type MeteredProbe = dyn Fn() -> bool + Send + Sync;
+
 /// Starts the queue's task. The task ends when every [`Handle`] is dropped;
 /// the returned join handle lets a test end it sooner.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     db: Arc<Db>,
     account: Arc<Account>,
@@ -385,6 +420,7 @@ pub fn spawn(
     now: Arc<Clock>,
     timing: Timing,
     report: Arc<Report>,
+    metered: Arc<MeteredProbe>,
 ) -> (Handle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let now_fn = Arc::clone(&now);
@@ -395,7 +431,21 @@ pub fn spawn(
         );
         false
     });
+    let policy = db.get_cloud_policy().unwrap_or_else(|e| {
+        warn!(
+            "cloud",
+            "could not read the upload policy, using the default: {e}"
+        );
+        auto::CloudPolicy::default()
+    });
+    let pace = Arc::new(Pace::new());
+    pace.set_cap(policy.max_upload_kbps);
     let queue = Queue {
+        pace,
+        on_metered: policy.metered,
+        metered_probe: metered,
+        metered: false,
+        metered_recheck_at: None,
         db,
         account,
         describe,
@@ -439,6 +489,15 @@ pub fn spawn(
 }
 
 struct Queue {
+    /// The upload speed limit, shared by every part sent at once.
+    pace: Arc<Pace>,
+    /// What a metered connection does, from the stored policy.
+    on_metered: auto::MeteredChoice,
+    metered_probe: Arc<MeteredProbe>,
+    /// What the probe said at the last pass.
+    metered: bool,
+    /// When the probe is asked again, while an upload is live.
+    metered_recheck_at: Option<Instant>,
     db: Arc<Db>,
     account: Arc<Account>,
     describe: Arc<dyn Describe>,
@@ -600,6 +659,15 @@ impl Queue {
                     self.sync_wake_at = None;
                     self.pass();
                 }
+                () = at(self.metered_recheck_at) => {
+                    self.metered_recheck_at = None;
+                    // A missed event costs at most this long.
+                    if (self.metered_probe)() != self.metered {
+                        self.pass();
+                    } else {
+                        self.arm_metered_recheck(true);
+                    }
+                }
             }
         }
     }
@@ -666,6 +734,17 @@ impl Queue {
                 self.review_changed(&ids);
                 self.pass();
             }
+            Msg::PolicyChanged => {
+                match self.db.get_cloud_policy() {
+                    Ok(policy) => {
+                        self.pace.set_cap(policy.max_upload_kbps);
+                        self.on_metered = policy.metered;
+                    }
+                    Err(e) => warn!("cloud", "could not read the upload policy: {e}"),
+                }
+                self.pass();
+            }
+            Msg::NetworkChanged => self.pass(),
             Msg::CachedAccount(reply) => {
                 // A `401` unlinks without a message, so the store decides.
                 let linked = matches!(self.account.link(), Ok(Some(_)));
@@ -905,12 +984,30 @@ impl Queue {
             .map(|r| self.plan_row(r))
             .collect();
         let linked = self.hold.is_none() && matches!(self.account.link(), Ok(Some(_)));
+        let metered = (self.metered_probe)();
+        if metered != self.metered {
+            self.metered = metered;
+            match (metered, self.on_metered) {
+                (false, _) => info!("cloud", "the connection is no longer metered"),
+                (true, auto::MeteredChoice::Pause) => {
+                    info!("cloud", "the connection is metered: uploads wait")
+                }
+                (true, auto::MeteredChoice::Upload) => {
+                    info!(
+                        "cloud",
+                        "the connection is metered: uploads carry on, as set"
+                    )
+                }
+            }
+        }
         let actions = plan::next(&plan::Inputs {
             rows: &plan_rows,
             phase: self.phase.as_ref(),
             settings: plan::Settings {
                 paused: self.paused,
+                on_metered: self.on_metered,
             },
+            metered,
             account: if linked {
                 plan::AccountState::Linked
             } else {
@@ -925,6 +1022,7 @@ impl Queue {
             review_not_before_ms: self.review_not_before,
         });
         self.carry_out(actions, &rows);
+        self.arm_metered_recheck(!live.is_empty());
         self.plan_sync();
         // An action that ended the run in flight frees the slot, and nothing
         // else would plan again: the other rows were told to wait behind it.
@@ -987,6 +1085,9 @@ impl Queue {
                             Ok(()) => {
                                 if was != Some(UploadState::Paused) {
                                     self.row_written(id);
+                                    // The row now waits, and the next plan says
+                                    // why.
+                                    self.replan = true;
                                 }
                             }
                             Err(e) => warn!("cloud", "upload {id}: could not write paused: {e}"),
@@ -1129,12 +1230,13 @@ impl Queue {
             self.push_due_front(id);
             return;
         }
-        let (db, account, now, timing, report) = (
+        let (db, account, now, timing, report, pace) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.now),
             self.timing.transfer,
             Arc::clone(&self.report),
+            Arc::clone(&self.pace),
         );
         let future = async move {
             let ctx = Ctx {
@@ -1143,6 +1245,7 @@ impl Queue {
                 now: &*now,
                 timing,
                 report: &report,
+                pace,
             };
             review::send(&ctx, id).await
         };
@@ -1225,12 +1328,13 @@ impl Queue {
     fn start_sync(&mut self) {
         // Asked for again while it runs, it runs once more.
         self.sync_requested = false;
-        let (db, account, now, timing, report) = (
+        let (db, account, now, timing, report, pace) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.now),
             self.timing.transfer,
             Arc::clone(&self.report),
+            Arc::clone(&self.pace),
         );
         self.sync = Some(Box::pin(async move {
             let ctx = Ctx {
@@ -1239,6 +1343,7 @@ impl Queue {
                 now: &*now,
                 timing,
                 report: &report,
+                pace,
             };
             sync::fetch(&ctx).await
         }));
@@ -1396,13 +1501,14 @@ impl Queue {
             );
             return;
         }
-        let (db, account, describe, now, timing, report) = (
+        let (db, account, describe, now, timing, report, pace) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.describe),
             Arc::clone(&self.now),
             self.timing.transfer,
             Arc::clone(&self.report),
+            Arc::clone(&self.pace),
         );
         let future = async move {
             let ctx = Ctx {
@@ -1411,6 +1517,7 @@ impl Queue {
                 now: &*now,
                 timing,
                 report: &report,
+                pace,
             };
             match kind {
                 RunKind::Resume => transfer::resume(&ctx, id).await,
@@ -1480,12 +1587,13 @@ impl Queue {
             self.forget(id);
             return;
         }
-        let (db, account, now, timing, report) = (
+        let (db, account, now, timing, report, pace) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.now),
             self.timing.transfer,
             Arc::clone(&self.report),
+            Arc::clone(&self.pace),
         );
         self.aborting.insert(id);
         self.aborts.push(Box::pin(async move {
@@ -1495,6 +1603,7 @@ impl Queue {
                 now: &*now,
                 timing,
                 report: &report,
+                pace,
             };
             (id, transfer::abort(&ctx, id).await)
         }));
@@ -1517,6 +1626,17 @@ impl Queue {
         }
         self.forget(id);
         self.pass();
+    }
+
+    /// Keeps the metered re-read running while an upload is live, and stops it
+    /// when none is. An armed timer is left where it is, so a busy queue does
+    /// not push it back.
+    fn arm_metered_recheck(&mut self, live: bool) {
+        if !live {
+            self.metered_recheck_at = None;
+        } else if self.metered_recheck_at.is_none() {
+            self.metered_recheck_at = Some(Instant::now() + self.timing.metered_every);
+        }
     }
 
     /// Pause all or Resume all. On a change the flag is written to
@@ -1699,6 +1819,7 @@ fn wait_text(why: &WaitReason) -> String {
         WaitReason::ClientTooOld => "this build is too old for the server".to_string(),
         WaitReason::Unlinked => "no account is linked".to_string(),
         WaitReason::PausedByUser => "uploads are paused".to_string(),
+        WaitReason::Metered => "the connection is metered".to_string(),
         WaitReason::Game => "a game is on".to_string(),
         WaitReason::NotSettled => "the recording is not settled".to_string(),
         WaitReason::NoDiskSpace => "not enough disk space".to_string(),
