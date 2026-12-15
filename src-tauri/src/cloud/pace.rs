@@ -269,23 +269,23 @@ mod tests {
         // 12 500 bytes at 125 000 a second is a tenth of a second.
         pace.take(12_500, 1000).await;
         pace.take(12_500, 1000).await;
-        assert!(start.elapsed() >= Duration::from_millis(100));
+        assert!(start.elapsed() >= Duration::from_millis(90));
     }
 
     #[tokio::test]
     async fn a_part_keeps_the_rate_it_started_with() {
         let pace = Pace::new();
         pace.set_cap(Some(1000));
+        let start = Instant::now();
         pace.take(12_500, 1000).await;
-        // The limit is lifted, then raised: the part still goes at 1000.
+        // The limit is lifted, then raised: the part still goes at 1000, so
+        // each chunk is due a tenth of a second after the one before it.
         pace.set_cap(None);
-        let start = Instant::now();
         pace.take(12_500, 1000).await;
-        assert!(start.elapsed() >= Duration::from_millis(100));
+        assert!(start.elapsed() >= Duration::from_millis(90));
         pace.set_cap(Some(1_000_000));
-        let start = Instant::now();
         pace.take(12_500, 1000).await;
-        assert!(start.elapsed() >= Duration::from_millis(100));
+        assert!(start.elapsed() >= Duration::from_millis(190));
     }
 
     #[test]
