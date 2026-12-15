@@ -50,6 +50,14 @@ jobs:
   version:
     name: Version
     if: github.event_name != 'pull_request'
+    # The `release` environment holds the updater key, and its deployment rule
+    # admits only main and `v*` tags. A pull request's workflow runs with
+    # repository secrets when its branch is in this repository, which every
+    # factory branch is; environment secrets it cannot reach.
+    #
+    # A manual run from any other branch names no environment: the rule would
+    # fail the job, and that run only builds, unsigned and unpublished.
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'release' || '' }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.pick.outputs.version }}
@@ -560,6 +568,12 @@ jobs:
             bundles: nsis
             devtools: true
     needs: version
+    # Azure trusts this job's OIDC token only when it names the `release`
+    # environment, so a pull request's run cannot sign (see `version`).
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
@@ -731,6 +745,62 @@ jobs:
       # repository could not publish anyway, and `release` is gated on the same
       # key, so the two stay consistent.
       #
+      # Code signing (Authenticode), which is not the update signing below.
+      # The certificate's key was generated inside an Azure Key Vault HSM and
+      # cannot leave it; relic sends each digest to the vault to be signed.
+      # The job signs in to Azure with its own OIDC token, so no Azure
+      # password or client secret is stored anywhere.
+      #
+      # Only for a build that will be published, and never for the devtools
+      # bundle. The variables are not secrets: they name the app registration
+      # and the certificate, and Azure only accepts a token from this
+      # repository's `release` environment. They are variables of that
+      # environment, so a run outside it never tries to sign.
+      - name: Sign in to Azure for code signing
+        id: azure
+        if: >-
+          needs.version.outputs.release == 'true' &&
+          needs.version.outputs.can_publish == 'true' &&
+          vars.AZURE_CLIENT_ID != '' &&
+          !matrix.devtools
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # relic from source at a fixed tag: the Go checksum database checks
+      # every module it downloads, which a release binary would not get.
+      # Built without cgo, which leaves out only the PKCS#11 tokens.
+      - name: Install relic and write its configuration
+        id: codesign
+        if: steps.azure.outcome == 'success'
+        shell: bash
+        env:
+          CERT_ID: ${{ vars.AZURE_KEY_VAULT_CERT_ID }}
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          [ -n "$CERT_ID" ] || { echo "::error::AZURE_KEY_VAULT_CERT_ID is not set" >&2; exit 1; }
+          GOBIN="$(cygpath -u "$RUNNER_TEMP")/relic" go install github.com/sassoftware/relic/v8@v8.3.1
+          conf="$RUNNER_TEMP/relic.yml"
+          cat > "$conf" <<EOF
+          tokens:
+            azure:
+              type: azure
+              pin: ""
+          keys:
+            kage:
+              token: azure
+              id: $CERT_ID
+              timestamp: true
+          timestamp:
+            urls:
+              - http://ts.ssl.com
+          EOF
+          echo "relic=$(cygpath -m "$RUNNER_TEMP/relic/relic.exe")" >> "$GITHUB_OUTPUT"
+          echo "config=$(cygpath -m "$conf")" >> "$GITHUB_OUTPUT"
+
       # The arguments are assembled in bash rather than templated into the
       # `run:` line: the matrix decides three different things here, and
       # generating shell source from `${{ }}` to express that is how a quoting
@@ -742,6 +812,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           DEVTOOLS: ${{ matrix.devtools && '1' || '' }}
           BUNDLES: ${{ matrix.bundles }}
+          RELIC: ${{ steps.codesign.outputs.relic }}
+          RELIC_CONFIG: ${{ steps.codesign.outputs.config }}
         shell: bash
         run: |
           set -euo pipefail
@@ -751,6 +823,11 @@ jobs:
           elif [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "::notice::No TAURI_SIGNING_PRIVATE_KEY — building the installer without updater artifacts."
             args+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          # With a sign command, Tauri runs it on every binary it bundles, the
+          # NSIS plugins, the uninstaller and the installer, with %1 as the file.
+          if [ -n "${RELIC:-}" ]; then
+            args+=(--config "{\"bundle\":{\"windows\":{\"signCommand\":{\"cmd\":\"$RELIC\",\"args\":[\"sign\",\"--config\",\"$RELIC_CONFIG\",\"--key\",\"kage\",\"--file\",\"%1\"]}}}}")
           fi
           npm run tauri build -- "${args[@]}"
 
@@ -811,6 +888,23 @@ jobs:
           }
           Write-Host "the installer ships ffmpeg.exe beside its licence texts and FFMPEG-SOURCE.txt"
 
+      # Read back from what was built, not from the config that asked for it:
+      # a release that should be signed and is not fails here, before
+      # anything is published.
+      - name: The app and the installer are signed
+        if: steps.codesign.outcome == 'success'
+        shell: pwsh
+        run: |
+          $files = @(Get-Item src-tauri/target/release/kage.exe) +
+                   @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($files.Count -lt 2) { throw "expected kage.exe and an installer, found $($files.Count) files" }
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            if ($s.Status -ne 'Valid') { throw "$($f.Name): $($s.Status) $($s.StatusMessage)" }
+            if (-not $s.TimeStamperCertificate) { throw "$($f.Name) is signed but not timestamped" }
+            Write-Host "$($f.Name) signed by $($s.SignerCertificate.Subject), timestamped by $($s.TimeStamperCertificate.Subject)"
+          }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
@@ -843,6 +937,10 @@ jobs:
     # builds and publishes nothing.
     if: needs.version.outputs.release == 'true' && needs.version.outputs.can_publish == 'true'
     needs: [version, test, notices, build]
+    # Named for the code-signing variables, which live in the `release`
+    # environment: outside it, `vars.AZURE_CLIENT_ID` reads empty and the
+    # notes would call a signed build unsigned.
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'release' || '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -871,6 +969,7 @@ jobs:
         env:
           TAG: v${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
+          CODESIGNED: ${{ vars.AZURE_CLIENT_ID != '' }}
         run: |
           # A stable release lists the changes since the highest-sorting other
           # stable tag; an alpha since the highest-sorting other tag of either
@@ -913,16 +1012,29 @@ jobs:
           # stranded mid-sentence, and a paragraph that reads as though it were
           # verse. Wrapping these to match the rest of this file is the obvious
           # tidy-up and it is the bug.
+          #
+          # An unsigned build says so first, above the changelog, because the
+          # person reading this page is about to meet the SmartScreen prompt.
           {
+            if [ "$CODESIGNED" != "true" ]; then
+              cat <<'UNSIGNED'
+          > **This installer is not code-signed yet.** It carries no Authenticode signature, so Windows SmartScreen will show "Windows protected your PC" when you run it, and some antivirus programs may flag it. To install anyway, choose **More info**, then **Run anyway**, but only for a file downloaded from https://github.com/NinjaGoldfinch/kage-recorder/releases.
+
+          UNSIGNED
+            fi
             cat changelog.md
             cat <<'CAVEATS'
 
           ---
 
           Kage records League of Legends games on Windows through Windows.Graphics.Capture and keeps a library of them. What a person checks before a build is promoted is in https://github.com/NinjaGoldfinch/kage-recorder/blob/main/docs/windows-verification.md.
-
-          Unsigned build: Windows SmartScreen will warn on first run. No code-signing certificate is configured yet.
           CAVEATS
+            echo
+            if [ "$CODESIGNED" = "true" ]; then
+              echo "Code-signed by Samuel Goldfinch. Windows SmartScreen can still warn on first run while the certificate builds reputation."
+            else
+              echo "Unsigned build: no code-signing certificate is configured yet, so Windows SmartScreen will warn on first run."
+            fi
           } > notes.md
           echo "--- changelog.md (goes to the app) ---"
           cat changelog.md
@@ -954,7 +1066,7 @@ jobs:
             exit 1
           fi
           if [ ! -f "$setup.sig" ]; then
-            echo "::error::No signature beside $setup. Set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets, and put the matching public key in src-tauri/tauri.conf.json under plugins.updater.pubkey (DEVELOPMENT.md 14)." >&2
+            echo "::error::No signature beside $setup. Set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets in the release environment, and put the matching public key in src-tauri/tauri.conf.json under plugins.updater.pubkey (DEVELOPMENT.md 14)." >&2
             exit 1
           fi
           # `latest.json` for stable, `alpha.json` for alpha. Two files
