@@ -8,7 +8,7 @@
 use super::*;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TOKEN: &str = "kgd_test_secret_token_value";
@@ -974,8 +974,25 @@ fn vods_fake(answer_with: u16) -> impl Fn(&Seen) -> Answer + Send + Sync + 'stat
 
 #[tokio::test]
 async fn delete_vod_answers_each_status() {
+    // One server, library and client serve every status, so the only waits are
+    // the four loopback exchanges. The order is load-bearing: 401 unlinks the
+    // account, so it must stay last. The progress lines show only when the test
+    // fails, and name the status that was running and how long each step took.
     within(async {
-        for (status, expect) in [
+        let setup = std::time::Instant::now();
+        let answer_with = Arc::new(AtomicU16::new(0));
+        let fake = Fake::start({
+            let answer_with = Arc::clone(&answer_with);
+            move |s| vods_fake(answer_with.load(Ordering::SeqCst))(s)
+        })
+        .await;
+        let db = db();
+        point_at(&db, &fake.base);
+        let account = Account::new();
+        store_directly(&account, &fake.base, TOKEN);
+        eprintln!("delete_vod setup: {} ms", setup.elapsed().as_millis());
+
+        for (i, (status, expect)) in [
             (204u16, Ok(())),
             (
                 404,
@@ -983,20 +1000,24 @@ async fn delete_vod_answers_each_status() {
             ),
             (403, Err("the upload has not finished; cancel it instead")),
             (401, Err("this PC is not linked")),
-        ] {
-            let fake = Fake::start(vods_fake(status)).await;
-            let db = db();
-            point_at(&db, &fake.base);
-            let account = Account::new();
-            store_directly(&account, &fake.base, TOKEN);
-
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            answer_with.store(status, Ordering::SeqCst);
+            eprintln!("delete_vod status {status}: start");
+            let started = std::time::Instant::now();
             let got = account.delete_vod(&db, "vod_1").await;
+            eprintln!(
+                "delete_vod status {status}: {} ms",
+                started.elapsed().as_millis()
+            );
 
             assert_eq!(got, expect.map_err(str::to_string), "status {status}");
             let seen = fake.seen();
-            assert_eq!(seen.len(), 1);
+            assert_eq!(seen.len(), i + 1, "status {status}");
             assert_eq!(
-                (seen[0].method.as_str(), seen[0].path.as_str()),
+                (seen[i].method.as_str(), seen[i].path.as_str()),
                 ("DELETE", "/v1/vods/vod_1")
             );
             if let Err(e) = got {
