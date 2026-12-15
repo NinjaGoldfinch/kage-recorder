@@ -6,14 +6,22 @@ injects into the game. A Tauri application: Rust in `src-tauri/`, Svelte 5 in
 `src/`.
 
 **Status:** Kage was seeded from [`ninja-recorder`](https://github.com/NinjaGoldfinch/ninja-recorder) at `d194b29`.
-No release has been made from this repository. The work ahead is the task list
-in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+Releases are alphas, published by hand, and not code-signed yet (see
+[Install](#install)). The work ahead is the task list in
+[docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Install
 
-There is nothing to install yet: no release has been made. Releases will be at
-<https://github.com/NinjaGoldfinch/kage-recorder/releases> as
-`Kage_<version>_x64-setup.exe`. The installer works per user and puts Kage in
+Releases are at <https://github.com/NinjaGoldfinch/kage-recorder/releases> as
+`Kage_<version>_x64-setup.exe`. Alphas are marked as prereleases; a stable
+release is the one GitHub labels "Latest".
+
+> **The installer is not code-signed yet.** Windows SmartScreen will show
+> "Windows protected your PC" when you run it. Check the file came from the
+> Releases page above, choose **More info**, then **Run anyway**. The release
+> notes of each build say whether it is signed.
+
+The installer works per user and puts Kage in
 `%LOCALAPPDATA%\Kage`; its data, which is the library, the settings and the
 logs, lives in `%APPDATA%\gg.kagerec`. It needs Windows 10 version 2004 or later.
 
