@@ -949,7 +949,7 @@ mod tests {
             // production server.
             "cloud_link_with_token" => json!({ "token": "not-a-device-token" }),
             "cloud_set_policy" => json!({
-                "policy": { "trigger": "off", "min_duration_s": 300, "include_custom": false }
+                "policy": { "trigger": "off", "min_duration_s": 300, "include_custom": false, "max_upload_kbps": null, "metered": "pause" }
             }),
             // The test `Ctx` has no upload queue, so these refuse before
             // they reach a row or the network.
