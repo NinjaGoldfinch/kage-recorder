@@ -9,9 +9,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const call = vi.hoisted(() => vi.fn());
 const hasDevCommands = vi.hoisted(() => vi.fn());
+// The typed client the stores use: every method records its name and then rejects.
+const clientCalls = vi.hoisted(() => [] as string[]);
+const typedClient = vi.hoisted(
+  () =>
+    new Proxy(
+      {},
+      {
+        get: (_t, name) => (): Promise<never> => {
+          clientCalls.push(String(name));
+          return Promise.reject(new Error(`${String(name)} not mocked`));
+        },
+      },
+    ),
+);
 vi.mock("../../../bridge", () => ({
   call,
-  client: {},
+  client: typedClient,
   hasDevCommands,
   assetUrl: (p: string) => p,
 }));
@@ -63,6 +77,7 @@ let svelte: Svelte;
 beforeEach(async () => {
   vi.resetModules();
   call.mockReset();
+  clientCalls.length = 0;
   showView.mockReset();
   hasDevCommands.mockReset().mockResolvedValue(false);
   viewListeners.length = 0;
@@ -298,7 +313,7 @@ describe("the client card", () => {
     it("sends no cloud or upload command of its own", async () => {
       const el = await pinned();
       answer({ linked: false, display_name: null });
-      const sent = call.mock.calls.map((c) => String(c[0]));
+      const sent = [...call.mock.calls.map((c) => String(c[0])), ...clientCalls];
       expect(sent.filter((n) => n.startsWith("cloud_") || n.startsWith("upload_"))).toEqual([]);
       expect(row(el)).not.toBeNull();
     });

@@ -269,7 +269,8 @@ function openCloud() {
       {#if account.action}
         <button
           type="button"
-          class="client-account-action inline-flex flex-none items-center gap-1 rounded-md px-2 py-1 text-xs text-text-2 transition-colors hover:bg-raised hover:text-text {account.text ? '' : 'ml-auto'}"
+          class="client-account-action inline-flex flex-none items-center gap-1 rounded-md px-2 py-1 text-xs text-text-2 transition-colors hover:bg-raised hover:text-text"
+          class:ml-auto={!account.text}
           onclick={openCloud}
         >
           {account.action}
