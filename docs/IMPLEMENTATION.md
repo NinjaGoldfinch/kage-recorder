@@ -980,7 +980,6 @@ Checked by: Windows CI, then the owner's PC.
 - [x] The pull request lists what the owner should try: a cap on a real
       upload, and a Wi-Fi network marked metered.
 
-<<<<<<< ours
 ## K2-08 Which audio is uploaded
 
 `docs/cloud.md` ("Which audio is uploaded") says `cloud.audio` chooses between
@@ -1017,7 +1016,7 @@ owner's PC.
 - [ ] The pull request lists what the owner should try: one upload of each
       choice from a recording with a microphone track, and the uploaded file's
       tracks.
-=======
+
 ---
 
 # K3: sharing, the recorder's part
@@ -1066,4 +1065,3 @@ Checked by: the gate, then the owner's PC.
 - [ ] The pull request lists what the owner should try: copy a VOD's link,
       open it signed in and in a private window, change its visibility on the
       site and see the row follow after a sync.
->>>>>>> theirs
