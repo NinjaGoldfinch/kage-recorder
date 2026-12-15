@@ -17,6 +17,7 @@ import {
   badgeFor,
   failureWords,
   isLive,
+  isUnlimited,
   type Progress,
   percent,
   rateText,
@@ -150,7 +151,9 @@ export function uploadLine(input: LineInput): UploadLine | null {
   if (full.length > 0) {
     const used =
       status.usage && plan
-        ? `${formatBytes(status.usage.used_bytes)} of ${formatBytes(plan.quota_bytes)} used`
+        ? isUnlimited(plan)
+          ? `${formatBytes(status.usage.used_bytes)} used`
+          : `${formatBytes(status.usage.used_bytes)} of ${formatBytes(plan.quota_bytes)} used`
         : null;
     return {
       ...base,
@@ -274,7 +277,9 @@ export function storageParts(
   const disk = diskFreeBytes === null ? null : `Disk ${formatBytes(diskFreeBytes)} free`;
   const cloud =
     status?.linked && status.plan && status.usage
-      ? `Cloud ${formatBytes(status.usage.used_bytes)} of ${formatBytes(status.plan.quota_bytes)}`
+      ? isUnlimited(status.plan)
+        ? `Cloud ${formatBytes(status.usage.used_bytes)} · no limit`
+        : `Cloud ${formatBytes(status.usage.used_bytes)} of ${formatBytes(status.plan.quota_bytes)}`
       : null;
   return { disk, cloud };
 }

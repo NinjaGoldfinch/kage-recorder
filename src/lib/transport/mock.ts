@@ -694,6 +694,12 @@ export const CLOUD_UNLINKED: CloudStatus = {
   error: null,
   uploads_paused: false,
 };
+/** The owner plan: the server's very large quota stands in for no limit. */
+export const CLOUD_UNLIMITED: CloudStatus = {
+  ...CLOUD_LINKED,
+  plan: { ...CLOUD_PLAN, id: "owner", quota_bytes: 2 ** 53 },
+  usage: { ...CLOUD_USAGE, used_bytes: Math.round(4.7 * GB) },
+};
 /** Linked, but the server could not be asked: no plan and no usage. */
 export const CLOUD_NO_PLAN: CloudStatus = {
   ...CLOUD_LINKED,

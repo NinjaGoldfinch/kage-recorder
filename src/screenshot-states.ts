@@ -22,6 +22,7 @@ import {
 import {
   CAPTURE_CHECK_FIXTURE,
   CLOUD_NO_PLAN,
+  CLOUD_UNLIMITED,
   CLOUD_UNLINKED,
   mockTransport,
 } from "./lib/transport/mock";
@@ -511,6 +512,18 @@ export const STATES: State[] = [
     name: "settings-cloud-no-plan",
     enter: async () => {
       overrides.set("cloud_status", () => CLOUD_NO_PLAN);
+      await refreshCloudStatus();
+      showView("settings");
+      await pause();
+    },
+    leave: restoreCloudStatus,
+  },
+  {
+    // The owner plan: the server's stand-in for no limit.
+    ...settings("Cloud"),
+    name: "settings-cloud-unlimited",
+    enter: async () => {
+      overrides.set("cloud_status", () => CLOUD_UNLIMITED);
       await refreshCloudStatus();
       showView("settings");
       await pause();
