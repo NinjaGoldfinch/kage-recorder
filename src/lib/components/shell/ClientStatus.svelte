@@ -4,15 +4,16 @@
   The pill shows the account and nothing else: the Riot ID, or why there is
   none ("League closed"). What the recorder is doing lives in the status bar
   (`StatusBar.svelte`). The card has the rest: who is signed in, where the
-  client is on the way to a game, whether the recorder is ready, and the last
-  game it saved.
+  client is on the way to a game, whether the recorder is ready, the last
+  game it saved, and the Kage account uploads go to.
 
   Opens on hover and on keyboard focus, and a click pins it open until the
   next click, Escape, or a click elsewhere. **Every string here is worded by
   `lib/shell/client.ts`**; the raw phase never reaches the markup.
 
-  The summoner name comes from the League client and is interpolated as text,
-  never `{@html}`.
+  The Kage account row reads the cloud store and fetches nothing. The summoner
+  name comes from the League client and the display name from the server; both
+  are interpolated as text, never `{@html}`.
 -->
 
 <script lang="ts">
@@ -20,11 +21,11 @@ import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import LoaderCircle from "@lucide/svelte/icons/loader-circle";
 import { profileIcon } from "../../../icons";
-import { showView } from "../../../router";
 import { refusalNote, softwareNote } from "../../settings/capture";
 import {
   type ClientTone,
   clientPill,
+  kageAccountRow,
   lastSavedLine,
   PHASE_STEPS,
   phaseLabel,
@@ -38,6 +39,8 @@ import { daemon, whenDaemonReachable } from "../../stores/daemon.svelte";
 import { fillInProfileIcon, iconVersion } from "../../stores/icons.svelte";
 import { library } from "../../stores/library.svelte";
 import { loadCaptureStatus, settings } from "../../stores/settings.svelte";
+import { openSettings } from "../../stores/settingsSection.svelte";
+import { uploads } from "../../stores/uploads.svelte";
 
 const CARD_ID = "client-card";
 
@@ -80,6 +83,7 @@ const capture = $derived.by(() => {
 });
 const recorder = $derived(recorderLine(client.game, client.elapsed, daemon.health?.state, capture));
 const lastSaved = $derived(lastSavedLine(library.rows));
+const account = $derived(kageAccountRow(uploads.status));
 const iconId = $derived(client.lcu?.connected ? client.lcu.profile_icon_id : null);
 const avatar = $derived.by(() => {
   iconVersion();
@@ -130,10 +134,10 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-function openSettings() {
+function openCloud() {
   pinned = false;
   hovering = false;
-  showView("settings");
+  openSettings("cloud");
 }
 </script>
 
@@ -255,15 +259,24 @@ function openSettings() {
       </div>
     </dl>
 
-    <div class="flex justify-end border-t border-border px-4 py-2">
-      <button
-        type="button"
-        class="client-settings-link inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-text-2 transition-colors hover:bg-raised hover:text-text"
-        onclick={openSettings}
-      >
-        Recording settings
-        <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
-      </button>
+    <div class="client-account flex items-center gap-3 border-t border-border px-4 py-2 text-sm">
+      <span class="flex-none text-muted">Kage account</span>
+      {#if account.text}
+        <span class="client-account-name selectable ml-auto min-w-0 truncate text-text-2" title={account.text}
+          >{account.text}</span
+        >
+      {/if}
+      {#if account.action}
+        <button
+          type="button"
+          class="client-account-action inline-flex flex-none items-center gap-1 rounded-md px-2 py-1 text-xs text-text-2 transition-colors hover:bg-raised hover:text-text"
+          class:ml-auto={!account.text}
+          onclick={openCloud}
+        >
+          {account.action}
+          <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      {/if}
     </div>
   </div>
 </div>
