@@ -202,7 +202,10 @@ fn outcome(win: bool) -> &'static str {
 /// the row shows a plausible opponent who is not the one you played. An empty
 /// matchup announces itself; a wrong one does not.
 ///
-/// Matched on **team and champion together**, because neither is unique alone:
+/// Our own entry is matched by `is_us` first, because Live Client Data names a
+/// possessing Viego as the possessed champion (both `championName` and
+/// `rawChampionName` change). Everyone else is matched on **team and champion
+/// together**, because neither is unique alone:
 /// a blind-pick game can have the same champion on both sides. A player the
 /// old board cannot be matched to unambiguously keeps whatever the LCU gave —
 /// the same refusal everything else here makes rather than attaching a
@@ -240,11 +243,7 @@ fn prefer_live_fields(db: &Db, recording_id: i64, players: &mut [ScoreboardPlaye
 /// archived documents (`derive`), so the two cannot merge differently.
 pub(crate) fn carry_live_fields(players: &mut [ScoreboardPlayer], previous: &[ScoreboardPlayer]) {
     for player in players.iter_mut() {
-        let mut matches = previous
-            .iter()
-            .filter(|old| old.team == player.team && old.champion == player.champion);
-        // Exactly one, or nothing: an ambiguous match is not a match.
-        let (Some(old), None) = (matches.next(), matches.next()) else {
+        let Some(old) = previous_entry(player, previous) else {
             continue;
         };
         // Only when the older board actually knew. A live capture that never
@@ -259,6 +258,38 @@ pub(crate) fn carry_live_fields(players: &mut [ScoreboardPlayer], previous: &[Sc
         if player.runes.is_none() {
             player.runes = old.runes.clone();
         }
+    }
+}
+
+/// The entry of `previous` that `player` is, if it can be told unambiguously.
+///
+/// Our own entry is matched by `is_us` on the same team first. Two or more
+/// such entries is a refusal, with no fall-back to the champion name; none
+/// means the older board never knew who we were, so the champion match applies.
+/// Everyone else is matched on team and champion, and never takes an entry
+/// marked `is_us`: our live entry carries the possessed champion's name, which
+/// a teammate may share.
+fn previous_entry<'a>(
+    player: &ScoreboardPlayer,
+    previous: &'a [ScoreboardPlayer],
+) -> Option<&'a ScoreboardPlayer> {
+    if player.is_us {
+        let mut ours = previous
+            .iter()
+            .filter(|old| old.is_us && old.team == player.team);
+        match (ours.next(), ours.next()) {
+            (Some(old), None) => return Some(old),
+            (Some(_), Some(_)) => return None,
+            _ => {}
+        }
+    }
+    let mut matches = previous.iter().filter(|old| {
+        old.team == player.team && old.champion == player.champion && (player.is_us || !old.is_us)
+    });
+    // Exactly one, or nothing: an ambiguous match is not a match.
+    match (matches.next(), matches.next()) {
+        (Some(old), None) => Some(old),
+        _ => None,
     }
 }
 
@@ -1470,6 +1501,71 @@ mod tests {
             position: position.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    fn us(champion: &str, team: &str, position: Option<&str>) -> ScoreboardPlayer {
+        ScoreboardPlayer {
+            is_us: true,
+            ..board_player(champion, team, position)
+        }
+    }
+
+    #[test]
+    fn a_possessing_viego_keeps_his_live_position() {
+        let live = vec![
+            us("Taliyah", "ORDER", Some("Jungle")),
+            board_player("Gangplank", "ORDER", Some("Top")),
+            board_player("Taliyah", "CHAOS", Some("Middle")),
+        ];
+        let mut rebuilt = vec![
+            us("Viego", "ORDER", None),
+            board_player("Gangplank", "ORDER", None),
+            board_player("Taliyah", "CHAOS", None),
+        ];
+        carry_live_fields(&mut rebuilt, &live);
+        assert_eq!(rebuilt[0].position.as_deref(), Some("Jungle"));
+        assert_eq!(rebuilt[1].position.as_deref(), Some("Top"));
+        assert_eq!(rebuilt[2].position.as_deref(), Some("Middle"));
+
+        // A second run reads the rebuilt board as the previous one.
+        let mut again = vec![
+            us("Viego", "ORDER", None),
+            board_player("Gangplank", "ORDER", None),
+            board_player("Taliyah", "CHAOS", None),
+        ];
+        carry_live_fields(&mut again, &rebuilt);
+        assert_eq!(again[0].position.as_deref(), Some("Jungle"));
+        assert_eq!(again[1].position.as_deref(), Some("Top"));
+        assert_eq!(again[2].position.as_deref(), Some("Middle"));
+    }
+
+    #[test]
+    fn a_blind_pick_teammate_named_like_the_possession_keeps_theirs() {
+        let live = vec![
+            us("Taliyah", "ORDER", Some("Jungle")),
+            board_player("Taliyah", "ORDER", Some("Support")),
+            board_player("Taliyah", "CHAOS", Some("Middle")),
+        ];
+        let mut rebuilt = vec![
+            us("Viego", "ORDER", None),
+            board_player("Taliyah", "ORDER", None),
+            board_player("Taliyah", "CHAOS", None),
+        ];
+        carry_live_fields(&mut rebuilt, &live);
+        assert_eq!(rebuilt[0].position.as_deref(), Some("Jungle"));
+        assert_eq!(rebuilt[1].position.as_deref(), Some("Support"));
+        assert_eq!(rebuilt[2].position.as_deref(), Some("Middle"));
+    }
+
+    #[test]
+    fn two_entries_marked_us_carry_nothing() {
+        let live = vec![
+            us("Taliyah", "ORDER", Some("Jungle")),
+            us("Viego", "ORDER", Some("Top")),
+        ];
+        let mut rebuilt = vec![us("Viego", "ORDER", None)];
+        carry_live_fields(&mut rebuilt, &live);
+        assert_eq!(rebuilt[0].position, None);
     }
 
     /// **The matchup bug.** The LCU rebuild takes `position` from Riot's

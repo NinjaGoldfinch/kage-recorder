@@ -611,8 +611,10 @@ does: champion *ids* rather than display names, so nothing in the
 before the endpoint went away.
 
 Replacing it must not erase what only the live board knew, so
-`match_summary::prefer_live_fields` carries three things across, matched on team
-and champion together:
+`match_summary::prefer_live_fields` carries three things across. Our own entry
+is matched by `is_us` first, because a Viego mid-possession is named as the
+possessed champion; everyone else is matched on team and champion together. An
+ambiguous match carries nothing:
 
 | Field | Rule | Why |
 |---|---|---|
