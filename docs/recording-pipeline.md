@@ -363,6 +363,15 @@ positions, so a duplicate is proof the inference is wrong rather than a close
 call. A missing position empties the matchup, which announces itself; a wrong
 one shows a plausible opponent who is not the one you played.
 
+The guess is now the last fallback for the scoreboard's `position`. The first
+choice is the end-of-game block's `detectedTeamPosition`, read from the
+archived `eog` document (so a block that was not this game's is never used) and
+joined to the match-history participant by `puuid`, or by summoner id when
+neither side has a `puuid`. A player whose join is ambiguous, whose `championId`
+or `isPlayerTeam` disagrees with the participant, or whose side names one
+position twice, gets no end-of-game position. The recording's `role` column is
+unchanged.
+
 ### What each poll leaves behind
 
 Markers and samples are the *product* of a poll. They are not a record of

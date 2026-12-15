@@ -389,7 +389,8 @@ version is older (or NULL) and that has documents, off the async runtime, and
 rows update in the open library through `library-changed`. The derivation is
 the live path's own: the live snapshot's board, replaced by the match-history
 board where there is one, taking what only the live capture knew through
-`carry_live_fields`. Champion ids resolve through `champion_names`, kept
+`carry_live_fields`. The archived `eog` document is a source too: it gives
+the board's positions (below). Champion ids resolve through `champion_names`, kept
 whenever the client's table is read; a champion nothing can name leaves the row
 as it is rather than writing a blank.
 
@@ -618,7 +619,7 @@ ambiguous match carries nothing:
 
 | Field | Rule | Why |
 |---|---|---|
-| `position` | the live value wins where both exist | the LCU's is Riot's `lane`/`role` inference, which is sometimes wrong, not just absent |
+| `position` | the live value wins where both exist; on the LCU side the end-of-game block's `detectedTeamPosition`, joined by `puuid`, comes first and Riot's `lane`/`role` inference is the last fallback | the inference is sometimes wrong, not just absent; the block carries what the game assigned |
 | `trinket`, `runes` | the live value fills a gap only | both sources read the same slot and page, so the LCU's is not wrong where it exists |
 | `role_item` | the LCU's alone | the Live Client has no role-quest slot, so there is nothing to carry |
 

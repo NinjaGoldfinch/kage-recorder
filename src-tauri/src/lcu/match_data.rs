@@ -384,6 +384,19 @@ struct EogTeam {
 struct EogPlayer {
     #[serde(rename = "summonerId", default)]
     summoner_id: Option<i64>,
+    /// Known from a captured block. It is what joins this player to a
+    /// match-history identity.
+    #[serde(default)]
+    puuid: Option<String>,
+    /// Not confirmed on the wire. Only a cross-check when present: a value
+    /// that differs from the joined participant's champion refuses the join.
+    #[serde(rename = "championId", default)]
+    champion_id: Option<i64>,
+    /// The position the game assigned, as the client spells it. The
+    /// captured block had `selectedPosition` empty for every player, so
+    /// that field is deliberately not read.
+    #[serde(rename = "detectedTeamPosition", default)]
+    detected_team_position: Option<String>,
     /// The scoreboard, as the client's own stats vocabulary spells it.
     /// Left as a map rather than modelled: the keys are a legacy stats
     /// enum (`CHAMPIONS_KILLED`, `NUM_DEATHS`, `ASSISTS`) that this repo
@@ -391,6 +404,144 @@ struct EogPlayer {
     /// spelling into a parse failure for the whole block.
     #[serde(default)]
     stats: std::collections::HashMap<String, serde_json::Value>,
+}
+
+/// The end-of-game block's `detectedTeamPosition`, in the words `position`
+/// uses. `UTILITY` is the support.
+///
+/// Anything else — empty, `NONE`, a value from a client we have never met —
+/// is "no answer" rather than a passthrough, for the same reason `position`
+/// never passes one through.
+fn detected_position(raw: Option<&str>) -> Option<String> {
+    let named = match raw?.trim().to_ascii_uppercase().as_str() {
+        "TOP" => "Top",
+        "JUNGLE" => "Jungle",
+        "MIDDLE" => "Middle",
+        "BOTTOM" => "Bottom",
+        "UTILITY" => "Support",
+        _ => return None,
+    };
+    Some(named.to_string())
+}
+
+/// Whether an end-of-game player is the player behind a match-history
+/// identity. Same key order as `CurrentSummoner::is_me`: `puuid` when both
+/// sides carry one, otherwise the summoner ids, and a key absent on either
+/// side never matches.
+fn is_same_player(player: &EogPlayer, identity: &PlayerIdentity) -> bool {
+    if let (Some(a), Some(b)) = (non_empty(&player.puuid), non_empty(&identity.puuid)) {
+        return a == b;
+    }
+    matches!(
+        (real_id(player.summoner_id), real_id(identity.summoner_id)),
+        (Some(a), Some(b)) if a == b
+    )
+}
+
+/// The position the game assigned to each participant, from the
+/// end-of-game block, keyed by `participantId`.
+///
+/// **It beats Riot's `lane`/`role` guess, which the match document is the
+/// only other source of.** The guess put two `JUNGLE`/`NONE` players on each
+/// side of a real game; the block named all ten correctly.
+///
+/// The join is by account, never by list position, and it refuses rather
+/// than guesses:
+/// - the block must be this game's (`gameId`), or nothing is returned;
+/// - a player joins only when exactly one identity matches and no other
+///   end-of-game player matched the same identity;
+/// - a `championId` that is present and differs from the participant's
+///   champion refuses that player;
+/// - `isPlayerTeam` must agree with whether the participant is on our side,
+///   so a wrong join cannot cross sides;
+/// - two joined players on one side with the same position prove the block
+///   was misread there, so that whole side's positions are dropped, as
+///   `discard_implausible_positions` does for the guess.
+fn detected_positions(
+    block: &EogStatsBlock,
+    game: &GameDto,
+    our_participant_id: i64,
+) -> std::collections::HashMap<i64, String> {
+    let mut found = std::collections::HashMap::new();
+    if block.game_id != Some(game.game_id) {
+        return found;
+    }
+    let our_team = game
+        .participants
+        .iter()
+        .find(|p| p.participant_id == our_participant_id)
+        .and_then(|p| p.team_id);
+
+    // (participant, position) per end-of-game player that joined.
+    let mut joined: Vec<(i64, Option<String>)> = Vec::new();
+    for team in &block.teams {
+        for player in &team.players {
+            let mut matching = game
+                .participant_identities
+                .iter()
+                .filter(|id| is_same_player(player, &id.player));
+            let (Some(identity), None) = (matching.next(), matching.next()) else {
+                continue;
+            };
+            let Some(participant) = game
+                .participants
+                .iter()
+                .find(|p| p.participant_id == identity.participant_id)
+            else {
+                continue;
+            };
+            let refused = player
+                .champion_id
+                .filter(|id| *id > 0)
+                .is_some_and(|id| id != participant.champion_id)
+                || match (team.is_player_team, our_team, participant.team_id) {
+                    (Some(theirs), Some(ours), Some(team_id)) => theirs != (team_id == ours),
+                    _ => false,
+                };
+            if refused {
+                // Still claims the identity, so a second player on it is
+                // refused too.
+                joined.push((participant.participant_id, None));
+                continue;
+            }
+            joined.push((
+                participant.participant_id,
+                detected_position(player.detected_team_position.as_deref()),
+            ));
+        }
+    }
+
+    for (participant_id, position) in &joined {
+        let claims = joined.iter().filter(|(id, _)| id == participant_id).count();
+        if let (1, Some(position)) = (claims, position) {
+            found.insert(*participant_id, position.clone());
+        }
+    }
+
+    // A side naming one position twice was misread: drop all of it.
+    let team_of = |participant_id: i64| {
+        game.participants
+            .iter()
+            .find(|p| p.participant_id == participant_id)
+            .and_then(|p| p.team_id)
+    };
+    let sides: std::collections::BTreeSet<Option<i64>> =
+        found.keys().map(|id| team_of(*id)).collect();
+    for side in sides {
+        let ids: Vec<i64> = found
+            .keys()
+            .copied()
+            .filter(|id| team_of(*id) == side)
+            .collect();
+        let distinct: std::collections::BTreeSet<&String> =
+            ids.iter().filter_map(|id| found.get(id)).collect();
+        if distinct.len() != ids.len() {
+            for id in ids {
+                found.remove(&id);
+            }
+        }
+    }
+    found
 }
 
 /// One scoreboard number, under whichever of its spellings this client
@@ -645,7 +796,9 @@ pub async fn fetch_recent_games(
                 game_id: game.game_id,
                 started_at: game.game_creation.filter(|ms| *ms > 0),
                 duration_s: game.game_duration.filter(|s| *s > 0),
-                participants: participants(&me, &game),
+                // The client's end-of-game block is only ever its latest game,
+                // and this matches on the clock, so it is never offered.
+                participants: participants(&me, &game, None),
                 summary,
             })
         })
@@ -779,7 +932,9 @@ pub struct ParticipantSummary {
 ///
 /// Live Client Data reports the position the game assigned and is unaffected —
 /// it wins wherever it exists (`match_summary::prefer_live_fields`). This
-/// only governs what the LCU may contribute when it is the only source left.
+/// governs the guess alone: the end-of-game block's position beats it
+/// (`overlay_detected`), and the guess is what the LCU contributes only when
+/// neither of those has an answer.
 fn discard_implausible_positions(summaries: &mut [ParticipantSummary]) {
     let sides: Vec<Option<String>> = summaries
         .iter()
@@ -805,7 +960,45 @@ fn discard_implausible_positions(summaries: &mut [ParticipantSummary]) {
     }
 }
 
-fn participants(me: &CurrentSummoner, game: &GameDto) -> Vec<ParticipantSummary> {
+/// Lays the end-of-game positions over the guessed ones, by index.
+///
+/// An end-of-game position replaces the guess and also fills a gap. If a side
+/// still names one position twice afterwards, the duplicate proves the guess
+/// wrong, so every guessed position on that side goes and the end-of-game
+/// ones stay.
+fn overlay_detected(summaries: &mut [ParticipantSummary], detected: &[Option<String>]) {
+    let mut from_block = vec![false; summaries.len()];
+    for (i, summary) in summaries.iter_mut().enumerate() {
+        if let Some(Some(position)) = detected.get(i) {
+            summary.position = Some(position.clone());
+            from_block[i] = true;
+        }
+    }
+    let sides: std::collections::BTreeSet<Option<String>> =
+        summaries.iter().map(|p| p.team.clone()).collect();
+    for side in sides {
+        let named: Vec<&str> = summaries
+            .iter()
+            .filter(|p| p.team == side)
+            .filter_map(|p| p.position.as_deref())
+            .collect();
+        let distinct: std::collections::BTreeSet<&str> = named.iter().copied().collect();
+        if distinct.len() == named.len() {
+            continue;
+        }
+        for (i, player) in summaries.iter_mut().enumerate() {
+            if player.team == side && !from_block[i] {
+                player.position = None;
+            }
+        }
+    }
+}
+
+fn participants(
+    me: &CurrentSummoner,
+    game: &GameDto,
+    eog: Option<&EogStatsBlock>,
+) -> Vec<ParticipantSummary> {
     let Some(our_id) = game
         .participant_identities
         .iter()
@@ -846,6 +1039,15 @@ fn participants(me: &CurrentSummoner, game: &GameDto) -> Vec<ParticipantSummary>
         .collect();
 
     discard_implausible_positions(&mut summaries);
+    if let Some(block) = eog {
+        let found = detected_positions(block, game, our_id);
+        let detected: Vec<Option<String>> = game
+            .participants
+            .iter()
+            .map(|p| found.get(&p.participant_id).cloned())
+            .collect();
+        overlay_detected(&mut summaries, &detected);
+    }
     summaries
 }
 
@@ -864,26 +1066,33 @@ fn participants(me: &CurrentSummoner, game: &GameDto) -> Vec<ParticipantSummary>
 /// Every participant, ours flagged, from archived documents (#349): the
 /// match-history game and the current summoner it was read as, both as the
 /// text they arrived as. The same `participants` the live fetch runs.
+///
+/// `eog_json` is the archived end-of-game block, when there is one. One that
+/// does not parse is ignored: the positions fall back to the guess.
 pub fn participants_from_documents(
     summoner_json: &str,
     match_json: &str,
+    eog_json: Option<&str>,
 ) -> Result<Vec<ParticipantSummary>, MatchDataError> {
     let me: CurrentSummoner =
         serde_json::from_str(summoner_json).map_err(|e| MatchDataError::Client(e.into()))?;
     let game: GameDto =
         serde_json::from_str(match_json).map_err(|e| MatchDataError::Client(e.into()))?;
-    Ok(participants(&me, &game))
+    let eog = eog_json.and_then(|text| serde_json::from_str::<EogStatsBlock>(text).ok());
+    Ok(participants(&me, &game, eog.as_ref()))
 }
 
 pub async fn fetch_participants(
     http: &LcuHttpClient,
     game_id: i64,
+    eog_json: Option<&str>,
 ) -> Result<Vec<ParticipantSummary>, MatchDataError> {
     let me: CurrentSummoner = http.get_json("/lol-summoner/v1/current-summoner").await?;
     let game: GameDto = http
         .get_json(&format!("/lol-match-history/v1/games/{}", game_id))
         .await?;
-    Ok(participants(&me, &game))
+    let eog = eog_json.and_then(|text| serde_json::from_str::<EogStatsBlock>(text).ok());
+    Ok(participants(&me, &game, eog.as_ref()))
 }
 
 pub async fn fetch_sides(http: &LcuHttpClient, game_id: i64) -> Result<Sides, MatchDataError> {
@@ -989,7 +1198,7 @@ mod tests {
 
     #[test]
     fn a_real_document_yields_a_scoreboard() {
-        let players = participants(&real_me(), &real_game());
+        let players = participants(&real_me(), &real_game(), None);
         assert_eq!(players.len(), 3);
 
         let us = players
@@ -1012,7 +1221,7 @@ mod tests {
     /// game the scoreboard says was 262.
     #[test]
     fn cs_is_lane_minions_plus_jungle_camps() {
-        let players = participants(&real_me(), &real_game());
+        let players = participants(&real_me(), &real_game(), None);
         let us = players.iter().find(|p| p.is_us).unwrap();
         assert_eq!(us.cs, Some(262));
     }
@@ -1027,14 +1236,14 @@ mod tests {
             account_id: Some(0),
             ..Default::default()
         };
-        assert!(participants(&by_account_only, &real_game()).is_empty());
+        assert!(participants(&by_account_only, &real_game(), None).is_empty());
         assert!(extract_summary(&by_account_only, &real_game()).is_err());
     }
 
     /// Empty item slots come back as `0`, which is not an item id.
     #[test]
     fn empty_item_slots_are_dropped_rather_than_asked_for() {
-        let players = participants(&real_me(), &real_game());
+        let players = participants(&real_me(), &real_game(), None);
         let enemy = players.iter().find(|p| p.champion_id == 84).unwrap();
         assert!(!enemy.items.contains(&0));
         assert_eq!(enemy.items.len(), 6, "one of the seven slots was empty");
@@ -1055,7 +1264,7 @@ mod tests {
 
     /// The same synthetic identity `real_me` uses: participant 2.
     fn paired_players() -> Vec<ParticipantSummary> {
-        participants(&real_me(), &paired_game())
+        participants(&real_me(), &paired_game(), None)
     }
 
     fn by_champion(players: &[ParticipantSummary], champion_id: i64) -> &ParticipantSummary {
@@ -1063,6 +1272,253 @@ mod tests {
             .iter()
             .find(|p| p.champion_id == champion_id)
             .unwrap()
+    }
+
+    // --- the end-of-game positions --------------------------------------
+
+    const PAIRED_EOG: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../fixtures/lcu/eog-stats-block-paired.json"
+    ));
+
+    /// The paired block with `edit` applied to its JSON first.
+    fn paired_eog_with(edit: impl FnOnce(&mut serde_json::Value)) -> EogStatsBlock {
+        let mut value: serde_json::Value = serde_json::from_str(PAIRED_EOG).unwrap();
+        edit(&mut value);
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// The end-of-game player for a participant's puuid, to edit in place.
+    fn eog_player<'a>(
+        value: &'a mut serde_json::Value,
+        participant: u32,
+    ) -> &'a mut serde_json::Value {
+        let puuid = format!("00000000-0000-5000-8000-{participant:012}");
+        value["teams"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .flat_map(|t| t["players"].as_array_mut().unwrap().iter_mut())
+            .find(|p| p["puuid"] == puuid.as_str())
+            .unwrap()
+    }
+
+    fn paired_players_with(eog: &EogStatsBlock) -> Vec<ParticipantSummary> {
+        participants(&real_me(), &paired_game(), Some(eog))
+    }
+
+    fn positions(players: &[ParticipantSummary], team: &str) -> Vec<Option<String>> {
+        players
+            .iter()
+            .filter(|p| p.team.as_deref() == Some(team))
+            .map(|p| p.position.clone())
+            .collect()
+    }
+
+    #[test]
+    fn detected_positions_use_the_same_words_as_lane_and_role() {
+        for (raw, named) in [
+            ("TOP", "Top"),
+            ("JUNGLE", "Jungle"),
+            ("MIDDLE", "Middle"),
+            ("BOTTOM", "Bottom"),
+            ("UTILITY", "Support"),
+            (" utility ", "Support"),
+        ] {
+            assert_eq!(detected_position(Some(raw)).as_deref(), Some(named));
+        }
+        for raw in ["", "NONE", "SUPPORT", "SOMETHING_NEW"] {
+            assert_eq!(detected_position(Some(raw)), None, "{raw:?}");
+        }
+        assert_eq!(detected_position(None), None);
+    }
+
+    /// The guess gives two JUNGLE/NONE players a side and is discarded; the
+    /// block names all ten, in a list order that is not the document's.
+    #[test]
+    fn the_block_names_all_ten_where_the_guess_cannot() {
+        let guessed = paired_players();
+        assert!(guessed.iter().all(|p| p.position.is_none()));
+
+        let players = paired_players_with(&paired_eog_with(|_| {}));
+        let named = |champion| by_champion(&players, champion).position.as_deref();
+        assert_eq!(named(106), Some("Top"));
+        assert_eq!(named(234), Some("Jungle"));
+        assert_eq!(named(910), Some("Middle"));
+        assert_eq!(named(429), Some("Bottom"));
+        assert_eq!(named(223), Some("Support"));
+        assert_eq!(named(48), Some("Top"));
+        assert_eq!(named(246), Some("Jungle"));
+        assert_eq!(named(80), Some("Middle"));
+        assert_eq!(named(29), Some("Bottom"));
+        assert_eq!(named(26), Some("Support"));
+    }
+
+    /// Joined by account: swapping two players' positions in the block moves
+    /// them with the players, wherever they sit in the list.
+    #[test]
+    fn the_join_is_by_account_not_list_order() {
+        let block = paired_eog_with(|v| {
+            eog_player(v, 6)["detectedTeamPosition"] = "JUNGLE".into();
+            eog_player(v, 7)["detectedTeamPosition"] = "TOP".into();
+        });
+        let players = paired_players_with(&block);
+        assert_eq!(
+            by_champion(&players, 48).position.as_deref(),
+            Some("Jungle")
+        );
+        assert_eq!(by_champion(&players, 246).position.as_deref(), Some("Top"));
+    }
+
+    #[test]
+    fn another_games_block_changes_nothing() {
+        let block = paired_eog_with(|v| v["gameId"] = 1.into());
+        assert_eq!(paired_players_with(&block), paired_players());
+    }
+
+    #[test]
+    fn a_player_who_matches_no_identity_gets_nothing() {
+        let block = paired_eog_with(|v| {
+            let p = eog_player(v, 8);
+            p["puuid"] = "00000000-0000-5000-8000-0000000000ff".into();
+            p["summonerId"] = 1.into();
+        });
+        let players = paired_players_with(&block);
+        assert_eq!(by_champion(&players, 80).position, None);
+        assert_eq!(by_champion(&players, 48).position.as_deref(), Some("Top"));
+    }
+
+    #[test]
+    fn two_players_on_one_account_get_nothing() {
+        let block = paired_eog_with(|v| {
+            let theirs = eog_player(v, 9)["puuid"].clone();
+            eog_player(v, 10)["puuid"] = theirs;
+        });
+        let players = paired_players_with(&block);
+        assert_eq!(by_champion(&players, 29).position, None);
+        assert_eq!(by_champion(&players, 26).position, None);
+        assert_eq!(by_champion(&players, 48).position.as_deref(), Some("Top"));
+    }
+
+    #[test]
+    fn summoner_ids_join_when_neither_side_has_a_puuid_to_compare() {
+        let block = paired_eog_with(|v| {
+            eog_player(v, 8).as_object_mut().unwrap().remove("puuid");
+        });
+        let players = paired_players_with(&block);
+        assert_eq!(
+            by_champion(&players, 80).position.as_deref(),
+            Some("Middle")
+        );
+        let block = paired_eog_with(|v| {
+            let p = eog_player(v, 8);
+            p.as_object_mut().unwrap().remove("puuid");
+            p["summonerId"] = 0.into();
+        });
+        assert_eq!(by_champion(&paired_players_with(&block), 80).position, None);
+    }
+
+    #[test]
+    fn a_champion_that_differs_refuses_that_player() {
+        let block = paired_eog_with(|v| eog_player(v, 8)["championId"] = 99.into());
+        let players = paired_players_with(&block);
+        assert_eq!(by_champion(&players, 80).position, None);
+        assert_eq!(
+            by_champion(&players, 29).position.as_deref(),
+            Some("Bottom")
+        );
+    }
+
+    #[test]
+    fn a_player_on_the_wrong_side_is_refused() {
+        // Participant 8 is on the enemy team; the block puts them on ours.
+        let block = paired_eog_with(|v| {
+            let mut moved = eog_player(v, 8).clone();
+            moved["detectedTeamPosition"] = "MIDDLE".into();
+            v["teams"][1]["players"].as_array_mut().unwrap().push(moved);
+            let enemy = v["teams"][0]["players"].as_array_mut().unwrap();
+            enemy.retain(|p| p["puuid"] != "00000000-0000-5000-8000-000000000008");
+        });
+        let players = paired_players_with(&block);
+        assert_eq!(by_champion(&players, 80).position, None);
+    }
+
+    /// Two players on one side with one position prove the block was misread
+    /// there; that side's positions go and the other side keeps its own.
+    #[test]
+    fn a_side_whose_block_positions_repeat_loses_them() {
+        let block = paired_eog_with(|v| {
+            eog_player(v, 7)["detectedTeamPosition"] = "TOP".into();
+        });
+        let players = paired_players_with(&block);
+        assert!(positions(&players, "CHAOS").iter().all(Option::is_none));
+        assert!(positions(&players, "ORDER").iter().all(Option::is_some));
+    }
+
+    /// A block that names only some of a side keeps those, and the guess
+    /// goes from the whole side where it collides: a duplicate proves it wrong.
+    #[test]
+    fn a_partial_block_keeps_its_own_positions_and_drops_every_guess_on_the_side() {
+        let mut game = paired_game();
+        // A guess that is plausible on its own: five distinct positions on the
+        // enemy side, with the block naming only the support.
+        let lanes = [
+            ("TOP", "NONE"),
+            ("JUNGLE", "NONE"),
+            ("MIDDLE", "SOLO"),
+            ("BOTTOM", "CARRY"),
+            ("BOTTOM", "SUPPORT"),
+        ];
+        let mut enemies = game
+            .participants
+            .iter_mut()
+            .filter(|p| p.team_id == Some(200));
+        for (lane, role) in lanes {
+            let timeline = enemies.next().unwrap().timeline.as_mut().unwrap();
+            timeline.lane = Some(lane.into());
+            timeline.role = Some(role.into());
+        }
+        drop(enemies);
+        let alone = participants(&real_me(), &game, None);
+        assert!(
+            positions(&alone, "CHAOS").iter().all(Option::is_some),
+            "the guess alone is complete"
+        );
+
+        // The block says Trundle (the guessed Top) is the Jungle.
+        let mut value: serde_json::Value = serde_json::from_str(PAIRED_EOG).unwrap();
+        value["teams"][0]["players"] = serde_json::json!([{
+            "puuid": "00000000-0000-5000-8000-000000000006",
+            "championId": 48,
+            "detectedTeamPosition": "JUNGLE"
+        }]);
+        let block: EogStatsBlock = serde_json::from_value(value).unwrap();
+        let players = participants(&real_me(), &game, Some(&block));
+        assert_eq!(
+            by_champion(&players, 48).position.as_deref(),
+            Some("Jungle")
+        );
+        for champion in [246, 80, 29, 26] {
+            assert_eq!(by_champion(&players, champion).position, None);
+        }
+    }
+
+    /// Nothing the block does can make an unreadable or other-game document
+    /// differ from having none.
+    #[test]
+    fn an_unreadable_or_absent_block_gives_todays_output() {
+        let summoner =
+            r#"{"puuid": "00000000-0000-5000-8000-000000000002", "summonerId": 22222222}"#;
+        let game = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fixtures/lcu/match-history-paired.json"
+        ));
+        let none = participants_from_documents(summoner, game, None).unwrap();
+        assert_eq!(none, paired_players());
+        let broken = participants_from_documents(summoner, game, Some("{not json")).unwrap();
+        assert_eq!(broken, none);
+        let with = participants_from_documents(summoner, game, Some(PAIRED_EOG)).unwrap();
+        assert_ne!(with, none);
     }
 
     /// `item6` is the trinket for all ten, and it is kept in `items` too, so
