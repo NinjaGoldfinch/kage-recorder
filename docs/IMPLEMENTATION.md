@@ -979,3 +979,89 @@ Checked by: Windows CI, then the owner's PC.
       contract is regenerated and the mock transport answers it.
 - [x] The pull request lists what the owner should try: a cap on a real
       upload, and a Wi-Fi network marked metered.
+
+## K2-08 Which audio is uploaded
+
+`docs/cloud.md` ("Which audio is uploaded") says `cloud.audio` chooses between
+the mix, the game stem alone and every track, and that a remux writes
+`<stem>.upload.tmp`. Today the file is uploaded as recorded, with every track
+it has.
+
+Read: `docs/cloud.md` ("Which audio is uploaded", "Settings", "Tables",
+"Contract additions"), `docs/capture.md` ("Audio tracks"),
+`src-tauri/src/audio_tracks.rs`, `src-tauri/src/cloud/transfer/`,
+`src-tauri/src/cloud/queue/`. After: K2-09. Checked by: Windows CI, then the
+owner's PC.
+
+- [ ] `cloud.audio` is a setting (`mix`, `game`, `all`), stored in
+      `settings_kv`, default `mix` (decided by the owner). It is a field of the
+      policy `cloud_set_policy` already stores whole; the contract is
+      regenerated and the mock transport answers it.
+- [ ] Which tracks a choice keeps is a pure function of the recording's
+      `audio_tracks_json`, tested for each preset. `mix` keeps track 0, `game`
+      keeps the game stem and puts it first, `all` changes nothing. The plan
+      proposes what happens when a recording has no game stem (the plan says
+      "falls back to asking"; this is not decided).
+- [ ] When the choice changes the file, the upload source is a copy written
+      beside the recording as `<stem>.upload.tmp` through
+      `lib.rs::ffmpeg_command`, stream copy only, and deleted once the upload is
+      done or cancelled. No room for the copy keeps the row `queued` with the
+      reason. When nothing changes, no copy is made.
+- [ ] The `video` and `audio` of the create request describe the uploaded
+      file, not the recording. A recording is never modified.
+- [ ] Settings → Cloud shows the choice with a plain note beside it that the
+      mix carries the microphone and any voice chat, and that game only keeps
+      both on the PC. Each new state is in the screenshot suite.
+- [ ] `docs/cloud.md` drops "later" from `cloud.audio` and its section.
+- [ ] The pull request lists what the owner should try: one upload of each
+      choice from a recording with a microphone track, and the uploaded file's
+      tracks.
+
+---
+
+# K3: sharing, the recorder's part
+
+The planning repository's recorder tasks for its sharing phase. A VOD in the
+cloud has one address, `https://kagerec.gg/vod/<id>`, where `<id>` is the
+`vodId` the server gave the upload, and its visibility (private, unlisted,
+shared or public) decides who it opens for. The server no longer makes share
+links: the old `/v/<token>` links only redirect to the VOD's address, and the
+recorder never makes or shows one.
+
+The rules of K1 still hold: a recorder that is never linked makes no call to
+`kage-api` and behaves exactly as before.
+
+## K3-09 A VOD's visibility and its address
+
+Nothing in the window shows a VOD's visibility or its address today, and
+`UploadEntry` carries no `vodId`. Sync reads `GET /v1/vods`, whose VODs carry
+`visibility`, and keeps none of it.
+
+Read: `docs/cloud.md` ("Tables", "Keeping the two libraries in step",
+"Contract additions", "What the window shows", "Settings"),
+`src-tauri/src/cloud/sync/`, `src-tauri/src/cloud/account/`,
+`src/lib/components/library/`, `src/lib/components/uploads/`. After: K2-09.
+Checked by: the gate, then the owner's PC.
+
+- [ ] Sync keeps each VOD's visibility as the last listing gave it. The plan
+      proposes where (an appended migration or the queue's memory), and says
+      what a visibility this build does not know reads as.
+- [ ] A row that is `done` with a `vodId` shows its visibility in the library
+      and in the Uploads view's "Finished", in words the window owns. A row
+      whose visibility has not been read yet says nothing about it.
+- [ ] "Copy link" in the library row's menu and on each "Finished" row copies
+      the VOD's address, for every `done` row with a `vodId`, whatever its
+      visibility: the owner can always open it, and the visibility shown may
+      be up to one sync old. A toast says it was copied.
+- [ ] The address is worked out in one pure, tested function from the address
+      the row was uploaded under: `https://api.<host>` gives
+      `https://<host>/vod/<id>`, and any other address (the dev portal's fake
+      server, a self-hosted server) gives none, so no "Copy link" is offered.
+- [ ] No share link is made, called or shown. The contract is regenerated, the
+      mock transport and the dev portal's fake server answer with visibility,
+      and `docs/cloud.md` says all of this, moving the window's part out of
+      *later*.
+- [ ] Each new state is in the screenshot suite.
+- [ ] The pull request lists what the owner should try: copy a VOD's link,
+      open it signed in and in a private window, change its visibility on the
+      site and see the row follow after a sync.
