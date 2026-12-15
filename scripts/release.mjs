@@ -189,7 +189,11 @@ async function ask(question) {
     });
   }
   process.stdout.write(question);
-  const line = lines.length ? lines.shift() : ended ? "" : await new Promise((r) => waiting.push(r));
+  const line = lines.length
+    ? lines.shift()
+    : ended
+      ? ""
+      : await new Promise((r) => waiting.push(r));
   if (!process.stdin.isTTY) process.stdout.write(`${line}\n`);
   return line.trim();
 }
@@ -203,9 +207,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 function alphaVersion(sha) {
   const version = JSON.parse(git("show", `${sha}:${PKG}`)).version;
-  const anchor = git(
-    "log", "-1", "--format=%H", `-S"version": "${version}"`, sha, "--", PKG,
-  );
+  const anchor = git("log", "-1", "--format=%H", `-S"version": "${version}"`, sha, "--", PKG);
   if (!anchor) fail(`no commit on main declares ${version}; run: npm run release -- next <x.y.z>`);
   const n = Number(git("rev-list", "--count", `${anchor}..${sha}`)) + 1;
   return { version, alpha: `${version}-alpha.${n}` };
@@ -236,7 +238,9 @@ async function alpha() {
   // A stable tag for the declared version means CI would refuse to publish:
   // its alphas sort below it and no install would ever be offered one.
   if (stableTags().includes(version)) {
-    fail(`v${version} is already released; declare the next one first: npm run release -- next <x.y.z>`);
+    fail(
+      `v${version} is already released; declare the next one first: npm run release -- next <x.y.z>`,
+    );
   }
   // The same commit gives the same number, and a second run would replace
   // that alpha's files rather than make a new one.
@@ -251,8 +255,22 @@ async function alpha() {
   // The push run on this commit is a hint, not a gate: the publish run tests
   // again, and Release waits for that.
   const [pushRun] = JSON.parse(
-    gh("run", "list", "--repo", repo, "--workflow", "ci.yml", "--commit", sha,
-      "--event", "push", "--limit", "1", "--json", "status,conclusion,url"),
+    gh(
+      "run",
+      "list",
+      "--repo",
+      repo,
+      "--workflow",
+      "ci.yml",
+      "--commit",
+      sha,
+      "--event",
+      "push",
+      "--limit",
+      "1",
+      "--json",
+      "status,conclusion,url",
+    ),
   );
   if (!pushRun) {
     console.log("CI on this commit: no push run found");
@@ -275,9 +293,22 @@ async function alpha() {
   for (let i = 0; i < 20 && !run; i += 1) {
     await sleep(3000);
     run = JSON.parse(
-      gh("run", "list", "--repo", repo, "--workflow", "ci.yml", "--branch", "main",
-        "--event", "workflow_dispatch", "--limit", "5",
-        "--json", "databaseId,headSha,createdAt,url"),
+      gh(
+        "run",
+        "list",
+        "--repo",
+        repo,
+        "--workflow",
+        "ci.yml",
+        "--branch",
+        "main",
+        "--event",
+        "workflow_dispatch",
+        "--limit",
+        "5",
+        "--json",
+        "databaseId,headSha,createdAt,url",
+      ),
     ).find((r) => Date.parse(r.createdAt) >= started);
   }
   if (!run) fail("the run did not appear within a minute; look under Actions → CI");
@@ -285,15 +316,17 @@ async function alpha() {
   if (run.headSha !== sha) {
     // main moved between the fetch and the dispatch.
     const moved = alphaVersion(run.headSha).alpha;
-    console.log(`main moved to ${run.headSha.slice(0, 12)} before the run started; it will publish v${moved}`);
+    console.log(
+      `main moved to ${run.headSha.slice(0, 12)} before the run started; it will publish v${moved}`,
+    );
   }
   const published = `v${alphaVersion(run.headSha).alpha}`;
 
   const id = String(run.databaseId);
   let ok = ghLive("run", "watch", id, "--repo", repo, "--exit-status", "--interval", "30");
   while (!ok) {
-    const failed = JSON.parse(gh("run", "view", id, "--repo", repo, "--json", "jobs")).jobs
-      .filter((j) => j.conclusion === "failure")
+    const failed = JSON.parse(gh("run", "view", id, "--repo", repo, "--json", "jobs"))
+      .jobs.filter((j) => j.conclusion === "failure")
       .map((j) => j.name);
     console.log(`failed: ${failed.join(", ") || "(no job reports a failure)"}`);
     console.log("a re-run builds the same commit and publishes the same alpha");
