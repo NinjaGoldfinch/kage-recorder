@@ -1,6 +1,6 @@
 [package]
 name = "kage"
-version = "0.8.0"
+version = "0.1.0"
 description = "Lightweight League of Legends VOD recorder"
 authors = ["ninja"]
 edition = "2024"
