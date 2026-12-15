@@ -32,7 +32,10 @@ use std::collections::{HashMap, HashSet};
 /// golden test fails until it is bumped.
 ///
 /// 1: the scoreboard as #346 left it (trinket, role item, every player's runes).
-pub const SCOREBOARD_VERSION: i64 = 1;
+///
+/// 2: our own entry is carried by `is_us`, so a Viego whose last live poll
+/// named the champion he possessed keeps his live position.
+pub const SCOREBOARD_VERSION: i64 = 2;
 
 /// The documents a scoreboard is derived from, as the text they were archived as.
 #[derive(Debug, Default, Clone)]

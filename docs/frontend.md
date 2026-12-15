@@ -380,9 +380,10 @@ champion ids rather than display names, settled numbers rather than the last
 poll. It is *worse* at position: that comes from Riot's `lane`/`role` inference
 and is sometimes absent. Replacing the board wholesale therefore threw away the
 positions the live capture had, and every patched recording lost its matchup.
-`prefer_live_fields` keeps them, matched on team **and** champion together
-since neither is unique alone; a blind-pick game can have the same champion on
-both sides.
+`prefer_live_fields` keeps them. Our own entry is matched by `is_us` first,
+because a Viego mid-possession is named as the possessed champion; everyone
+else is matched on team **and** champion together since neither is unique
+alone; a blind-pick game can have the same champion on both sides.
 
 **The live value wins where both know**, which is the rule `role` has followed
 all along: the inference is a fallback for a game the poller missed, never a
