@@ -1473,7 +1473,7 @@ boundary: no command, no event.
 |---|---|---|
 | Left | a dot and "Waiting for a game"; green and "Recording" with the running time (`24:31`, tabular figures); a spinner and "Saving recording…"; "Can't record", "Not running", "Restart needed" or "Status unavailable" in `warn` | `recorderStatus` in `shell/client.ts`, over `client.game` and `client.elapsed` (the 1.5 s `game_state_status` poll), `daemon.health` and the capture status |
 | Middle | one line about uploads, and the queue popover | `uploadLine` in `cloud/line.ts`, over `uploads.entries`, `uploads.status` and `uploads.progress` |
-| Right | "Disk 199.3 GB free" and, while linked with a plan and a usage, "· Cloud 1.2 GB of 5.0 GB" | `storageParts`: `library.usage.free_bytes` (`get_disk_usage`) and `CloudStatus.usage` and `plan.quota_bytes` |
+| Right | "Disk 199.3 GB free" and, while linked with a plan and a usage, "· Cloud 1.2 GB of 5.0 GB" ("· Cloud N GB · no limit" for a plan with no limit) | `storageParts`: `library.usage.free_bytes` (`get_disk_usage`) and `CloudStatus.usage` and `plan.quota_bytes` |
 
 A divider separates the left zone from the middle. The clock sits outside the
 live region, so a screen reader is not read a new time at every poll. The free
@@ -1703,11 +1703,11 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (78 images, 39 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (86 images, 43 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
-section (the About one with the update notice; Cloud linked, linked with no plan, not linked and after a value that is not a device token; each image shows one section,
+section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card and with the Network card in view, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
-closed, in champion select and recording, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
+closed, in champion select and recording, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open, and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common
 desktop resolution and is well past the 1120px column cap, so it shows
 the capped layout. With no native title bar the viewport is the window's inner

@@ -2,7 +2,7 @@ import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refreshLibrary } from "../../stores/library.svelte";
 import { applyCloudEvent, loadCloud, uploads } from "../../stores/uploads.svelte";
-import { mockTransport } from "../../transport/mock";
+import { CLOUD_UNLIMITED, mockTransport } from "../../transport/mock";
 import Uploads from "./Uploads.svelte";
 
 /**
@@ -238,6 +238,19 @@ describe("the empty and the unlinked page", () => {
     const el = await render();
     expect(el.textContent).toContain("Not known yet");
     expect(el.querySelector(".usage-line")).toBeNull();
+  });
+
+  it("says no limit and draws no track for a plan with no limit", async () => {
+    overrides.set("cloud_status", () => ({
+      ...CLOUD_UNLIMITED,
+      plan: {
+        ...(CLOUD_UNLIMITED.plan as NonNullable<typeof CLOUD_UNLIMITED.plan>),
+        quota_bytes: 2 ** 53 - 1,
+      },
+    }));
+    const el = await render();
+    expect(el.querySelector(".usage-line")?.textContent?.endsWith("no limit")).toBe(true);
+    expect(el.querySelector(".usage-track")).toBeNull();
   });
 
   it("says it could not read the queue", async () => {

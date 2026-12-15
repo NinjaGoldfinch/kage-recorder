@@ -1628,10 +1628,6 @@ impl Queue {
         self.pass();
     }
 
-    /// Pause all or Resume all. On a change the flag is written to
-    /// `settings_kv` before the event goes out and before the pass, so a
-    /// `cloud_status` the window asks for after the command (same channel,
-    /// handled after this message) reads the new value from the store.
     /// Keeps the metered re-read running while an upload is live, and stops it
     /// when none is. An armed timer is left where it is, so a busy queue does
     /// not push it back.
@@ -1643,6 +1639,10 @@ impl Queue {
         }
     }
 
+    /// Pause all or Resume all. On a change the flag is written to
+    /// `settings_kv` before the event goes out and before the pass, so a
+    /// `cloud_status` the window asks for after the command (same channel,
+    /// handled after this message) reads the new value from the store.
     fn set_paused(&mut self, want: bool) {
         if let Some(now) = paused_after(self.paused, want) {
             self.paused = now;

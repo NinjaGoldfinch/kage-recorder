@@ -12,7 +12,7 @@
 
 <script lang="ts">
 import { formatBytes } from "../../../format";
-import { planName, rateText } from "../../cloud/words";
+import { planName, rateText, storageWords } from "../../cloud/words";
 import type { MeteredChoice, UploadTrigger } from "../../contract/types";
 import {
   clearLinkError,
@@ -176,11 +176,9 @@ $effect(() => () => clearTimeout(armTimer));
       {#if plan && usage}
         <SettingRow label="Plan"><span class="text-sm text-text-2">{planName(plan)}</span></SettingRow>
         <SettingRow label="Storage">
-          <span class="text-sm text-text-2 tabular-nums"
-            >{formatBytes(usage.used_bytes)} of {formatBytes(plan.quota_bytes)} used</span
-          >
+          <span class="text-sm text-text-2 tabular-nums">{storageWords(plan, usage)}</span>
         </SettingRow>
-        <SettingRow label="Largest VOD">
+        <SettingRow label="Largest upload">
           <span class="text-sm text-text-2 tabular-nums">{formatBytes(plan.max_vod_bytes)}</span>
         </SettingRow>
         <SettingRow label="Devices">

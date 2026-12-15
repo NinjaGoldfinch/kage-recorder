@@ -270,12 +270,33 @@ export function progressLine(p: Progress): string {
     .join(" · ");
 }
 
+/**
+ * The server sends a very large `quotaBytes` (about 2^53) for a plan with no
+ * limit, not a marker. 2^50 (1 PiB) is far above any real plan and below
+ * either 2^53 or 2^53 - 1, so both read as no limit.
+ */
+export const UNLIMITED_QUOTA_BYTES = 2 ** 50;
+
+/** The plan has no storage limit. */
+export function isUnlimited(plan: Pick<CloudPlan, "quota_bytes">): boolean {
+  return plan.quota_bytes >= UNLIMITED_QUOTA_BYTES;
+}
+
+/** The Storage row: "1.0 GB of 5.0 GB used", or "4.4 GB used · no limit". */
+export function storageWords(plan: CloudPlan, usage: CloudUsage): string {
+  return isUnlimited(plan)
+    ? `${formatBytes(usage.used_bytes)} used · no limit`
+    : `${formatBytes(usage.used_bytes)} of ${formatBytes(plan.quota_bytes)} used`;
+}
+
 export interface UsageParts {
   usedPct: number;
   heldPct: number;
   freePct: number;
   /** Used and held between them take the whole quota. */
   full: boolean;
+  /** The plan has no limit: there is no track to draw. */
+  unlimited: boolean;
   line: string;
 }
 
@@ -284,6 +305,21 @@ const share = (part: number, whole: number) =>
 
 export function usageParts(plan: CloudPlan, usage: CloudUsage): UsageParts {
   const quota = plan.quota_bytes;
+  if (isUnlimited(plan)) {
+    const open = [`${formatBytes(usage.used_bytes)} used`];
+    if (usage.reserved_bytes > 0) {
+      open.push(`${formatBytes(usage.reserved_bytes)} held for the upload in progress`);
+    }
+    open.push("no limit");
+    return {
+      usedPct: 0,
+      heldPct: 0,
+      freePct: 100,
+      full: false,
+      unlimited: true,
+      line: open.join(" · "),
+    };
+  }
   const usedPct = share(usage.used_bytes, quota);
   const heldPct = Math.min(share(usage.reserved_bytes, quota), 100 - usedPct);
   const taken = usage.used_bytes + usage.reserved_bytes;
@@ -298,6 +334,7 @@ export function usageParts(plan: CloudPlan, usage: CloudUsage): UsageParts {
     heldPct,
     freePct: 100 - usedPct - heldPct,
     full: quota > 0 && taken >= quota,
+    unlimited: false,
     line: parts.join(" · "),
   };
 }

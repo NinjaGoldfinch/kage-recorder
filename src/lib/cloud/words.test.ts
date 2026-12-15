@@ -4,6 +4,7 @@ import type { CloudPlan, UploadEntry, UploadWait } from "../contract/types";
 import {
   badgeFor,
   failureWords,
+  isUnlimited,
   percent,
   planName,
   progressLine,
@@ -11,6 +12,7 @@ import {
   rateText,
   recordingName,
   remainingText,
+  storageWords,
   usageParts,
   waitWords,
 } from "./words";
@@ -296,6 +298,37 @@ describe("usageParts", () => {
       { used_bytes: 0, reserved_bytes: 0, vod_count: 0 },
     );
     expect(u).toMatchObject({ usedPct: 0, heldPct: 0, full: false });
+  });
+});
+
+describe("unlimited storage", () => {
+  const used = Math.round(4.7 * GB);
+  const some = { used_bytes: used, reserved_bytes: 0, vod_count: 3 };
+  const held = { ...some, reserved_bytes: Math.round(1.9 * GB) };
+
+  it("reads 2^50 and above as no limit", () => {
+    for (const q of [2 ** 53, 2 ** 53 - 1, 2 ** 50])
+      expect(isUnlimited({ quota_bytes: q })).toBe(true);
+    for (const q of [2 ** 50 - 1, 5e9]) expect(isUnlimited({ quota_bytes: q })).toBe(false);
+  });
+
+  it.each([2 ** 53, 2 ** 53 - 1])("says no limit and draws no track for %d", (q) => {
+    const p = { ...plan, quota_bytes: q };
+    const a = usageParts(p, some);
+    expect(a).toMatchObject({ unlimited: true, full: false, usedPct: 0, heldPct: 0 });
+    expect(a.line).toBe("4.7 GB used · no limit");
+    const b = usageParts(p, held);
+    expect(b).toMatchObject({ unlimited: true, full: false, usedPct: 0, heldPct: 0 });
+    expect(b.line).toBe("4.7 GB used · 1.9 GB held for the upload in progress · no limit");
+  });
+
+  it("words the Storage row", () => {
+    expect(storageWords(plan, { ...some, used_bytes: GB })).toBe("1.0 GB of 5.0 GB used");
+    expect(storageWords({ ...plan, quota_bytes: 2 ** 53 }, some)).toBe("4.7 GB used · no limit");
+  });
+
+  it("leaves a finite quota as it was", () => {
+    expect(usageParts(plan, some).unlimited).toBe(false);
   });
 });
 

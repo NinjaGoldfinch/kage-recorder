@@ -731,20 +731,33 @@ than publishing a release whose manifest points at nothing.
 
 ## Signing
 
-Two different things share the word, and only one of them is configured.
+Two different things share the word.
 
 **Update signing**: configured. `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are repository secrets; the matching
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are secrets of the `release`
+environment, so no pull request's run can read them; the matching
 public key is in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`,
 and every installed build checks each download against it. **The pair is
 permanent**: the public half ships inside every installer ever built, so
 losing the private half strands every install in the field
 ([daemon.md](daemon.md#updates)). It is the pair carried over from the earlier releases, not regenerated; Kage installs to a new folder with a new update address, so it does not update installs of those releases.
 
-**Code signing**: not configured, no certificate. Windows SmartScreen warns
-on first run. The standing caveat block appended to every release's notes says
-so; keep it in sync with the real status. The `.sig` file attached to a
-release is an update signature and does nothing about this.
+**Code signing**: an individual (IV) certificate from SSL.com, whose key was
+generated in an Azure Key Vault Premium HSM and cannot leave it. The `build`
+job signs in to Azure with its own OIDC token (variables of the `release`
+environment `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`; Azure accepts
+the token only from the `release` environment, which `version` and `build`
+name only on main and `v*` tags), and Tauri signs every binary,
+the uninstaller and the installer through `relic` with the certificate named
+by `AZURE_KEY_VAULT_CERT_ID`, timestamped by `http://ts.ssl.com`. Only a build
+that will be published is signed, never the devtools bundle, and a step reads
+the signatures back before anything is published. Without the variables a
+release is published unsigned and its notes say so. A manual run from
+another branch names no environment, so it has no updater key and builds
+unsigned. A signed build can still
+meet a SmartScreen warning until the certificate has reputation. The `.sig`
+file attached to a release is an update signature and does nothing about
+this.
 
 ## Windows is the only platform that builds
 
@@ -772,4 +785,4 @@ testable away from the Windows box.
 - Vanguard verification (capture works during a real Vanguard-protected game, no flags) is a one-time check per significant capture change, not an iterative loop. Capture iterates against any window (a browser, a video loop); no League is needed.
 - The CI decisions worth defending are under [Why pull requests don't build](#why-pull-requests-dont-build), [Why `build` doesn't need `test`](#why-build-doesnt-need-test) and [Windows is the only platform that builds](#windows-is-the-only-platform-that-builds). `test` runs the Rust half twice, with and without `--features devtools`, because an off-by-default feature is otherwise never compiled by CI. `release` publishes rather than drafts, because it needs `version`, `test` and `build`, so "published" means "tested"; publishing creates the tag, which becomes the base `version` counts from next time.
 
-The build is not code-signed (no certificate is configured), so Windows SmartScreen warns on first run. That is not the *update* signing, which is configured and does something else ([Signing](#signing)).
+A published release is code-signed once the Azure variables are set; a build from any other push is not, so SmartScreen warns on it. That is not the *update* signing, which does something else ([Signing](#signing)).
