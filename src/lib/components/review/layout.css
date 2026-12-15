@@ -15,15 +15,15 @@
   --rail-min: 22rem;
   --rail-max: 30rem;
   /* What sits under the player in its column: the 1rem gap, the timeline card
-   * at its smallest (its padding, its two-line heading with the legend and a
-   * 5.5rem track) and the key hint, measured with the graph drawn. It only has
+   * at its smallest (its padding, its one-line heading and a 5.5rem track)
+   * and the key hint, measured with the graph drawn. It only has
    * to be close, because the player's own height comes
    * from layout (see `.player-area`); this is what the column's width and the
    * timeline's growth are estimated from. */
-  --below-player: 13.375rem;
+  --below-player: 12.875rem;
   /* Only for the stacked layout, where the page scrolls anyway: everything
    * above and below the player that should stay on screen with it. */
-  --player-chrome: 21.25rem;
+  --player-chrome: 20.625rem;
 }
 
 /* The review view gets the wider column, and nothing follows its last line, so

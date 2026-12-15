@@ -34,7 +34,11 @@ describe("reviewFacts", () => {
   it("lists everything known, in reading order", () => {
     const [when, ...rest] = reviewFacts(row());
     expect(when).toBeTruthy();
-    expect(rest).toEqual(["25:15", "Ranked Solo", "9 / 2 / 11", "187 CS", "Emerald II 38 LP"]);
+    expect(rest).toEqual(["Ranked Solo", "9 / 2 / 11", "187 CS", "Emerald II 38 LP"]);
+  });
+
+  it("never lists the duration, which the player already shows", () => {
+    expect(reviewFacts(row()).some((f) => f.includes("25:15"))).toBe(false);
   });
 
   it("leaves out what it does not know, rather than showing a placeholder", () => {

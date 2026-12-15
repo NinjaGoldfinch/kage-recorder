@@ -153,7 +153,7 @@ describe("the review page at every window shape", () => {
   beforeAll(async () => {
     await useLayoutFonts();
     // Samples with a side, so the timeline draws its curve: its heading has
-    // the figures and the legend, the tallest the head gets.
+    // the figures, which is the state the layout's estimate is measured in.
     const samples = Array.from({ length: 40 }, (_, i) => ({
       id: i + 1,
       recording_id: row.id,

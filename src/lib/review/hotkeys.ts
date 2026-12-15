@@ -44,14 +44,24 @@ export interface HotkeyContext {
  * what `HotkeyContext.onFormControl` asks.
  *
  * A button or a select does, **unless it is marked `data-space-plays`**. The
- * timeline's markers and note pins are buttons so that a click reaches them,
- * but a click also leaves them focused, and Space then pressed the marker
- * again: the playhead snapped back to it instead of the video playing on.
- * Enter still presses one, which is the keyboard's way to seek there.
+ * timeline's markers and note pins are buttons so that a click reaches them.
+ * A pointer press lets go of one (`pressedByPointer`), but one reached with
+ * Tab is focused, and Space then would press the marker again: the playhead
+ * would snap back to it instead of the video playing on. Enter still presses
+ * one, which is the keyboard's way to seek there.
  */
 export function ownsSpace(active: Element | null): boolean {
   if (!active || (active.tagName !== "BUTTON" && active.tagName !== "SELECT")) return false;
   return !(active as HTMLElement).dataset.spacePlays;
+}
+
+/**
+ * Whether a click came from a pointer rather than from Enter or Space, which
+ * raise a click with a `detail` of 0. A button pressed by a pointer should let
+ * go of focus, so the next key does not draw a focus ring round it.
+ */
+export function pressedByPointer(e: MouseEvent): boolean {
+  return e.detail > 0;
 }
 
 /** How far the arrow keys seek. */

@@ -3,6 +3,7 @@ import {
   basename,
   formatBytes,
   formatClock,
+  formatDateTime,
   formatKda,
   formatRelative,
   formatSpan,
@@ -33,6 +34,7 @@ import type { RecordingRow } from "./types";
  * Locale- and clock-dependent output (`formatDateTime`, the far end of
  * `formatRelative`) is asserted on structure rather than on an exact string:
  * a test that pins `"13 Sep, 08:24"` pins the runner's locale, not the code.
+ * A test that passes the locale itself pins the code and not the runner.
  */
 
 function row(over: Partial<RecordingRow> = {}): RecordingRow {
@@ -118,6 +120,16 @@ describe("formatRelative", () => {
     // "in 3 minutes" on a file sitting on disk.
     const skewed = formatRelative(Date.now() + 3 * 60_000);
     expect(skewed).not.toMatch(/\bin\b/);
+  });
+});
+
+describe("formatDateTime", () => {
+  it("does not pad the hour", () => {
+    // Local time, so the hour is 3 whatever the runner's zone is.
+    const at = new Date(2026, 0, 5, 3, 12).getTime();
+    const text = formatDateTime(at, "en-AU");
+    expect(text).toContain("3:12");
+    expect(text).not.toContain("03:12");
   });
 });
 

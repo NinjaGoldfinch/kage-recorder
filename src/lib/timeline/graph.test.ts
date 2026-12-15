@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SampleRow } from "../../types";
 import {
   downsample,
+  figureTint,
   formatSigned,
   formatSignedGold,
   graphView,
@@ -199,7 +200,7 @@ describe("graphView", () => {
     expect(even.line).not.toContain("NaN");
   });
 
-  it("carries the metric's name, the end value and the side", () => {
+  it("carries the metric's name and the end value", () => {
     const v = view([
       sample({ gold_diff: 3000, video_time_s: 0 }),
       sample({ gold_diff: 500, video_time_s: 100 }),
@@ -208,7 +209,7 @@ describe("graphView", () => {
     expect(v.summary).toContain("+500 at end");
     expect(v.label).toBe("Gold diff");
     expect(v.end).toBe("+500");
-    expect(v.side).toBe("blue");
+    expect(v.last).toBe(500);
   });
 
   it("takes the end from the last value, not the last bucket's biggest swing", () => {
@@ -222,14 +223,23 @@ describe("graphView", () => {
     expect(v.end).toBe("+100");
   });
 
-  it("follows the map side the samples name", () => {
+  it("draws a curve for either side, and none when the side is unknown", () => {
     const two = (our_team: string | null) => [
       sample({ our_team, gold_diff: 1, video_time_s: 0 }),
       sample({ our_team, gold_diff: 2, video_time_s: 100 }),
     ];
-    const chaos = view(two("CHAOS"));
-    if (chaos.kind !== "curve") throw new Error("expected a curve");
-    expect(chaos.side).toBe("red");
+    expect(view(two("CHAOS")).kind).toBe("curve");
+    expect(view(two("ORDER")).kind).toBe("curve");
+    expect(view(two(null)).kind).toBe("noSide");
+  });
+});
+
+describe("figureTint", () => {
+  it("is team-blue above zero, team-red below and text-2 at zero or nothing", () => {
+    expect(figureTint(1)).toBe("team-blue");
+    expect(figureTint(-1)).toBe("team-red");
+    expect(figureTint(0)).toBe("text-2");
+    expect(figureTint(null)).toBe("text-2");
   });
 });
 

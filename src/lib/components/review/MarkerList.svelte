@@ -50,7 +50,7 @@ interface Props {
   /** Pauses and opens a new note at the playhead, the same as the `n` key. */
   onstamp?: () => void;
   onnotedelete?: (noteId: number) => void;
-  /** The map side we played, which tints the dots as the timeline's markers. */
+  /** Only whether our team is known; the dots are tinted as the timeline's markers are. */
   side?: Side | null;
 }
 

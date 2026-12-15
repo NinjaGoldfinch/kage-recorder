@@ -6,6 +6,7 @@ import {
   hotkeyContext,
   listenForHotkeys,
   ownsSpace,
+  pressedByPointer,
 } from "./hotkeys";
 
 const ctx = (over: Partial<HotkeyContext> = {}): HotkeyContext => ({
@@ -15,6 +16,18 @@ const ctx = (over: Partial<HotkeyContext> = {}): HotkeyContext => ({
   onArrowControl: false,
   menuOpen: false,
   ...over,
+});
+
+describe("pressedByPointer", () => {
+  it("is true for a click from a pointer, whose detail counts the presses", () => {
+    expect(pressedByPointer(new MouseEvent("click", { detail: 1 }))).toBe(true);
+    expect(pressedByPointer(new MouseEvent("click", { detail: 2 }))).toBe(true);
+  });
+
+  it("is false for the click Enter or Space raises, whose detail is 0", () => {
+    expect(pressedByPointer(new MouseEvent("click", { detail: 0 }))).toBe(false);
+    expect(pressedByPointer(new MouseEvent("click"))).toBe(false);
+  });
 });
 
 describe("hotkeyAction", () => {

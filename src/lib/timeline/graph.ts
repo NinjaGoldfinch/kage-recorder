@@ -9,6 +9,7 @@
  */
 
 import type { SampleRow } from "../../types";
+import type { TintKey } from "./markers";
 import type { ViewingWindow } from "./window";
 
 /**
@@ -133,13 +134,26 @@ export type GraphView =
       picker: "enabled";
       line: string;
       area: string;
-      /** The map side we played, which decides the fill and the legend. */
-      side: Side;
+      /** The last value of the metric, as it is, for the figure's colour. */
+      last: number;
       /** The last value of the metric, in the form the heading prints it. */
       end: string;
     };
 
-/** A side of the map. ORDER is Blue and CHAOS is Red. */
+/**
+ * The colour of a figure in the heading, by its sign: above zero is ours
+ * (`team-blue`), below is theirs (`team-red`), zero and no value are `text-2`.
+ * The figure keeps its sign, so colour is never the only signal.
+ */
+export function figureTint(value: number | null): TintKey {
+  if (value === null || value === 0) return "text-2";
+  return value > 0 ? "team-blue" : "team-red";
+}
+
+/**
+ * A side of the map. ORDER is Blue and CHAOS is Red. It only says whether our
+ * team is known; the graph and the markers are coloured by whose they are.
+ */
 export type Side = "blue" | "red";
 
 /**
@@ -220,7 +234,8 @@ export function graphView(
     .map((p, i) => `${i === 0 ? "M" : "L"}${x(p.t).toFixed(2)} ${y(p.v).toFixed(2)}`)
     .join(" ");
   // Filled between the curve and the zero line rather than down to the bottom
-  // edge, so the ahead/behind split is what communicates the swing.
+  // edge, so the ahead/behind split is what communicates the swing. The
+  // component colours above the line for us and below it for them.
   const area = `M${x(reduced[0].t).toFixed(2)} ${mid} ${line.slice(1)} L${x(
     reduced[reduced.length - 1].t,
   ).toFixed(2)} ${mid} Z`;
@@ -236,7 +251,7 @@ export function graphView(
     picker: "enabled",
     line,
     area,
-    side,
+    last,
     end: meta.format(last),
   };
 }
