@@ -465,8 +465,8 @@ appends the alpha suffix.
 
 No release is ever published by a push to `main`. Every release is a person's
 act: an alpha is a manual run of `ci.yml` on `main` with `publish_release` set
-(Actions → CI → Run workflow, or the factory's Alpha button, which dispatches
-on `main`), and a stable release is the tag `npm run release -- cut` pushes.
+(`npm run release -- alpha`, Actions → CI → Run workflow, or the factory's
+Alpha button, all of which dispatch on `main`), and a stable release is the tag `npm run release -- cut` pushes.
 `main` requires a pull request and signed commits, which is why a person's
 declaration of the next version arrives as a pull request.
 
@@ -506,9 +506,19 @@ Alphas are prereleases, and that separates the channels ([decision 0026](decisio
 ### Cutting a release
 
 ```bash
+npm run release -- alpha            # publish main's head as an alpha
 npm run release -- cut              # tags the declared version; CI ships it
 npm run release -- next 1.0.0       # declare the next one, on a branch
 ```
+
+`alpha` needs `gh`, signed in. It works out the alpha number from
+`origin/main` the way the `version` job does, shows the commit and the CI
+result of its push run, and asks for the alpha's name to be typed back. Then it
+dispatches `ci.yml` on `main` with `publish_release`, follows the run, offers to
+re-run failed jobs (the same commit publishes the same alpha), and prints the
+release's address. It refuses when the declared version already has a stable
+tag, and when that alpha is already published because `main` has not moved.
+It changes nothing in the working tree and works from any branch.
 
 `cut` needs a clean `main` in sync with `origin`. It pushes only the tag, and
 CI publishes the stable release from that push. Tags matching `v*` without a

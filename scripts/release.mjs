@@ -3,8 +3,8 @@
 //
 // That split is the point. A script that built releases locally would be
 // back to cross-compiling for Windows (DEVELOPMENT.md §9), and CI alone cannot
-// decide when something is worth calling 1.0. So this does exactly two
-// things — move a number, and push a tag — and never invokes a compiler.
+// decide when something is worth calling 1.0. So this moves a number, pushes
+// a tag, or asks CI for an alpha, and never invokes a compiler.
 //
 // The model, in one line: **package.json's version is what we are building
 // toward**. Nothing publishes because a commit landed on main. An alpha is a
@@ -14,11 +14,13 @@
 //
 //   npm run release -- next 1.0.0   declare it, on a branch, for a pull request
 //   npm run release -- cut          it is ready; tag v<declared>, CI ships it
+//   npm run release -- alpha        ask CI to publish main's head as an alpha
 //
 // See DEVELOPMENT.md §15.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 
 const PKG = "package.json";
 
@@ -127,12 +129,18 @@ function next(version) {
   );
 }
 
-/** Where to open a pull request for `branch`, or just its name if the remote is not GitHub. */
-function pullRequestUrl(branch) {
+/** `owner/name` of origin on GitHub, or null if origin is somewhere else. */
+function githubRepo() {
   const remote = git("remote", "get-url", "origin");
   const m = remote.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?\/?$/);
-  if (!m) return `branch ${branch} on ${remote}`;
-  return `https://github.com/${m[1]}/${m[2]}/compare/main...${branch}?expand=1`;
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** Where to open a pull request for `branch`, or just its name if the remote is not GitHub. */
+function pullRequestUrl(branch) {
+  const repo = githubRepo();
+  if (!repo) return `branch ${branch} on ${git("remote", "get-url", "origin")}`;
+  return `https://github.com/${repo}/compare/main...${branch}?expand=1`;
 }
 
 function cut() {
@@ -150,6 +158,156 @@ function cut() {
   console.log(`now run: npm run release -- next <the version after ${version}>`);
 }
 
+function gh(...args) {
+  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+}
+
+/** Runs `gh` with the terminal attached; true when it exits 0. */
+function ghLive(...args) {
+  try {
+    execFileSync("gh", args, { stdio: "inherit" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// One reader for the whole run, queueing lines as they come: a second reader
+// would miss lines the first had buffered, and a question asked after input
+// has ended must still get an answer (an empty one).
+let reader;
+const lines = [];
+const waiting = [];
+let ended = false;
+async function ask(question) {
+  if (!reader) {
+    reader = createInterface({ input: process.stdin });
+    reader.on("line", (line) => (waiting.length ? waiting.shift()(line) : lines.push(line)));
+    reader.on("close", () => {
+      ended = true;
+      while (waiting.length) waiting.shift()("");
+    });
+  }
+  process.stdout.write(question);
+  const line = lines.length ? lines.shift() : ended ? "" : await new Promise((r) => waiting.push(r));
+  if (!process.stdin.isTTY) process.stdout.write(`${line}\n`);
+  return line.trim();
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The alpha that a publish run on `sha` would be: the same sum as ci.yml's
+ * "Pick version" step, done on origin/main rather than on the working tree,
+ * because the run builds origin/main whatever is checked out here.
+ */
+function alphaVersion(sha) {
+  const version = JSON.parse(git("show", `${sha}:${PKG}`)).version;
+  const anchor = git(
+    "log", "-1", "--format=%H", `-S"version": "${version}"`, sha, "--", PKG,
+  );
+  if (!anchor) fail(`no commit on main declares ${version}; run: npm run release -- next <x.y.z>`);
+  const n = Number(git("rev-list", "--count", `${anchor}..${sha}`)) + 1;
+  return { version, alpha: `${version}-alpha.${n}` };
+}
+
+/**
+ * Asks CI to publish main's head as an alpha, then follows the run.
+ *
+ * Nothing here decides anything CI does not decide again: the `version` job
+ * still picks the number and refuses what it refuses. This only says the
+ * number first, refuses the cases that would fail or quietly re-publish, and
+ * saves the walk through the Actions page.
+ */
+async function alpha() {
+  const repo = githubRepo();
+  if (!repo) fail("origin is not on GitHub");
+  try {
+    gh("auth", "status");
+  } catch {
+    fail("gh is not signed in; run: gh auth login");
+  }
+
+  git("fetch", "origin", "--quiet", "--tags", "main");
+  const sha = git("rev-parse", "origin/main");
+  const { version, alpha: name } = alphaVersion(sha);
+  const tag = `v${name}`;
+
+  // A stable tag for the declared version means CI would refuse to publish:
+  // its alphas sort below it and no install would ever be offered one.
+  if (stableTags().includes(version)) {
+    fail(`v${version} is already released; declare the next one first: npm run release -- next <x.y.z>`);
+  }
+  // The same commit gives the same number, and a second run would replace
+  // that alpha's files rather than make a new one.
+  if (git("tag", "-l", tag)) {
+    fail(`${tag} is already published, and main has not moved since; land a commit first`);
+  }
+
+  const subject = git("log", "-1", "--format=%s", sha);
+  console.log(`main is ${sha.slice(0, 12)}  ${subject}`);
+  console.log(`this publishes ${tag} as a prerelease`);
+
+  // The push run on this commit is a hint, not a gate: the publish run tests
+  // again, and Release waits for that.
+  const [pushRun] = JSON.parse(
+    gh("run", "list", "--repo", repo, "--workflow", "ci.yml", "--commit", sha,
+      "--event", "push", "--limit", "1", "--json", "status,conclusion,url"),
+  );
+  if (!pushRun) {
+    console.log("CI on this commit: no push run found");
+  } else if (pushRun.status !== "completed") {
+    console.log(`CI on this commit: still running (${pushRun.url})`);
+  } else {
+    console.log(`CI on this commit: ${pushRun.conclusion} (${pushRun.url})`);
+  }
+
+  const typed = await ask(`type ${name} to publish it, anything else to stop: `);
+  if (typed !== name) fail("stopped; nothing was started");
+
+  // Allows for this machine's clock being a little ahead of GitHub's.
+  const started = Date.now() - 30_000;
+  gh("workflow", "run", "ci.yml", "--repo", repo, "--ref", "main", "-f", "publish_release=true");
+
+  // `gh workflow run` does not say which run it started; the newest manual
+  // run on main created after the dispatch is it.
+  let run;
+  for (let i = 0; i < 20 && !run; i += 1) {
+    await sleep(3000);
+    run = JSON.parse(
+      gh("run", "list", "--repo", repo, "--workflow", "ci.yml", "--branch", "main",
+        "--event", "workflow_dispatch", "--limit", "5",
+        "--json", "databaseId,headSha,createdAt,url"),
+    ).find((r) => Date.parse(r.createdAt) >= started);
+  }
+  if (!run) fail("the run did not appear within a minute; look under Actions → CI");
+  console.log(`started ${run.url}`);
+  if (run.headSha !== sha) {
+    // main moved between the fetch and the dispatch.
+    const moved = alphaVersion(run.headSha).alpha;
+    console.log(`main moved to ${run.headSha.slice(0, 12)} before the run started; it will publish v${moved}`);
+  }
+  const published = `v${alphaVersion(run.headSha).alpha}`;
+
+  const id = String(run.databaseId);
+  let ok = ghLive("run", "watch", id, "--repo", repo, "--exit-status", "--interval", "30");
+  while (!ok) {
+    const failed = JSON.parse(gh("run", "view", id, "--repo", repo, "--json", "jobs")).jobs
+      .filter((j) => j.conclusion === "failure")
+      .map((j) => j.name);
+    console.log(`failed: ${failed.join(", ") || "(no job reports a failure)"}`);
+    console.log("a re-run builds the same commit and publishes the same alpha");
+    const again = await ask("re-run the failed jobs? [y/N] ");
+    if (!/^y(es)?$/i.test(again)) fail(`stopped; ${run.url}`);
+    gh("run", "rerun", id, "--repo", repo, "--failed");
+    await sleep(5000);
+    ok = ghLive("run", "watch", id, "--repo", repo, "--exit-status", "--interval", "30");
+  }
+
+  reader?.close();
+  console.log(`published ${published}: https://github.com/${repo}/releases/tag/${published}`);
+}
+
 const [command, argument] = process.argv.slice(2);
 switch (command) {
   case "next":
@@ -159,7 +317,10 @@ switch (command) {
   case "cut":
     cut();
     break;
+  case "alpha":
+    await alpha();
+    break;
   default:
-    console.error("usage: npm run release -- next <x.y.z> | cut");
+    console.error("usage: npm run release -- next <x.y.z> | cut | alpha");
     process.exit(1);
 }
