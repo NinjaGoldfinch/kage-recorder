@@ -156,26 +156,64 @@ describe("the graph's states", () => {
     sample({ our_team, gold_diff: -1000, video_time_s: 0 }),
     sample({ our_team, gold_diff: 2000, video_time_s: 600 }),
   ];
-  const oursOf = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-ours");
+  const aheadOf = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-ahead");
+  const behindOf = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-behind");
 
-  it("fills our side's half with team-blue when we are ORDER", () => {
+  it("fills the half above the baseline team-blue and below it team-red when we are ORDER", () => {
     const el = render({ samples: twoSamples("ORDER") });
-    expect(oursOf(el)).toBe("var(--color-team-blue)");
+    expect(aheadOf(el)).toBe("var(--color-team-blue)");
+    expect(behindOf(el)).toBe("var(--color-team-red)");
     expect(el.querySelector(".tl-area-ahead")?.getAttribute("fill")).toBe("url(#tl-fill-ahead)");
-    expect(el.querySelector(".timeline-legend")?.textContent).toMatch(/Blue, your side\s*Red/);
   });
 
-  it("fills our side's half with team-red when we are CHAOS", () => {
+  it("fills them the same when we are CHAOS, whichever side of the map we played", () => {
     const el = render({ samples: twoSamples("CHAOS") });
-    expect(oursOf(el)).toBe("var(--color-team-red)");
-    expect(el.querySelector(".timeline-legend")?.textContent).toMatch(/Red, your side\s*Blue/);
+    expect(aheadOf(el)).toBe("var(--color-team-blue)");
+    expect(behindOf(el)).toBe("var(--color-team-red)");
   });
 
-  it("draws no legend when the side is unknown", () => {
+  it("has no legend, and draws no graph when the side is unknown", () => {
+    expect(render({ samples: twoSamples("ORDER") }).querySelector(".timeline-legend")).toBeNull();
     const el = render({ samples: twoSamples(null) });
     expect(el.querySelector(".timeline-legend")).toBeNull();
     expect(el.querySelector(".timeline-graph")).toBeNull();
+  });
+
+  describe("the figures' colour", () => {
+    const figures = (golds: [number, number], now: number) => {
+      const el = render({
+        samples: [
+          sample({ gold_diff: golds[0], video_time_s: 0 }),
+          sample({ gold_diff: golds[1], video_time_s: 600 }),
+        ],
+        currentTimeS: now,
+      });
+      return {
+        now: el.querySelector<HTMLElement>(".timeline-figure-now")?.getAttribute("style"),
+        end: el.querySelector<HTMLElement>(".timeline-figure-end")?.getAttribute("style"),
+      };
+    };
+
+    it("is team-blue above zero and team-red below, each figure by its own sign", () => {
+      const f = figures([-1000, 2000], 300);
+      expect(f.now).toContain("var(--color-team-red)");
+      expect(f.end).toContain("var(--color-team-blue)");
+    });
+
+    it("is text-2 at zero, and the sign stays in the text", () => {
+      const f = figures([0, 0], 300);
+      expect(f.now).toContain("var(--color-text-2)");
+      expect(f.end).toContain("var(--color-text-2)");
+      const el = render({
+        samples: [
+          sample({ gold_diff: -1000, video_time_s: 0 }),
+          sample({ gold_diff: -2000, video_time_s: 600 }),
+        ],
+      });
+      expect(el.querySelector(".timeline-figure-end")?.textContent).toContain("-2.0k");
+    });
   });
 
   it("shows the figure at the playhead and at the end", () => {
@@ -323,10 +361,53 @@ describe("the cluster tooltip", () => {
     expect(seeks).toEqual([90]);
   });
 
-  it("leaves Space to the player once it has been clicked", () => {
-    // A clicked glyph keeps focus, and a focused button takes Space for
-    // itself: without the mark, Space pressed it again and snapped the
-    // playhead back instead of playing (`ownsSpace`).
+  it("tints our kill team-blue whichever side we played", () => {
+    for (const our_team of ["ORDER", "CHAOS"]) {
+      const el = render({
+        markers: [marker({ id: 1, video_time_s: 90, kind: "kill" })],
+        samples: [sample({ our_team })],
+      });
+      widen(el);
+      const glyph = el.querySelector<HTMLElement>(".marker-glyph");
+      expect(glyph?.style.getPropertyValue("--marker-tint"), our_team).toBe(
+        "var(--color-team-blue)",
+      );
+    }
+  });
+
+  it("lets go of focus after a pointer press, and still seeks", () => {
+    const seeks: number[] = [];
+    const el = render({
+      markers: [marker({ id: 1, video_time_s: 90 })],
+      onseek: (t: number) => seeks.push(t),
+    });
+    widen(el);
+    const glyph = el.querySelector<HTMLButtonElement>(".marker-glyph");
+    glyph?.focus();
+    expect(document.activeElement).toBe(glyph);
+    glyph?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    expect(seeks).toEqual([90]);
+    expect(document.activeElement).not.toBe(glyph);
+  });
+
+  it("keeps focus on the click Enter raises, and seeks", () => {
+    const seeks: number[] = [];
+    const el = render({
+      markers: [marker({ id: 1, video_time_s: 90 })],
+      onseek: (t: number) => seeks.push(t),
+    });
+    widen(el);
+    const glyph = el.querySelector<HTMLButtonElement>(".marker-glyph");
+    glyph?.focus();
+    glyph?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    expect(seeks).toEqual([90]);
+    expect(document.activeElement).toBe(glyph);
+  });
+
+  it("leaves Space to the player for a glyph reached with Tab", () => {
+    // A focused button takes Space for itself: without the mark, Space
+    // pressed it again and snapped the playhead back instead of playing
+    // (`ownsSpace`).
     const el = render({ markers: [marker({ id: 1, video_time_s: 90 })] });
     widen(el);
     const glyph = el.querySelector<HTMLButtonElement>(".marker-glyph");
@@ -345,6 +426,18 @@ describe("a note pin", () => {
   const placed = (body: string) => ({
     note: { id: 7, game_id: 1, ts_ms: 90_000, kind: "note", body, created_at: 0 },
     videoTimeS: 95,
+  });
+
+  it("lets go of focus after a pointer press, and keeps it after Enter", () => {
+    const seeks: number[] = [];
+    const el = render({ notes: [placed("x")], onseek: (t: number) => seeks.push(t) });
+    const pin = el.querySelector<HTMLButtonElement>(".note-pin");
+    pin?.focus();
+    pin?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    expect(document.activeElement).toBe(pin);
+    pin?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    expect(document.activeElement).not.toBe(pin);
+    expect(seeks).toEqual([95, 95]);
   });
 
   it("shows its note in the timeline's own tooltip, not the system's", async () => {

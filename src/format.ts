@@ -72,11 +72,15 @@ export function formatRelative(millis: number): string {
   );
 }
 
-export function formatDateTime(millis: number): string {
-  return new Date(millis).toLocaleString(undefined, {
+/**
+ * "5 Jan, 3:12": the hour is not padded. `locale` is for a test to pin the
+ * output; the app leaves it to the user's.
+ */
+export function formatDateTime(millis: number, locale?: Intl.LocalesArgument): string {
+  return new Date(millis).toLocaleString(locale, {
     day: "numeric",
     month: "short",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
 }

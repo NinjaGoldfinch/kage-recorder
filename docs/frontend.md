@@ -605,10 +605,13 @@ flowchart LR
   Ctrl+Space plays and pauses, and Escape hands focus back to the player.
 - **Space stands down on a focused button or select, except the timeline's.**
   Space is how a browser presses a focused button, so the player leaves it to
-  one (`ownsSpace`). A marker glyph or note pin is a button too, and clicking
-  it leaves it focused, so Space pressed it again and snapped the playhead back
-  to it. They carry `data-space-plays`, which hands Space to the player; Enter
-  still presses one.
+  one (`ownsSpace`). A marker glyph or note pin is a button too. A pointer press
+  on one lets go of it (`pressedByPointer`: a click with a `detail` above 0),
+  so no `:focus-visible` ring is drawn when the arrow keys or Space are used
+  next. One reached with Tab keeps focus and the design system's ring, and
+  there Space would press it again and snap the playhead back to it. They carry
+  `data-space-plays`, which hands Space to the player; Enter still presses one.
+  `Timeline.focus.layout.test.ts` checks both with real input in Chromium.
 - **`n` makes a timed note at the playhead** (#258). It pauses and opens a
   small editor over the player (`NoteEditor.svelte`), with the text box focused
   and a dropdown for the kind: note (the default), mistake, good, question or
@@ -699,7 +702,10 @@ flowchart LR
   that time through a callback when the button is pressed, rather than
   receiving the playhead as a prop, which would re-render it every frame.
 - **The heading carries the game's facts.** `review/facts.ts` lists the date,
-  length, queue, KDA, CS and rank, and each is shown only if it is known.
+  queue, KDA, CS and rank, and each is shown only if it is known. The length is
+  not one, since the player shows it, and the hour in the date has no leading
+  zero (`formatDateTime`, which the library rows, the Uploads rows and the
+  client card's last recording use too).
 - **The spreadsheet is parsed here, not in the daemon.** The Objectives
   view reads the chosen CSV and `reviewform/sheet.ts` turns it into typed rows.
   The local timezone, DST included, is only known on this side, and it is
@@ -767,15 +773,18 @@ Details that are load-bearing rather than tidy:
   the page under a real `#app-root` so a wrapper that breaks the chain fails
   the gate. Alpha.174 shipped with the harness leaving it out.
 - **`--below-player` is the only estimate, and it is small.** It is the 1rem
-  gap, the timeline card at its smallest (its padding, heading line, legend and
+  gap, the timeline card at its smallest (its padding, a one-line heading and
   a 5.5rem track) plus the one-line key hint, all fixed sizes inside this
   component, and it feeds only the column's width and the timeline's growth. It
-  is 13.375rem, measured: with the graph drawn (its figures and legend) and the
-  track at 5.5rem, the gap, card and hint came to 214px at 960×640. The heading
-  keeps two lines' height in every state, so a recording with no graph is the
-  same height. `Review.layout.test.ts` loads samples for that reason: without
-  them the legend is absent and the estimate fits the wrong card. Measure it again when
-  the card's heading, legend or padding changes, with a throwaway test that
+  is 12.875rem, measured: with the graph drawn (its figures) and the track at
+  5.5rem, the gap, card and hint came to 206px at 960×640. The heading keeps
+  one line's height (`min-h-7`, the metric picker's) in every state, so a
+  recording with no graph is the same height. The figures can wrap at the
+  narrowest two-column shape for an extreme pair of values (a recording past
+  100 minutes at ±10k gold measured 265px against 236px free at 960px, where
+  an ordinary one is 213px), and the card is then one line taller than this
+  value says. `Review.layout.test.ts` loads samples so the figures are
+  there. Measure it again when the card's heading or padding changes, with a throwaway test that
   prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
   flex item), so an estimate a little off costs a sliver of width, never the
   ruler. It replaced `--player-chrome` and `--rail-chrome`, which summed the
@@ -802,8 +811,8 @@ Details that are load-bearing rather than tidy:
 
 Below 900px wide or 480px tall the rail drops under the player, the page
 scrolls, and the player keeps the `--player-chrome` cap, which is the player's
-top edge, the card and hint under it and the page's bottom padding (21.25rem,
-measured at 800×700, 800×900 and 700×600, where the sum was 338px). No app window
+top edge, the card and hint under it and the page's bottom padding (20.625rem,
+measured at 800×700, 800×900 and 700×600, where the sum was 330px). No app window
 gets there; a browser pointed at the dev server can.
 
 `Review.layout.test.ts` holds all of this in place: the real `Review` under the
@@ -1634,8 +1643,8 @@ The `[` / `]` / `d` / `D` hotkeys are **the only marker navigation available in
 fullscreen**, because the rich timeline is outside `.player-wrap` and is
 therefore not rendered there. `lib/review/hotkeys.ts` is the decision and
 `Player` acts on it, which is what finally made the guards testable: a
-focused `<button>` must not swallow the arrows, because clicking a timeline
-glyph leaves one focused.
+focused `<button>` must not swallow the arrows, because a timeline glyph
+reached with Tab is one.
 
 ### Settings, and the three things that outlived it
 
@@ -1918,18 +1927,22 @@ for the owner to record in ninja-design:
   approved mockup puts them in the bar; the player can be 448px wide. The
   letterbox behind the video, in fullscreen and before it loads, is `bg`.
 - The timeline: a card with a heading line (the figure at the playhead and at
-  the end), a legend, the metric as a segmented control, the markers along the
-  bottom and a playhead with a time label. The fill follows the map side from
-  `our_team` (ORDER is Blue, CHAOS Red), never win and loss, and the legend reads
-  "Blue, your side" then "Red", or the other way round. With `our_team` null the
-  graph is not drawn at all (the existing `noSide` state), so there is no legend.
+  the end), the metric as a segmented control, the markers along the bottom and
+  a playhead with a time label. **Our team is always `team-blue` and the enemy
+  always `team-red`, whichever side of the map we played.** The area above the
+  baseline is blue and below it red, so the graph has no legend. This departs
+  from `DESIGN.md`, where `team-blue` is "the Blue side of the map", on purpose:
+  the owner decided it (2026-12-15) and records it in ninja-design. With
+  `our_team` null the graph is not drawn at all (the existing `noSide` state).
+- The heading's two figures are coloured by sign: `team-blue` above zero,
+  `team-red` below, `text-2` at zero (`figureTint`). The sign stays in the text,
+  so colour is never the only signal.
 - The marker tints and icons (`timeline/markers.ts`). Every marker except a death
-  is ours and takes our side's colour; a death takes the other side's. With no
-  side known every known kind is `text-2` and the icon alone tells them apart. An
-  unknown kind is `circle-dot` in `muted`.
-- The Events tab's dot uses the same team colours. `DESIGN.md` gives them to
-  "the Blue side of the map, in a chart"; the list repeats the timeline's
-  markers, so the same tint is right, but it is new.
+  is ours and is `team-blue`; a death is theirs and `team-red`, whichever side of
+  the map we played. With no side known every known kind is `text-2` and the icon
+  alone tells them apart. An unknown kind is `circle-dot` in `muted`.
+- The Events tab's dot uses the same team colours, by the same rule (the
+  `side` it is given only says whether our team is known).
 - The note tints (`review/notes.ts`). Every kind is neutral (`text-2`) and the icon
   and label tell the kinds apart: pencil, x, check, a question mark and a lightbulb.
   `NoteStyle.tint` is the one table to change.

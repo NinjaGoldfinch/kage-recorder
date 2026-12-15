@@ -75,19 +75,20 @@ export function markerStyle(marker: MarkerRow): MarkerStyle {
 }
 
 /**
- * The token a marker is tinted with, from the map side we played.
+ * The token a marker is tinted with.
  *
- * Every marker but a death is ours, so it takes our side's colour; a death
- * takes the other side's. With no side known (`our_team` null) a known kind is
- * `text-2`, and the icon alone tells kinds apart, as it must anyway: colour is
- * never the only signal. A kind this build does not know is always `muted`.
+ * The colour says whose the marker is, not which side of the map we played:
+ * ours is `team-blue` and a death, which is theirs, is `team-red`, whichever
+ * side we were on. That departs from ninja-design, where `team-blue` is the
+ * Blue side of the map, on purpose. Only whether `side` is null matters now:
+ * with no side known (`our_team` null) a known kind is `text-2`, and the icon
+ * alone tells kinds apart, as it must anyway: colour is never the only
+ * signal. A kind this build does not know is always `muted`.
  */
 export function markerTint(style: MarkerStyle, side: "blue" | "red" | null): TintKey {
   if (style.ours === null) return "muted";
   if (side === null) return "text-2";
-  const ours: TintKey = side === "blue" ? "team-blue" : "team-red";
-  const theirs: TintKey = side === "blue" ? "team-red" : "team-blue";
-  return style.ours ? ours : theirs;
+  return style.ours ? "team-blue" : "team-red";
 }
 
 /**

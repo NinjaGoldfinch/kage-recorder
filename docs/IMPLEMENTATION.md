@@ -1065,3 +1065,152 @@ Checked by: the gate, then the owner's PC.
 - [ ] The pull request lists what the owner should try: copy a VOD's link,
       open it signed in and in a private window, change its visibility on the
       site and see the row follow after a sync.
+
+---
+
+# R4: polish from the first alpha builds
+
+What the owner asked for after using `v0.1.0-alpha.12` on their PC
+(2026-12-15). Window only: no command, event, table or setting changes unless a
+box says so. Each task changes screenshots, so they run one at a time in this
+order.
+
+## R4-01 The review page after the first alpha
+
+Three things on the review page. The advantage graph colours its area by the
+map side we played (`ourSide`, `--tl-ours`), so a game on the Red side draws our
+lead red, and it needs a legend ("Blue, your side · Red") to say which is which.
+The owner's rule replaces that: our team is always blue and the enemy always
+red, whichever side of the map we were on, so no legend is needed. The line of
+facts under the heading repeats the duration the player already shows, and
+prints the hour with a leading zero ("03:12 am"). And a marker or note pin
+pressed with the mouse keeps focus, so the next arrow key makes Chromium match
+`:focus-visible` on it and the focus ring is drawn round a marker nobody
+tabbed to.
+
+Read: `src/lib/components/review/Timeline.svelte`, `src/lib/timeline/graph.ts`,
+`src/lib/timeline/markers.ts`, `src/lib/review/facts.ts`, `src/format.ts`,
+`src/lib/review/hotkeys.ts`, `docs/frontend.md` (the review page's layout and
+`--below-player`), `node_modules/ninja-design/DESIGN.md` ("Charts", "States").
+After: none. Checked by: the gate.
+
+- [x] The area above the baseline is `team-blue` and the area below is
+      `team-red` whatever `our_team` says, and the markers follow the same
+      rule: ours blue, a death red. `our_team` still decides whether a graph is
+      drawn at all (the "Team side unknown" state is kept). The legend is gone.
+- [x] The two figures in the heading (at the playhead, at the end) take
+      `team-blue` above zero, `team-red` below and `text-2` at zero, for every
+      metric. The sign stays, so colour is never the only signal.
+- [x] The line of facts drops the duration, and the hour has no leading zero.
+      The plan names every other place `formatDateTime` is shown.
+- [x] A marker or note pin pressed with a pointer does not keep focus, so no
+      ring is drawn when the arrow keys or Space are used next. Reached with
+      Tab, it still shows the design system's ring, and Enter still seeks.
+      Tests cover both.
+- [x] The heading's height and `--below-player` are measured again without the
+      legend, and `docs/frontend.md` and the component's header comment say
+      what changed. The review images in the screenshot suite are rewritten.
+
+## R4-02 The Kage account in the client card
+
+The card under the Riot ID pill ends in "Recording settings →", which opens
+Settings and says nothing the gear button does not. The Kage account, the one
+uploads go to, is shown only in Settings → Cloud.
+
+Read: `src/lib/components/shell/ClientStatus.svelte`, `src/lib/shell/client.ts`,
+`src/lib/stores/uploads.svelte.ts`, `src/lib/stores/settingsSection.svelte.ts`,
+`docs/cloud.md` ("What the window shows"). After: R4-01. Checked by: the gate.
+
+- [ ] "Recording settings" is removed from the card.
+- [ ] In its place, a row for the Kage account: while linked, the account's
+      display name (or "Linked" when it has none) and a Manage link that opens
+      Settings → Cloud; while not linked, a "Link to Kage" button that opens the
+      same section. The wording is the window's, worked out in a pure, tested
+      function beside the card's other words.
+- [ ] Nothing new is fetched for it: the row reads the cloud store as it
+      stands. A recorder that is not linked makes no call to `kage-api`.
+- [ ] Each state (linked with a name, linked without, not linked) is in the
+      screenshot suite with the card open, and `docs/cloud.md` names the row.
+
+## R4-03 Settings, tidied
+
+The older sections show what the code sees rather than what a person needs.
+About repeats the client pill and the status bar with raw values ("phase
+EndOfGame", "ClientRunning") and the last recording's full path with its
+database id. Advanced has one row with the backend's internal name. Audio shows
+its track list in a box drawn like a text field. Several hints run to two
+paragraphs. And a select's open list (the microphone list, the close button)
+is the operating system's native popup, whose highlighted row is light grey in
+a dark window.
+
+Read: `src/lib/components/settings/`, `src/lib/components/controls/Select.svelte`,
+`src/lib/stores/about.svelte.ts`, `src/lib/stores/status.svelte.ts`,
+`docs/windows-verification.md`, `docs/frontend.md`,
+`node_modules/ninja-design/DESIGN.md` ("Select", "States"). After: R4-02.
+Checked by: the gate.
+
+- [ ] About keeps the version, the update channel, updates and the notices
+      line. The League Client, Game state and Last recording rows are removed,
+      and anything that fed only them (the `about` store's lines, their poll)
+      goes too. The plan lists what else reads them.
+- [ ] Advanced names the backend in words (for example "Windows capture,
+      hardware encoder"), with the daemon's string kept selectable for a bug
+      report. `docs/windows-verification.md` says what to look for instead.
+- [ ] Audio's tracks are plain text, not a box that looks like a field.
+- [ ] Every hint is one or two short sentences in the window's voice: the
+      close button, the fill-in-match-data and retention hints, and the
+      notification hints. No em dash stands in for punctuation. The plan
+      lists each old and new string.
+- [ ] `Select` opts in to the customizable select (`appearance: base-select`
+      on the select and `::picker(select)`), drawn from tokens: `surface` list,
+      `raised` for the highlighted and the chosen option, `border-strong` edge,
+      the ring on focus. A webview without it keeps the native list. One
+      screenshot shows a select open.
+- [ ] Every settings image in the suite is rewritten, and `docs/frontend.md`
+      matches.
+
+## R4-04 Fewer settings sections
+
+Nine sections, two of them (Appearance, Advanced) one row each, and Audio and
+Capture both about what a recording holds.
+
+Read: `src/lib/components/settings/`, `src/lib/stores/settingsSection.svelte.ts`,
+`docs/frontend.md`, `docs/windows-verification.md`. After: R4-03, K2-08.
+Checked by: the gate.
+
+- [ ] Six sections, in this order: General (start on login, the close button,
+      default sort), Recording (audio, video quality, the capture check, the
+      backend), Notifications, Storage, Cloud, About. No setting is added,
+      removed or reworded, and no stored key changes.
+- [ ] Every way into a section by name (the client card, the status bar, the
+      update dot, a toast) opens the section that now holds the row. The plan
+      lists each.
+- [ ] The section list and every settings image in the suite are rewritten,
+      the layout tests cover a 960 px window, and `docs/frontend.md` and
+      `docs/windows-verification.md` name the new sections.
+
+## R4-05 The player's controls hide while it plays
+
+The bar under the video (the scrub bar, play, volume, time, the gear and
+fullscreen) is drawn the whole time, over the game's own HUD. The owner asked
+for it to get out of the way while the video plays and the pointer is still,
+as video players do, and to come back for a seek from the keyboard.
+
+Read: `src/lib/components/review/PlayerControls.svelte`,
+`src/lib/components/review/Review.svelte`, `src/lib/review/player.svelte.ts`,
+`src/lib/review/hotkeys.ts`, `docs/frontend.md`. After: R4-01.
+Checked by: the gate.
+
+- [ ] While the video plays, the controls and the pointer over the video hide
+      after a short time with no pointer movement over the player. The plan
+      proposes the delay.
+- [ ] They show again on pointer movement over the player and on every player
+      hotkey (the arrows, the marker and death keys, play, mute), and stay
+      shown for the same delay after it.
+- [ ] They never hide while paused, while scrubbing, while the speed and track
+      menu is open, while the pointer is on the controls, or while focus is
+      inside them, so a keyboard user can always reach them. Fullscreen
+      follows the same rules.
+- [ ] Whether the controls show is a pure, tested function of those inputs and
+      the time since the last activity; the component only feeds it.
+      `docs/frontend.md` says so.

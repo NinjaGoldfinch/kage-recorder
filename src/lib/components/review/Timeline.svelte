@@ -6,18 +6,23 @@
   fullscreen. There, marker navigation is the `[` / `]` / `d` / `D` hotkeys,
   which are bound at the document level and keep working.
 
-  The graph is ours minus theirs, so the area above the baseline is our side's
-  and the area below is the other's, in the map side's own colour
-  (`--tl-ours`, `--tl-theirs`), never win and loss: we can be on either side.
+  The graph is ours minus theirs, so the area above the baseline is our
+  team's, always `team-blue` (`--tl-ahead`), and the area below is the enemy's,
+  always `team-red` (`--tl-behind`), whichever side of the map we played, so
+  it needs no legend. The markers follow the same rule. That is not
+  ninja-design's meaning of `team-blue`, the Blue side of the map, and is
+  deliberate. Whether our team is known still decides if a graph is drawn.
 -->
 
 <script lang="ts">
 import { formatTime } from "../../../format";
 import type { MarkerRow } from "../../../types";
+import { pressedByPointer } from "../../review/hotkeys";
 import { noteStyle, type PlacedNote } from "../../review/notes";
 import { TINT } from "../../review/tints";
 import { CLUSTER_PX, clusterCentre, clusterMarkers, leadMarker } from "../../timeline/clusters";
 import {
+  figureTint,
   GRAPH_HEIGHT,
   GRAPH_WIDTH,
   graphView,
@@ -84,16 +89,16 @@ const view = $derived(graphView(samples, metric, window, windowFraction));
 const side = $derived(ourSide(samples));
 const playheadPct = $derived(windowFraction(currentTimeS, window) * 100);
 
-// Our side's colour and the other's, for the fill, the legend and the markers.
-const ours = $derived(side === "red" ? TINT["team-red"] : TINT["team-blue"]);
-const theirs = $derived(side === "red" ? TINT["team-blue"] : TINT["team-red"]);
+// Our team's colour and the enemy's, whichever side of the map we played.
+const ahead = TINT["team-blue"];
+const behind = TINT["team-red"];
 
 // The figure at the playhead and at the end, and the playhead's own time, all
 // measured from the window's start as the controls and the ruler are.
 const atPlayhead = $derived.by(() => {
-  if (view.kind !== "curve" || metric === "none") return "—";
+  if (view.kind !== "curve" || metric === "none") return { value: null, text: "—" };
   const value = metricAt(samples, metric, currentTimeS);
-  return value === null ? "—" : METRIC_META[metric].format(value);
+  return { value, text: value === null ? "—" : METRIC_META[metric].format(value) };
 });
 const playheadTime = $derived(formatTime(Math.max(0, currentTimeS - window.start)));
 
@@ -122,6 +127,15 @@ const ruler = $derived.by(() => {
 // The minor ticks: a repeating gradient whose period is a percentage, so they
 // rescale with the container without any JS.
 const minorGap = $derived(`${((ruler.step / 4 / (window.span || 1)) * 100).toFixed(4)}%`);
+
+/**
+ * Lets a marker or note pin go after a pointer press, so the next arrow key or
+ * Space does not match `:focus-visible` on it. A click from Enter keeps focus.
+ */
+function seekFrom(e: MouseEvent, videoTimeS: number) {
+  onseek(videoTimeS);
+  if (pressedByPointer(e)) (e.currentTarget as HTMLElement).blur();
+}
 
 /**
  * What the tooltip is showing: a cluster of markers, by index, or one note,
@@ -183,25 +197,19 @@ function hideTooltip(e: MouseEvent) {
 
 <div
   class="vod-timeline card relative mt-4 p-4"
-  style="--tl-ours:{ours}; --tl-theirs:{theirs}"
+  style="--tl-ahead:{ahead}; --tl-behind:{behind}"
 >
   <div class="timeline-head mb-3 flex items-start justify-between gap-4">
-    <div class="flex min-h-10 min-w-0 flex-col gap-1">
+    <div class="flex min-h-7 min-w-0 flex-col justify-center">
       {#if view.kind === "curve"}
         <p class="timeline-figures m-0 flex flex-wrap items-baseline gap-x-3 text-sm tabular-nums">
           <span class="font-medium">{view.label}</span>
-          <span>{atPlayhead}<span class="text-muted">{` at ${playheadTime}`}</span></span>
-          <span>{view.end}<span class="text-muted">{" at end"}</span></span>
-        </p>
-        <p class="timeline-legend m-0 flex items-center gap-3 text-xs text-muted">
-          <span class="inline-flex items-center gap-1.5">
-            <span class="size-2.5 rounded-sm" style="background-color:var(--tl-ours)"></span>
-            {view.side === "blue" ? "Blue, your side" : "Red, your side"}
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <span class="size-2.5 rounded-sm" style="background-color:var(--tl-theirs)"></span>
-            {view.side === "blue" ? "Red" : "Blue"}
-          </span>
+          <span class="timeline-figure-now" style="color:{TINT[figureTint(atPlayhead.value)]}"
+            >{atPlayhead.text}<span class="text-muted">{` at ${playheadTime}`}</span></span
+          >
+          <span class="timeline-figure-end" style="color:{TINT[figureTint(view.last)]}"
+            >{view.end}<span class="text-muted">{" at end"}</span></span
+          >
         </p>
       {:else}
         <p class="timeline-summary m-0 min-h-5 text-sm text-muted">{view.summary}</p>
@@ -263,8 +271,8 @@ function hideTooltip(e: MouseEvent) {
               x2="0"
               y2="50"
             >
-              <stop offset="0" style="stop-color:var(--tl-ours);stop-opacity:0.5" />
-              <stop offset="1" style="stop-color:var(--tl-ours);stop-opacity:0.04" />
+              <stop offset="0" style="stop-color:var(--tl-ahead);stop-opacity:0.5" />
+              <stop offset="1" style="stop-color:var(--tl-ahead);stop-opacity:0.04" />
             </linearGradient>
             <linearGradient
               id="tl-fill-behind"
@@ -274,8 +282,8 @@ function hideTooltip(e: MouseEvent) {
               x2="0"
               y2="50"
             >
-              <stop offset="0" style="stop-color:var(--tl-theirs);stop-opacity:0.5" />
-              <stop offset="1" style="stop-color:var(--tl-theirs);stop-opacity:0.04" />
+              <stop offset="0" style="stop-color:var(--tl-behind);stop-opacity:0.5" />
+              <stop offset="1" style="stop-color:var(--tl-behind);stop-opacity:0.04" />
             </linearGradient>
           </defs>
           <path
@@ -321,7 +329,7 @@ function hideTooltip(e: MouseEvent) {
             data-cluster={index}
             style="left:{percent.toFixed(3)}%; --marker-tint:{tint}; color:var(--marker-tint); background-color:color-mix(in oklab, var(--marker-tint) 25%, var(--color-surface))"
             aria-label={cluster.map((m) => `${markerLabel(m)} at ${formatTime(m.video_time_s)}`).join("; ")}
-            onclick={() => onseek(cluster[0].video_time_s)}
+            onclick={(e) => seekFrom(e, cluster[0].video_time_s)}
             onmouseenter={() => showTooltip({ cluster: index }, percent)}
             onmouseleave={hideTooltip}
           >
@@ -352,7 +360,7 @@ function hideTooltip(e: MouseEvent) {
               data-space-plays="true"
               style="left:{percent.toFixed(3)}%; color:{TINT[style.tint]}"
               aria-label="{style.label} at {formatTime(placed.note.ts_ms / 1000)}: {placed.note.body}"
-              onclick={() => onseek(placed.videoTimeS)}
+              onclick={(e) => seekFrom(e, placed.videoTimeS)}
               onmouseenter={() => showTooltip({ note: placed.note.id }, percent)}
               onmouseleave={hideTooltip}
             >
