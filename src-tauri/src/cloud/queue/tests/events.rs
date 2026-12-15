@@ -115,7 +115,15 @@ async fn an_upload_to_done_publishes_every_state_it_passes_through() {
 #[tokio::test]
 async fn a_row_written_by_the_user_is_published_each_time() {
     within(async {
-        let env = Env::new(3000, 1000).await;
+        // A long start grace: the worker must not start the row between the
+        // assertions below, however slow the machine is.
+        let env = Env::with(
+            3000,
+            1000,
+            Arc::new(Fixed(Ok((video(), audio())))),
+            Duration::from_secs(600),
+        )
+        .await;
         assert_eq!(env.enqueue().await, Enqueued::New);
         assert_eq!(env.states(env.id), vec![Some(UploadState::Queued)]);
         // Nothing changed: nothing is published.
