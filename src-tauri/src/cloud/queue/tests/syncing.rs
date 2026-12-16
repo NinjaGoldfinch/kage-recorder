@@ -3,6 +3,8 @@
 //! `cloud/sync/tests.rs`.
 
 use super::*;
+use crate::cloud::transfer::fake::vod_visible;
+use crate::db::VodVisibility;
 use crate::lcu::GameflowPhase::{EndOfGame, InProgress, Lobby};
 
 const MINUTE_MS: i64 = 60_000;
@@ -622,4 +624,104 @@ impl Env {
             })
             .count()
     }
+}
+
+// -------------------------------------------------------------- visibility
+
+fn listed_as(env: &Env, status: &str, visibility: &str) -> Vec<serde_json::Value> {
+    vec![vod_visible(
+        "VOD1",
+        &env.client(env.id),
+        status,
+        true,
+        visibility,
+    )]
+}
+
+/// The list, read again until `done` says it is the one wanted.
+async fn entries_until(env: &Env, done: impl Fn(&[UploadEntry]) -> bool) -> Vec<UploadEntry> {
+    loop {
+        let entries = env.barrier().await;
+        if done(&entries) {
+            return entries;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn visibility_of(entries: &[UploadEntry], id: i64) -> Option<VodVisibility> {
+    entries
+        .iter()
+        .find(|e| e.recording_id == id)
+        .and_then(|e| e.visibility)
+}
+
+#[tokio::test]
+async fn a_row_marked_done_by_a_sync_takes_the_listed_visibility() {
+    within(async {
+        let env = Env::syncing(1000, 1000).await;
+        env.stuck(env.id, UploadState::Uploading).await;
+        env.serve(1000, 0, 0, listed_as(&env, "ready", "unlisted"));
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::Done).await;
+        let entries = entries_until(&env, |e| visibility_of(e, env.id).is_some()).await;
+        assert_eq!(
+            visibility_of(&entries, env.id),
+            Some(VodVisibility::Unlisted)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_changed_visibility_is_written_and_published_and_an_unchanged_one_is_not() {
+    within(async {
+        let env = Env::syncing(1000, 1000).await;
+        env.stuck(env.id, UploadState::Completing).await;
+        env.serve(1000, 0, 0, listed_as(&env, "ready", "unlisted"));
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::Done).await;
+        entries_until(&env, |e| visibility_of(e, env.id).is_some()).await;
+        env.quiet().await;
+
+        let before = state_changes(&env, env.id);
+        let syncs = env.syncs();
+        env.after(31);
+        until(|| env.syncs() > syncs).await;
+        env.quiet().await;
+        assert_eq!(state_changes(&env, env.id), before, "nothing changed");
+
+        env.serve(1000, 0, 0, listed_as(&env, "ready", "public"));
+        env.after(31);
+        entries_until(&env, |e| {
+            visibility_of(e, env.id) == Some(VodVisibility::Public)
+        })
+        .await;
+        assert!(state_changes(&env, env.id) > before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_done_row_has_an_address_only_for_a_link_that_has_one() {
+    within(async {
+        let env = Env::syncing(1000, 1000).await;
+        env.stuck(env.id, UploadState::Uploading).await;
+        env.serve(1000, 0, 0, listed_as(&env, "ready", "private"));
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::Done).await;
+        env.quiet().await;
+        // The loopback fake is not a server with a site.
+        assert_eq!(env.barrier().await[0].vod_url, None);
+
+        env.account.link_for_test("https://api.kagerec.gg", TOKEN);
+        assert_eq!(
+            env.barrier().await[0].vod_url.as_deref(),
+            Some("https://kagerec.gg/vod/VOD1")
+        );
+
+        env.account.unlink_for_test();
+        assert_eq!(env.barrier().await[0].vod_url, None);
+    })
+    .await;
 }

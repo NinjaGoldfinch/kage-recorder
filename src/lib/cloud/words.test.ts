@@ -14,6 +14,7 @@ import {
   remainingText,
   storageWords,
   usageParts,
+  visibilityWords,
   waitWords,
 } from "./words";
 
@@ -67,6 +68,8 @@ function entry(over: Partial<UploadEntry> = {}): UploadEntry {
     nextAttemptAt: null,
     lastError: null,
     waiting: null,
+    visibility: null,
+    vodUrl: null,
     ...over,
   };
 }
@@ -226,6 +229,31 @@ describe("badgeFor", () => {
     for (const state of ["queued", "uploading", "paused", "failed", "done"] as const) {
       expect(word(entry({ state }))?.tone).not.toMatch(/accent/);
     }
+  });
+});
+
+describe("visibility", () => {
+  it("has a word and a sentence for each value", () => {
+    expect(visibilityWords("private")).toEqual({
+      word: "Private",
+      plain: "Only you can open it.",
+    });
+    expect(visibilityWords("unlisted").word).toBe("Unlisted");
+    expect(visibilityWords("shared").word).toBe("Shared");
+    expect(visibilityWords("public").plain).toBe("Anyone can open it.");
+    expect(visibilityWords("unknown").word).toBe("Visibility unknown");
+  });
+
+  it("puts the word under a done row's badge and the sentence in its title", () => {
+    const b = badgeFor(entry({ state: "done", visibility: "unlisted" }), null, plan);
+    expect(b).toMatchObject({ word: "In the cloud", sub: "Unlisted" });
+    expect(b?.title).toContain("Anyone with the link can open it.");
+    expect(b?.title).toContain("last sync");
+  });
+
+  it("has no sub for a done row no sync has read, nor for a row that is not done", () => {
+    expect(badgeFor(entry({ state: "done" }), null, plan)?.sub).toBeNull();
+    expect(badgeFor(entry({ state: "queued" }), null, plan)?.sub).toBeNull();
   });
 });
 

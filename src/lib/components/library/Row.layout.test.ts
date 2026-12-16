@@ -133,6 +133,8 @@ const GAVE_UP = badgeFor(
     nextAttemptAt: null,
     lastError: "gave up after 10 failed attempts: the store answered 503",
     waiting: null,
+    visibility: null,
+    vodUrl: null,
   },
   null,
   null,

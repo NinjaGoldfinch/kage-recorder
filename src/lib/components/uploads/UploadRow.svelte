@@ -18,11 +18,18 @@ import {
   progressLine,
   queuedWhy,
   recordingName,
+  visibilityWords,
   waitWords,
 } from "../../cloud/words";
 import type { CloudPlan, UploadEntry } from "../../contract/types";
 import { library } from "../../stores/library.svelte";
-import { cancelUpload, deleteCloudCopy, retryUpload, uploads } from "../../stores/uploads.svelte";
+import {
+  cancelUpload,
+  copyVodLink,
+  deleteCloudCopy,
+  retryUpload,
+  uploads,
+} from "../../stores/uploads.svelte";
 import ProgressBar from "../cloud/ProgressBar.svelte";
 import UploadBadge from "../library/UploadBadge.svelte";
 
@@ -78,6 +85,10 @@ const retryable = $derived(
   failed || entry.waiting?.kind === "backoff" || entry.waiting?.kind === "readOnly",
 );
 
+const visibility = $derived(entry.visibility ? visibilityWords(entry.visibility) : null);
+// A link to a VOD that is being deleted is not offered.
+const copyUrl = $derived(uploads.deleting[entry.recordingId] ? null : entry.vodUrl);
+
 const BUTTON = "btn btn-ghost h-8 px-2";
 
 let armed = $state(false);
@@ -108,7 +119,11 @@ $effect(() => () => clearTimeout(armTimer));
   </td>
   <td class="min-w-0 px-4 py-3">
     {#if finished}
-      <span class="text-13 text-muted">&mdash;</span>
+      {#if visibility}
+        <span class="upload-visibility text-13 text-muted">{visibility.word}. {visibility.plain}</span>
+      {:else}
+        <span class="text-13 text-muted">&mdash;</span>
+      {/if}
     {:else}
       {#if inFlight || sent > 0}
         <span class="flex items-center gap-3">
@@ -141,6 +156,11 @@ $effect(() => () => clearTimeout(armTimer));
   <td class="px-4 py-3">
     <span class="flex justify-end gap-1">
       {#if finished}
+        {#if copyUrl}
+          <button type="button" class="{BUTTON} copy-link-btn" onclick={() => void copyVodLink(copyUrl)}>
+            Copy link
+          </button>
+        {/if}
         <button
           type="button"
           class="{BUTTON} {armed ? 'btn-armed' : ''}"

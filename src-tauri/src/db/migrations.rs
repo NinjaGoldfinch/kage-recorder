@@ -549,6 +549,15 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         -- and every other row stay.
         DELETE FROM settings_kv WHERE key = 'theme';
         ",
+    ),
+    M::up(
+        "
+        -- Who can open the VOD, as the last sync read it from the server.
+        -- NULL until a sync has read it, and on a row with no VOD. 'unknown'
+        -- is the recorder's own spelling for a value it does not know.
+        ALTER TABLE cloud_uploads ADD COLUMN visibility TEXT
+            CHECK (visibility IN ('private', 'unlisted', 'shared', 'public', 'unknown'));
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

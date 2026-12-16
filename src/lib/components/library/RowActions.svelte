@@ -1,5 +1,5 @@
 <!--
-  The row's menu: Upload (for a recording with no upload), Pin, Delete and (behind devtools) Inspect, behind one
+  The row's menu: Upload (for a recording with no upload), Copy link (for one with a VOD address), Pin, Delete and (behind devtools) Inspect, behind one
   "more" button at the row's right end.
 
   Delete is a **two-step on the item itself** rather than a modal: the first
@@ -20,6 +20,7 @@
 
 <script lang="ts">
 import Ellipsis from "@lucide/svelte/icons/ellipsis";
+import Link from "@lucide/svelte/icons/link";
 import Pin from "@lucide/svelte/icons/pin";
 import ScanSearch from "@lucide/svelte/icons/scan-search";
 import Trash2 from "@lucide/svelte/icons/trash-2";
@@ -36,6 +37,9 @@ interface Props {
   /** The recording has no upload: the menu offers one. */
   canUpload?: boolean;
   onupload?: (row: RecordingRow) => void;
+  /** The VOD's address on the site: the menu offers to copy it. */
+  vodUrl?: string | null;
+  oncopylink?: (url: string) => void;
 }
 
 const {
@@ -46,6 +50,8 @@ const {
   showInspect,
   canUpload = false,
   onupload = () => {},
+  vodUrl = null,
+  oncopylink = () => {},
 }: Props = $props();
 
 const uid = $props.id();
@@ -144,6 +150,12 @@ function choose(act: (row: RecordingRow) => void) {
   act(row);
 }
 
+// Copies before the menu closes, so the write is inside the click.
+function copyLink(url: string) {
+  oncopylink(url);
+  close(true);
+}
+
 // A click anywhere else closes the menu, as it does the client card.
 $effect(() => {
   if (!open) return;
@@ -210,6 +222,19 @@ $effect(() => () => clearTimeout(armTimer));
         >
           <Upload size={16} strokeWidth={1.5} aria-hidden="true" />
           Upload
+        </button>
+      {/if}
+      {#if vodUrl}
+        <button
+          class="copy-link-btn {ITEM}"
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          title="Copy the link to this VOD"
+          onclick={() => copyLink(vodUrl)}
+        >
+          <Link size={16} strokeWidth={1.5} aria-hidden="true" />
+          Copy link
         </button>
       {/if}
       <button

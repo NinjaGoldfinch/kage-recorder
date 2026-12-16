@@ -1043,26 +1043,26 @@ Read: `docs/cloud.md` ("Tables", "Keeping the two libraries in step",
 `src/lib/components/library/`, `src/lib/components/uploads/`. After: K2-09.
 Checked by: the gate, then the owner's PC.
 
-- [ ] Sync keeps each VOD's visibility as the last listing gave it. The plan
+- [x] Sync keeps each VOD's visibility as the last listing gave it. The plan
       proposes where (an appended migration or the queue's memory), and says
       what a visibility this build does not know reads as.
-- [ ] A row that is `done` with a `vodId` shows its visibility in the library
+- [x] A row that is `done` with a `vodId` shows its visibility in the library
       and in the Uploads view's "Finished", in words the window owns. A row
       whose visibility has not been read yet says nothing about it.
-- [ ] "Copy link" in the library row's menu and on each "Finished" row copies
+- [x] "Copy link" in the library row's menu and on each "Finished" row copies
       the VOD's address, for every `done` row with a `vodId`, whatever its
       visibility: the owner can always open it, and the visibility shown may
       be up to one sync old. A toast says it was copied.
-- [ ] The address is worked out in one pure, tested function from the address
+- [x] The address is worked out in one pure, tested function from the address
       the row was uploaded under: `https://api.<host>` gives
       `https://<host>/vod/<id>`, and any other address (the dev portal's fake
       server, a self-hosted server) gives none, so no "Copy link" is offered.
-- [ ] No share link is made, called or shown. The contract is regenerated, the
+- [x] No share link is made, called or shown. The contract is regenerated, the
       mock transport and the dev portal's fake server answer with visibility,
       and `docs/cloud.md` says all of this, moving the window's part out of
       *later*.
-- [ ] Each new state is in the screenshot suite.
-- [ ] The pull request lists what the owner should try: copy a VOD's link,
+- [x] Each new state is in the screenshot suite.
+- [x] The pull request lists what the owner should try: copy a VOD's link,
       open it signed in and in a private window, change its visibility on the
       site and see the row follow after a sync.
 

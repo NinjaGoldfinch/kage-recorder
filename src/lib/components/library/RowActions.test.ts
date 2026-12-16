@@ -292,3 +292,34 @@ describe("the Upload item", () => {
     expect(menu(el)).toBeNull();
   });
 });
+
+describe("the Copy link item", () => {
+  const url = "https://kagerec.gg/vod/V1";
+
+  it("is in the menu only with an address, after Upload and before Pin", async () => {
+    const without = render({ canUpload: true });
+    await open(without);
+    expect(itemsOf(without).map((i) => i.textContent?.trim())).not.toContain("Copy link");
+    await unmount(instance as Record<string, unknown>, { outro: false });
+    without.remove();
+
+    const el = render({ canUpload: true, vodUrl: url });
+    await open(el);
+    expect(
+      itemsOf(el)
+        .map((i) => i.textContent?.trim())
+        .slice(0, 3),
+    ).toEqual(["Upload", "Copy link", "Pin"]);
+    expect(el.querySelector(".copy-link-btn svg")).not.toBeNull();
+  });
+
+  it("hands the address on and closes the menu", async () => {
+    const oncopylink = vi.fn();
+    const el = render({ vodUrl: url, oncopylink });
+    await open(el);
+    el.querySelector<HTMLButtonElement>(".copy-link-btn")?.click();
+    await tick();
+    expect(oncopylink).toHaveBeenCalledWith(url);
+    expect(menu(el)).toBeNull();
+  });
+});

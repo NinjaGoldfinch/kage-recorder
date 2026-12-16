@@ -271,18 +271,48 @@ describe("Finished", () => {
     const el = await render();
     const tr = rowOf(el, 7);
     expect(tr.textContent).toContain("In the cloud");
-    expect(buttons(tr)).toEqual(["Delete cloud copy"]);
+    expect(buttons(tr)).toEqual(["Copy link", "Delete cloud copy"]);
 
     await press(tr, "Delete cloud copy");
-    expect(buttons(tr)).toEqual(["Delete?"]);
+    expect(buttons(tr)).toEqual(["Copy link", "Delete?"]);
     expect(calls("cloud_delete_vod")).toHaveLength(0);
 
     await press(tr, "Delete?");
     expect(calls("cloud_delete_vod")[0]?.args).toEqual({ recordingId: 7 });
-    // Until the row goes, a second press would only get "no such copy".
+    // Until the row goes, a second press would only get "no such copy", and a
+    // link to a VOD being deleted is not offered.
+    expect(buttons(tr)).toEqual(["Delete cloud copy"]);
     expect(tr.querySelector("button")?.disabled).toBe(true);
   });
+
+  it("says who can open a finished VOD, and nothing for one no sync has read", async () => {
+    const el = await render();
+    expect(rowOf(el, 7).querySelector(".upload-visibility")?.textContent).toBe(
+      "Unlisted. Anyone with the link can open it.",
+    );
+    const unread = rowOf(el, 6);
+    expect(unread.querySelector(".upload-visibility")).toBeNull();
+    expect(unread.textContent).toContain("—");
+  });
+
+  it("copies the address and offers no Copy link without one", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    overrides.set("upload_list", () => [
+      done(1, { visibility: "private", vodUrl: "https://kagerec.gg/vod/V1" }),
+      done(2, { visibility: "private", vodUrl: null }),
+    ]);
+    const el = await render();
+    expect(buttons(rowOf(el, 2))).toEqual(["Delete cloud copy"]);
+    await press(rowOf(el, 1), "Copy link");
+    expect(writeText).toHaveBeenCalledWith("https://kagerec.gg/vod/V1");
+    vi.unstubAllGlobals();
+  });
 });
+
+function done(id: number, over: Record<string, unknown>) {
+  return { ...entry(id, "uploading"), state: "done", ...over };
+}
 
 function entry(id: number, state: "completing" | "uploading", waiting: unknown = null) {
   return {
@@ -296,5 +326,7 @@ function entry(id: number, state: "completing" | "uploading", waiting: unknown =
     nextAttemptAt: null,
     lastError: null,
     waiting,
+    visibility: null,
+    vodUrl: null,
   };
 }

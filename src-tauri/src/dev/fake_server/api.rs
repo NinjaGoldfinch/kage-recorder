@@ -82,6 +82,8 @@ struct Vod {
     ready_at: Option<i64>,
     game: Value,
     review_updated_at: Option<i64>,
+    /// Who can open it. Every VOD starts private, as the real server's do.
+    visibility: &'static str,
     /// A deleting VOD is listed once and then left out, so the sync path for a
     /// cloud copy that went away can be tried.
     listed_deleting: bool,
@@ -614,6 +616,7 @@ impl FakeApi {
             ready_at: None,
             game: body.get("game").cloned().unwrap_or(Value::Null),
             review_updated_at: None,
+            visibility: "private",
             listed_deleting: false,
         };
         let up = Upload {
@@ -877,6 +880,7 @@ impl FakeApi {
                 "sizeBytes": v.size_bytes, "durationS": v.duration_s, "recordedAt": v.recorded_at,
                 "createdAt": v.created_at, "readyAt": v.ready_at, "game": v.game,
                 "review": v.review_updated_at.map_or(Value::Null, |t| json!({ "updatedAt": t })),
+                "visibility": v.visibility,
             }));
         }
         json_reply(200, &json!({ "vods": page, "nextCursor": next }))
