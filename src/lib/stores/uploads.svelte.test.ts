@@ -39,6 +39,8 @@ function entry(id: number, over: Partial<UploadEntry> = {}): UploadEntry {
     nextAttemptAt: null,
     lastError: null,
     waiting: null,
+    visibility: null,
+    vodUrl: null,
     ...over,
   };
 }
@@ -193,6 +195,26 @@ describe("the events", () => {
   it("replaces the account on cloudAccountChanged", () => {
     store.applyCloudEvent({ type: "cloudAccountChanged", status: linked });
     expect(store.uploads.status).toEqual(linked);
+  });
+
+  it("re-reads the list on cloudAccountChanged, because vodUrl follows the link", async () => {
+    client.upload_list.mockResolvedValue([entry(1, { state: "done", vodUrl: null })]);
+    store.applyCloudEvent({ type: "cloudAccountChanged", status: linked });
+    await vi.waitFor(() => expect(client.upload_list).toHaveBeenCalled());
+    await vi.waitFor(() => expect(store.uploads.entries?.[0]?.state).toBe("done"));
+  });
+
+  it("copies a VOD's address and says so, or says why it could not", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    expect(await store.copyVodLink("https://kagerec.gg/vod/V1")).toBe(true);
+    expect(writeText).toHaveBeenCalledWith("https://kagerec.gg/vod/V1");
+    expect(toast).toHaveBeenLastCalledWith("Link copied");
+
+    writeText.mockRejectedValue(new Error("denied"));
+    expect(await store.copyVodLink("https://kagerec.gg/vod/V1")).toBe(false);
+    expect(toast).toHaveBeenLastCalledWith("Couldn't copy the link: denied", "error");
+    vi.unstubAllGlobals();
   });
 
   it("re-reads both after a lag", async () => {

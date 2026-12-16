@@ -54,6 +54,7 @@ fn vod(id: &str, client: &str, status: VodStatus, review_is_null: bool) -> Vod {
         client_vod_id: client.into(),
         status,
         review_is_null,
+        visibility: None,
     }
 }
 
@@ -65,6 +66,7 @@ fn row(id: i64, state: UploadState, done_at: Option<i64>) -> Local {
         state,
         done_at,
         source_bytes: 100,
+        visibility: None,
     }
 }
 
@@ -887,4 +889,122 @@ async fn a_missing_review_key_is_not_a_null_review() {
         );
     })
     .await;
+}
+
+// -------------------------------------------------------------- visibility
+
+use VodVisibility::{Private, Public, Unlisted};
+
+fn seen(mut v: Vod, visibility: VodVisibility) -> Vod {
+    v.visibility = Some(visibility);
+    v
+}
+
+fn held(mut r: Local, visibility: VodVisibility) -> Local {
+    r.visibility = Some(visibility);
+    r
+}
+
+fn set(id: i64, visibility: VodVisibility) -> Change {
+    Change::SetVisibility {
+        recording_id: id,
+        visibility,
+    }
+}
+
+#[test]
+fn a_done_row_takes_a_visibility_that_differs_from_its_own() {
+    let l = listing(vec![seen(vod("V1", "c1", Ready, false), Unlisted)]);
+    let done = row(1, Done, Some(T - 1));
+    // Not read yet, and read as something else.
+    assert_eq!(reconcile(&l, &[done.clone()], &[]), vec![set(1, Unlisted)]);
+    assert_eq!(
+        reconcile(&l, &[held(done.clone(), Private)], &[]),
+        vec![set(1, Unlisted)]
+    );
+    // The same value, a busy row, another VOD's id, a row that is not done.
+    assert!(reconcile(&l, &[held(done.clone(), Unlisted)], &[]).is_empty());
+    assert!(reconcile(&l, &[done.clone()], &[1]).is_empty());
+    let other = Local {
+        vod_id: Some("V9".into()),
+        ..done
+    };
+    assert!(reconcile(&l, &[other], &[]).is_empty());
+    for state in [Queued, Paused, Failed, Cancelled, OverQuota] {
+        assert!(
+            reconcile(&l, &[row(1, state, None)], &[])
+                .iter()
+                .all(|c| !matches!(c, Change::SetVisibility { .. })),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn a_visibility_comes_with_the_review_and_never_from_an_unreadable_vod() {
+    let l = listing(vec![seen(vod("V1", "c1", Ready, true), Public)]);
+    assert_eq!(
+        reconcile(&l, &[row(1, Done, Some(T - 1))], &[]),
+        vec![Change::SendReview(1), set(1, Public)]
+    );
+    let unreadable = listing(vec![seen(vod("V1", "c1", Unknown, false), Public)]);
+    assert!(reconcile(&unreadable, &[row(1, Done, Some(T - 1))], &[]).is_empty());
+    // A listing that says nothing about visibility changes nothing.
+    let silent = listing(vec![vod("V1", "c1", Ready, false)]);
+    assert!(reconcile(&silent, &[held(row(1, Done, Some(T - 1)), Public)], &[]).is_empty());
+}
+
+#[test]
+fn a_row_marked_done_gets_its_visibility_right_after() {
+    let l = listing(vec![seen(vod("V1", "c1", Ready, false), Unlisted)]);
+    for state in [Uploading, Completing] {
+        assert_eq!(
+            reconcile(&l, &[row(1, state, None)], &[]),
+            vec![Change::MarkDone(1), set(1, Unlisted)]
+        );
+    }
+    // A mismatch marks nothing, so it sets nothing either.
+    let other = Local {
+        vod_id: Some("V9".into()),
+        ..row(1, Uploading, None)
+    };
+    assert_eq!(
+        reconcile(&l, &[other], &[]),
+        vec![Change::Mismatch {
+            recording_id: 1,
+            listed: "V1".into()
+        }]
+    );
+}
+
+#[test]
+fn a_listing_reads_visibility_and_anything_unknown_as_unknown() {
+    let body = |entry: serde_json::Value| {
+        serde_json::to_vec(&json!({ "vods": [entry], "nextCursor": null })).unwrap()
+    };
+    let read = |entry: serde_json::Value| parse_page(&body(entry)).unwrap().0[0].visibility;
+    for (text, want) in [
+        ("private", VodVisibility::Private),
+        ("unlisted", VodVisibility::Unlisted),
+        ("shared", VodVisibility::Shared),
+        ("public", VodVisibility::Public),
+        ("members_only", VodVisibility::Unknown),
+        ("", VodVisibility::Unknown),
+    ] {
+        assert_eq!(
+            read(crate::cloud::transfer::fake::vod_visible(
+                "V", "c", "ready", true, text
+            )),
+            Some(want),
+            "{text:?}"
+        );
+    }
+    let bare = json!({ "id": "V", "clientVodId": "c", "status": "ready" });
+    assert_eq!(read(bare.clone()), None);
+    let mut null = bare.clone();
+    null["visibility"] = json!(null);
+    assert_eq!(read(null), None);
+    let mut number = bare;
+    number["visibility"] = json!(3);
+    assert_eq!(read(number), None);
 }

@@ -30,7 +30,7 @@ import {
   togglePin,
 } from "../../stores/library.svelte";
 import { openRecording } from "../../stores/review.svelte";
-import { enqueueUpload, uploads } from "../../stores/uploads.svelte";
+import { copyVodLink, enqueueUpload, uploads } from "../../stores/uploads.svelte";
 import { LIST_CLASS } from "./list";
 import Row from "./Row.svelte";
 import StatsBar from "./StatsBar.svelte";
@@ -146,6 +146,8 @@ $effect(() => {
           (uploads.byRecording.get(row.id) === undefined ||
             uploads.byRecording.get(row.id)?.state === "cancelled")}
         onupload={(r: RecordingRow) => void enqueueUpload(r.id)}
+        vodUrl={uploads.deleting[row.id] ? null : (uploads.byRecording.get(row.id)?.vodUrl ?? null)}
+        oncopylink={(url: string) => void copyVodLink(url)}
         onopen={(r: RecordingRow) => {
           void openRecording(r);
           showView("review");

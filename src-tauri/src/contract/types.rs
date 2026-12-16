@@ -95,6 +95,7 @@ macro_rules! all_boundary_types {
             crate::db::Enqueued,
             crate::db::UploadReason,
             crate::db::UploadState,
+            crate::db::VodVisibility,
             crate::db::reconcile::ReconcileReport,
             crate::db::review::GameObjective,
             crate::db::review::GameResult,
@@ -207,7 +208,7 @@ mod tests {
         }
         let n = all_boundary_types!(check);
         assert_eq!(
-            n, 75,
+            n, 76,
             "the boundary type list changed; update the count deliberately"
         );
     }

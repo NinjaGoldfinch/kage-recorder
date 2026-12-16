@@ -314,7 +314,10 @@ describe("the client card", () => {
       const el = await pinned();
       answer({ linked: false, display_name: null });
       const sent = [...call.mock.calls.map((c) => String(c[0])), ...clientCalls];
-      expect(sent.filter((n) => n.startsWith("cloud_") || n.startsWith("upload_"))).toEqual([]);
+      // The uploads store re-reads `upload_list` when the account event arrives,
+      // because a done row's address follows the link; the card sends nothing.
+      const own = (n: string) => n.startsWith("cloud_") || n.startsWith("upload_");
+      expect(sent.filter((n) => own(n) && n !== "upload_list")).toEqual([]);
       expect(row(el)).not.toBeNull();
     });
 

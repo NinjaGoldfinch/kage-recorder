@@ -344,7 +344,9 @@ tells a remake from an unknown result, and `win === null` also covers an
 imported file, so the row does not say "Remake". Undecided rows are left out of
 the win rate, so an unknown never reads as a loss.
 
-**The menu is not in `DESIGN.md`.** Pin or Unpin, Delete and, in a devtools
+**The menu is not in `DESIGN.md`.** Upload (a recording with no upload), Copy
+link (a done upload whose VOD has an address on the site, copied from the click
+with a toast), Pin or Unpin, Delete and, in a devtools
 build, "Inspect in dev portal" are in one menu behind an ellipsis button
 (`RowActions`). It is a card with a tooltip's floating shadow, opening below the
 button and to its left. Enter, Space or ArrowDown on the button opens it on the

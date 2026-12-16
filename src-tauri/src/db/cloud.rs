@@ -63,6 +63,18 @@ spelled_enum! {
     }
 }
 
+spelled_enum! {
+    /// Who can open a VOD, as the server lists it. `Unknown` is the
+    /// recorder's own value for a visibility this build does not know.
+    VodVisibility {
+        Private => "private",
+        Unlisted => "unlisted",
+        Shared => "shared",
+        Public => "public",
+        Unknown => "unknown",
+    }
+}
+
 /// One row of `cloud_uploads`, as `cloud::transfer` reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadRow {
@@ -78,6 +90,14 @@ pub struct UploadRow {
     pub attempts: u32,
     pub next_attempt_at: Option<i64>,
     pub last_error: Option<String>,
+    /// As of the last sync; `None` until one has read it.
+    pub visibility: Option<VodVisibility>,
+}
+
+/// A stored visibility. Text this build cannot parse reads as `Unknown`, so
+/// one odd value cannot stop the queue.
+fn stored_visibility(text: Option<String>) -> Option<VodVisibility> {
+    text.map(|t| VodVisibility::parse(&t).unwrap_or(VodVisibility::Unknown))
 }
 
 /// What a pre-flight refusal remembers of the file it refused.
@@ -142,7 +162,7 @@ impl Db {
         let row = conn
             .query_row(
                 "SELECT client_vod_id, vod_id, upload_id, state, source_path, source_bytes,
-                        part_size, bytes_sent, attempts, next_attempt_at, last_error
+                        part_size, bytes_sent, attempts, next_attempt_at, last_error, visibility
                  FROM cloud_uploads WHERE recording_id = ?1",
                 [recording_id],
                 |r| {
@@ -167,6 +187,7 @@ impl Db {
                         attempts: r.get::<_, i64>(8)?.clamp(0, u32::MAX as i64) as u32,
                         next_attempt_at: r.get(9)?,
                         last_error: r.get(10)?,
+                        visibility: stored_visibility(r.get(11)?),
                     })
                 },
             )
@@ -211,11 +232,26 @@ impl Db {
         )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = ?2, upload_id = ?3, part_size = ?4,
-                    bytes_sent = 0, state = 'uploading'
+                    bytes_sent = 0, state = 'uploading', visibility = NULL
              WHERE recording_id = ?1",
             rusqlite::params![recording_id, vod_id, upload_id, part_size],
         )?;
         tx.commit().map_err(DbError::from)
+    }
+
+    /// What a sync read of a done row's VOD. Answers whether the row changed:
+    /// only a done row takes it, and the same value is no change.
+    pub fn upload_set_visibility(
+        &self,
+        recording_id: i64,
+        visibility: VodVisibility,
+    ) -> Result<bool, DbError> {
+        let n = self.pool.write().execute(
+            "UPDATE cloud_uploads SET visibility = ?2
+             WHERE recording_id = ?1 AND state = 'done' AND visibility IS NOT ?2",
+            rusqlite::params![recording_id, visibility.as_str()],
+        )?;
+        Ok(n > 0)
     }
 
     pub fn upload_set_state(&self, recording_id: i64, state: UploadState) -> Result<(), DbError> {
@@ -287,7 +323,7 @@ impl Db {
         )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = NULL, upload_id = NULL, part_size = NULL,
-                    bytes_sent = 0, state = 'preparing'
+                    bytes_sent = 0, state = 'preparing', visibility = NULL
              WHERE recording_id = ?1",
             [recording_id],
         )?;
@@ -385,7 +421,7 @@ impl Db {
                     u.source_path, u.source_bytes, u.part_size, u.bytes_sent, u.attempts,
                     u.next_attempt_at, u.last_error, u.reason, u.queued_at,
                     r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state,
-                    u.done_at
+                    u.done_at, u.visibility
              FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
              ORDER BY u.queued_at, u.recording_id",
         )?;
@@ -417,6 +453,7 @@ impl Db {
                     attempts: r.get::<_, i64>(9)?.clamp(0, u32::MAX as i64) as u32,
                     next_attempt_at: r.get(10)?,
                     last_error: r.get(11)?,
+                    visibility: stored_visibility(r.get(19)?),
                 },
                 reason: UploadReason::parse(&reason).ok_or_else(|| bad(12, "upload reason"))?,
                 queued_at: r.get(13)?,
@@ -537,7 +574,7 @@ impl Db {
                     "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
                             part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
                             last_error = NULL, done_at = NULL, refused_bytes = NULL,
-                            refused_mtime = NULL, source_path = ?2, source_bytes = ?3,
+                            refused_mtime = NULL, visibility = NULL, source_path = ?2, source_bytes = ?3,
                             reason = ?4, queued_at = ?5
                      WHERE recording_id = ?1",
                     rusqlite::params![
@@ -957,6 +994,7 @@ mod tests {
                 col("done_at", "INTEGER", 0, None, 0),
                 col("refused_bytes", "INTEGER", 0, None, 0),
                 col("refused_mtime", "INTEGER", 0, None, 0),
+                col("visibility", "TEXT", 0, None, 0),
             ]
         );
         assert_eq!(
@@ -1008,6 +1046,10 @@ mod tests {
             list_after(&uploads, "CHECK (reason IN ("),
             ["auto", "manual"]
         );
+        assert_eq!(
+            list_after(&uploads, "CHECK (visibility IN ("),
+            ["private", "unlisted", "shared", "public", "unknown"]
+        );
         assert!(
             table_sql(&db, "cloud_upload_parts")
                 .contains("CHECK (part_number BETWEEN 1 AND 10000)")
@@ -1021,6 +1063,8 @@ mod tests {
         let reasons: Vec<&str> = UploadReason::ALL.iter().map(|r| r.as_str()).collect();
         assert_eq!(list_after(&sql, "CHECK (state IN ("), states);
         assert_eq!(list_after(&sql, "CHECK (reason IN ("), reasons);
+        let visibilities: Vec<&str> = VodVisibility::ALL.iter().map(|v| v.as_str()).collect();
+        assert_eq!(list_after(&sql, "CHECK (visibility IN ("), visibilities);
         for s in UploadState::ALL {
             assert_eq!(UploadState::parse(s.as_str()), Some(*s));
         }
@@ -1568,5 +1612,54 @@ mod tests {
         assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, None);
         db.upload_mark_done(id, 77).unwrap();
         assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, Some(77));
+    }
+
+    fn visibility_of(db: &Db, id: i64) -> Option<VodVisibility> {
+        db.upload_row(id).unwrap().unwrap().visibility
+    }
+
+    #[test]
+    fn visibility_is_written_only_to_a_done_row_and_only_when_it_differs() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        assert_eq!(visibility_of(&db, id), None);
+        assert!(!db.upload_set_visibility(id, VodVisibility::Public).unwrap());
+        assert_eq!(visibility_of(&db, id), None);
+        db.upload_mark_done(id, 1).unwrap();
+        assert!(db.upload_set_visibility(id, VodVisibility::Public).unwrap());
+        assert!(!db.upload_set_visibility(id, VodVisibility::Public).unwrap());
+        assert_eq!(visibility_of(&db, id), Some(VodVisibility::Public));
+        assert_eq!(
+            db.upload_queue_rows().unwrap()[0].upload.visibility,
+            Some(VodVisibility::Public)
+        );
+        assert!(
+            db.upload_set_visibility(id, VodVisibility::Unknown)
+                .unwrap()
+        );
+        assert_eq!(visibility_of(&db, id), Some(VodVisibility::Unknown));
+    }
+
+    #[test]
+    fn a_new_or_absent_vod_clears_the_visibility() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_mark_done(id, 1).unwrap();
+        let set = |db: &Db| {
+            db.upload_set_state(id, UploadState::Done).unwrap();
+            assert!(db.upload_set_visibility(id, VodVisibility::Shared).unwrap());
+        };
+        set(&db);
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        assert_eq!(visibility_of(&db, id), None);
+        set(&db);
+        db.upload_clear_for_start_over(id).unwrap();
+        assert_eq!(visibility_of(&db, id), None);
+        set(&db);
+        db.upload_mark_cancelled(id).unwrap();
+        enqueue(&db, id, UploadReason::Manual, 10);
+        assert_eq!(visibility_of(&db, id), None);
     }
 }

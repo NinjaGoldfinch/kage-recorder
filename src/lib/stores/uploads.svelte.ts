@@ -223,6 +223,8 @@ export function applyCloudEvent(event: Event) {
     case "cloudAccountChanged":
       status = event.status;
       statusError = null;
+      // `vodUrl` follows the stored link, which this event may have changed.
+      void refreshUploads();
       return;
     case "lagged":
       void refreshUploads();
@@ -251,6 +253,21 @@ async function act(what: string, run: () => Promise<unknown>): Promise<boolean> 
     return false;
   } finally {
     await refreshUploads();
+  }
+}
+
+/**
+ * Puts a VOD's address on the clipboard. Called straight from a click, so the
+ * write is inside the user's gesture.
+ */
+export async function copyVodLink(url: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Link copied");
+    return true;
+  } catch (err) {
+    toast(`Couldn't copy the link: ${message(err)}`, "error");
+    return false;
   }
 }
 
