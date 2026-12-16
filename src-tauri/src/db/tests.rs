@@ -2370,10 +2370,10 @@ fn the_uploads_paused_flag_round_trips_and_an_unrecognised_value_reads_as_not_pa
 #[test]
 fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default() {
     use super::settings::{
-        CLOUD_INCLUDE_CUSTOM_KEY, CLOUD_MAX_UPLOAD_KBPS_KEY, CLOUD_METERED_KEY,
+        CLOUD_AUDIO_KEY, CLOUD_INCLUDE_CUSTOM_KEY, CLOUD_MAX_UPLOAD_KBPS_KEY, CLOUD_METERED_KEY,
         CLOUD_MIN_DURATION_KEY, CLOUD_POLICY_KEY, cloud_policy_from,
     };
-    use crate::cloud::auto::{CloudPolicy, MeteredChoice, UploadTrigger};
+    use crate::cloud::auto::{AudioChoice, CloudPolicy, MeteredChoice, UploadTrigger};
     let db = Db::open_temporary().unwrap();
     assert_eq!(db.get_cloud_policy().unwrap(), CloudPolicy::default());
     let policy = CloudPolicy {
@@ -2382,6 +2382,7 @@ fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default()
         include_custom: true,
         max_upload_kbps: Some(2500),
         metered: MeteredChoice::Upload,
+        audio: AudioChoice::Game,
     };
     db.set_cloud_policy(&policy).unwrap();
     assert_eq!(db.get_cloud_policy().unwrap(), policy);
@@ -2391,6 +2392,7 @@ fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default()
     assert_eq!(kv[CLOUD_INCLUDE_CUSTOM_KEY], "true");
     assert_eq!(kv[CLOUD_MAX_UPLOAD_KBPS_KEY], "2500");
     assert_eq!(kv[CLOUD_METERED_KEY], "upload");
+    assert_eq!(kv[CLOUD_AUDIO_KEY], "game");
 
     // No cap deletes its key.
     let uncapped = CloudPolicy {
@@ -2410,14 +2412,22 @@ fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default()
     db.set_ui_pref(CLOUD_INCLUDE_CUSTOM_KEY, "yes").unwrap();
     db.set_ui_pref(CLOUD_MAX_UPLOAD_KBPS_KEY, "999").unwrap();
     db.set_ui_pref(CLOUD_METERED_KEY, "sometimes").unwrap();
+    db.set_ui_pref(CLOUD_AUDIO_KEY, "everything").unwrap();
     assert_eq!(db.get_cloud_policy().unwrap(), CloudPolicy::default());
     db.set_ui_pref(CLOUD_MAX_UPLOAD_KBPS_KEY, "1000001")
         .unwrap();
     assert_eq!(db.get_cloud_policy().unwrap().max_upload_kbps, None);
 
-    let (p, warnings) = cloud_policy_from(None, Some(""), None, Some(""), None);
+    let (p, warnings) = cloud_policy_from(None, Some(""), None, Some(""), None, Some(""));
     assert_eq!(p, CloudPolicy::default());
     assert!(warnings.is_empty());
-    let (_, warnings) = cloud_policy_from(Some("x"), Some("y"), Some("z"), Some("w"), Some("v"));
-    assert_eq!(warnings.len(), 5);
+    let (_, warnings) = cloud_policy_from(
+        Some("x"),
+        Some("y"),
+        Some("z"),
+        Some("w"),
+        Some("v"),
+        Some("u"),
+    );
+    assert_eq!(warnings.len(), 6);
 }
