@@ -41,3 +41,33 @@ export function refusalNote(status: CaptureStatus): string | null {
   if (!reason) return null;
   return `Nothing will be recorded: ${reason}.`;
 }
+
+/**
+ * The backend named in words, or `null` when the daemon's line is not one this
+ * knows.
+ *
+ * The structured fields are read first (`unavailable`, `software_encoding`),
+ * because they outlive an idle worker. The rest reads the prefix of `active`,
+ * which is `recorder/own/status.rs::Status::backend_name` (its test
+ * `the_names_the_diagnostics_record` pins the strings) and
+ * `recorder/mod.rs`'s `Unavailable::backend_name`. If either is reworded the
+ * words fall back to `null`, and the row shows the daemon's line alone.
+ *
+ * `own (unavailable` comes before `software_encoding`, which is sticky: a
+ * machine whose encoder could not be brought up after a software game would
+ * otherwise read as software encoding.
+ */
+export function backendWords(status: CaptureStatus): string | null {
+  const active = status.active.trim();
+  if (status.unavailable?.trim() || active.startsWith("unavailable (")) {
+    return "Cannot record on this PC";
+  }
+  if (active.startsWith("own (unavailable")) return null;
+  if (status.software_encoding?.trim()) return "Windows capture, software encoder";
+  if (active.startsWith("own (ready")) return "Windows capture, hardware encoder";
+  if (active.startsWith("own (idle")) {
+    return "Windows capture. The encoder is chosen when League opens.";
+  }
+  if (active === "stub") return "No capture (a test build)";
+  return null;
+}

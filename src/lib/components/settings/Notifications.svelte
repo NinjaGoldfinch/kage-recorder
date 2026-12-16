@@ -15,7 +15,7 @@ const EVENTS: { key: NotifyPrefKey; label: string; hint: string; aria: string }[
   {
     key: "notifyRecordingStarted",
     label: "Recording started",
-    hint: "Off by default — you are about to be in a game.",
+    hint: "Off by default, because you are about to play.",
     aria: "Notify when recording starts",
   },
   {
@@ -29,7 +29,7 @@ const EVENTS: { key: NotifyPrefKey; label: string; hint: string; aria: string }[
     label: "Recording problems",
     hint:
       "A recording that failed to start or finish, or a disk too full to " +
-      "record. The only way to find out mid-game.",
+      "record. Otherwise you find out after the game.",
     aria: "Notify about recording problems",
   },
 ];

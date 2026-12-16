@@ -86,6 +86,7 @@ export default defineConfig({
       include: ["src/lib/**"],
       exclude: [
         "**/*.test.ts",
+        "**/*.fixture.svelte",
         "src/lib/contract/**",
         "src/lib/index.ts",
         "src/lib/stores/index.ts",

@@ -23,8 +23,8 @@ import Select from "../controls/Select.svelte";
 import UpdateNotes from "./UpdateNotes.svelte";
 
 const CHANNELS: { value: UpdateChannelPref; label: string }[] = [
-  { value: "stable", label: "Stable — releases only" },
-  { value: "alpha", label: "Alpha — between releases" },
+  { value: "stable", label: "Stable (releases only)" },
+  { value: "alpha", label: "Alpha (between releases)" },
 ];
 
 // A download in flight owns the row. `update.installing` is what stops a

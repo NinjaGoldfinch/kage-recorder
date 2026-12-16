@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CaptureStatus } from "../contract/types";
-import { refusalNote, softwareNote } from "./capture";
+import { backendWords, refusalNote, softwareNote } from "./capture";
 
 const TOO_OLD =
   "the own capture backend needs Windows build 19041 or newer (Windows 10 version 2004 or later)";
@@ -72,5 +72,50 @@ describe("softwareNote", () => {
   it("is quiet for an empty reason, and ends one sentence with one full stop", () => {
     expect(softwareNote(today({ software_encoding: "" }))).toBeNull();
     expect(softwareNote(today({ software_encoding: "no GPU." }))).toContain("because no GPU. It");
+  });
+});
+
+describe("backendWords", () => {
+  // The strings are the Rust ones: `own/status.rs::Status::backend_name` and
+  // `recorder/mod.rs`'s `Unavailable::backend_name`.
+  it("says hardware for a ready backend", () => {
+    const active = "own (ready: NVIDIA H.264 Encoder MFT [VEN_10DE])";
+    expect(backendWords(today({ active }))).toBe("Windows capture, hardware encoder");
+  });
+
+  it("says the encoder is chosen later for an idle worker", () => {
+    expect(backendWords(today({ active: "own (idle)" }))).toBe(
+      "Windows capture. The encoder is chosen when League opens.",
+    );
+  });
+
+  it("says software when the daemon says so, even while idle", () => {
+    const reason = "no hardware GPU was found";
+    const active = `own (software encoding: H264 Encoder MFT, because ${reason})`;
+    expect(backendWords(today({ active, software_encoding: reason }))).toBe(
+      "Windows capture, software encoder",
+    );
+    expect(backendWords(today({ active: "own (idle)", software_encoding: reason }))).toBe(
+      "Windows capture, software encoder",
+    );
+  });
+
+  it("says it cannot record where the refusing recorder is held", () => {
+    const active = `unavailable (${TOO_OLD})`;
+    expect(backendWords(today({ active, unavailable: TOO_OLD }))).toBe("Cannot record on this PC");
+  });
+
+  // A sticky software_encoding must not turn a failed bring-up into "software".
+  it("gives nothing for the own backend's own unavailable line", () => {
+    const active = "own (unavailable: no encoder could be started)";
+    expect(backendWords(today({ active, software_encoding: "an earlier reason" }))).toBeNull();
+  });
+
+  it("names the stub as a test build", () => {
+    expect(backendWords(today({ active: "stub" }))).toBe("No capture (a test build)");
+  });
+
+  it("gives nothing for a line it does not know", () => {
+    expect(backendWords(today({ active: "something new" }))).toBeNull();
   });
 });

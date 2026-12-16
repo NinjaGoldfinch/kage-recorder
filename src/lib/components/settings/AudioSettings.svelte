@@ -10,7 +10,6 @@ import type { AudioPresetKey } from "../../../types";
 import { micOptions, trackPreview } from "../../settings/audio";
 import { saveAudioPreset, settings } from "../../stores/settings.svelte";
 import Select from "../controls/Select.svelte";
-import Callout from "./Callout.svelte";
 import SettingRow from "./SettingRow.svelte";
 import SettingsSection from "./SettingsSection.svelte";
 
@@ -75,6 +74,6 @@ const options = $derived(
       Each recording gets one combined track plus an isolated track per source,
       so you can mute or extract any of them later.
     </p>
-    <Callout>{trackPreview(settings.audioPreset)}</Callout>
+    <p class="mt-1 mb-0 text-sm text-text-2">{trackPreview(settings.audioPreset)}</p>
   </div>
 </SettingsSection>

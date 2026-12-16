@@ -1,21 +1,23 @@
 <!--
   Settings → Advanced: what is recording, as the daemon reports it.
 
-  Nothing here is a choice. The row says which capture backend is live and
-  shows the two things about it a person should know before a game: that it
-  is encoding in software, or that it cannot run on this machine at all. The
-  reasons and the backend's name come from the daemon, and are interpolated,
-  never rendered as markup.
+  Nothing here is a choice. The row names the capture backend in words and
+  keeps the daemon's own line under it, selectable, to copy into a bug report.
+  The callouts carry the two things a person should know before a game: that
+  it is encoding in software, or that it cannot run on this machine at all.
+  The reasons and the daemon's line are interpolated, never rendered as
+  markup.
 -->
 
 <script lang="ts">
-import { refusalNote, softwareNote } from "../../settings/capture";
+import { backendWords, refusalNote, softwareNote } from "../../settings/capture";
 import { settings } from "../../stores/settings.svelte";
 import Callout from "./Callout.svelte";
 import SettingsSection from "./SettingsSection.svelte";
 
 const status = $derived(settings.captureStatus);
 const refusal = $derived(status ? refusalNote(status) : null);
+const words = $derived(status ? backendWords(status) : null);
 const software = $derived(status ? softwareNote(status) : null);
 </script>
 
@@ -27,8 +29,12 @@ const software = $derived(status ? softwareNote(status) : null);
       {#if settings.captureStatusError}
         <p class="mt-0.5 mb-0 text-13 text-muted">{settings.captureStatusError}</p>
       {:else if status}
+        {#if words}
+          <p class="mt-1 mb-0 text-sm text-text-2">{words}</p>
+        {/if}
         <p class="mt-0.5 mb-0 text-13 text-muted">
-          In use now: <span class="font-mono select-text wrap-anywhere">{status.active}</span>
+          For a bug report:
+          <span class="font-mono select-text wrap-anywhere">{status.active}</span>
         </p>
       {/if}
     </div>

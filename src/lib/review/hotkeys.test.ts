@@ -15,6 +15,7 @@ const ctx = (over: Partial<HotkeyContext> = {}): HotkeyContext => ({
   onFormControl: false,
   onArrowControl: false,
   menuOpen: false,
+  inOptionList: false,
   ...over,
 });
 
@@ -136,6 +137,15 @@ describe("hotkeyAction", () => {
   });
 });
 
+describe("hotkeyAction in an open select list", () => {
+  it("answers no key, Space, letters and Escape included", () => {
+    const open = ctx({ inOptionList: true, menuOpen: true });
+    for (const key of [" ", "m", "f", "d", "D", "t", "n", "[", "]", "ArrowRight", "Escape"]) {
+      expect(hotkeyAction(key, open)).toBeNull();
+    }
+  });
+});
+
 describe("hotkeyContext", () => {
   const el = (html: string) => {
     const host = document.createElement("div");
@@ -150,7 +160,17 @@ describe("hotkeyContext", () => {
       onFormControl: false,
       onArrowControl: false,
       menuOpen: false,
+      inOptionList: false,
     });
+  });
+
+  // base-select moves focus onto the `<option>` while the list is open.
+  it("sees focus on an option of a select as an open list", () => {
+    const host = document.createElement("div");
+    host.innerHTML = "<select><option>a</option></select>";
+    const option = host.querySelector("option") as Element;
+    expect(hotkeyContext(option, true, false).inOptionList).toBe(true);
+    expect(hotkeyContext(host.querySelector("select"), true, false).inOptionList).toBe(false);
   });
 
   it("calls an input and a textarea typing", () => {

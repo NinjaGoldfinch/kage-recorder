@@ -172,6 +172,18 @@ describe("the audio panel", () => {
     expect(el.textContent).toContain("Track 2: Mic");
   });
 
+  it("shows the tracks as plain text, not in a box", async () => {
+    stubBackend({ get_audio_preset: { preset: "game_mic" } });
+    const el = render();
+    await settle();
+    const tracks = [...el.querySelectorAll("p")].find((p) =>
+      p.textContent?.includes("Track 0: Everything"),
+    );
+    expect(tracks).toBeDefined();
+    expect(tracks?.closest(".callout")).toBeNull();
+    expect(tracks?.classList.contains("callout")).toBe(false);
+  });
+
   it("falls back to a known preset rather than showing nothing", async () => {
     // `custom` has no button, and a newer build's settings row can carry a
     // value this one has never heard of.
@@ -189,15 +201,34 @@ describe("the capture status", () => {
     const el = render();
     await settle();
     expect(el.textContent).toContain("Advanced");
-    expect(el.textContent).toContain("In use now");
+    expect(el.textContent).toContain("For a bug report");
     expect(hasDevCommands).not.toHaveBeenCalled();
   });
 
   it("shows what the recorder says is in use", async () => {
     const el = render();
     await settle();
-    expect(el.textContent).toContain("In use now: own (idle)");
+    expect(el.textContent).toContain("Windows capture. The encoder is chosen when League opens.");
+    expect(el.textContent).toContain("For a bug report: own (idle)");
     expect(el.querySelector(".callout-warn")).toBeNull();
+  });
+
+  it("names a ready backend in words, with the daemon's line under it", async () => {
+    stubBackend({
+      get_capture_status: captureStatus({ active: "own (ready: NVIDIA H.264 Encoder MFT)" }),
+    });
+    const el = render();
+    await settle();
+    expect(el.textContent).toContain("Windows capture, hardware encoder");
+    expect(el.textContent).toContain("own (ready: NVIDIA H.264 Encoder MFT)");
+  });
+
+  // Something to copy into a bug report.
+  it("leaves the daemon's line selectable", async () => {
+    const el = render();
+    await settle();
+    const raw = [...el.querySelectorAll("span")].find((n) => n.textContent === "own (idle)");
+    expect(raw?.classList.contains("select-text")).toBe(true);
   });
 
   // One backend is left, so there is nothing to choose between.
@@ -291,12 +322,34 @@ describe("about", () => {
     expect(el.textContent).toContain(__APP_VERSION__);
   });
 
+  it("no longer carries the client and recording lines", async () => {
+    const el = render();
+    await settle();
+    expect(el.textContent).not.toContain("League Client");
+    expect(el.textContent).not.toContain("Game state");
+    expect(el.textContent).not.toContain("Last recording");
+  });
+
   // The installer ships the file under exactly this name
   // (tauri.windows.conf.json), so the panel must name the same one.
   it("says where the third-party notices are", async () => {
     const el = render();
     await settle();
     expect(el.textContent).toContain("THIRD_PARTY_NOTICES.txt");
+  });
+});
+
+describe("the hints", () => {
+  // The recordings folder's placeholder is a value, not punctuation, and sits
+  // in a monospace line rather than a plain hint.
+  it("use no em dash", async () => {
+    const el = render();
+    await settle();
+    const hints = [...el.querySelectorAll("p.text-muted")].filter(
+      (p) => !p.classList.contains("font-mono"),
+    );
+    expect(hints.length).toBeGreaterThan(10);
+    for (const hint of hints) expect(hint.textContent).not.toContain("—");
   });
 });
 

@@ -15,7 +15,7 @@ const report = $derived(settings.captureCheck);
 <SettingsSection title="Capture check">
   <SettingRow
     label="Check capture"
-    hint="Records about ten seconds of a test window with the encoder and the audio sources a game would use, then deletes the file. No game needs to be running. Takes about fifteen seconds."
+    hint="Records about ten seconds of a test window with the encoder and audio a game would use, then deletes it. Takes about fifteen seconds, with no game running."
   >
     <button
       type="button"
