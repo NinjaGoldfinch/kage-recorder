@@ -537,6 +537,7 @@ export const STATES: State[] = [
         include_custom: true,
         max_upload_kbps: null,
         metered: "pause",
+        audio: "mix",
       }));
       await refreshCloudPolicy();
       showView("settings");
@@ -569,6 +570,7 @@ export const STATES: State[] = [
         include_custom: false,
         max_upload_kbps: 10000,
         metered: "upload",
+        audio: "mix",
       }));
       await refreshCloudPolicy();
       showView("settings");

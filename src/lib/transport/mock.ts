@@ -715,6 +715,7 @@ let cloudPolicy: CloudPolicy = {
   include_custom: false,
   max_upload_kbps: null,
   metered: "pause",
+  audio: "mix",
 };
 
 function upload(

@@ -250,6 +250,7 @@ describe("linked", () => {
       include_custom: false,
       max_upload_kbps: null,
       metered: "pause",
+      audio: "mix",
     };
     const radio = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
@@ -295,6 +296,7 @@ describe("linked", () => {
           include_custom: false,
           max_upload_kbps: null,
           metered: "pause",
+          audio: "mix",
         },
       });
       expect(radio("Ranked").getAttribute("aria-checked")).toBe("true");
@@ -312,6 +314,7 @@ describe("linked", () => {
           include_custom: false,
           max_upload_kbps: null,
           metered: "pause",
+          audio: "mix",
         },
       });
     });
@@ -342,6 +345,7 @@ describe("linked", () => {
           include_custom: true,
           max_upload_kbps: null,
           metered: "pause",
+          audio: "mix",
         },
       });
     });
@@ -373,6 +377,7 @@ describe("linked", () => {
       include_custom: false,
       max_upload_kbps: null,
       metered: "pause",
+      audio: "mix",
     };
     const limitSwitch = () =>
       host.querySelector<HTMLInputElement>(
