@@ -750,6 +750,7 @@ mod tests {
                 "include_custom",
                 "max_upload_kbps",
                 "metered",
+                "audio",
             ],
         );
         for t in [
@@ -763,6 +764,14 @@ mod tests {
         for (m, word) in [
             (crate::cloud::auto::MeteredChoice::Pause, "pause"),
             (crate::cloud::auto::MeteredChoice::Upload, "upload"),
+        ] {
+            assert_eq!(serde_json::to_value(m).unwrap(), word);
+            assert_eq!(m.as_str(), word);
+        }
+        for (m, word) in [
+            (crate::cloud::auto::AudioChoice::Mix, "mix"),
+            (crate::cloud::auto::AudioChoice::Game, "game"),
+            (crate::cloud::auto::AudioChoice::All, "all"),
         ] {
             assert_eq!(serde_json::to_value(m).unwrap(), word);
             assert_eq!(m.as_str(), word);

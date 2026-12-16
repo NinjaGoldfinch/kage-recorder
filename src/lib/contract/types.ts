@@ -128,9 +128,15 @@ max_upload_kbps: number | null,
 /**
  * What to do on a metered connection.
  */
-metered: MeteredChoice, };
+metered: MeteredChoice, 
+/**
+ * Which audio tracks an upload carries.
+ */
+audio: AudioChoice, };
 
 export type MeteredChoice = "pause" | "upload";
+
+export type AudioChoice = "mix" | "game" | "all";
 
 export type UploadTrigger = "off" | "pinned" | "ranked" | "everything";
 
