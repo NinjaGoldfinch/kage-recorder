@@ -548,9 +548,9 @@ server's side are in [cloud.md](cloud.md#routes).
 `cloud::transfer` sends one recording's bytes and finishes the upload. The queue
 calls one entry point per plan action, sending the file the row's `source_path`
 names, which is the audio upload copy when the audio choice made one; each
-answers with an outcome and the queue decides what follows. It holds no HTTP client: `kage-api` is called
-through `Account::send`, so the `401` rule applies, and the object store through
-`Account::put_part`.
+answers with an outcome and the queue decides what follows. It holds no HTTP
+client: `kage-api` is called through `Account::send`, so the `401` rule applies,
+and the object store through `Account::put_part`.
 
 - **The token never reaches the store.** A part goes to its signed address with
   `Content-MD5` and no `Authorization` and no `X-Kage-Client`, and no redirect

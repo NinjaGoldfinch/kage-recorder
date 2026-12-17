@@ -670,11 +670,13 @@ export const STATES: State[] = [
       showView("settings");
       await pause();
     },
-    // Below the fold at the small size: bring the card into view.
+    // Below the fold at the small size: bring the card into view. The
+    // Recording section's own "Audio" card is in the page too, hidden, so the
+    // card is found by its row.
     perSize: async () => {
       await settingsCloudPerSize();
-      const card = [...document.querySelectorAll("#settings-view section.card")].find(
-        (s) => s.querySelector("h3")?.textContent?.trim() === "Audio",
+      const card = [...document.querySelectorAll("#settings-view section.card")].find((s) =>
+        [...s.querySelectorAll("*")].some((e) => e.textContent?.trim() === "Audio uploaded"),
       );
       if (!card) throw new Error("no audio card");
       card.scrollIntoView({ block: "end" });

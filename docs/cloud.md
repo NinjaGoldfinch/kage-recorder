@@ -1132,10 +1132,10 @@ voice chat.
   recovered has no sources, so it has no game stem. For the Desktop preset the
   mix is "System audio", which carries whatever the PC plays, voice chat
   included.
-- **Proposal, not decided:** under `game`, a recording with no game stem (no
-  stored layout, a recovered one, a custom layout with no game-only track) fails
-  closed. The row is `failed` with a reason that names the setting, no copy is
-  made and nothing is sent. It carries no refusal stamp, so Retry works as soon
+- **Decided by the owner (2026-12-16):** under `game`, a recording with no game
+  stem (no stored layout, a recovered one, a custom layout with no game-only
+  track) fails closed. The row is `failed` with a reason that names the
+  setting, no copy is made and nothing is sent. It carries no refusal stamp, so Retry works as soon
   as the choice changes. It never falls back to the mix, which would send what
   the person chose to keep on the PC.
 - **The copy.** `<stem>.upload.tmp` beside the recording, made by stream copy
