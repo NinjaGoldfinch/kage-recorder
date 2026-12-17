@@ -393,6 +393,10 @@ describe("linked", () => {
           '[aria-label="On a metered connection"] [role="radio"]',
         ),
       ].find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+    const audioRadio = (label: string) =>
+      [
+        ...host.querySelectorAll<HTMLButtonElement>('[aria-label="Audio uploaded"] [role="radio"]'),
+      ].find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
     const lastPolicy = () => calls("cloud_set_policy")[calls("cloud_set_policy").length - 1]?.args;
     const change = async (el: HTMLInputElement, value: string) => {
       el.value = value;
@@ -470,6 +474,17 @@ describe("linked", () => {
       await settle();
       expect(lastPolicy()).toEqual({ policy: { ...POLICY, metered: "upload" } });
       expect(meteredRadio("Upload").getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("shows the stored audio choice and sends the whole policy when it changes", async () => {
+      overrides.set("cloud_get_policy", () => POLICY);
+      await render(LINKED);
+      expect(audioRadio("Mix").getAttribute("aria-checked")).toBe("true");
+      expect(host.textContent).toContain("Game only keeps both on this PC");
+      audioRadio("Game only").click();
+      await settle();
+      expect(lastPolicy()).toEqual({ policy: { ...POLICY, audio: "game" } });
+      expect(audioRadio("Game only").getAttribute("aria-checked")).toBe("true");
     });
 
     it("works whatever the automatic upload policy is", async () => {

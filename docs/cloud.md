@@ -180,7 +180,7 @@ K1-22 has a test case, as data, for every row.
 | Expired or failed attempt | `410 UPLOAD_EXPIRED`, or a first `422 UPLOAD_MISMATCH`, clears the part list and creates a new upload under the same `client_vod_id`. The server answers with a new `vodId` and `uploadId` |
 | Unlinked | `401` on any call marks the account unlinked, pauses the queue and raises one notification. Nothing is retried until the user links again |
 | Client too old | `426 CLIENT_TOO_OLD` stops the queue and tells the user to update. Nothing is retried until the recorder's version changes |
-| Disk | A step that writes a copy of the file needs free space equal to the file. No room means stay `queued` and say why. In K1 nothing writes a copy (the audio remux is *later*), so the rule has a case but no K1 trigger |
+| Disk | A step that writes a copy of the file needs free space equal to the file plus the recording floor (`retention::min_free_bytes_to_record` for the current video quality), so a copy never leaves too little for the next game to record. No room means stay `queued` and say why. The audio copy (K2-08) is the trigger: the queue holds the bytes it asked for in memory and feeds them to `copy_bytes`; a change of policy clears them. The sum is a chosen bound, not a measurement |
 | The file moved or was deleted | The row goes `cancelled`; the server upload is aborted if one exists |
 
 ## What triggers an upload
@@ -293,9 +293,10 @@ erDiagram
   and nowhere else. On other systems an in-memory store stands in, for tests.
   The database holds only the device id and the display name, in `settings_kv`,
   so the window can show "Linked as …".
-- `source_path` is the recording itself in K1. *Later*, when an audio choice
-  needs a remux, it is a copy written beside the recording as
-  `<stem>.upload.tmp`, deleted once the upload is done or cancelled.
+- `source_path` is the recording itself. When the audio choice needs a copy, it
+  is that copy, written beside the recording as `<stem>.upload.tmp`, deleted
+  once the upload is done or cancelled ([Which audio is
+  uploaded](#which-audio-is-uploaded)).
 - Under the size limit, retention sheds recordings whose upload is `done`
   first, oldest first, then the others, oldest first. The age limit ignores
   upload state. A local delete never deletes the cloud copy.
@@ -379,7 +380,7 @@ Where the recorder takes each field from:
 | `game.kills`, `deaths`, `assists` | `recordings.kda_k`, `kda_d`, `kda_a` |
 | `game.gameMode` | `recordings.game_mode`. Left out when the recording has none |
 | `game.isCustom` | Not stored on `recordings` today; unknown which task adds it, if any. A left-out `isCustom` is stored by the server as `false`, not as unknown |
-| `video`, `audio` | The recorder's own reader over the file (`mp4/media.rs`, read as [The shape check](#the-shape-check-run-first-by-the-recorder) says), and `recordings.audio_tracks_json` for track names |
+| `video`, `audio` | The recorder's own reader over the file that is uploaded, the copy when there is one (`mp4/media.rs`, read as [The shape check](#the-shape-check-run-first-by-the-recorder) says), and `recordings.audio_tracks_json` for track names |
 
 A field of `game` the recorder does not know is left out, never sent as a
 guess. Because the server reads a missing `isCustom` as `false`, a recording
@@ -922,7 +923,7 @@ event is. The mock transport answers every K1 command from fixtures.
 | `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
 | `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
 | `cloud_get_policy` | The automatic upload policy as stored: trigger, shortest game in seconds, custom games | K2 |
-| `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds and an upload limit outside 1000 to 1000000 kbps. Trigger, filters, the upload limit and the metered choice now; the audio choice (K2-08) adds a field to the same struct, which the window sends back whole. The limit and the metered choice apply to every upload at once; the trigger and filters apply to recordings from now on | K2 |
+| `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds and an upload limit outside 1000 to 1000000 kbps. Trigger, filters, the upload limit, the metered choice and the audio choice (`mix`, `game` or `all`), all one struct that the window sends back whole. The limit and the metered choice apply to every upload at once; the trigger and filters apply to recordings from now on | K2 |
 
 | Event | When | Phase |
 |---|---|---|
@@ -934,7 +935,7 @@ The token goes in through `cloud_link_with_token` and never comes back out: no
 command or event carries it, and no command logs its arguments. A test pins
 every field of every type that crosses (`CloudStatus`, `CloudPlan`,
 `CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
-`UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice` and the payload of each event) and fails when one is added.
+`UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice`, `AudioChoice` and the payload of each event) and fails when one is added.
 
 All of these are RPCs to the daemon. The window never links the queue or the
 capture backend.
@@ -1039,7 +1040,7 @@ Stored in `settings_kv`, as the other preferences are.
 | `cloud.policy` | `off` | The trigger policy: `off`, `pinned`, `ranked` or `everything` | K2 |
 | `cloud.min_duration_s` | `300` | Shortest recording uploaded automatically, in whole seconds | K2 |
 | `cloud.include_custom` | `false` | Whether custom games upload automatically: `true` or `false` | K2 |
-| `cloud.audio` | `mix` | Which audio tracks are uploaded: `mix`, `game`, or `all` | *later* |
+| `cloud.audio` | `mix` | Which audio tracks are uploaded: `mix`, `game`, or `all` | K2 |
 | `cloud.max_upload_kbps` | none | A cap on the upload rate, in kilobits a second, 1000 to 1000000 (1 to 1000 Mbit/s); none (no key) means as fast as the connection allows. A value outside that reads as none | K2 |
 | `cloud.metered` | `pause` | What to do on a connection Windows marks as metered: `pause` or `upload` | K2 |
 
@@ -1081,14 +1082,61 @@ so a missed event costs at most a minute either way. The change is logged
 metered"). The check compiles only on Windows, and Windows CI and the owner's PC
 are its test.
 
-### Which audio is uploaded (*later*)
+### Which audio is uploaded
 
 A browser plays only the first audio track of an MP4, and the recorder's first
 track is the full mix. A recording made with Discord or another application as
-a source holds other people's voices. *Later*, `cloud.audio` chooses between the
-mix only, the game stem only (no microphone and no voice chat leave the
-machine), and every track, with a plain note beside the choice. Until then the
-file is uploaded as recorded, with every track it has.
+a source holds other people's voices. `cloud.audio` chooses between the mix only
+(the default, decided by the owner), the game stem only (no microphone and no
+voice chat leave the machine), and every track, with a plain note beside the
+choice in Settings → Cloud. The note says the mix carries the microphone and any
+voice chat.
+
+- **When it is read.** The choice is read when preparing starts. A row that
+  already holds a copy keeps it until the upload is done or cancelled, so a
+  repeat create on the same `clientVodId` sends the same bytes.
+- **The pure choice.** `cloud::audio::select` takes the choice, the recording's
+  `audio_tracks_json` and the file's audio track count. `all` keeps the file.
+  `mix` keeps the file when it has one track, and otherwise copies track 0.
+  `game` copies the game stem, or keeps the file when that is its only track.
+  Neither copy is made unless the stored layout parses and has as many tracks
+  as the file; `mix` then names the track "Everything".
+- **The game stem** is the first track whose `sources` is exactly one index and
+  that index names the game in the layout's `sources`. A layout `reconcile`
+  recovered has no sources, so it has no game stem. For the Desktop preset the
+  mix is "System audio", which carries whatever the PC plays, voice chat
+  included.
+- **Proposal, not decided:** under `game`, a recording with no game stem (no
+  stored layout, a recovered one, a custom layout with no game-only track) fails
+  closed. The row is `failed` with a reason that names the setting, no copy is
+  made and nothing is sent. It carries no refusal stamp, so Retry works as soon
+  as the choice changes. It never falls back to the mix, which would send what
+  the person chose to keep on the PC.
+- **The copy.** `<stem>.upload.tmp` beside the recording, made by stream copy
+  through `lib.rs::ffmpeg_command` (`-c copy`, the kept tracks mapped in order,
+  `+faststart`), never a re-encode. The recording is never opened for writing.
+  `source_path` and `source_bytes` switch to the copy only once it is whole, so
+  a finished copy the row names is reused as it is, and any other is deleted
+  first. A copy that fails is a failed attempt with a backoff. A game starting
+  drops the run; the copy's ffmpeg is killed and waited for and the partial file
+  deleted.
+- **Room.** The copy needs the recording's size plus the recording floor free.
+  Without it the row stays `queued` and waits with `noDiskSpace`, and it is
+  asked again on the next pass or when the policy changes. Both figures are a
+  chosen bound, not a measurement; a copy with fewer tracks is smaller than the
+  size asked for.
+- **Life of the copy.** Deleted when the row is `done` or `cancelled`, when its
+  recording is deleted, and at start-up for any recording whose copy no row in
+  another state than `done` or `cancelled` names. A `failed` or `over_quota` row
+  keeps its copy, so Retry sends the same bytes. A copy that is gone while the
+  row holds no server upload puts `source_path` back to the recording and is made
+  again; a row that holds a server upload is cancelled with the abort, as for a
+  missing recording, because a part is never resumed against a re-made file. A
+  copy that fails the shape check is deleted, `source_path` goes back to the
+  recording and the refusal is remembered against the recording's size and
+  modified time.
+- **What the create says.** `video`, `audio` and `sizeBytes` describe the copy,
+  and the tracks are named from the layout the copy keeps.
 
 ## What the window shows
 

@@ -594,6 +594,39 @@ export const STATES: State[] = [
     },
   },
   {
+    // The Audio card with game audio only chosen.
+    ...settings("Cloud"),
+    name: "settings-cloud-audio",
+    enter: async () => {
+      overrides.set("cloud_get_policy", () => ({
+        trigger: "off",
+        min_duration_s: 300,
+        include_custom: false,
+        max_upload_kbps: null,
+        metered: "pause",
+        audio: "game",
+      }));
+      await refreshCloudPolicy();
+      showView("settings");
+      await pause();
+    },
+    // Below the fold at the small size: bring the card into view.
+    perSize: async () => {
+      await settingsCloudPerSize();
+      const card = [...document.querySelectorAll("#settings-view section.card")].find(
+        (s) => s.querySelector("h3")?.textContent?.trim() === "Audio",
+      );
+      if (!card) throw new Error("no audio card");
+      card.scrollIntoView({ block: "end" });
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("cloud_get_policy");
+      await refreshCloudPolicy();
+      await backToLibrary();
+    },
+  },
+  {
     // Linked, but the server could not be asked: no plan and no usage.
     ...settings("Cloud"),
     name: "settings-cloud-no-plan",

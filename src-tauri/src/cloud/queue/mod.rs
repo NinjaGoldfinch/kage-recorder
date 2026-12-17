@@ -116,6 +116,7 @@ pub(crate) use describe::fixed::Fixed;
 pub use describe::{Describe, OwnReader, Refusal};
 
 use super::account::{Account, CloudPlan, CloudUsage};
+use super::audio::{self, Selection, StopOnDrop, UploadCopy};
 use super::auto;
 use super::pace::Pace;
 use super::plan::{self, Action, Answer, WaitReason};
@@ -126,6 +127,7 @@ use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
 use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
 use crate::lcu::GameflowPhase;
+use crate::recorder::audio::AudioLayout;
 use crate::state_machine::machine::GameState;
 use crate::{debug, info, retention, warn};
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -134,6 +136,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -421,6 +424,7 @@ pub fn spawn(
     timing: Timing,
     report: Arc<Report>,
     metered: Arc<MeteredProbe>,
+    copier: Arc<dyn UploadCopy>,
 ) -> (Handle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let now_fn = Arc::clone(&now);
@@ -438,12 +442,15 @@ pub fn spawn(
         );
         auto::CloudPolicy::default()
     });
+    sweep_copies(&db);
     let pace = Arc::new(Pace::new());
     pace.set_cap(policy.max_upload_kbps);
     let queue = Queue {
         pace,
         on_metered: policy.metered,
         metered_probe: metered,
+        copier,
+        copy_needed: HashMap::new(),
         metered: false,
         metered_recheck_at: None,
         db,
@@ -494,6 +501,11 @@ struct Queue {
     /// What a metered connection does, from the stored policy.
     on_metered: auto::MeteredChoice,
     metered_probe: Arc<MeteredProbe>,
+    /// The upload copy's file system and ffmpeg.
+    copier: Arc<dyn UploadCopy>,
+    /// Rows that need an upload copy there is no room for yet, with the bytes
+    /// asked for (the recording's size and the recording floor). Memory only.
+    copy_needed: HashMap<i64, u64>,
     /// What the probe said at the last pass.
     metered: bool,
     /// When the probe is asked again, while an upload is live.
@@ -739,6 +751,9 @@ impl Queue {
                     Ok(policy) => {
                         self.pace.set_cap(policy.max_upload_kbps);
                         self.on_metered = policy.metered;
+                        // A copy that waited for room may not be needed under
+                        // the new choice; the next prepare asks again.
+                        self.copy_needed.clear();
                     }
                     Err(e) => warn!("cloud", "could not read the upload policy: {e}"),
                 }
@@ -929,13 +944,18 @@ impl Queue {
         if !self.ready {
             return;
         }
-        let rows = match self.db.upload_queue_rows() {
+        let mut rows = match self.db.upload_queue_rows() {
             Ok(rows) => rows,
             Err(e) => {
                 warn!("cloud", "could not read the upload queue: {e}");
                 return;
             }
         };
+        if self.repair_copies(&rows)
+            && let Ok(again) = self.db.upload_queue_rows()
+        {
+            rows = again;
+        }
         let live: HashSet<i64> = rows
             .iter()
             .filter(|r| {
@@ -1014,7 +1034,7 @@ impl Queue {
                 plan::AccountState::Unlinked
             },
             client_too_old: self.client_too_old,
-            free_disk_bytes: retention::free_space_bytes(&self.recordings_dir).unwrap_or(u64::MAX),
+            free_disk_bytes: self.copier.free_bytes(&self.recordings_dir),
             in_flight: self.run.as_ref().map(|r| r.id),
             now_ms: (self.now)(),
             reviews_due: &self.reviews_due,
@@ -1048,7 +1068,7 @@ impl Queue {
             settle: r.settle,
             finished: r.finished,
             file_present: std::path::Path::new(&r.upload.source_path).is_file(),
-            copy_bytes: None,
+            copy_bytes: self.copy_needed.get(&id).copied(),
             answer: self.server.get(&id).map(|s| match s {
                 Server::Finished => Answer::Finished,
                 Server::Expired => Answer::Expired {
@@ -1175,7 +1195,59 @@ impl Queue {
         }
     }
 
+    /// Deletes the row's upload copy, when its `source_path` is one. Best
+    /// effort.
+    fn drop_copy(&self, id: i64) {
+        let (Ok(Some(row)), Ok(Some((recording, _)))) =
+            (self.db.upload_row(id), self.db.upload_source(id))
+        else {
+            return;
+        };
+        if audio::is_copy_of(Path::new(&row.source_path), Path::new(&recording)) {
+            audio::remove_copy(Path::new(&recording));
+        }
+    }
+
+    /// A row whose copy is gone, and which holds no server upload, is pointed
+    /// back at its recording so the next prepare makes the copy again. A row
+    /// that holds a server upload is left: the plan cancels it with the
+    /// abort, because a part must never be resumed against a re-made file.
+    /// Answers whether any row changed.
+    fn repair_copies(&self, rows: &[QueueRow]) -> bool {
+        let mut changed = false;
+        for r in rows {
+            let up = &r.upload;
+            if matches!(up.state, UploadState::Done | UploadState::Cancelled)
+                || up.upload_id.is_some()
+                || !up.source_path.ends_with(".upload.tmp")
+                || Path::new(&up.source_path).exists()
+            {
+                continue;
+            }
+            let Ok(Some((recording, _))) = self.db.upload_source(up.recording_id) else {
+                continue;
+            };
+            let recording = PathBuf::from(recording);
+            if !audio::is_copy_of(Path::new(&up.source_path), &recording) {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&recording) else {
+                continue;
+            };
+            let bytes = i64::try_from(meta.len()).unwrap_or(up.source_bytes);
+            if self
+                .db
+                .upload_set_source(up.recording_id, &recording.to_string_lossy(), bytes)
+                .is_ok()
+            {
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn forget(&mut self, id: i64) {
+        self.copy_needed.remove(&id);
         self.server.remove(&id);
         self.started_over.remove(&id);
     }
@@ -1193,6 +1265,7 @@ impl Queue {
             warn!("cloud", "upload {id}: could not write done: {e}");
         }
         self.row_written(id);
+        self.drop_copy(id);
         // A `ready` create on a row with no ids stores no vodId. Review data
         // needs one.
         match self.db.upload_row(id) {
@@ -1501,7 +1574,7 @@ impl Queue {
             );
             return;
         }
-        let (db, account, describe, now, timing, report, pace) = (
+        let (db, account, describe, now, timing, report, pace, copier, recordings_dir) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
             Arc::clone(&self.describe),
@@ -1509,6 +1582,8 @@ impl Queue {
             self.timing.transfer,
             Arc::clone(&self.report),
             Arc::clone(&self.pace),
+            Arc::clone(&self.copier),
+            self.recordings_dir.clone(),
         );
         let future = async move {
             let ctx = Ctx {
@@ -1522,19 +1597,29 @@ impl Queue {
             match kind {
                 RunKind::Resume => transfer::resume(&ctx, id).await,
                 RunKind::Prepare => {
-                    if let Err(e) = begin_prepare(&db, id).await {
-                        return refuse(&ctx, id, e);
-                    }
-                    report.state(&db, id, &*now);
-                    match describe_row(&db, &describe, id).await {
+                    // Held by this future: dropping the run stops a copy.
+                    let stop = StopOnDrop(Arc::new(AtomicBool::new(false)));
+                    let layout =
+                        match prepare_source(&ctx, &copier, &recordings_dir, id, &stop.0).await {
+                            Prepared::Ready(layout) => layout,
+                            Prepared::NoRoom(bytes) => return Outcome::NoRoomForCopy(bytes),
+                            Prepared::Refuse(why) => return refuse(&ctx, id, why),
+                            Prepared::Retry(why) => {
+                                return transfer::record_retry(&ctx, id, &why, None);
+                            }
+                        };
+                    match describe_row(&db, &describe, id, layout).await {
                         Ok(create) => transfer::prepare(&ctx, id, &create).await,
                         Err(why) => refuse_described(&ctx, id, why),
                     }
                 }
-                RunKind::StartOver => match describe_row(&db, &describe, id).await {
-                    Ok(create) => transfer::start_over(&ctx, id, &create).await,
-                    Err(why) => refuse_described(&ctx, id, why),
-                },
+                RunKind::StartOver => {
+                    let layout = copy_layout(&db, &copier, id);
+                    match describe_row(&db, &describe, id, layout).await {
+                        Ok(create) => transfer::start_over(&ctx, id, &create).await,
+                        Err(why) => refuse_described(&ctx, id, why),
+                    }
+                }
             }
         };
         self.run = Some(Run {
@@ -1544,6 +1629,9 @@ impl Queue {
     }
 
     fn run_ended(&mut self, id: i64, outcome: Outcome) {
+        if !matches!(outcome, Outcome::NoRoomForCopy(_)) {
+            self.copy_needed.remove(&id);
+        }
         match outcome {
             Outcome::Finished => {
                 self.server.insert(id, Server::Finished);
@@ -1554,6 +1642,9 @@ impl Queue {
             }
             Outcome::ReadOnly => self.hold = Some(Hold::ReadOnly),
             Outcome::AddressChanged => self.hold = Some(Hold::AddressChanged),
+            Outcome::NoRoomForCopy(bytes) => {
+                self.copy_needed.insert(id, bytes);
+            }
             Outcome::ClientTooOld => self.client_too_old = true,
             // Transfer wrote what these need: the attempt and the wait, or the
             // refusal. An unlinked account marked itself, and the next pass
@@ -1583,6 +1674,7 @@ impl Queue {
             return;
         }
         self.row_written(id);
+        self.drop_copy(id);
         if !abort_server_upload {
             self.forget(id);
             return;
@@ -1691,6 +1783,168 @@ fn describe_ids(id: i64, vod: Option<String>) -> String {
     }
 }
 
+/// What preparing a row's file came to.
+enum Prepared {
+    /// Ready to describe and send. The layout describes the upload copy's
+    /// tracks, when the row is pointed at one.
+    Ready(Option<AudioLayout>),
+    /// The copy needs this many bytes free, and they are not.
+    NoRoom(u64),
+    /// Nothing is to be sent: the row becomes `failed` with this reason.
+    Refuse(String),
+    /// The copy could not be made: a failed attempt, tried again later.
+    Retry(String),
+}
+
+/// The words for a recording that has no game-only track under `game`.
+const NO_GAME_STEM: &str = "this recording has no game-only audio track, and Settings → Cloud uploads game audio only; choose Mix or All tracks, then retry";
+
+/// The layout of the row's upload copy under the current choice, when the row
+/// is pointed at a copy whose track count agrees with it. A copy made under
+/// an earlier choice may not agree: its names then fall back.
+fn copy_layout(db: &Db, copier: &Arc<dyn UploadCopy>, id: i64) -> Option<AudioLayout> {
+    let row = db.upload_row(id).ok()??;
+    let recording = db.get_recording(id).ok()??;
+    let rec_path = Path::new(&recording.path);
+    if !audio::is_copy_of(Path::new(&row.source_path), rec_path) {
+        return None;
+    }
+    let choice = db.get_cloud_policy().map(|p| p.audio).unwrap_or_default();
+    let file_tracks = copier.audio_tracks(rec_path).ok()?;
+    match audio::select(choice, recording.audio_tracks_json.as_deref(), file_tracks) {
+        Selection::Copy { layout, .. }
+            if copier.audio_tracks(Path::new(&row.source_path)).ok()
+                == Some(layout.tracks.len()) =>
+        {
+            Some(layout)
+        }
+        _ => None,
+    }
+}
+
+/// Decides which file the row sends and writes `preparing`. When the choice
+/// changes the file, makes the copy and points the row at it. A finished copy
+/// the row already names is reused as it is.
+async fn prepare_source(
+    ctx: &Ctx<'_>,
+    copier: &Arc<dyn UploadCopy>,
+    recordings_dir: &Path,
+    id: i64,
+    stop: &Arc<AtomicBool>,
+) -> Prepared {
+    let db = ctx.db;
+    let begin = || async {
+        match begin_prepare(db, id).await {
+            Ok(()) => {
+                ctx.report.state(db, id, ctx.now);
+                None
+            }
+            Err(e) => Some(Prepared::Refuse(e)),
+        }
+    };
+    let (Ok(Some(row)), Ok(Some(recording))) = (db.upload_row(id), db.get_recording(id)) else {
+        return Prepared::Refuse("could not read the upload row or the recording".to_string());
+    };
+    let rec_path = PathBuf::from(&recording.path);
+    let copy = audio::copy_path(&rec_path);
+    let on_copy = Path::new(&row.source_path) == copy;
+    if on_copy && copy.is_file() {
+        if let Some(refused) = begin().await {
+            return refused;
+        }
+        return Prepared::Ready(copy_layout(db, copier, id));
+    }
+    // A stale or half-made copy is never reused.
+    audio::remove_copy(&rec_path);
+    if on_copy && row.upload_id.is_none() {
+        let bytes = std::fs::metadata(&rec_path)
+            .ok()
+            .and_then(|m| i64::try_from(m.len()).ok())
+            .unwrap_or(row.source_bytes);
+        let _ = db.upload_set_source(id, &rec_path.to_string_lossy(), bytes);
+    }
+    let choice = db.get_cloud_policy().map(|p| p.audio).unwrap_or_default();
+    let selection = match copier.audio_tracks(&rec_path) {
+        Ok(file_tracks) => {
+            audio::select(choice, recording.audio_tracks_json.as_deref(), file_tracks)
+        }
+        // The shape check names an unreadable file when it is described.
+        Err(_) => Selection::Keep,
+    };
+    let (tracks, layout) = match selection {
+        Selection::Keep => {
+            return match begin().await {
+                Some(refused) => refused,
+                None => Prepared::Ready(None),
+            };
+        }
+        Selection::NoGameStem => return Prepared::Refuse(NO_GAME_STEM.to_string()),
+        Selection::Copy { tracks, layout } => (tracks, layout),
+    };
+    let size = std::fs::metadata(&rec_path).map_or(0, |m| m.len());
+    let floor = retention::min_free_bytes_to_record(db.get_video_quality().unwrap_or_default());
+    let needed = size.saturating_add(floor);
+    if copier.free_bytes(recordings_dir) < needed {
+        return Prepared::NoRoom(needed);
+    }
+    if let Some(refused) = begin().await {
+        return refused;
+    }
+    let made = {
+        let (copier, src, dst, tracks, stop) = (
+            Arc::clone(copier),
+            rec_path.clone(),
+            copy.clone(),
+            tracks.clone(),
+            Arc::clone(stop),
+        );
+        tokio::task::spawn_blocking(move || copier.make(&src, &dst, &tracks, &stop)).await
+    };
+    match made {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => return Prepared::Retry(why),
+        Err(_) => return Prepared::Retry("making the upload copy was interrupted".to_string()),
+    }
+    let bytes = std::fs::metadata(&copy).map_or(0, |m| m.len());
+    if let Err(e) = db.upload_set_source(
+        id,
+        &copy.to_string_lossy(),
+        i64::try_from(bytes).unwrap_or(i64::MAX),
+    ) {
+        audio::remove_copy(&rec_path);
+        return Prepared::Retry(format!("could not write the upload row: {e}"));
+    }
+    info!(
+        "cloud",
+        "upload {id}: made the upload copy, audio tracks {tracks:?} kept, {bytes} bytes"
+    );
+    Prepared::Ready(Some(layout))
+}
+
+/// Removes upload copies no live row names, from the recordings the library
+/// knows. A copy a `failed` or `over_quota` row names is kept, so Retry sends
+/// the same bytes.
+fn sweep_copies(db: &Db) {
+    let (Ok(recordings), Ok(rows)) = (db.list_recordings(), db.upload_queue_rows()) else {
+        return;
+    };
+    for recording in recordings {
+        let copy = audio::copy_path(Path::new(&recording.path));
+        if !copy.exists() {
+            continue;
+        }
+        let named = rows.iter().any(|r| {
+            r.upload.recording_id == recording.id
+                && !matches!(r.upload.state, UploadState::Done | UploadState::Cancelled)
+                && Path::new(&r.upload.source_path) == copy
+        });
+        if !named {
+            info!("cloud", "removing an unused upload copy {}", copy.display());
+            audio::remove_copy(Path::new(&recording.path));
+        }
+    }
+}
+
 /// Writes `preparing` before anything is sent, and measures the file again
 /// while the server has no upload for it.
 async fn begin_prepare(db: &Db, id: i64) -> Result<(), String> {
@@ -1740,6 +1994,7 @@ async fn describe_row(
     db: &Db,
     describe: &Arc<dyn Describe>,
     id: i64,
+    layout: Option<AudioLayout>,
 ) -> Result<CreateUpload, NotDescribed> {
     let other = |why: &str| NotDescribed::Other(why.to_string());
     let upload = db
@@ -1752,7 +2007,11 @@ async fn describe_row(
         .ok_or_else(|| other("the recording is gone"))?;
     let reader = Arc::clone(describe);
     let path = PathBuf::from(upload.source_path);
-    let row = recording.clone();
+    let mut row = recording.clone();
+    // The copy's tracks are named from its own layout.
+    if let Some(layout) = &layout {
+        row.audio_tracks_json = serde_json::to_string(layout).ok();
+    }
     let (read, stamp) = tokio::task::spawn_blocking(move || {
         let before = file_stamp(&path);
         let read = reader.media(&path, &row);
@@ -1794,6 +2053,9 @@ fn refused_file_unchanged(db: &Db, id: i64) -> Result<(), String> {
 fn refuse_described(ctx: &Ctx<'_>, id: i64, why: NotDescribed) -> Outcome {
     match why {
         NotDescribed::Shape { why, stamp } => {
+            // A copy that fails the check is deleted, and the refusal is
+            // remembered against the recording, which is what Retry compares.
+            let stamp = unwind_copy(ctx.db, id).unwrap_or(stamp);
             if let Err(e) = ctx.db.upload_preflight_refused(id, &why, stamp) {
                 warn!("cloud", "upload {id}: could not write failed: {e}");
             }
@@ -1802,6 +2064,24 @@ fn refuse_described(ctx: &Ctx<'_>, id: i64, why: NotDescribed) -> Outcome {
         }
         NotDescribed::Other(why) => refuse(ctx, id, why),
     }
+}
+
+/// When the row is pointed at its upload copy: deletes the copy, points the
+/// row back at the recording and answers the recording's stamp.
+fn unwind_copy(db: &Db, id: i64) -> Option<Option<(i64, i64)>> {
+    let row = db.upload_row(id).ok()??;
+    let recording = db.get_recording(id).ok()??;
+    let rec_path = Path::new(&recording.path);
+    if !audio::is_copy_of(Path::new(&row.source_path), rec_path) {
+        return None;
+    }
+    audio::remove_copy(rec_path);
+    let stamp = file_stamp(rec_path);
+    let bytes = stamp.map_or(row.source_bytes, |s| s.0);
+    if let Err(e) = db.upload_set_source(id, &recording.path, bytes) {
+        warn!("cloud", "upload {id}: could not point the row back: {e}");
+    }
+    Some(stamp)
 }
 
 /// A row that cannot be described is `failed`, and nothing is sent.

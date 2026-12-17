@@ -67,8 +67,9 @@ pub struct Row {
     pub finished: bool,
     /// Whether the file being sent is still where the row says.
     pub file_present: bool,
-    /// Bytes a step would write as a copy of the file. `None` when nothing
-    /// writes one, which is every step in K1.
+    /// Free bytes the audio upload copy asked for (the recording's size and
+    /// the recording floor) that the last prepare did not find. `None` when
+    /// nothing is waiting for room.
     pub copy_bytes: Option<u64>,
     pub answer: Option<Answer>,
 }

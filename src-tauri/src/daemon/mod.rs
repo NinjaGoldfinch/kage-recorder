@@ -886,6 +886,9 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 })
             })),
             Arc::new(crate::cloud::metered::connection_is_metered),
+            Arc::new(crate::cloud::audio::FfmpegCopy {
+                ffmpeg: paths.ffmpeg.clone(),
+            }),
         );
         // Windows says when the network changes; the queue also asks again
         // every minute while an upload is live. The guard lives as long as the
