@@ -312,6 +312,8 @@ pub(crate) mod fake {
         pub free: Mutex<u64>,
         pub fail: Mutex<Option<String>>,
         pub made: Mutex<Vec<Vec<usize>>>,
+        /// When set, counting the file's tracks fails with this.
+        pub tracks_error: Mutex<Option<String>>,
     }
 
     impl FakeCopy {
@@ -326,12 +328,16 @@ pub(crate) mod fake {
                 free: Mutex::new(u64::MAX),
                 fail: Mutex::new(None),
                 made: Mutex::new(Vec::new()),
+                tracks_error: Mutex::new(None),
             }
         }
     }
 
     impl UploadCopy for FakeCopy {
         fn audio_tracks(&self, _path: &Path) -> Result<usize, String> {
+            if let Some(why) = self.tracks_error.lock().unwrap().clone() {
+                return Err(why);
+            }
             Ok(*self.tracks.lock().unwrap())
         }
 

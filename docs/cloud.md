@@ -1099,8 +1099,11 @@ voice chat.
   `audio_tracks_json` and the file's audio track count. `all` keeps the file.
   `mix` keeps the file when it has one track, and otherwise copies track 0.
   `game` copies the game stem, or keeps the file when that is its only track.
-  Neither copy is made unless the stored layout parses and has as many tracks
-  as the file; `mix` then names the track "Everything".
+  `mix` without a usable layout (none, a broken one, or one whose track count
+  differs from the file's) still copies track 0, named "Everything"; `game`
+  needs a stored layout with as many tracks as the file. A file whose tracks
+  cannot be counted is never sent under `mix` or `game`: the attempt fails and
+  is tried again with a backoff.
 - **The game stem** is the first track whose `sources` is exactly one index and
   that index names the game in the layout's `sources`. A layout `reconcile`
   recovered has no sources, so it has no game stem. For the Desktop preset the

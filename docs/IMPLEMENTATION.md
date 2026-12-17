@@ -1013,7 +1013,7 @@ owner's PC.
       mix carries the microphone and any voice chat, and that game only keeps
       both on the PC. Each new state is in the screenshot suite.
 - [x] `docs/cloud.md` drops "later" from `cloud.audio` and its section.
-- [ ] The pull request lists what the owner should try: one upload of each
+- [x] The pull request lists what the owner should try: one upload of each
       choice from a recording with a microphone track, and the uploaded file's
       tracks.
 

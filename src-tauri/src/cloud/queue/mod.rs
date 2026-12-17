@@ -1868,8 +1868,12 @@ async fn prepare_source(
         Ok(file_tracks) => {
             audio::select(choice, recording.audio_tracks_json.as_deref(), file_tracks)
         }
-        // The shape check names an unreadable file when it is described.
-        Err(_) => Selection::Keep,
+        // Only `all` sends the file whatever its tracks; any other choice must
+        // not guess, so an unreadable file is a failed attempt.
+        Err(_) if choice == auto::AudioChoice::All => Selection::Keep,
+        Err(e) => {
+            return Prepared::Retry(format!("could not read the recording's audio tracks: {e}"));
+        }
     };
     let (tracks, layout) = match selection {
         Selection::Keep => {

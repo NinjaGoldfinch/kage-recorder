@@ -546,8 +546,9 @@ server's side are in [cloud.md](cloud.md#routes).
 ### Upload transfer
 
 `cloud::transfer` sends one recording's bytes and finishes the upload. The queue
-calls one entry point per plan action, sending the file the row's `source_path` names, which is the audio upload copy when the audio choice made one; each answers with an outcome and the
-queue decides what follows. It holds no HTTP client: `kage-api` is called
+calls one entry point per plan action, sending the file the row's `source_path`
+names, which is the audio upload copy when the audio choice made one; each
+answers with an outcome and the queue decides what follows. It holds no HTTP client: `kage-api` is called
 through `Account::send`, so the `401` rule applies, and the object store through
 `Account::put_part`.
 

@@ -101,7 +101,7 @@ export const COMMANDS: PortalCommand[] = [
     dev: false,
     overRpc: true,
     danger: false,
-    description: "The upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds, whether custom games count, the upload speed limit in kilobits a second (`max_upload_kbps`, none until set) and what to do on a metered connection (`metered`: `pause` or `upload`) and which audio is sent (`audio`: `mix`, `game` or `all`). Off, 300, false, none, pause and mix until set. The first three apply only to recordings that settle, or are pinned, from now on; the limit and the metered choice apply to every upload, a manual one too.",
+    description: "The upload policy as stored: which recordings are queued without being asked (`off`, `pinned`, `ranked`, `everything`), the shortest game in seconds, whether custom games count, the upload speed limit in kilobits a second (`max_upload_kbps`, none until set) and what to do on a metered connection (`metered`: `pause` or `upload`), and which audio is sent (`audio`: `mix`, `game` or `all`). Off, 300, false, none, pause and mix until set. The first three apply only to recordings that settle, or are pinned, from now on; the limit and the metered choice apply to every upload, a manual one too.",
     args: [],
   },
   {

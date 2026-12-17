@@ -81,6 +81,91 @@ async fn the_mix_is_a_copy_that_the_create_describes_and_done_deletes() {
     .await;
 }
 
+/// Describes whichever file it is given from the recording's layout, and
+/// remembers the paths, so a test sees which file the create was built from.
+struct Echo(Mutex<Vec<PathBuf>>);
+
+impl Describe for Echo {
+    fn media(
+        &self,
+        path: &Path,
+        recording: &crate::db::RecordingRow,
+    ) -> Result<
+        (
+            crate::cloud::transfer::VideoInfo,
+            Vec<crate::cloud::transfer::AudioInfo>,
+        ),
+        Refusal,
+    > {
+        self.0.lock().unwrap().push(path.to_path_buf());
+        let layout: crate::recorder::audio::AudioLayout =
+            serde_json::from_str(recording.audio_tracks_json.as_deref().unwrap_or("{}"))
+                .map_err(|e| Refusal::Unreadable(e.to_string()))?;
+        let audio = layout
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| crate::cloud::transfer::AudioInfo {
+                index: i as u32,
+                name: t.label.clone(),
+                codec: "aac".into(),
+                bitrate_kbps: 128,
+            })
+            .collect();
+        Ok((video(), audio))
+    }
+}
+
+#[tokio::test]
+async fn the_create_describes_the_copy_and_names_its_tracks_from_the_kept_layout() {
+    for (choice, name) in [
+        (AudioChoice::Mix, "Everything"),
+        (AudioChoice::Game, "Game"),
+    ] {
+        within(async {
+            let echo = Arc::new(Echo(Mutex::default()));
+            let mut env = Env::with(
+                3000,
+                1000,
+                Arc::clone(&echo) as Arc<dyn Describe>,
+                Duration::from_millis(20),
+            )
+            .await;
+            three_tracks(&mut env, 3000, Some(mic_layout()));
+            choose(&env, choice);
+            env.enqueue().await;
+            env.phase(Lobby);
+            env.until_state(env.id, UploadState::Done).await;
+            let seen = echo.0.lock().unwrap().clone();
+            assert_eq!(seen.len(), 1);
+            assert!(seen[0].to_string_lossy().ends_with(".upload.tmp"));
+            let body = env.fake.calls("POST", "/v1/uploads")[0].json();
+            let audio = body["audio"].as_array().unwrap();
+            assert_eq!(audio.len(), 1);
+            assert_eq!(audio[0]["name"], json!(name));
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_recording_is_never_sent_whole_under_mix_or_game() {
+    for choice in [AudioChoice::Mix, AudioChoice::Game] {
+        within(async {
+            let mut env = Env::new(3000, 1000).await;
+            three_tracks(&mut env, 3000, Some(mic_layout()));
+            *env.copier.tracks_error.lock().unwrap() = Some("busy".into());
+            choose(&env, choice);
+            env.enqueue().await;
+            env.phase(Lobby);
+            until(|| env.row(env.id).attempts == 1).await;
+            assert_ne!(env.state(env.id), UploadState::Done);
+            assert_eq!(env.requests_but_sync(), 0);
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn a_copy_that_is_not_made_is_a_failed_attempt_with_a_backoff() {
     within(async {
