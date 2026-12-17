@@ -213,6 +213,7 @@ struct Env {
     clock: Arc<AtomicI64>,
     /// What the connection probe answers.
     metered: Arc<AtomicBool>,
+    copier: Arc<crate::cloud::audio::fake::FakeCopy>,
     dir: PathBuf,
     /// The first recording, queued by `enqueue`.
     id: i64,
@@ -317,6 +318,7 @@ impl Env {
             knobs,
             clock,
             metered: Arc::new(AtomicBool::new(false)),
+            copier: Arc::new(crate::cloud::audio::fake::FakeCopy::one_track()),
             dir,
             id: 0,
             handle: Handle {
@@ -363,6 +365,7 @@ impl Env {
             self.timing,
             Arc::clone(&self.report),
             Arc::new(move || metered.load(Ordering::SeqCst)),
+            Arc::clone(&self.copier) as Arc<dyn UploadCopy>,
         );
         self.handle = handle;
         self.task = task;
@@ -1726,6 +1729,7 @@ async fn the_review_of_the_first_row_goes_while_the_second_uploads() {
     .await;
 }
 
+mod audio;
 mod events;
 mod metered;
 mod preflight;

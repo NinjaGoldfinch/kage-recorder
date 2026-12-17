@@ -13,7 +13,7 @@
 <script lang="ts">
 import { formatBytes } from "../../../format";
 import { planName, rateText, storageWords } from "../../cloud/words";
-import type { MeteredChoice, UploadTrigger } from "../../contract/types";
+import type { AudioChoice, MeteredChoice, UploadTrigger } from "../../contract/types";
 import {
   clearLinkError,
   linkCloud,
@@ -42,6 +42,12 @@ const TRIGGERS: { value: UploadTrigger; label: string }[] = [
 const METERED: { value: MeteredChoice; label: string }[] = [
   { value: "pause", label: "Pause" },
   { value: "upload", label: "Upload" },
+];
+
+const AUDIO: { value: AudioChoice; label: string }[] = [
+  { value: "mix", label: "Mix" },
+  { value: "game", label: "Game only" },
+  { value: "all", label: "All tracks" },
 ];
 
 // What turning the limit on starts at. A chosen value, not a measurement.
@@ -80,6 +86,11 @@ function commitLimit(e: Event) {
   }
   if (value === limitMbit) return;
   setLimit(value);
+}
+
+function chooseAudio(audio: AudioChoice) {
+  if (!policy || audio === policy.audio) return;
+  void setCloudPolicy({ ...policy, audio });
 }
 
 function chooseMetered(metered: MeteredChoice) {
@@ -239,6 +250,26 @@ $effect(() => () => clearTimeout(armTimer));
             if (policy) void setCloudPolicy({ ...policy, include_custom: (e.currentTarget as HTMLInputElement).checked });
           }}
         />
+      </SettingRow>
+    </SettingsSection>
+
+    <SettingsSection title="Audio">
+      <SettingRow
+        label="Audio uploaded"
+        hint="The mix carries your microphone and any voice chat you recorded. Game only keeps both on this PC; a recording with no game-only track is then not uploaded. All tracks uploads every track."
+      >
+        <div class="segmented" role="radiogroup" aria-label="Audio uploaded">
+          {#each AUDIO as a (a.value)}
+            <button
+              type="button"
+              role="radio"
+              class="btn h-7 px-3 font-normal {policy?.audio === a.value ? 'btn-secondary' : 'btn-ghost'}"
+              aria-checked={policy?.audio === a.value}
+              disabled={policyLocked}
+              onclick={() => chooseAudio(a.value)}>{a.label}</button
+            >
+          {/each}
+        </div>
       </SettingRow>
     </SettingsSection>
 

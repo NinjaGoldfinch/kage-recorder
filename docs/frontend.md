@@ -1180,7 +1180,7 @@ a shipped build.
 | `extract_audio_track` | path to a cached sidecar | review player, stem selection |
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card |
 | `game_state_status` | `SupervisorStatus` | the client pill and card |
-| `cloud_get_policy` / `cloud_set_policy` | `CloudPolicy` | Settings → Cloud's "Automatic upload" card, over `stores/uploads.svelte.ts` (`policy`, read on connect; the window sends the whole struct back with each change and puts the stored value back on a refusal) |
+| `cloud_get_policy` / `cloud_set_policy` | `CloudPolicy` | Settings → Cloud's "Automatic upload", "Audio" and "Network" cards, over `stores/uploads.svelte.ts` (`policy`, read on connect; the window sends the whole struct back with each change and puts the stored value back on a refusal) |
 | `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | Settings → Cloud (`Cloud.svelte`, over `stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. None returns the device token, and the window sends one only through `cloud_link_with_token`, from a field it clears at once. `cloud_status` is read in one place, `main.ts`'s `whenDaemonReachable` block, and `cloudAccountChanged` keeps it current; it reads the plan and usage from the upload queue's cache and asks the server only when there is none |
 | `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | the Uploads view, the library row's Upload button and its menu item (`stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. Every one is an RPC to the daemon, `upload_cancel` is also the view's Remove for a failed or over-quota row, and `cloud_delete_vod` writes no row and deletes no file |
 | `dev_open_portal` | nothing | the header's dev button, and the 🔎 on each library row (which passes a `recordingId` so the portal opens on it) |
@@ -1722,9 +1722,9 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (96 images, 48 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (98 images, 49 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
-section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card and with the Network card in view, not linked and after a value that is not a device token; each image shows one section,
+section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card, the Audio card and the Network card in view, not linked and after a value that is not a device token; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open,, the Close button's list open (`settings-close-button-open`), and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common

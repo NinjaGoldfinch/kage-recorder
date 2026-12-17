@@ -205,6 +205,17 @@ describe("the cloud over the mock transport", () => {
     expect(await client.cloud_set_policy(was)).toEqual(was);
   });
 
+  it("keeps the audio choice, mix until set, and refuses one it does not know", async () => {
+    const was = await client.cloud_get_policy();
+    expect(was.audio).toBe("mix");
+    await expect(client.cloud_set_policy({ ...was, audio: "microphone" as never })).rejects.toThrow(
+      "the audio choice must be mix, game or all",
+    );
+    const next = { ...was, audio: "game" as const };
+    expect(await client.cloud_set_policy(next)).toEqual(next);
+    expect(await client.cloud_set_policy(was)).toEqual(was);
+  });
+
   it("deletes the cloud copy of a done row only", async () => {
     await expect(client.cloud_delete_vod(14)).rejects.toThrow("has not finished");
     await expect(client.cloud_delete_vod(12345)).rejects.toThrow();

@@ -986,6 +986,7 @@ fn env() -> Env {
         timing,
         report,
         Arc::new(|| false),
+        Arc::new(crate::cloud::audio::fake::FakeCopy::one_track()),
     );
     std::mem::forget(task);
     assert!(ctx.uploads.set(handle).is_ok());

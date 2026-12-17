@@ -161,6 +161,9 @@ pub enum Outcome {
     AddressChanged,
     /// `426`. The row is untouched.
     ClientTooOld,
+    /// The upload copy needs this many bytes free (the recording's size and
+    /// the recording floor) and they are not. The row is untouched.
+    NoRoomForCopy(u64),
 }
 
 /// How [`abort`] ended. Nothing is written to the row for any of them: the
@@ -309,7 +312,12 @@ fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
     outcome
 }
 
-fn record_retry(ctx: &Ctx<'_>, id: i64, why: &str, retry_after_s: Option<u64>) -> Outcome {
+pub(crate) fn record_retry(
+    ctx: &Ctx<'_>,
+    id: i64,
+    why: &str,
+    retry_after_s: Option<u64>,
+) -> Outcome {
     let attempts = match ctx.db.upload_row(id) {
         Ok(Some(row)) => row.attempts.saturating_add(1),
         _ => 1,

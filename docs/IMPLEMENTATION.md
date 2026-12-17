@@ -993,27 +993,27 @@ Read: `docs/cloud.md` ("Which audio is uploaded", "Settings", "Tables",
 `src-tauri/src/cloud/queue/`. After: K2-09. Checked by: Windows CI, then the
 owner's PC.
 
-- [ ] `cloud.audio` is a setting (`mix`, `game`, `all`), stored in
+- [x] `cloud.audio` is a setting (`mix`, `game`, `all`), stored in
       `settings_kv`, default `mix` (decided by the owner). It is a field of the
       policy `cloud_set_policy` already stores whole; the contract is
       regenerated and the mock transport answers it.
-- [ ] Which tracks a choice keeps is a pure function of the recording's
+- [x] Which tracks a choice keeps is a pure function of the recording's
       `audio_tracks_json`, tested for each preset. `mix` keeps track 0, `game`
       keeps the game stem and puts it first, `all` changes nothing. The plan
       proposes what happens when a recording has no game stem (the plan says
       "falls back to asking"; this is not decided).
-- [ ] When the choice changes the file, the upload source is a copy written
+- [x] When the choice changes the file, the upload source is a copy written
       beside the recording as `<stem>.upload.tmp` through
       `lib.rs::ffmpeg_command`, stream copy only, and deleted once the upload is
       done or cancelled. No room for the copy keeps the row `queued` with the
       reason. When nothing changes, no copy is made.
-- [ ] The `video` and `audio` of the create request describe the uploaded
+- [x] The `video` and `audio` of the create request describe the uploaded
       file, not the recording. A recording is never modified.
-- [ ] Settings → Cloud shows the choice with a plain note beside it that the
+- [x] Settings → Cloud shows the choice with a plain note beside it that the
       mix carries the microphone and any voice chat, and that game only keeps
       both on the PC. Each new state is in the screenshot suite.
-- [ ] `docs/cloud.md` drops "later" from `cloud.audio` and its section.
-- [ ] The pull request lists what the owner should try: one upload of each
+- [x] `docs/cloud.md` drops "later" from `cloud.audio` and its section.
+- [x] The pull request lists what the owner should try: one upload of each
       choice from a recording with a microphone track, and the uploaded file's
       tracks.
 

@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod address;
+pub mod audio;
 pub mod auto;
 #[cfg(any(test, feature = "devtools"))]
 pub(crate) mod fake_wire;

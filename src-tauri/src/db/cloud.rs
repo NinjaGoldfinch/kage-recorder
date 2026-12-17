@@ -621,6 +621,21 @@ impl Db {
         Ok(())
     }
 
+    /// Points the row at the file it sends: its upload copy, or the recording
+    /// again. The size is that file's.
+    pub fn upload_set_source(
+        &self,
+        recording_id: i64,
+        source_path: &str,
+        source_bytes: i64,
+    ) -> Result<(), DbError> {
+        self.pool.write().execute(
+            "UPDATE cloud_uploads SET source_path = ?2, source_bytes = ?3 WHERE recording_id = ?1",
+            rusqlite::params![recording_id, source_path, source_bytes],
+        )?;
+        Ok(())
+    }
+
     pub fn upload_mark_done(&self, recording_id: i64, now: i64) -> Result<(), DbError> {
         self.pool.write().execute(
             "UPDATE cloud_uploads SET state = 'done', done_at = ?2 WHERE recording_id = ?1",

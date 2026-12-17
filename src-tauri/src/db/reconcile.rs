@@ -1533,6 +1533,11 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_copy_is_not_a_video_file() {
+        assert!(!is_video_file(Path::new("/r/game.upload.tmp")));
+    }
+
+    #[test]
     fn missing_recordings_dir_is_not_an_error() {
         let db = Db::open_temporary().unwrap();
         let dir = std::env::temp_dir().join("kage-reconcile-does-not-exist");

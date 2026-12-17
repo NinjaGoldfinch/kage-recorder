@@ -715,6 +715,7 @@ let cloudPolicy: CloudPolicy = {
   include_custom: false,
   max_upload_kbps: null,
   metered: "pause",
+  audio: "mix",
 };
 
 function upload(
@@ -839,6 +840,9 @@ function cloudMock(
       const cap = next.max_upload_kbps;
       if (cap !== null && (!Number.isInteger(cap) || cap < 1000 || cap > 1_000_000)) {
         throw new Error("the upload limit must be between 1 and 1000 Mbit/s");
+      }
+      if (!["mix", "game", "all"].includes(next.audio)) {
+        throw new Error("the audio choice must be mix, game or all");
       }
       cloudPolicy = { ...next };
       return { value: { ...cloudPolicy } };

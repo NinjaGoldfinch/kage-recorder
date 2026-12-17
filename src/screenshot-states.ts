@@ -597,6 +597,7 @@ export const STATES: State[] = [
         include_custom: true,
         max_upload_kbps: null,
         metered: "pause",
+        audio: "mix",
       }));
       await refreshCloudPolicy();
       showView("settings");
@@ -629,6 +630,7 @@ export const STATES: State[] = [
         include_custom: false,
         max_upload_kbps: 10000,
         metered: "upload",
+        audio: "mix",
       }));
       await refreshCloudPolicy();
       showView("settings");
@@ -642,6 +644,41 @@ export const STATES: State[] = [
         (s) => s.querySelector("h3")?.textContent?.trim() === "Network",
       );
       if (!card) throw new Error("no network card");
+      card.scrollIntoView({ block: "end" });
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("cloud_get_policy");
+      await refreshCloudPolicy();
+      await backToLibrary();
+    },
+  },
+  {
+    // The Audio card with game audio only chosen.
+    ...settings("Cloud"),
+    name: "settings-cloud-audio",
+    enter: async () => {
+      overrides.set("cloud_get_policy", () => ({
+        trigger: "off",
+        min_duration_s: 300,
+        include_custom: false,
+        max_upload_kbps: null,
+        metered: "pause",
+        audio: "game",
+      }));
+      await refreshCloudPolicy();
+      showView("settings");
+      await pause();
+    },
+    // Below the fold at the small size: bring the card into view. The
+    // Recording section's own "Audio" card is in the page too, hidden, so the
+    // card is found by its row.
+    perSize: async () => {
+      await settingsCloudPerSize();
+      const card = [...document.querySelectorAll("#settings-view section.card")].find((s) =>
+        [...s.querySelectorAll("*")].some((e) => e.textContent?.trim() === "Audio uploaded"),
+      );
+      if (!card) throw new Error("no audio card");
       card.scrollIntoView({ block: "end" });
       await pause();
     },

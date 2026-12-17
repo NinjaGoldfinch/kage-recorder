@@ -3,7 +3,7 @@
 use super::{Db, DbError};
 use crate::capture_check::{CAPTURE_CHECK_KEY, CaptureCheckReport};
 use crate::cloud::auto::{
-    CloudPolicy, MAX_UPLOAD_KBPS, MIN_UPLOAD_KBPS, MeteredChoice, UploadTrigger,
+    AudioChoice, CloudPolicy, MAX_UPLOAD_KBPS, MIN_UPLOAD_KBPS, MeteredChoice, UploadTrigger,
 };
 use crate::recorder::audio::AudioPreset;
 use crate::recorder::video::{VIDEO_QUALITY_KEY, VideoQuality};
@@ -39,6 +39,7 @@ pub const CLOUD_INCLUDE_CUSTOM_KEY: &str = "cloud.include_custom";
 
 pub const CLOUD_MAX_UPLOAD_KBPS_KEY: &str = "cloud.max_upload_kbps";
 pub const CLOUD_METERED_KEY: &str = "cloud.metered";
+pub const CLOUD_AUDIO_KEY: &str = "cloud.audio";
 
 /// What the stored values say. A missing or empty value is its default; an
 /// unrecognised one (or a cap outside its bounds) is its default too, and is
@@ -49,6 +50,7 @@ pub(crate) fn cloud_policy_from(
     include_custom: Option<&str>,
     max_upload_kbps: Option<&str>,
     metered: Option<&str>,
+    audio: Option<&str>,
 ) -> (CloudPolicy, Vec<String>) {
     let mut warnings = Vec::new();
     let mut policy = CloudPolicy::default();
@@ -87,6 +89,12 @@ pub(crate) fn cloud_policy_from(
         match MeteredChoice::parse(v) {
             Some(m) => policy.metered = m,
             None => warnings.push(format!("unrecognised {CLOUD_METERED_KEY} value: {v}")),
+        }
+    }
+    if let Some(v) = audio.filter(|v| !v.is_empty()) {
+        match AudioChoice::parse(v) {
+            Some(a) => policy.audio = a,
+            None => warnings.push(format!("unrecognised {CLOUD_AUDIO_KEY} value: {v}")),
         }
     }
     (policy, warnings)
@@ -243,12 +251,13 @@ impl Db {
                 })
                 .optional()?)
         };
-        let (trigger, min, custom, cap, metered) = (
+        let (trigger, min, custom, cap, metered, audio) = (
             read(CLOUD_POLICY_KEY)?,
             read(CLOUD_MIN_DURATION_KEY)?,
             read(CLOUD_INCLUDE_CUSTOM_KEY)?,
             read(CLOUD_MAX_UPLOAD_KBPS_KEY)?,
             read(CLOUD_METERED_KEY)?,
+            read(CLOUD_AUDIO_KEY)?,
         );
         let (policy, warnings) = cloud_policy_from(
             trigger.as_deref(),
@@ -256,6 +265,7 @@ impl Db {
             custom.as_deref(),
             cap.as_deref(),
             metered.as_deref(),
+            audio.as_deref(),
         );
         for w in warnings {
             warn!("db", "{w}, reading it as its default");
@@ -263,7 +273,7 @@ impl Db {
         Ok(policy)
     }
 
-    /// Keeps the policy, all three keys in one transaction. The daemon only.
+    /// Keeps the policy, every key in one transaction. The daemon only.
     pub fn set_cloud_policy(&self, policy: &CloudPolicy) -> Result<(), DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
@@ -280,6 +290,7 @@ impl Db {
                 .to_string(),
             ),
             (CLOUD_METERED_KEY, policy.metered.as_str().to_string()),
+            (CLOUD_AUDIO_KEY, policy.audio.as_str().to_string()),
         ] {
             tx.execute(
                 "INSERT INTO settings_kv (key, value) VALUES (?1, ?2)

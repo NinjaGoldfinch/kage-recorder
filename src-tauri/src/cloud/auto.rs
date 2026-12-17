@@ -92,6 +92,38 @@ impl MeteredChoice {
     }
 }
 
+/// Which audio tracks of a recording an upload carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioChoice {
+    /// The first track, the mix of everything recorded.
+    #[default]
+    Mix,
+    /// The game's own track alone; no microphone and no voice chat.
+    Game,
+    /// Every track in the file.
+    All,
+}
+
+impl AudioChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mix => "mix",
+            Self::Game => "game",
+            Self::All => "all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "mix" => Self::Mix,
+            "game" => Self::Game,
+            "all" => Self::All,
+            _ => return None,
+        })
+    }
+}
+
 /// The automatic upload settings. The window sends the whole struct back with
 /// every change, so a field added later travels with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -107,6 +139,8 @@ pub struct CloudPolicy {
     pub max_upload_kbps: Option<u32>,
     /// What to do on a metered connection.
     pub metered: MeteredChoice,
+    /// Which audio tracks an upload carries.
+    pub audio: AudioChoice,
 }
 
 impl Default for CloudPolicy {
@@ -117,6 +151,7 @@ impl Default for CloudPolicy {
             include_custom: false,
             max_upload_kbps: None,
             metered: MeteredChoice::Pause,
+            audio: AudioChoice::Mix,
         }
     }
 }
@@ -470,8 +505,12 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({"trigger": "off", "min_duration_s": 300, "include_custom": false,
-                "max_upload_kbps": null, "metered": "pause"})
+                "max_upload_kbps": null, "metered": "pause", "audio": "mix"})
         );
+        for a in [AudioChoice::Mix, AudioChoice::Game, AudioChoice::All] {
+            assert_eq!(AudioChoice::parse(a.as_str()), Some(a));
+        }
+        assert_eq!(AudioChoice::parse("Mix"), None);
         for m in [MeteredChoice::Pause, MeteredChoice::Upload] {
             assert_eq!(MeteredChoice::parse(m.as_str()), Some(m));
         }

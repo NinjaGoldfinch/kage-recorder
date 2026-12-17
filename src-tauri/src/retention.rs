@@ -111,6 +111,7 @@ pub fn delete_recording_and_file(db: &Db, row: &RecordingRow) -> Result<(), Dele
     // parent, so it doesn't need threading through every caller.
     if let Some(dir) = std::path::Path::new(&row.path).parent() {
         crate::audio_tracks::remove_for(dir, std::path::Path::new(&row.path));
+        crate::cloud::audio::remove_copy(std::path::Path::new(&row.path));
     }
     db.delete_recording(row.id).map_err(DeleteError::from)
 }
