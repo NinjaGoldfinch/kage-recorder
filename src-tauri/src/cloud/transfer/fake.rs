@@ -140,6 +140,17 @@ where
 /// One entry of `GET /v1/vods`. `review_set` false is the `null` that sync
 /// looks for.
 pub fn vod(id: &str, client_vod_id: &str, status: &str, review_set: bool) -> serde_json::Value {
+    vod_visible(id, client_vod_id, status, review_set, "private")
+}
+
+/// [`vod`] with the visibility the listing names.
+pub fn vod_visible(
+    id: &str,
+    client_vod_id: &str,
+    status: &str,
+    review_set: bool,
+    visibility: &str,
+) -> serde_json::Value {
     let review = if review_set {
         serde_json::json!({ "schemaVersion": 1 })
     } else {
@@ -147,7 +158,7 @@ pub fn vod(id: &str, client_vod_id: &str, status: &str, review_set: bool) -> ser
     };
     serde_json::json!({
         "id": id, "clientVodId": client_vod_id, "status": status, "sizeBytes": 1000,
-        "review": review,
+        "review": review, "visibility": visibility,
     })
 }
 

@@ -18,6 +18,7 @@ import type {
   UploadReason,
   UploadState,
   UploadWait,
+  VodVisibility,
 } from "../contract/types";
 import { laneOpponent } from "../library/scoreboard";
 
@@ -127,6 +128,28 @@ export function failureWords(
   };
 }
 
+/**
+ * Who can open a VOD: the word, and a sentence for a tooltip or a row. The
+ * recorder holds what the last sync read, so it can be out of date.
+ */
+export function visibilityWords(visibility: VodVisibility): { word: string; plain: string } {
+  switch (visibility) {
+    case "private":
+      return { word: "Private", plain: "Only you can open it." };
+    case "unlisted":
+      return { word: "Unlisted", plain: "Anyone with the link can open it." };
+    case "shared":
+      return { word: "Shared", plain: "You and the people you shared it with can open it." };
+    case "public":
+      return { word: "Public", plain: "Anyone can open it." };
+    case "unknown":
+      return {
+        word: "Visibility unknown",
+        plain: "This version of Kage does not know this visibility. Update Kage to see it here.",
+      };
+  }
+}
+
 export type BadgeIcon = "cloud-upload" | "clock" | "pause" | "rotate-cw" | "alert" | "cloud-check";
 
 export interface Badge {
@@ -167,13 +190,17 @@ export function badgeFor(
   if (!entry || entry.state === "cancelled") return null;
   const base = { percent: null, sub: null };
   if (entry.state === "done") {
+    const v = entry.visibility ? visibilityWords(entry.visibility) : null;
     return {
       ...base,
       kind: "done",
       word: "In the cloud",
       icon: "cloud-check",
       tone: "text-text-2",
-      title: "This recording is in your cloud storage.",
+      sub: v?.word ?? null,
+      title: v
+        ? `This recording is in your cloud storage. ${v.word}: ${v.plain} As of the last sync.`
+        : "This recording is in your cloud storage.",
     };
   }
   if (entry.state === "failed" || entry.state === "over_quota") {

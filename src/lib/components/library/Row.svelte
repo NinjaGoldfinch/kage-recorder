@@ -61,6 +61,9 @@ interface Props {
   /** The recording has no upload, so the row offers one. */
   canUpload?: boolean;
   onupload?: (row: RecordingRow) => void;
+  /** The VOD's address on the site, for the menu's Copy link. */
+  vodUrl?: string | null;
+  oncopylink?: (url: string) => void;
 }
 
 const {
@@ -73,6 +76,8 @@ const {
   badge = null,
   canUpload = false,
   onupload = () => {},
+  vodUrl = null,
+  oncopylink = () => {},
 }: Props = $props();
 
 const title = $derived(vodTitle(row));
@@ -257,5 +262,15 @@ function onCardKey(e: KeyboardEvent) {
     {/if}
   </span>
 
-  <RowActions {row} {onpin} {ondelete} {oninspect} {showInspect} {canUpload} onupload={onupload} />
+  <RowActions
+    {row}
+    {onpin}
+    {ondelete}
+    {oninspect}
+    {showInspect}
+    {canUpload}
+    {onupload}
+    {vodUrl}
+    {oncopylink}
+  />
 </article>

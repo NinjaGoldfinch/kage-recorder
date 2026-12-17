@@ -24,7 +24,7 @@ const { entries, finished = false, plan, label }: Props = $props();
       <col class="w-36" />
       <col />
       <col class="w-24 max-lg:hidden" />
-      <col class={finished ? "w-48" : "w-44"} />
+      <col class={finished ? "w-64" : "w-44"} />
     </colgroup>
     <thead>
       <tr class="h-9 text-xs text-muted">

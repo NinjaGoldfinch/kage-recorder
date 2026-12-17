@@ -148,7 +148,17 @@ bytesSent: number, attempts: number, nextAttemptAt: number | null,
 /**
  * The server's text, shortened; shown as text and never as HTML.
  */
-lastError: string | null, waiting: UploadWait | null, };
+lastError: string | null, waiting: UploadWait | null, 
+/**
+ * As of the last sync; `None` before one has read it, and on a row that
+ * is not done.
+ */
+visibility: VodVisibility | null, 
+/**
+ * The VOD's address on the site, for a done row whose stored link names a
+ * server that has one. See `cloud::address`.
+ */
+vodUrl: string | null, };
 
 export type UploadWait = { "kind": "clientTooOld" } | { "kind": "unlinked" } | { "kind": "pausedByUser" } | { "kind": "metered" } | { "kind": "game" } | { "kind": "notSettled" } | { "kind": "noDiskSpace" } | { "kind": "backoff", until: number, } | { "kind": "behind", recordingId: number, } | { "kind": "readOnly" } | { "kind": "addressChanged" };
 
@@ -373,6 +383,8 @@ export type Enqueued = "new" | "requeued" | "alreadyQueued";
 export type UploadReason = "auto" | "manual";
 
 export type UploadState = "queued" | "preparing" | "uploading" | "paused" | "completing" | "done" | "failed" | "over_quota" | "cancelled";
+
+export type VodVisibility = "private" | "unlisted" | "shared" | "public" | "unknown";
 
 export type ReconcileReport = { orphans_removed: number, imported: number, };
 

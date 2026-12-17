@@ -42,6 +42,8 @@ function row(id: number, state: UploadState, over: Partial<UploadEntry> = {}): U
     nextAttemptAt: null,
     lastError: null,
     waiting: null,
+    visibility: null,
+    vodUrl: null,
     ...over,
   };
 }

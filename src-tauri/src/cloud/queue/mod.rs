@@ -116,6 +116,7 @@ pub(crate) use describe::fixed::Fixed;
 pub use describe::{Describe, OwnReader, Refusal};
 
 use super::account::{Account, CloudPlan, CloudUsage};
+use super::address;
 use super::audio::{self, Selection, StopOnDrop, UploadCopy};
 use super::auto;
 use super::pace::Pace;
@@ -125,7 +126,7 @@ use super::review::{self, Sent};
 use super::sync::{self, Fetched};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
-use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState};
+use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState, VodVisibility};
 use crate::lcu::GameflowPhase;
 use crate::recorder::audio::AudioLayout;
 use crate::state_machine::machine::GameState;
@@ -240,6 +241,12 @@ pub struct UploadEntry {
     /// The server's text, shortened; shown as text and never as HTML.
     pub last_error: Option<String>,
     pub waiting: Option<UploadWait>,
+    /// As of the last sync; `None` before one has read it, and on a row that
+    /// is not done.
+    pub visibility: Option<VodVisibility>,
+    /// The VOD's address on the site, for a done row whose stored link names a
+    /// server that has one. See `cloud::address`.
+    pub vod_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,6 +483,7 @@ pub fn spawn(
         wake_at: None,
         waits: HashMap::new(),
         reviews_due: Vec::new(),
+        visibility_pending: HashMap::new(),
         review: None,
         review_stop_at: None,
         review_not_before: None,
@@ -540,6 +548,9 @@ struct Queue {
     /// Recordings whose review data is to be sent, in the order they became
     /// due, each once. Memory only.
     reviews_due: Vec<i64>,
+    /// A visibility a sync read for a row it asked to be marked done. Written
+    /// when the row is done, because only a done row takes one. Memory only.
+    visibility_pending: HashMap<i64, VodVisibility>,
     review: Option<ReviewRun>,
     /// When the review in flight is dropped if it has not ended.
     review_stop_at: Option<Instant>,
@@ -910,6 +921,7 @@ impl Queue {
 
     fn list(&self) -> Result<Vec<UploadEntry>, String> {
         let rows = self.db.upload_queue_rows().map_err(|e| e.to_string())?;
+        let api_base = self.account.linked_api_base();
         Ok(rows
             .into_iter()
             .map(|row| {
@@ -921,6 +933,11 @@ impl Queue {
                     }
                     (why, _) => UploadWait::from_plan(why),
                 });
+                let done = row.upload.state == UploadState::Done;
+                let vod_url = match (&api_base, &row.upload.vod_id) {
+                    (Some(base), Some(vod_id)) if done => address::vod_address(base, vod_id),
+                    _ => None,
+                };
                 UploadEntry {
                     recording_id: id,
                     state: row.upload.state,
@@ -932,6 +949,8 @@ impl Queue {
                     next_attempt_at: row.upload.next_attempt_at,
                     last_error: row.upload.last_error,
                     waiting,
+                    visibility: row.upload.visibility.filter(|_| done),
+                    vod_url,
                 }
             })
             .collect())
@@ -1246,8 +1265,27 @@ impl Queue {
         changed
     }
 
+    /// Writes a visibility and publishes the row when it changed.
+    fn write_visibility(&self, id: i64, visibility: VodVisibility) -> bool {
+        match self.db.upload_set_visibility(id, visibility) {
+            Ok(true) => {
+                self.row_written(id);
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                warn!(
+                    "cloud",
+                    "sync: recording {id}: could not write the visibility: {e}"
+                );
+                false
+            }
+        }
+    }
+
     fn forget(&mut self, id: i64) {
         self.copy_needed.remove(&id);
+        self.visibility_pending.remove(&id);
         self.server.remove(&id);
         self.started_over.remove(&id);
     }
@@ -1266,6 +1304,9 @@ impl Queue {
         }
         self.row_written(id);
         self.drop_copy(id);
+        if let Some(visibility) = self.visibility_pending.remove(&id) {
+            self.write_visibility(id, visibility);
+        }
         // A `ready` create on a row with no ids stores no vodId. Review data
         // needs one.
         match self.db.upload_row(id) {
@@ -1487,8 +1528,10 @@ impl Queue {
                 state: r.upload.state,
                 done_at: r.done_at,
                 source_bytes: r.upload.source_bytes,
+                visibility: r.upload.visibility,
             })
             .collect();
+        self.visibility_pending.clear();
         let mut busy: Vec<i64> = self.aborting.iter().copied().collect();
         busy.extend(self.run.as_ref().map(|r| r.id));
         let vod_of = |id: i64| {
@@ -1497,7 +1540,8 @@ impl Queue {
                 .and_then(|r| r.upload.vod_id.clone())
                 .filter(|v| review::usable(v))
         };
-        let (mut done, mut removed, mut due, mut requeued) = (Vec::new(), Vec::new(), 0, 0);
+        let (mut done, mut removed, mut due, mut requeued, mut visible) =
+            (Vec::new(), Vec::new(), 0, 0, 0);
         for change in sync::reconcile(&listing, &local, &busy) {
             match change {
                 sync::Change::MarkDone(id) => {
@@ -1508,6 +1552,21 @@ impl Queue {
                 sync::Change::SendReview(id) => {
                     if !self.review.as_ref().is_some_and(|r| r.id == id) {
                         due += self.review_changed(&[id]);
+                    }
+                }
+                sync::Change::SetVisibility {
+                    recording_id: id,
+                    visibility,
+                } => {
+                    let is_done = rows.iter().any(|r| {
+                        r.upload.recording_id == id && r.upload.state == UploadState::Done
+                    });
+                    if is_done {
+                        if self.write_visibility(id, visibility) {
+                            visible += 1;
+                        }
+                    } else {
+                        self.visibility_pending.insert(id, visibility);
                     }
                 }
                 sync::Change::Remove(id) => {
@@ -1557,7 +1616,7 @@ impl Queue {
         }
         info!(
             "cloud",
-            "sync: {} VODs listed; marked done: [{}]; removed: [{}]; review data made due: {due}; queued again: {requeued}",
+            "sync: {} VODs listed; marked done: [{}]; removed: [{}]; review data made due: {due}; queued again: {requeued}; visibilities changed: {visible}",
             listing.vods.len(),
             done.join(", "),
             removed.join(", ")

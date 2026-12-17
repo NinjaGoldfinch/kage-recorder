@@ -245,7 +245,7 @@ decisions of K2-07.
 
 ## Tables
 
-One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`); nothing else existing changes shape.
+One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`; nothing else existing changes shape.
 
 ```mermaid
 erDiagram
@@ -276,6 +276,7 @@ erDiagram
         INTEGER done_at "nullable, unix millis"
         INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
         INTEGER refused_mtime "nullable, its modified time, unix millis"
+        TEXT visibility "nullable, who can open the VOD as the last sync read it"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -477,6 +478,11 @@ milliseconds; identifiers are 26-character ULIDs. Every answer carries
 | `POST /v1/device/code`, `POST /v1/device/token` | Link by a short code, in place of a pasted token | | *later* |
 | `POST /v1/vods/{id}/poster` | A signed PUT URL for a poster frame | | *later* |
 | `PATCH /v1/vods/{id}` | Change `pinned` or visibility from the recorder | | *later* |
+
+kage-api v0.4.0 retired share links: creating one answers `400`, and an old
+`/v/<token>` link only redirects. The recorder never makes, calls or shows a
+share link. A VOD has one address, `https://kagerec.gg/vod/<vodId>`, and its
+visibility decides who it opens for ("What the window shows").
 
 `{id}` under `/v1/uploads/` is the `uploadId`; under `/v1/vods/` it is the
 `vodId`.
@@ -798,6 +804,19 @@ What is decided where the table is silent (K1-26):
   removed and none changes state. A `426` also stops every other call, as one
   on an upload does. A `429` waits for the later of its `retryAfter`, six hours
   at most, and the timer.
+- **Visibility.** Each listed VOD's `visibility` (`private`, `unlisted`,
+  `shared` or `public`) is kept in `cloud_uploads.visibility`, so a row shows
+  it before the first sync of a run, and it is as old as the last sync.
+  `NULL` means no sync has read it. A spelling this build does not know is
+  stored and read as `unknown`, which is the recorder's own value and not the
+  server's; the column's `CHECK`, `db::VodVisibility` and the contract's
+  `VodVisibility` carry the same five spellings, and a test pins them. A
+  missing key, `null` or a value that is not text changes nothing and never
+  fails the page. It is written only for a `done` row, whose matched VOD is
+  `ready` and whose ids agree, and only when it differs from the row's. A row
+  the same pass marks `done` is written once it is done. A change is published
+  as `uploadStateChanged`. A new or abandoned VOD (a create, a start over, a
+  cancelled row queued again) clears it.
 - **Reading a VOD.** A status this build does not know counts as present and
   causes nothing. A `review` key that is missing is not `null`. A VOD whose id
   is not the one the row holds is left alone, and the log names both.
@@ -935,7 +954,7 @@ The token goes in through `cloud_link_with_token` and never comes back out: no
 command or event carries it, and no command logs its arguments. A test pins
 every field of every type that crosses (`CloudStatus`, `CloudPlan`,
 `CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
-`UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice`, `AudioChoice` and the payload of each event) and fails when one is added.
+`VodVisibility`, `UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice`, `AudioChoice` and the payload of each event) and fails when one is added.
 
 All of these are RPCs to the daemon. The window never links the queue or the
 capture backend.
@@ -950,7 +969,11 @@ capture backend.
   finished bytes, the attempts and the reason the row waits, when it does:
   `clientTooOld`, `unlinked`, `pausedByUser`, `metered`, `game`, `notSettled`,
   `noDiskSpace`, `backoff` (until), `behind` (the recording), `readOnly` or
-  `addressChanged`.
+  `addressChanged`. A `done` row also carries `visibility` (`private`,
+  `unlisted`, `shared`, `public` or `unknown`; `null` until a sync has read it)
+  and `vodUrl`, the VOD's address on the site, or `null` ("What the window
+  shows"). The token stays inside `cloud::account`, which answers only the
+  address of the stored link.
 - **`cloud_delete_vod(recordingId)`** is for a recording whose row is `done` and
   has a `vod_id`; any other row is refused with no request. It calls
   `DELETE /v1/vods/{id}`: a `204` is success, a `404` is "the cloud has no such
@@ -989,7 +1012,7 @@ often.
   added. If the account cannot be read the event is not sent, and the window's
   re-read after the command covers it.
 - **`uploadStateChanged { recordingId, state, bytesSent, sourceBytes }`**: the
-  row changed, its state or why it waits. `state` is `null` when the row is
+  row changed, its state, why it waits or its visibility. `state` is `null` when the row is
   gone. The reason it waits is not in the payload: the window reads
   `upload_list`.
 - **`uploadProgress { recordingId, bytesSent, sourceBytes, bytesPerSecond,
@@ -1017,7 +1040,7 @@ Every place each is published from:
 | Event | From |
 |---|---|
 | `cloudAccountChanged` | a link, an unlink and a `401` unlink (`Handle::account_changed`, which the commands call only when the link or unlink succeeded, and the unlinked hook calls); a sync whose plan or usage differs from the cache, including the first after a start; pause all or resume all changing the flag (`Msg::PauseAll`, `Msg::ResumeAll`), and only on a change |
-| `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, a pre-flight refusal (`failed`), `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`) and requeue; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
+| `uploadStateChanged` | the queue: enqueue (unless `alreadyQueued`), cancel, retry (when a row changed), pause (when the state changes), fail, a pre-flight refusal (`failed`), `done` (also from an abort's `AlreadyFinished`), a row prepared or refused before the create, a sync's removal (`null`), requeue and visibility change; and a row's wait set, changed or cleared. Transfer: a refusal (`failed`, `over_quota`), the return to `uploading` after the store refused the part list, the start over, the create (`uploading`), a resume (`uploading`) and `completing` |
 | `uploadProgress` | transfer: each part stored, and the part list replaced by what the server holds; the queue's timer, for a held figure |
 
 A failed attempt records its failure without changing the state, and publishes
@@ -1147,7 +1170,12 @@ voice chat.
 beside "Recorded without…": Uploading with the percentage, Queued, Paused,
 Retrying, Upload failed with a short reason under it ("Gave up after 10
 tries", "Too large for your plan", "Storage full", "Refused"), and In the
-cloud, which carries no date. A row's wait is read before its state, because
+cloud, which carries no date. Under it, a done row says its visibility when
+a sync has read it: Private, Unlisted, Shared, Public, or "Visibility unknown"
+for a value this build does not know. Its tooltip says what that means ("Only
+you can open it.", "Anyone with the link can open it.", "You and the people you
+shared it with can open it.", "Anyone can open it.") and that it is as of the
+last sync. A row's wait is read before its state, because
 the daemon leaves a failed attempt's state alone: a wait of `backoff` is
 Retrying whatever the state, `pausedByUser` or the `paused` state is Paused,
 `uploading` or `completing` with no wait is Uploading, and every other live
@@ -1241,13 +1269,33 @@ usage bar, `warn` when full).
   per install and never again after a restart, a relink or a deleted cloud
   copy. "This PC was unlinked" is raised. "Storage is full" is specified but
   not built yet. Not one per upload.
+- **Copy link.** A done row with a `vodId` offers "Copy link", in the library
+  row's menu (after Upload, before Pin) and on each "Finished" row (before
+  "Delete cloud copy"), whatever its visibility: the owner can always open it,
+  and the visibility shown is only as fresh as the last sync. It writes the
+  address with `navigator.clipboard.writeText`, from the click, and a toast says
+  "Link copied" or why it could not. While the cloud copy is being deleted the
+  link is not offered. "Finished" also says the visibility and what it means
+  in the Progress column, in muted text, or a dash when it is not read yet.
+- **The address** is worked out by one pure function, `cloud::address::vod_address`,
+  from the address stored with the current link (`StoredLink.api_base`, not a
+  later `cloud.api_base`) and the row's `vodId`. `https://api.<host>` gives
+  `https://<host>/vod/<vodId>`. It must be `https` with no port, credentials,
+  query, fragment or path, a host name and not an IP address, and what follows
+  `api.` must contain a dot. Any other address (the dev portal's fake server,
+  loopback, a bare host) gives none, and no "Copy link" is shown. A row does not
+  record which server it was uploaded to, so after a link to another server a
+  done row can show the new server's address until the next sync removes it ("A
+  different account"). With no link stored there is no address. The window
+  re-reads the list on `cloudAccountChanged`, because the address follows the
+  link.
 - *Later*: the verification state on a row, the audio
   choice and the bandwidth cap in settings, and linking by code.
 
 Each new view and state is in the screenshot suite. `UploadEntry` has no
-`vod_id` and no finished time, so "Finished" is ordered by when the row was
-queued and "Delete cloud copy" is offered on every done row, the daemon
-refusing one it cannot find.
+finished time, so "Finished" is ordered by when the row was queued and "Delete
+cloud copy" is offered on every done row, the daemon refusing one it cannot
+find.
 
 ## Testing without a server
 
@@ -1283,7 +1331,7 @@ codes and bodies, in the error envelope with an `X-Request-Id`:
 | `POST /v1/uploads/{id}/complete` | `400 VALIDATION` with a message starting `parts:` for a wrong ETag or a missing part; `422 UPLOAD_MISMATCH` for a wrong total, which fails the attempt; otherwise `200` with `verification: pending`, and a repeat answers the same |
 | `DELETE /v1/uploads/{id}` | `403` when ready, otherwise `204` |
 | `PUT /v1/vods/{id}/review` | `204` for a JSON object on an uploading or ready VOD |
-| `GET /v1/vods` | Oldest first, `limit` 1 to 200, an opaque cursor, `nextCursor` `null` at the end. A VOD being deleted is listed `deleting` once and then left out, so the sync path for a cloud copy that went away can be tried |
+| `GET /v1/vods` | Every VOD lists `visibility: private`. Oldest first, `limit` 1 to 200, an opaque cursor, `nextCursor` `null` at the end. A VOD being deleted is listed `deleting` once and then left out, so the sync path for a cloud copy that went away can be tried |
 | `DELETE /v1/vods/{id}` | `403` while uploading, `404` if unknown, otherwise `204` and `deleting` |
 | anything else | `404 NOT_FOUND` |
 

@@ -26,7 +26,7 @@ use super::account::{self, ApiError};
 use super::account::{CloudPlan, CloudUsage};
 use super::plan;
 use super::transfer::Ctx;
-use crate::db::UploadState;
+use crate::db::{UploadState, VodVisibility};
 use crate::lcu::GameflowPhase;
 use reqwest::Method;
 use serde_json::Value;
@@ -63,6 +63,10 @@ pub struct Vod {
     pub status: VodStatus,
     /// The `review` key is present and `null`. A missing key is not this.
     pub review_is_null: bool,
+    /// Who can open it. `None` when the listing did not say: a missing key,
+    /// `null` or something that is not text. A spelling this build does not
+    /// know is `Some(Unknown)`.
+    pub visibility: Option<VodVisibility>,
 }
 
 /// The whole listing and what was read with it.
@@ -85,6 +89,7 @@ pub struct Local {
     pub state: UploadState,
     pub done_at: Option<i64>,
     pub source_bytes: i64,
+    pub visibility: Option<VodVisibility>,
 }
 
 /// What a sync asks the queue to do to one row.
@@ -94,6 +99,12 @@ pub enum Change {
     MarkDone(i64),
     /// The VOD's `review` is null: the review data is due.
     SendReview(i64),
+    /// The VOD's visibility is not the one the row holds. Comes after the
+    /// row's `MarkDone` when both are made in one pass.
+    SetVisibility {
+        recording_id: i64,
+        visibility: VodVisibility,
+    },
     /// The cloud no longer has the VOD. The row goes; the recording and its
     /// file stay.
     Remove(i64),
@@ -125,7 +136,12 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
                 if let Cloud::Matched(vod) = cloud_of(listing, row)
                     && vod.status == VodStatus::Ready
                 {
-                    changes.push(agreed(row, vod, Change::MarkDone(id)));
+                    let change = agreed(row, vod, Change::MarkDone(id));
+                    let marks = matches!(change, Change::MarkDone(_));
+                    changes.push(change);
+                    if marks {
+                        set_visibility(row, vod, &mut changes);
+                    }
                 }
             }
             UploadState::Done => match cloud_of(listing, row) {
@@ -135,6 +151,9 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
                     let fresh = row.done_at.is_some_and(|at| at >= listing.started_at);
                     if vod.review_is_null && !fresh {
                         changes.push(agreed(row, vod, Change::SendReview(id)));
+                    }
+                    if row.vod_id.as_ref().is_none_or(|own| *own == vod.id) {
+                        set_visibility(row, vod, &mut changes);
                     }
                 }
                 Cloud::Absent if row.done_at.is_some_and(|at| at < listing.started_at) => {
@@ -160,6 +179,18 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
         }
     }
     changes
+}
+
+/// `SetVisibility` when the listing names a visibility other than the row's.
+fn set_visibility(row: &Local, vod: &Vod, changes: &mut Vec<Change>) {
+    if let Some(visibility) = vod.visibility
+        && row.visibility != Some(visibility)
+    {
+        changes.push(Change::SetVisibility {
+            recording_id: row.recording_id,
+            visibility,
+        });
+    }
 }
 
 /// What the cloud says about one row's `clientVodId`.
@@ -416,5 +447,9 @@ fn parse_vod(value: &Value) -> Option<Vod> {
         client_vod_id: text("clientVodId")?,
         status,
         review_is_null: matches!(vod.get("review"), Some(Value::Null)),
+        visibility: vod
+            .get("visibility")
+            .and_then(Value::as_str)
+            .map(|v| VodVisibility::parse(v).unwrap_or(VodVisibility::Unknown)),
     })
 }

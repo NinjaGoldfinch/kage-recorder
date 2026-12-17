@@ -3,6 +3,7 @@ import { userEvent } from "vitest/browser";
 import { call } from "./bridge";
 import { useLayoutFonts } from "./layout-fonts";
 import App from "./lib/App.svelte";
+import type { UploadEntry } from "./lib/contract/types";
 import { client, setClientGame, setClientLcu } from "./lib/stores/client.svelte";
 import { initDaemonStatus, whenDaemonReachable } from "./lib/stores/daemon.svelte";
 import { addNote } from "./lib/stores/gameReview.svelte";
@@ -447,6 +448,43 @@ export const STATES: State[] = [
     },
   },
   {
+    // Finished rows with each visibility, an unreadable one, and one with no
+    // address, so no Copy link.
+    name: "uploads-finished-visibility",
+    enter: async () => {
+      const done = (id: number, visibility: UploadEntry["visibility"], vodUrl: string | null) => ({
+        recordingId: id,
+        state: "done" as const,
+        reason: "manual" as const,
+        queuedAt: 1_764_870_000_000 + id,
+        sourceBytes: 800 * 1024 ** 2,
+        bytesSent: 800 * 1024 ** 2,
+        attempts: 0,
+        nextAttemptAt: null,
+        lastError: null,
+        waiting: null,
+        visibility,
+        vodUrl,
+      });
+      const at = (id: number) => `https://kagerec.gg/vod/01JE4W3M7Y8QK2V9T1B6N0R5X${id}`;
+      overrides.set("upload_list", () => [
+        done(7, "private", at(7)),
+        done(6, "shared", at(6)),
+        done(5, "public", at(5)),
+        done(4, "unknown", at(4)),
+        done(3, "private", null),
+      ]);
+      await refreshUploads();
+      showView("uploads");
+      await pause();
+    },
+    leave: async () => {
+      overrides.delete("upload_list");
+      await refreshUploads();
+      await backToLibrary();
+    },
+  },
+  {
     // Nothing in the queue, on a PC that is not linked.
     name: "uploads-empty-unlinked",
     enter: async () => {
@@ -479,6 +517,28 @@ export const STATES: State[] = [
     },
     leave: async () => {
       await userEvent.unhover(document.body);
+      await backToLibrary();
+    },
+  },
+  {
+    // The menu of a finished upload that has an address: Copy link is in it.
+    name: "library-row-menu-copy-link",
+    // A blur closes the menu.
+    keepFocus: true,
+    enter: () => {},
+    perSize: async () => {
+      const row = $<HTMLElement>('#library-view article[data-id="7"]');
+      if (!row) throw new Error("no row 7");
+      row.scrollIntoView({ block: "center" });
+      await frame();
+      if (!$('#library-view [role="menu"]')) {
+        row.querySelector<HTMLButtonElement>('[aria-label="Recording actions"]')?.click();
+      }
+      await vi.waitFor(() => expect($('#library-view [role="menu"]')).not.toBeNull());
+      await pause();
+    },
+    leave: async () => {
+      document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       await backToLibrary();
     },
   },

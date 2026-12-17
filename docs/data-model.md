@@ -200,6 +200,7 @@ erDiagram
         INTEGER done_at "nullable, unix millis"
         INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
         INTEGER refused_mtime "nullable, its modified time, unix millis"
+        TEXT visibility "nullable, a CHECK over five spellings"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
@@ -370,6 +371,7 @@ user's own account of their sessions.
 | 21 | `cloud_uploads`, `cloud_upload_parts` | One row for each recording that is or was queued for the cloud, and the parts of its transfer. `state` and `reason` are CHECKs (the nine states and `auto`/`manual`; `db/cloud.rs` keeps the Rust spellings equal to them). CASCADE from `recordings`, so a local delete removes the upload rows and never the cloud copy. The parts' key points at `cloud_uploads`, not at `recordings`: no part exists without its upload, and an upload row can be removed on its own (docs/cloud.md, "Keeping the two libraries in step": the cloud copy is gone and the local row is `done`), which takes its parts with it. A new attempt keeps the upload row and clears its parts ("Expired or failed attempt"), so nothing cascades there. `part_number` is capped at the server's 10,000. No token is stored. Nothing reads or writes the tables yet; [cloud.md](cloud.md) has the state machine |
 | 22 | `cloud_uploads.refused_bytes`, `refused_mtime` (nullable) | The size and modified time (unix millis) of the file the recorder's own pre-flight check refused, so the row is not queued again until the file changes. Written by a pre-flight refusal, cleared by every other refusal and whenever the row is queued again. NULL on every other row ([cloud.md](cloud.md#the-shape-check-run-first-by-the-recorder)) |
 | 23 | `settings_kv` row `theme` (deleted) | The light theme is gone, so its stored preference is too: `DELETE FROM settings_kv WHERE key = 'theme'`. The table and every other row stay. The window also removes `kage.theme` from `localStorage` once at start |
+| 24 | `cloud_uploads.visibility` (nullable) | Who can open the row's VOD, as the last sync read it from the server: a `CHECK` over `private`, `unlisted`, `shared`, `public` and `unknown` (the recorder's own spelling for a value it does not know; `db/cloud.rs` keeps the Rust spellings equal to it). NULL means no sync has read it, and is what a new VOD, a start over and a cancelled row queued again hold. Written only for a `done` row ([cloud.md](cloud.md#keeping-the-two-libraries-in-step)) |
 
 ### Derived data is re-derived from the archive
 

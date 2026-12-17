@@ -1,6 +1,7 @@
 //! Uploading a recording to `kage-api`: see docs/cloud.md.
 
 pub mod account;
+pub mod address;
 pub mod audio;
 pub mod auto;
 #[cfg(any(test, feature = "devtools"))]

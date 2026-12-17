@@ -734,6 +734,8 @@ function upload(
     nextAttemptAt: null,
     lastError: null,
     waiting: null,
+    visibility: null,
+    vodUrl: null,
     ...over,
   };
 }
@@ -767,8 +769,16 @@ const UPLOADS: UploadEntry[] = [
     sourceBytes: 240 * MB,
     lastError: "QUOTA_EXCEEDED: not enough storage left",
   }),
-  upload(7, "done", { bytesSent: 800 * MB }),
-  upload(6, "done", { bytesSent: 800 * MB }),
+  upload(7, "done", {
+    bytesSent: 800 * MB,
+    visibility: "unlisted",
+    vodUrl: "https://kagerec.gg/vod/01JE4W3M7Y8QK2V9T1B6N0R5XH",
+  }),
+  // No sync has read its visibility yet.
+  upload(6, "done", {
+    bytesSent: 800 * MB,
+    vodUrl: "https://kagerec.gg/vod/01JE4W3M7Y8QK2V9T1B6N0R5XJ",
+  }),
   upload(5, "queued", { waiting: { kind: "notSettled" } }),
   upload(4, "failed", {
     attempts: 10,

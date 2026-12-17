@@ -239,6 +239,17 @@ describe("the actions", () => {
     expect(loose.querySelector(".pin-btn")?.getAttribute("aria-checked")).toBe("false");
   });
 
+  it("passes a VOD address through to the menu's Copy link", async () => {
+    const oncopylink = vi.fn();
+    const el = render(row(), false, { vodUrl: "https://kagerec.gg/vod/V1", oncopylink });
+    await openMenu(el);
+    el.querySelector<HTMLButtonElement>(".copy-link-btn")?.click();
+    expect(oncopylink).toHaveBeenCalledWith("https://kagerec.gg/vod/V1");
+    const none = render(row());
+    await openMenu(none);
+    expect(none.querySelector(".copy-link-btn")).toBeNull();
+  });
+
   it("hides the inspect item unless the build has the dev commands", async () => {
     const without = render(row(), false);
     await openMenu(without);

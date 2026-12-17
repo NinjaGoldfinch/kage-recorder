@@ -527,6 +527,9 @@ pub struct Account {
     /// True while `unlink` runs. Revoking the token makes any call still out
     /// with it come back `401`; that is the person's own doing, not news.
     unlinking: AtomicBool,
+    /// Set once a failed read of the store has been logged, so a store that
+    /// stays broken is not logged on every list.
+    store_error_logged: AtomicBool,
     on_unlinked: Option<UnlinkedHook>,
 }
 
@@ -540,6 +543,7 @@ impl Account {
             gate: tokio::sync::Mutex::new(()),
             store_lock: Mutex::new(()),
             unlinking: AtomicBool::new(false),
+            store_error_logged: AtomicBool::new(false),
             on_unlinked: None,
         }
     }
@@ -766,6 +770,21 @@ impl Account {
         }
         clear_cached_name(db);
         true
+    }
+
+    /// The address the stored link was made under, and nothing else: the token
+    /// does not leave this module. A store that cannot be read, or no link, is
+    /// `None`; the first read error of a run is logged.
+    pub fn linked_api_base(&self) -> Option<String> {
+        match self.store.load() {
+            Ok(link) => link.map(|l| l.api_base),
+            Err(e) => {
+                if !self.store_error_logged.swap(true, Ordering::Relaxed) {
+                    warn!("cloud", "could not read the stored link: {e}");
+                }
+                None
+            }
+        }
     }
 
     // -------------------------------------------------------------- operations

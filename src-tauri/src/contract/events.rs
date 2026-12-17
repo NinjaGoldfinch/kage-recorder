@@ -681,7 +681,7 @@ mod tests {
     fn the_cloud_payloads_have_exactly_these_fields() {
         use crate::cloud::account::{CloudPlan, CloudStatus, CloudUsage};
         use crate::cloud::queue::{UploadEntry, UploadWait};
-        use crate::db::{Enqueued, UploadReason, UploadState};
+        use crate::db::{Enqueued, UploadReason, UploadState, VodVisibility};
         use serde_json::{Value, json};
 
         fn exact(v: &Value, want: &[&str]) {
@@ -834,6 +834,8 @@ mod tests {
             next_attempt_at: None,
             last_error: None,
             waiting: Some(UploadWait::Game),
+            visibility: Some(VodVisibility::Unlisted),
+            vod_url: Some("https://kagerec.gg/vod/V".into()),
         };
         let entry_json = serde_json::to_value(&entry).unwrap();
         exact(
@@ -849,8 +851,11 @@ mod tests {
                 "nextAttemptAt",
                 "lastError",
                 "waiting",
+                "visibility",
+                "vodUrl",
             ],
         );
+        assert_eq!(entry_json["visibility"], json!("unlisted"));
 
         let waits = [
             (UploadWait::ClientTooOld, json!({"kind": "clientTooOld"})),

@@ -663,6 +663,7 @@ fn the_listing_pages_oldest_first_and_a_deleting_vod_is_listed_once() {
         .collect();
     assert_eq!(ids, vods[..2]);
     let first = &page["vods"][0];
+    assert_eq!(first["visibility"], "private");
     for key in [
         "id",
         "clientVodId",
@@ -674,6 +675,7 @@ fn the_listing_pages_oldest_first_and_a_deleting_vod_is_listed_once() {
         "readyAt",
         "game",
         "review",
+        "visibility",
     ] {
         assert!(first.get(key).is_some(), "{key}");
     }
