@@ -139,14 +139,16 @@ pub struct SourceStop {
     /// on the device clock the audio is stamped from its own sample count,
     /// so there is nothing to compare.
     pub raw_ppm: Option<f64>,
-    /// Single frames dropped or repeated to hold the audio on QPC.
+    /// Frames dropped or repeated, spread through their packets, to hold the
+    /// audio on QPC.
     pub slips: u64,
     /// Holes filled with silence at once: past the gap threshold, at a
-    /// discontinuity, or a jump.
+    /// re-anchor, or a step that held.
     pub gaps: u64,
-    /// Of the gaps and overlaps, those nothing flagged: the stamps left the
-    /// sample count by more than 5 ms and stayed there (`clock::AlignStats`).
-    /// A source that ran short, realigned and left out of `raw_ppm`.
+    /// Of the gaps and overlaps, the steps that held half a second, flagged or
+    /// not: the stamps left the sample count by more than 5 ms and stayed
+    /// there (`clock::AlignStats`). A source that ran short, realigned and
+    /// left out of `raw_ppm`.
     pub jumps: u64,
     /// Times silence was written because no packet had come.
     pub holds: u64,

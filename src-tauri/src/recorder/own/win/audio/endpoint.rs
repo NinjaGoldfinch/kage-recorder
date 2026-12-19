@@ -4,8 +4,11 @@
 //!
 //! Two differences from the spike:
 //!
-//! - **No mix format, no resampler.** The spike asked `GetMixFormat` and
-//!   refused a device that was not at 44.1 or 48 kHz. Here the client is
+//! - **No mix format to act on, no resampler.** The spike asked `GetMixFormat`
+//!   and refused a device that was not at 44.1 or 48 kHz. Here the format is
+//!   read for the log only (`mix_format`) and nothing is refused: it is the
+//!   engine's shared-mode format, which is not necessarily the hardware's
+//!   rate. The client is
 //!   initialised with `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` and
 //!   `AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY` for 48 kHz stereo float, the
 //!   format every source uses, so the audio engine converts whatever the
@@ -51,7 +54,8 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE,
     EDataFlow, ERole, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eRender,
+    IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eCapture, eCommunications, eConsole,
+    eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
@@ -484,6 +488,32 @@ fn open_client(device: &IMMDevice, flags: u32, what: &str) -> Result<IAudioClien
     Ok(client)
 }
 
+/// The engine's shared-mode mix format for `client`, in words, for the log: a
+/// 16 kHz device is visible as one. Read only; nothing acts on it.
+fn mix_format(client: &IAudioClient) -> String {
+    // SAFETY: `client` is live. On success the pointer is a
+    // `CoTaskMemAlloc`-ed `WAVEFORMATEX` that is ours to free.
+    let ptr = match unsafe { client.GetMixFormat() } {
+        Ok(ptr) if !ptr.is_null() => ptr,
+        Ok(_) => return "unknown (no format returned)".to_string(),
+        Err(e) => return format!("unknown ({e})"),
+    };
+    // SAFETY: non-null and at least a `WAVEFORMATEX`; the struct is packed, so
+    // it is copied out unaligned rather than read through a reference.
+    let format: WAVEFORMATEX = unsafe { std::ptr::read_unaligned(ptr) };
+    // SAFETY: allocated by `GetMixFormat` for us, and freed exactly once, after
+    // the copy above.
+    unsafe { CoTaskMemFree(Some(ptr as *const core::ffi::c_void)) };
+    let (tag, rate, channels) = (format.wFormatTag, format.nSamplesPerSec, format.nChannels);
+    let tag = match tag {
+        1 => "1 (PCM)".to_string(),
+        3 => "3 (IEEE float)".to_string(),
+        0xFFFE => "0xfffe (extensible)".to_string(),
+        other => format!("{other:#x}"),
+    };
+    format!("{rate} Hz, {channels} channel(s), format tag {tag}")
+}
+
 impl Endpoint {
     /// Opens `kind`'s endpoint for 48 kHz stereo float capture, with a
     /// keep-alive stream for the desktop. No device is a `Find` failure, a
@@ -511,6 +541,12 @@ impl Endpoint {
             0
         };
         let client = open_client(&device, flags, &what)?;
+        info!(
+            "recorder",
+            "own backend: {what}: the engine's shared-mode mix format is {}; captured as 48 kHz \
+             stereo float, converted by the engine",
+            mix_format(&client)
+        );
         // SAFETY: `client` is initialised, which GetService requires.
         let capture: IAudioCaptureClient = unsafe { client.GetService() }
             .map_err(|e| failed(format!("could not get IAudioCaptureClient ({what})"), &e))?;
