@@ -292,7 +292,7 @@ every lock it holds:
 `start_recording` holds `recorder` to its end, and `stop_recording` takes
 `recorder` before `session`, so a stop sees the outcome of a start whole.
 
-The last four are leaves. `try_lock` sites cannot wait at all. Every nesting in
+The last five are leaves. `try_lock` sites cannot wait at all. Every nesting in
 `supervisor.rs` follows it, and the argument is written on the `Supervisor`
 struct so a change can be checked against it.
 

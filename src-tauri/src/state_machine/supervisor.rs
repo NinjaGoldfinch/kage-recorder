@@ -760,8 +760,10 @@ pub struct Supervisor {
     last_finalized: Mutex<Option<FinalizedRecording>>,
     /// A start the game window was not ready for, while it is being retried.
     /// `None` when nothing is waiting. A leaf: taken briefly, never across
-    /// another lock. Written and taken only with the recorder lock held, so a
-    /// stop sees the outcome of an attempt whole or not at all.
+    /// another lock. Written by an attempt, and taken by a stop, with the recorder
+    /// lock held, so a stop sees the outcome of an attempt whole or not at all.
+    /// The disk-space refusal and a final failure also clear it, which a stop
+    /// then finds already gone.
     waiting_start: Mutex<Option<WaitingStart>>,
     callbacks: Callbacks,
     /// One bit per `Lock` that has been logged as poisoned.
@@ -1541,6 +1543,14 @@ impl Supervisor {
     /// arrives sees the outcome of an attempt whole: a session, a waiting
     /// entry, or neither.
     fn start_recording(self: &Arc<Self>) {
+        self.start_attempt(false);
+    }
+
+    /// One start. A `retry` first checks, with the recorder lock held, that
+    /// the wait it is for is still live: a stop takes the wait under that
+    /// lock, so a wait that is gone, or a machine that has left `Recording`,
+    /// means the game ended since the retry was decided, and nothing starts.
+    fn start_attempt(self: &Arc<Self>, retry: bool) {
         // Read once, at this recording's start: the floor and the encoder's
         // bitrate come from the same level, so they always agree.
         let quality = self.db.get_video_quality().unwrap_or_else(|e| {
@@ -1602,9 +1612,15 @@ impl Supervisor {
         // The backend's name is read under the same lock as the start, so the
         // line below names the one that started this recording rather than
         // whatever is in the box a moment later. The audio layout likewise,
-        // for the row below. The guard is dropped before the `match`, which
-        // asks nothing more of the recorder.
+        // for the row below. The guard is held to the end of the function.
         let mut recorder = self.lock(Lock::Recorder, &self.recorder);
+        if retry && !self.wait_is_live() {
+            debug!(
+                "state_machine",
+                "not retrying the start: the game ended while it waited"
+            );
+            return;
+        }
         // Before every start rather than once: the box can be replaced
         // with another backend between games (`daemon::backends`).
         recorder.watch_capture(self.capture_watch());
@@ -1629,7 +1645,6 @@ impl Supervisor {
                         wait.attempts + 1
                     );
                 }
-                // After the recorder guard is dropped, as the row insert is.
                 // Only a microphone found again at the start is saved: one
                 // found mid-game waits for the next start to find it again.
                 if let Some(found) = &found_microphone {
@@ -1761,6 +1776,17 @@ impl Supervisor {
         }
     }
 
+    /// Whether a start is waiting for its window and the game is still on.
+    /// Called with the recorder lock held, which a stop takes the wait under.
+    fn wait_is_live(&self) -> bool {
+        let waiting = self.lock(Lock::WaitingStart, &self.waiting_start).is_some();
+        waiting
+            && matches!(
+                self.lock(Lock::Machine, &self.machine).machine.state,
+                GameState::Recording
+            )
+    }
+
     /// Records that a start failed because the game window was not ready, and
     /// says so once per wait: in the log, and as one `WaitingForWindow` in the
     /// window. Called with the recorder lock held.
@@ -1859,7 +1885,7 @@ impl Supervisor {
         if !start_retry::retry_due(&state, session_open, since_last_attempt) {
             return;
         }
-        self.start_recording();
+        self.start_attempt(true);
         // `Finalizing` is a stop on its way, which takes the session itself.
         let over = !matches!(
             self.lock(Lock::Machine, &self.machine).machine.state,
@@ -2027,8 +2053,9 @@ impl Supervisor {
 
         // A start still waiting for its window, with nothing recording: the
         // game ended first.
+        let waited = self.lock(Lock::WaitingStart, &self.waiting_start).take();
         if session.is_none()
-            && let Some(wait) = self.lock(Lock::WaitingStart, &self.waiting_start).take()
+            && let Some(wait) = waited
         {
             self.publish_never_ready(&wait);
             return;
@@ -3796,6 +3823,32 @@ mod tests {
         sup.dispatch(StateEvent::LiveClientUp);
         assert_eq!(waiting_notices(&seen), 2);
         assert!(waiting(&sup));
+    }
+
+    /// A retry decided before the game ended, whose attempt begins after the
+    /// stop ran, starts nothing: no session, no wait, no `RecordingStarted`.
+    #[test]
+    fn a_retry_that_begins_after_the_game_ended_starts_nothing() {
+        let (recorder, starts) = ScriptedRecorder::new(Answer::NotReadyFor(1));
+        let (sup, seen, _told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::EndOfGame));
+        assert!(!waiting(&sup));
+
+        sup.start_attempt(true);
+
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert!(sup.session.lock().unwrap().is_none());
+        assert!(!waiting(&sup));
+        assert!(!sup.recorder.lock().unwrap().is_recording());
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, ContractEvent::RecordingStarted { .. }))
+        );
     }
 
     /// A refusal that is not "not ready" is final: told as it always was, and
