@@ -276,17 +276,21 @@ exactly one place to change it.
 
 ### The supervisor's locks
 
-The supervisor has nine mutexes. The state machine and the moment it last moved
+The supervisor has ten mutexes. The state machine and the moment it last moved
 share one (`machine`); the rest stand alone: `recorder` (shared with `Ctx`),
 `last_finalized`, `session`, `pending_game`, `lockfile`, `rank_before`,
-`gameflow_task` and `live_client_task`. `pending_game` and `rank_before` are
+`gameflow_task`, `live_client_task` and `waiting_start` (a start the game window
+was not ready for, being retried). `pending_game` and `rank_before` are
 reset together but read at different moments, so they stay apart.
 
 **The order** is one total order, and a thread only waits for a lock later than
 every lock it holds:
 
 `recorder` → `machine` → `last_finalized` → `session` → `pending_game` →
-{`lockfile`, `rank_before`, `gameflow_task`, `live_client_task`}
+{`lockfile`, `rank_before`, `gameflow_task`, `live_client_task`, `waiting_start`}
+
+`start_recording` holds `recorder` to its end, and `stop_recording` takes
+`recorder` before `session`, so a stop sees the outcome of a start whole.
 
 The last four are leaves. `try_lock` sites cannot wait at all. Every nesting in
 `supervisor.rs` follows it, and the argument is written on the `Supervisor`

@@ -225,7 +225,10 @@ version (Windows build 19045)", or, for a game that was not recorded at all,
 the same as an error. A problem the daemon recognised carries `explained`
 (#296), and the strip says its plain words and fix instead, asking for a
 report only if something it carries wants one: "The last recording was saved
-without part of the microphone audio (the microphone was disconnected)." Unlike the recorder strip it is an event rather than a
+without part of the microphone audio (the microphone was disconnected)." While
+the daemon waits for the game window it says, as a warning: "The game window was
+not ready when this game started (the reason). The recording starts when it
+is." That wording stays true after a late start, so nothing clears it. Unlike the recorder strip it is an event rather than a
 state, so it does not clear itself: it stays until it is dismissed, and the
 next problem replaces it. The recording keeps the same list in its
 `diagnostics_json`, and `library/problems.ts` turns that into the library row's
@@ -1290,7 +1293,9 @@ Three details are load-bearing:
 - **`LcuPhase.phase` is `None` exactly when no client is running**, which is a
   different statement from `GameflowPhase::None`, which is a client sitting at
   the front page. A test pins the two apart.
-- **`CaptureProblems` is once per recording, and only for a failure** (#10). It
+- **`CaptureProblems` is once per recording, and only for a failure** (#10), with
+  one stated exception: `waitingForWindow` is no recording and not a failure,
+  once per wait for the game window. It
   follows `RecordingStopped` with the row's id, or stands beside a crashed one
   with no id when there is no recording (`notStarted`, `notSaved`). It carries
   the Windows build and a list of tagged `CaptureProblem`s whose `reason` is a

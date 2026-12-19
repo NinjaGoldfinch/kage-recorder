@@ -617,7 +617,7 @@ kill_diff: number,
  */
 cs_diff: number, };
 
-export type CaptureProblem = { "kind": "sourceFailed", source: string, reason: string, explained?: Explained, } | { "kind": "sourceEnded", source: string, reason: string, explained?: Explained, } | { "kind": "sourceSubstituted", source: string, reason: string, explained?: Explained, } | { "kind": "endedEarly", reason: string, explained?: Explained, } | { "kind": "notStarted", reason: string, } | { "kind": "notSaved", reason: string, };
+export type CaptureProblem = { "kind": "sourceFailed", source: string, reason: string, explained?: Explained, } | { "kind": "sourceEnded", source: string, reason: string, explained?: Explained, } | { "kind": "sourceSubstituted", source: string, reason: string, explained?: Explained, } | { "kind": "endedEarly", reason: string, explained?: Explained, } | { "kind": "waitingForWindow", reason: string, } | { "kind": "notStarted", reason: string, } | { "kind": "notSaved", reason: string, };
 
 export type CaptureStatus = { 
 /**

@@ -224,7 +224,9 @@ the daemon. `prepare` spawns the worker and warms the thread (COM, Media
 Foundation, `select::rank`, the device), `start` plans the sources the preset
 names (`select::audio_layout`, `plan::plan`, sent to the worker with the path),
 spawns the worker if `prepare` did not, waits at most about three seconds for
-the game window's first frame, starts the audio sources, and then takes the
+the game window's first frame (a window that is not ready in that time, or is
+below 640x360, is answered as not ready and the supervisor tries again while the
+game runs, [capture.md](capture.md#a-game-window-that-is-not-ready)), starts the audio sources, and then takes the
 file's t = 0 as its last act, `stop` finalizes and
 remuxes, and `release` ends the worker (after the `stop`, if a recording is in
 flight). A worker that dies mid-recording is logged with its exit code, and

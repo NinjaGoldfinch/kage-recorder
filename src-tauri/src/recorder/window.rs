@@ -41,7 +41,11 @@ pub fn find_by_class() -> Option<HWND> {
 ///
 /// The size is not rounded to even here. The own backend sizes its encoder
 /// from what WGC reports, not from this, and evens that itself
-/// (`status::even_size`); this call only tells it the window is ready.
+/// (`status::even_size`); this call only tells it the window has a size at
+/// all. Whether that size is enough to record is `status::ready_to_record`,
+/// asked of WGC's picture, which is real pixels: this call's units can be
+/// scaled (below), so a floor here would be wrong on a display scaled above
+/// 100%.
 ///
 /// **The units depend on the caller's DPI awareness, not the game's.**
 /// Microsoft's [high-DPI guide][hidpi] says a thread that is DPI unaware or

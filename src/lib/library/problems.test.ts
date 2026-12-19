@@ -117,6 +117,19 @@ describe("noticeFor", () => {
     expect(unsaved?.text).toMatch(/^The last recording could not be saved: the worker died\./);
   });
 
+  it("says a game window that is not ready is waited for, as a warning with no report line", () => {
+    const notice = noticeFor(
+      event([{ kind: "waitingForWindow", reason: "the game window is 2x2." }]),
+    );
+    expect(notice).toEqual({
+      kind: "warn",
+      text:
+        "The game window was not ready when this game started (the game window is 2x2). " +
+        "The recording starts when it is.",
+    });
+    expect(lossLabel({ kind: "waitingForWindow", reason: "x" })).toBe("the start of the game");
+  });
+
   // #296, block H: the headset unplugged mid-game is not a bug to report.
   it("says a disconnected microphone plainly, without the call or a report request", () => {
     const text = noticeFor(event([unplugged], 26200))?.text;

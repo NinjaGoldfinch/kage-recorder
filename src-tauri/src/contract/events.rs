@@ -306,6 +306,9 @@ contract_events! {
     /// nothing. **Not** a source the preset names that was simply not there
     /// (Discord not running), which is not a failure (`own::problem`).
     ///
+    /// The exception is `WaitingForWindow`: no recording and not a failure,
+    /// once per wait for the game window, with no id.
+    ///
     /// Once per recording, with everything it lost: after `RecordingStopped`
     /// for a finished one, carrying its id, and beside the crashed
     /// `RecordingStopped` with no id when there is no recording. The UI shows

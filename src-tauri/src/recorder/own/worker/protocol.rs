@@ -44,7 +44,10 @@ use crate::recorder::video::VideoParams;
 ///
 /// Version 3: `Check` and `Checked`, the capture check's one round trip. An
 /// older worker would answer it as garbage and be buried as out of step.
-pub const PROTOCOL_VERSION: u32 = 3;
+///
+/// Version 4: a failed start says whether the game window was not ready, so
+/// the daemon can try again. An older worker would answer a plain string.
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Daemon to worker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +106,9 @@ pub enum Reply {
     /// The ranked status, or why nothing could be brought up.
     Prepared { result: Result<Status, String> },
     /// The capture is up and waiting for its origin, or why it is not.
-    Started { result: Result<Started, String> },
+    Started {
+        result: Result<Started, StartFailure>,
+    },
     /// `Ok(None)` for a clean stop, `Ok(Some(_))` for a recording that ended
     /// early but was finalized, `Err` when the finalize itself failed.
     ///
@@ -127,6 +132,44 @@ pub enum Reply {
     /// A line the worker could not act on: not JSON, the wrong version, or a
     /// message out of order. The daemon treats it as a broken worker.
     Refused { reason: String },
+}
+
+/// Why a start failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "reason", rename_all = "snake_case")]
+pub enum StartFailure {
+    /// The game window is not ready to record: it has no real size yet, is
+    /// below the floor (`own::status::READY_FLOOR`), or gave no first frame.
+    /// The daemon tries again while the game runs.
+    NotReady(String),
+    /// Any other failure. Final.
+    Failed(String),
+}
+
+impl std::fmt::Display for StartFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotReady(reason) | Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl From<String> for StartFailure {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+impl From<&str> for StartFailure {
+    fn from(reason: &str) -> Self {
+        Self::Failed(reason.to_string())
+    }
+}
+
+impl From<StartFailure> for String {
+    fn from(failure: StartFailure) -> Self {
+        failure.to_string()
+    }
 }
 
 /// What a start answers with: the session's `Started`, as plain data.
@@ -399,7 +442,10 @@ mod tests {
                 }),
             },
             Reply::Started {
-                result: Err("no game window".into()),
+                result: Err(StartFailure::NotReady("no game window".into())),
+            },
+            Reply::Started {
+                result: Err(StartFailure::Failed("no encoder".into())),
             },
             Reply::Stopped {
                 result: Ok(None),

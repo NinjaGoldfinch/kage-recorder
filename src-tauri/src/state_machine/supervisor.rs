@@ -18,13 +18,14 @@
 
 use super::finalize;
 use super::machine::{Action, GameState, StateEvent, StateMachine};
+use super::start_retry::{self, AfterFailure};
 use crate::db::{self, Db};
 use crate::lcu;
 use crate::live_client::team_diff;
 use crate::live_client::{
     self, AlignmentTracker, AllGameData, LiveSummary, Marker, MarkerTracker, TimeAlignment,
 };
-use crate::recorder::{RecordConfig, Recorder};
+use crate::recorder::{RecordConfig, Recorder, RecorderError};
 use crate::{debug, error, info, warn};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -653,18 +654,22 @@ pub struct Callbacks {
 
 /// # Locks
 ///
-/// Nine mutexes, and **one total order** to take them in:
+/// Ten mutexes, and **one total order** to take them in:
 ///
 /// `recorder` → `machine` → `last_finalized` → `session` → `pending_game` →
-/// { `lockfile`, `rank_before`, `gameflow_task`, `live_client_task` }
+/// { `lockfile`, `rank_before`, `gameflow_task`, `live_client_task`, `waiting_start` }
 ///
-/// The last four are leaves: nothing is acquired while one is held. A thread
+/// The last five are leaves: nothing is acquired while one is held. A thread
 /// only ever waits for a lock that comes later than every lock it holds, so
 /// there is no cycle and no deadlock. `try_lock` sites cannot wait at all.
 ///
-/// - `stop_recording` takes `session` (released), then holds `recorder` across
-///   `pending_game`, `last_finalized`, `lockfile`, `rank_before`, the database
-///   and the callbacks.
+/// - `stop_recording` takes `recorder` first, then `session` (released at
+///   once), and holds `recorder` across `pending_game`, `last_finalized`,
+///   `lockfile`, `rank_before`, `waiting_start`, the database and the
+///   callbacks.
+/// - `start_recording` holds `recorder` to its end, taking `session`,
+///   `waiting_start`, the database and the callbacks under it, so a stop sees
+///   the outcome of a start whole.
 /// - `status` holds `machine`, `last_finalized` and `session` at once, as
 ///   temporaries of one expression, in that order.
 /// - `on_snapshot` holds `session` while taking `pending_game`, and drops
@@ -753,9 +758,27 @@ pub struct Supervisor {
     /// lifetime — one game's worth.
     rank_before: Mutex<Option<lcu::ranked::Standing>>,
     last_finalized: Mutex<Option<FinalizedRecording>>,
+    /// A start the game window was not ready for, while it is being retried.
+    /// `None` when nothing is waiting. A leaf: taken briefly, never across
+    /// another lock. Written and taken only with the recorder lock held, so a
+    /// stop sees the outcome of an attempt whole or not at all.
+    waiting_start: Mutex<Option<WaitingStart>>,
     callbacks: Callbacks,
     /// One bit per `Lock` that has been logged as poisoned.
     poison_noted: AtomicU16,
+}
+
+/// A start that failed because the game window was not ready, and is being
+/// tried again until the game ends (`start_retry`).
+struct WaitingStart {
+    /// When the first attempt failed.
+    first_failed_at: Instant,
+    /// When the latest attempt ended, which the next is counted from.
+    last_attempt_at: Instant,
+    /// How many attempts have failed.
+    attempts: u32,
+    /// What the latest attempt said, for the notice if the game ends first.
+    last_reason: String,
 }
 
 /// Which mutex a lock call is for: names it in the log, and picks its bit in
@@ -771,6 +794,7 @@ enum Lock {
     PendingGame,
     RankBefore,
     LastFinalized,
+    WaitingStart,
 }
 
 impl Lock {
@@ -785,6 +809,7 @@ impl Lock {
             Lock::PendingGame => "pending_game",
             Lock::RankBefore => "rank_before",
             Lock::LastFinalized => "last_finalized",
+            Lock::WaitingStart => "waiting_start",
         }
     }
 }
@@ -823,6 +848,7 @@ impl Supervisor {
             lockfile: Mutex::new(None),
             pending_game: Mutex::new(lcu::GameIdentity::default()),
             last_finalized: Mutex::new(None),
+            waiting_start: Mutex::new(None),
             callbacks: callbacks(me),
             poison_noted: AtomicU16::new(0),
         })
@@ -1300,6 +1326,9 @@ impl Supervisor {
     /// (CLAUDE.md: pure decision, thin I/O wrapper).
     fn on_snapshot(self: &Arc<Self>, snapshot: AllGameData, raw: Option<Arc<str>>) {
         self.dispatch(StateEvent::LiveClientUp);
+        // The poll only runs while the game is up, so this is what ends the
+        // retries with the game.
+        self.retry_waiting_start(Instant::now());
 
         let mut guard = self.lock(Lock::Session, &self.session);
         let Some(session) = guard.as_mut() else {
@@ -1494,13 +1523,23 @@ impl Supervisor {
     }
 
     /// Executes `Action::StartRecording`. The state machine has already
-    /// optimistically transitioned to `Recording` by the time this runs —
-    /// if `Recorder::start` fails here (only reachable today via the dev
-    /// panel's manual start button racing the automatic path, since
-    /// nothing else calls it), the state machine's belief and the
-    /// recorder's actual state diverge. Known gap, logged loudly rather
-    /// than silently wrong; not expected to occur outside that manual
-    /// double-start collision.
+    /// optimistically transitioned to `Recording` by the time this runs, so a
+    /// start that fails leaves its belief and the recorder's actual state
+    /// apart. Reachable from the game path, not only from the dev panel's
+    /// manual start button, which diverges from this in that it does not go
+    /// through the state machine at all.
+    ///
+    /// - A start that failed because the game window was not ready
+    ///   (`RecorderError::NotReady`) is waited for: `retry_waiting_start`
+    ///   tries again from the Live Client poll while the game runs, the window
+    ///   is told once, and there is no toast. If the game ends first,
+    ///   `stop_recording` says it was never recorded.
+    /// - Any other failure is final: logged, toasted and told, with nothing
+    ///   recording until the game ends.
+    ///
+    /// The recorder lock is held from the start to the end, so a stop that
+    /// arrives sees the outcome of an attempt whole: a session, a waiting
+    /// entry, or neither.
     fn start_recording(self: &Arc<Self>) {
         // Read once, at this recording's start: the floor and the encoder's
         // bitrate come from the same level, so they always agree.
@@ -1512,6 +1551,8 @@ impl Supervisor {
             Default::default()
         });
         if !crate::retention::has_room_to_record(&self.recordings_dir, quality) {
+            // A refusal is final, so nothing waits any more.
+            self.lock(Lock::WaitingStart, &self.waiting_start).take();
             let free = crate::retention::free_space_bytes(&self.recordings_dir).unwrap_or(0);
             error!(
                 "state_machine",
@@ -1563,21 +1604,31 @@ impl Supervisor {
         // whatever is in the box a moment later. The audio layout likewise,
         // for the row below. The guard is dropped before the `match`, which
         // asks nothing more of the recorder.
-        let started = {
-            let mut recorder = self.lock(Lock::Recorder, &self.recorder);
-            // Before every start rather than once: the box can be replaced
-            // with another backend between games (`daemon::backends`).
-            recorder.watch_capture(self.capture_watch());
-            recorder.start(config).map(|()| {
-                (
-                    recorder.backend_name(),
-                    recorder.current_audio(),
-                    recorder.found_microphone(),
-                )
-            })
-        };
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
+        // Before every start rather than once: the box can be replaced
+        // with another backend between games (`daemon::backends`).
+        recorder.watch_capture(self.capture_watch());
+        let started = recorder.start(config).map(|()| {
+            (
+                recorder.backend_name(),
+                recorder.current_audio(),
+                recorder.found_microphone(),
+            )
+        });
+        // Held to the end of the function, so the session this opens or the
+        // wait it records is in place before a stop looks for either. The
+        // database and the callbacks are fine under it (see "Locks").
         match started {
             Ok((backend, audio, found_microphone)) => {
+                let waited = self.lock(Lock::WaitingStart, &self.waiting_start).take();
+                if let Some(wait) = waited {
+                    info!(
+                        "state_machine",
+                        "recording started after waiting {} s for the game window ({} attempts)",
+                        wait.first_failed_at.elapsed().as_secs(),
+                        wait.attempts + 1
+                    );
+                }
                 // After the recorder guard is dropped, as the row insert is.
                 // Only a microphone found again at the start is saved: one
                 // found mid-game waits for the next start to find it again.
@@ -1678,7 +1729,11 @@ impl Supervisor {
                     started_at_ms: started_at_millis,
                 });
             }
+            Err(e) if start_retry::after_failure(&e) == AfterFailure::Wait => {
+                self.wait_for_window(&e);
+            }
             Err(e) => {
+                self.lock(Lock::WaitingStart, &self.waiting_start).take();
                 error!("state_machine", "failed to start recording: {e}");
                 // Silence here means the user finds out after the game, when
                 // the VOD isn't in the library. The build goes in the message
@@ -1704,6 +1759,140 @@ impl Supervisor {
                 });
             }
         }
+    }
+
+    /// Records that a start failed because the game window was not ready, and
+    /// says so once per wait: in the log, and as one `WaitingForWindow` in the
+    /// window. Called with the recorder lock held.
+    fn wait_for_window(&self, error: &RecorderError) {
+        let reason = match error {
+            RecorderError::NotReady(reason) => reason.clone(),
+            other => other.to_string(),
+        };
+        let now = Instant::now();
+        let (first, attempts) = {
+            let mut waiting = self.lock(Lock::WaitingStart, &self.waiting_start);
+            match waiting.as_mut() {
+                Some(wait) => {
+                    wait.attempts += 1;
+                    wait.last_attempt_at = now;
+                    wait.last_reason.clone_from(&reason);
+                    (false, wait.attempts)
+                }
+                None => {
+                    *waiting = Some(WaitingStart {
+                        first_failed_at: now,
+                        last_attempt_at: now,
+                        attempts: 1,
+                        last_reason: reason.clone(),
+                    });
+                    (true, 1)
+                }
+            }
+        };
+        // Read after the write, so the entry is never left behind by a game
+        // that ended while this attempt was out. `Finalizing` is a stop that
+        // is waiting for the recorder lock this holds, and it takes the entry
+        // itself. Any other state means the stop has already run: take the
+        // entry back, and say nothing.
+        let state = self
+            .lock(Lock::Machine, &self.machine)
+            .machine
+            .state
+            .clone();
+        match state {
+            GameState::Recording => {}
+            GameState::Finalizing => return,
+            _ => {
+                self.lock(Lock::WaitingStart, &self.waiting_start).take();
+                debug!(
+                    "state_machine",
+                    "the game ended while waiting for its window ({reason})"
+                );
+                return;
+            }
+        }
+        if first {
+            warn!(
+                "state_machine",
+                "waiting for the game window to record: {reason}; trying again every {} s while \
+                 the game runs",
+                start_retry::RETRY_EVERY.as_secs()
+            );
+            self.publish(crate::contract::events::Event::CaptureProblems {
+                recording_id: None,
+                windows_build: crate::recorder::problem::windows_build(),
+                problems: vec![crate::recorder::CaptureProblem::WaitingForWindow { reason }],
+            });
+        } else if start_retry::worth_logging(attempts) {
+            warn!(
+                "state_machine",
+                "still waiting for the game window to record ({attempts} attempts): {reason}"
+            );
+        } else {
+            debug!(
+                "state_machine",
+                "the game window is still not ready ({attempts} attempts): {reason}"
+            );
+        }
+    }
+
+    /// Tries a start again if one is waiting for the game window and is due
+    /// (`start_retry::retry_due`). Called from every Live Client poll, which
+    /// runs only while the game is up, so the retries end with the game.
+    ///
+    /// The poll's task runs this, and an attempt can sit in the recorder for
+    /// seconds while the gameflow watch ends the game on another task. So
+    /// after it returns, a game that is over with a session open is stopped
+    /// here: nothing else would.
+    fn retry_waiting_start(self: &Arc<Self>, now: Instant) {
+        let since_last_attempt = match self.lock(Lock::WaitingStart, &self.waiting_start).as_ref() {
+            Some(wait) => now.saturating_duration_since(wait.last_attempt_at),
+            None => return,
+        };
+        let state = self
+            .lock(Lock::Machine, &self.machine)
+            .machine
+            .state
+            .clone();
+        let session_open = self.lock(Lock::Session, &self.session).is_some();
+        if !start_retry::retry_due(&state, session_open, since_last_attempt) {
+            return;
+        }
+        self.start_recording();
+        // `Finalizing` is a stop on its way, which takes the session itself.
+        let over = !matches!(
+            self.lock(Lock::Machine, &self.machine).machine.state,
+            GameState::Recording | GameState::Finalizing
+        );
+        if over && self.lock(Lock::Session, &self.session).is_some() {
+            self.stop_recording();
+        }
+    }
+
+    /// The game ended with a start still waiting for its window: nothing was
+    /// recorded. Said once, in the log, as a toast and in the window (which
+    /// replaces the waiting notice). Not a stop: nothing was recording.
+    fn publish_never_ready(&self, wait: &WaitingStart) {
+        let reason = format!(
+            "the game window was never ready to record: {}",
+            wait.last_reason
+        );
+        warn!(
+            "state_machine",
+            "{reason} ({} attempts over {} s); nothing was recorded",
+            wait.attempts,
+            wait.first_failed_at.elapsed().as_secs()
+        );
+        let windows_build = crate::recorder::problem::windows_build();
+        self.emit(SupervisorEvent::RecordingFailed(
+            crate::recorder::problem::refused_message(&reason, windows_build),
+        ));
+        self.publish(crate::contract::events::Event::CaptureProblems {
+            recording_id: None,
+            windows_build,
+            problems: vec![crate::recorder::CaptureProblem::NotStarted { reason }],
+        });
     }
 
     /// Saves a microphone the recording found again under another endpoint id
@@ -1820,6 +2009,13 @@ impl Supervisor {
     /// `recording_id: None`. The file stays on disk, and an opened row stays
     /// unfinished for `recover_unfinished` at the next start.
     fn stop_recording(&self) {
+        // Held to the end of the function, as it always was. Why that is safe
+        // with the database and the callbacks is argued under "Locks" on
+        // `Supervisor`.
+        //
+        // Taken before the session, so a start that is in flight has opened
+        // its session or recorded its wait by the time this looks for either.
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
         let session = self.lock(Lock::Session, &self.session).take();
         // Read before the stop: stopping runs the recorder's shutdown and
         // ffmpeg remux, which takes seconds on a long game, and every one of
@@ -1829,10 +2025,14 @@ impl Supervisor {
             .map(|s| s.record_started_at.elapsed().as_secs_f64());
         let session = session.map(RecordingSession::into_record);
 
-        // Held to the end of the function, as it always was. Why that is safe
-        // with the database and the callbacks is argued under "Locks" on
-        // `Supervisor`.
-        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
+        // A start still waiting for its window, with nothing recording: the
+        // game ended first.
+        if session.is_none()
+            && let Some(wait) = self.lock(Lock::WaitingStart, &self.waiting_start).take()
+        {
+            self.publish_never_ready(&wait);
+            return;
+        }
         let backend = recorder.backend_name();
         let stopped = recorder.stop().map_err(|e| e.to_string());
 
@@ -3372,6 +3572,332 @@ mod tests {
             message.contains("Windows build"),
             "the build is in it: {message}"
         );
+    }
+
+    // --- A game window that is not ready at the start ---------------------
+
+    /// How a `ScriptedRecorder` answers a start, by the attempt's number
+    /// (from 1).
+    #[derive(Clone, Copy)]
+    enum Answer {
+        /// Not ready for this many attempts, then records.
+        NotReadyFor(usize),
+        /// Never ready.
+        NeverReady,
+        /// Refused for good.
+        Refuse,
+    }
+
+    /// A recorder whose starts answer as a script says, counting them, and
+    /// that records like the stub once it is let. When `gate` is set, an
+    /// attempt first says it is in (`entered`) and then waits to be let go
+    /// with whether it should then be ready.
+    struct ScriptedRecorder {
+        answer: Answer,
+        starts: Arc<AtomicUsize>,
+        gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<bool>)>,
+        inner: StubRecorder,
+    }
+
+    impl ScriptedRecorder {
+        fn new(answer: Answer) -> (Self, Arc<AtomicUsize>) {
+            let starts = Arc::new(AtomicUsize::new(0));
+            let recorder = ScriptedRecorder {
+                answer,
+                starts: Arc::clone(&starts),
+                gate: None,
+                inner: StubRecorder::new(),
+            };
+            (recorder, starts)
+        }
+    }
+
+    impl Recorder for ScriptedRecorder {
+        fn start(&mut self, config: crate::recorder::RecordConfig) -> Result<(), RecorderError> {
+            let attempt = self.starts.fetch_add(1, Ordering::SeqCst) + 1;
+            // Only the attempts after the first wait at the gate.
+            if attempt > 1
+                && let Some((entered, release)) = &self.gate
+            {
+                entered.send(()).unwrap();
+                return match release.recv().unwrap() {
+                    true => self.inner.start(config),
+                    false => Err(RecorderError::NotReady("2x2".into())),
+                };
+            }
+            match self.answer {
+                Answer::NotReadyFor(n) if attempt <= n => {
+                    Err(RecorderError::NotReady("2x2".into()))
+                }
+                Answer::NeverReady => Err(RecorderError::NotReady("2x2".into())),
+                Answer::Refuse => Err(RecorderError::Backend("refused".into())),
+                Answer::NotReadyFor(_) => self.inner.start(config),
+            }
+        }
+
+        fn stop(&mut self) -> Result<crate::recorder::RecordingOutput, RecorderError> {
+            self.inner.stop()
+        }
+
+        fn is_recording(&self) -> bool {
+            self.inner.is_recording()
+        }
+
+        fn backend_name(&self) -> String {
+            "scripted".to_string()
+        }
+    }
+
+    /// The `CaptureProblems` the run published, flattened.
+    fn problems_published(
+        seen: &Arc<Mutex<Vec<ContractEvent>>>,
+    ) -> Vec<crate::recorder::CaptureProblem> {
+        capture_problems(seen)
+            .into_iter()
+            .flat_map(|event| match event {
+                ContractEvent::CaptureProblems { problems, .. } => problems,
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    fn waiting_notices(seen: &Arc<Mutex<Vec<ContractEvent>>>) -> usize {
+        problems_published(seen)
+            .iter()
+            .filter(|p| matches!(p, crate::recorder::CaptureProblem::WaitingForWindow { .. }))
+            .count()
+    }
+
+    fn stopped_events(seen: &Arc<Mutex<Vec<ContractEvent>>>) -> usize {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, ContractEvent::RecordingStopped { .. }))
+            .count()
+    }
+
+    fn toasts(told: &Arc<Mutex<Vec<SupervisorEvent>>>) -> Vec<String> {
+        told.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                SupervisorEvent::RecordingFailed(message) => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Drives a game to `Recording`, so the first start runs through the
+    /// state machine.
+    fn game_up(sup: &Arc<Supervisor>) {
+        sup.dispatch(present());
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::InProgress));
+        sup.dispatch(StateEvent::LiveClientUp);
+    }
+
+    fn waiting(sup: &Arc<Supervisor>) -> bool {
+        sup.waiting_start.lock().unwrap().is_some()
+    }
+
+    /// A window that is not ready is said once, with no toast and no stop, is
+    /// tried again once `RETRY_EVERY` has passed, and records from the first
+    /// attempt it is ready for.
+    #[test]
+    fn a_game_window_that_is_not_ready_is_waited_for_and_then_recorded() {
+        let (recorder, starts) = ScriptedRecorder::new(Answer::NotReadyFor(2));
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(waiting_notices(&seen), 1);
+        assert_eq!(problems_published(&seen).len(), 1, "nothing but the wait");
+        assert!(toasts(&told).is_empty());
+        assert_eq!(stopped_events(&seen), 0);
+        assert!(waiting(&sup));
+
+        // Not due yet.
+        sup.retry_waiting_start(Instant::now());
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+        // Due, and still not ready: nothing more is said.
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+        assert_eq!(waiting_notices(&seen), 1);
+        assert_eq!(problems_published(&seen).len(), 1);
+        assert!(toasts(&told).is_empty());
+
+        // Due and ready.
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY);
+        assert_eq!(starts.load(Ordering::SeqCst), 3);
+        assert!(!waiting(&sup));
+        assert!(sup.session.lock().unwrap().is_some());
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, ContractEvent::RecordingStarted { .. }))
+        );
+        assert!(toasts(&told).is_empty());
+
+        // A session is open now, so nothing is retried, and the game's end
+        // stops and stores it.
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY * 4);
+        assert_eq!(starts.load(Ordering::SeqCst), 3);
+        sup.stop_recording();
+        assert_eq!(sup.db.list_recordings().unwrap().len(), 1);
+    }
+
+    /// A game that ends with its window never ready is said once, as not
+    /// recorded, in place of the waiting notice, and is not a failed stop.
+    #[test]
+    fn a_game_that_ends_before_its_window_is_ready_is_told_once_as_not_recorded() {
+        let (recorder, starts) = ScriptedRecorder::new(Answer::NeverReady);
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::EndOfGame));
+
+        let problems = problems_published(&seen);
+        let [
+            crate::recorder::CaptureProblem::WaitingForWindow { .. },
+            crate::recorder::CaptureProblem::NotStarted { reason },
+        ] = problems.as_slice()
+        else {
+            panic!("{problems:?}")
+        };
+        assert!(reason.contains("never ready"), "{reason}");
+        assert!(reason.contains("2x2"), "{reason}");
+        let toasts = toasts(&told);
+        assert_eq!(toasts.len(), 1, "{toasts:?}");
+        assert!(toasts[0].contains("never ready"), "{}", toasts[0]);
+        assert!(toasts[0].contains("Windows build"), "{}", toasts[0]);
+        assert_eq!(stopped_events(&seen), 0, "nothing was recording to stop");
+        assert!(sup.db.list_recordings().unwrap().is_empty());
+        assert!(sup.status().last_finalized.is_none());
+        assert!(!waiting(&sup));
+
+        // The game is over: nothing is retried.
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY * 4);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+    }
+
+    /// The next game after one that never became ready says its own wait.
+    #[test]
+    fn a_second_game_after_one_that_never_became_ready_says_its_own_wait() {
+        let (recorder, _) = ScriptedRecorder::new(Answer::NeverReady);
+        let (sup, seen, _told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::EndOfGame));
+        assert_eq!(waiting_notices(&seen), 1);
+
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::InProgress));
+        sup.dispatch(StateEvent::LiveClientUp);
+        assert_eq!(waiting_notices(&seen), 2);
+        assert!(waiting(&sup));
+    }
+
+    /// A refusal that is not "not ready" is final: told as it always was, and
+    /// never started again.
+    #[test]
+    fn a_refused_start_is_not_retried() {
+        let (recorder, starts) = ScriptedRecorder::new(Answer::Refuse);
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+
+        let problems = problems_published(&seen);
+        assert!(
+            matches!(
+                problems.as_slice(),
+                [crate::recorder::CaptureProblem::NotStarted { .. }]
+            ),
+            "{problems:?}"
+        );
+        assert_eq!(toasts(&told).len(), 1);
+        assert!(!waiting(&sup));
+
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY * 4);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+    }
+
+    /// A not-ready answer that comes back after the game is over leaves
+    /// nothing behind: no wait, no notice.
+    #[test]
+    fn a_not_ready_answer_after_the_game_is_over_leaves_nothing_behind() {
+        let (recorder, _) = ScriptedRecorder::new(Answer::NeverReady);
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        sup.dispatch(present());
+        // Not `Recording`: the game ended before the attempt returned.
+        sup.start_recording();
+
+        assert!(!waiting(&sup));
+        assert_eq!(waiting_notices(&seen), 0);
+        assert!(toasts(&told).is_empty());
+        // And the next game's first wait is not swallowed by a stale entry.
+        sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::InProgress));
+        sup.dispatch(StateEvent::LiveClientUp);
+        assert_eq!(waiting_notices(&seen), 1);
+    }
+
+    /// An attempt that is still out when the game ends, and comes back either
+    /// not ready or ready: afterwards there is no session, no wait, no notice
+    /// after the game, and nothing recording.
+    fn an_attempt_out_when_the_game_ends(ready: bool) {
+        let (mut recorder, starts) = ScriptedRecorder::new(Answer::NeverReady);
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        recorder.gate = Some((entered_tx, release));
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        game_up(&sup);
+        assert_eq!(waiting_notices(&seen), 1);
+
+        std::thread::scope(|scope| {
+            let sup = &sup;
+            let retry = scope
+                .spawn(move || sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY));
+            entered.recv().unwrap();
+            // The attempt is inside `start`, holding the recorder. The game
+            // ends on another task, which waits for it.
+            let end = scope
+                .spawn(move || sup.dispatch(StateEvent::GameflowPhase(GameflowPhase::EndOfGame)));
+            while !matches!(
+                sup.machine.lock().unwrap().machine.state,
+                GameState::Finalizing | GameState::ClientRunning
+            ) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            release_tx.send(ready).unwrap();
+            retry.join().unwrap();
+            end.join().unwrap();
+        });
+
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+        assert!(sup.session.lock().unwrap().is_none());
+        assert!(!waiting(&sup));
+        assert!(!sup.recorder.lock().unwrap().is_recording());
+        // The one wait said while the game ran, and nothing about a wait
+        // after it.
+        assert_eq!(waiting_notices(&seen), 1);
+        assert!(
+            !toasts(&told)
+                .iter()
+                .any(|m| m.contains("could not be finished")),
+            "{:?}",
+            toasts(&told)
+        );
+        sup.retry_waiting_start(Instant::now() + start_retry::RETRY_EVERY * 4);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn an_attempt_out_when_the_game_ends_and_not_ready_leaves_nothing_behind() {
+        an_attempt_out_when_the_game_ends(false);
+    }
+
+    #[test]
+    fn an_attempt_out_when_the_game_ends_and_ready_is_stopped_with_the_game() {
+        an_attempt_out_when_the_game_ends(true);
     }
 
     /// The end-to-end shape of the live metadata path: polls arrive, the

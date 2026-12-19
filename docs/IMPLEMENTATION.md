@@ -1214,3 +1214,37 @@ Checked by: the gate.
 - [ ] Whether the controls show is a pure, tested function of those inputs and
       the time since the last activity; the component only feeds it.
       `docs/frontend.md` says so.
+
+## R4-06 A game window that is not ready at the start
+
+Two ranked games were not recorded on the owner's PC (Kage 0.1.0-alpha.23, AMD
+Radeon RX 9070 XT, `AMDh264Encoder`, 2026-12-19). The worker found the game
+window 2x2, sized the encoder from it, and the encoder refused every output type
+(`SetOutputType`, `0xC00D36B4`); the supervisor logged the failure and never
+tried again. The owner had the game minimised or alt-tabbed as it started.
+
+Decided: the owner treats the refusal as AMD-specific, and the fix does not
+depend on the vendor. A choice: the floor of 640x360 (the capture check's own
+window) and the retry every 5 s. Unknown: why League's window is 2x2 without
+being iconic, whether other encoders take 2x2, and League's smallest window.
+No figure here is a measurement.
+
+Read: `src-tauri/src/recorder/window.rs`,
+`src-tauri/src/recorder/own/win/session.rs`,
+`src-tauri/src/state_machine/supervisor.rs`, `docs/capture.md`.
+Checked by: the gate (the retry decision, the supervisor, the protocol and the
+window's wording), Windows CI (`session.rs`, `host.rs`, `own/win/mod.rs`,
+`tests/capture_worker.rs`), the owner's PC.
+
+- [x] A game window is ready to record only above a floor well above 2x2, which
+      the capture check's 640x360 window passes; `docs/capture.md` says where
+      the figure comes from.
+- [x] A start that fails because the window is not ready (no window with a real
+      size, below the floor, no first frame) is retried while the game is in
+      progress, every 5 s, and stops at game end. Any other start failure stays
+      final. The retry decision is a pure, tested function.
+- [x] The window says once that it is waiting for the game window; a late start
+      records from that point; a game that ends without its window ever being
+      ready is said once as not recorded.
+- [x] `docs/capture.md` and the stale comment on `start_recording` say how a
+      start that is not ready is handled.
