@@ -200,7 +200,7 @@ The other three kinds of source are mixed:
   not the helper that plays the sound.
 - **Every source gets the same clock decision, separately.** Each has its own
   `clock::Stamper`, so its own answer to the QPC question (below), and its own
-  `clock::Aligner`, so its own slips. A source's packets are on the video's
+  `clock::Aligner`, so its own slips, spread through each packet. A source's packets are on the video's
   timeline before they meet any other source's.
 - **The mix is `own::mix`, and it is pure.** Fixed 10 ms blocks on that
   timeline, summed, clamped to full scale, then quantised to i16 once. A block
@@ -215,7 +215,7 @@ The other three kinds of source are mixed:
   contains the game, so summing the game in too would play it twice; the
   game source feeds only its stem, `a:1` (`own::plan`).
 
-Every packet is placed by its QPC stamp, the clock the video's ticks are laid on, not by a sample count that drifts away from it, and each source is held there by its own single-frame slips. The sync is decided at capture, per source and per packet, in pure code with unit tests, rather than repaired in a mux afterwards. [measurement.md](measurement.md#62-the-capture-gate) has the drift measured over ten minutes. What stays unmeasured is the microphone's own drift and stamps; the log line each source writes at stop carries both.
+Every packet is placed by its QPC stamp, the clock the video's ticks are laid on, not by a sample count that drifts away from it, and each source is held there by its own slips, spread through each packet. The sync is decided at capture, per source and per packet, in pure code with unit tests, rather than repaired in a mux afterwards. [measurement.md](measurement.md#62-the-capture-gate) has the drift measured over ten minutes. What stays unmeasured is the microphone's own drift and stamps; the log line each source writes at stop carries both.
 
 ## Capture problems
 
@@ -260,20 +260,49 @@ its first packet**, and says which way it went:
   packet after a start) is placed from its arrival and does not get to
   decide: the first unflagged packet does.
 - **A real stamp puts the source on QPC**, the video's clock, and the aligner
-  holds it there by slipping single frames. One bad stamp
+  holds it there by slipping frames. One bad stamp
   later on costs that packet's placement, stamped from its arrival instead,
   and is counted, not the recording's clock.
-- **Slips are for drift, and only drift.** One frame per 10 ms packet holds
-  up to about 2000 ppm within half a millisecond, which is fifty times what a
-  sound card is off by, so audio more than 5 ms off its stamps is not drift.
-  The box showed process loopback losing 10 to 50 ms of samples with nothing flagged (−600 and −1546 ppm "drift" from one step each, while the microphone in the same recordings read a few ppm), and a reconnected game's new source starting 49 ms off the old one's line (−2446 ppm and 2354 slips). Walked back one frame per packet, those steps were counted as drift. So a packet
-  flagged as a discontinuity, and the first real stamp of a restarted source,
-  are placed exactly, as a source that joins late is; a step past 5 ms that
-  holds for three packets in a row (one stray stamp does not) is filled with
-  silence or cut at once and counted as a **jump**; and every hole the
-  aligner fills or cuts is left out of the raw figure, so `raw=` stays a
-  statement about two clocks. The stamps were already what the aligner
-  steered by; this only changes how fast it gets there.
+- **Slips are for drift, and only drift.** Each QPC packet steers by the mean
+  of its last 16 errors (how far the audio written stands from where the
+  packet's stamp puts it): one frame is dropped or written twice per 16
+  samples of that mean, at most one frame in 48 of a packet, and the frames
+  are spread through the packet, not written together. The tests hold a
+  device 10,000 ppm off in either direction with no jump, gap or overlap, and
+  the worst residual they leave is 86 samples (1.8 ms). The cap is about
+  20,800 ppm; nothing above 10,000 ppm is claimed, because none is tested.
+  Averaging is what lets a device whose stamps jitter be steered by its drift
+  and not chased packet by packet.
+  Audio more than 5 ms off its stamps is a step in them, not drift. A step of
+  5 to 50 ms, flagged or not, **waits half a second**
+  (`clock::STEP_HOLD_MS`), and is filled with silence or cut at once, and
+  counted as a **jump**, only if it is still there. One that comes back first
+  is counted as a step that came back, and nothing is written for it. Drift is
+  still corrected while a step waits, by the error less the step. Past 50 ms
+  nothing waits: the hole is filled or cut at once, as before.
+  Only the recorder's own re-anchors place a packet exactly (a restarted
+  source's first real stamp, the first packet after a hole in device time, a
+  reopened device), as a source that joins late is. WASAPI's
+  `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` does not: it is counted, and its
+  stamp is judged like any other.
+  The box showed process loopback losing 10 to 50 ms of samples with nothing flagged (−600 and −1546 ppm "drift" from one step each, while the microphone in the same recordings read a few ppm), and a reconnected game's new source starting 49 ms off the old one's line (−2446 ppm and 2354 slips): real steps, filled or cut after the wait and left out of the raw figure. It also showed a headset microphone about 2000 ppm slow, which one frame per 480-frame packet cannot hold, flagged about four times a second with stamps that stepped 5 to 7 ms off the sample count and came back: placing each flagged packet exactly turned that into thousands of gaps and cuts a game.
+  Waiting is safe because a packet is written only once the video has passed
+  its stamped end, so a lane up to 50 ms short of its stamps still ends ahead
+  of the mixer's watermark, 150 ms behind now: nothing is mixed as missing and
+  nothing dropped late, and a hold writes nothing while a packet is queued.
+- **What the figures mean.** `raw=` is the samples the device delivered
+  against the QPC span they arrived in, plus the holes the aligner filled and
+  less the frames it cut, carried across a re-anchor: it is the clock, not
+  what was done to the audio, and slips do not enter it. A packet waiting out a
+  step, or still being realigned, is not a sample. Slips count frames. The
+  residual is measured after the whole packet is placed against where its end
+  belongs, and includes packets that waited: a worst residual about the size
+  of the largest step that came back is expected and is not a fault. The
+  detailed stop line counts the steps past 5 ms that came back, how many began
+  at a flagged packet, and the longest; if the longest is close to 500 ms, the
+  wait is too short. Every endpoint's open line logs the engine's shared-mode
+  mix format (`GetMixFormat`), for example `16000 Hz, 1 channel(s)`. That is
+  the engine's format, not necessarily the hardware's rate.
 - **Otherwise the source goes to device time** for the rest of the recording
   (`clock::DeviceTimeline`): anchored once, at the first packet's arrival less
   its own length, and then stamped from the sample count. Nothing is slipped,
@@ -427,10 +456,10 @@ Those two are counted for this line (`stats::Cadence`); nothing counted them
 before. Then per source, from its aligner: the clock it ran on, the raw drift
 in ppm (QPC clock only: on the device clock the audio is stamped from its own
 sample count, so there is nothing to compare, and it is left out rather than
-printed as a meaningless number), slips (single frames dropped or repeated to
-hold it on QPC), gaps (holes filled with silence at once: over 50 ms, at a
-discontinuity, or a jump), `jumps=N` when there were any (holes or overlaps
-nothing flagged), holds (silence
+printed as a meaningless number), slips (frames dropped or repeated, spread through
+their packets, to hold it on QPC), gaps (holes filled with silence at once: over
+50 ms, at a re-anchor, or a step that held), `jumps=N` when there were any
+(steps that held half a second, flagged or not), holds (silence
 written because the source was quiet), and `ended early` for one whose capture
 died before the recording did. Then the samples the mix clipped, the file's
 size after the finalize, the **fragments** the file was closed with, and

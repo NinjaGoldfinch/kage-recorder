@@ -428,10 +428,10 @@ struct Stream {
     stamper: Stamper,
     /// Whether the clock line has been logged for this device.
     decided: bool,
-    /// The first packet from a device that replaced another is a
-    /// discontinuity, so the aligner places it by its stamp rather than
-    /// reading the gap before it as drift: the same mark
-    /// `AudioTracks::restart_game` puts on a restarted game.
+    /// The first packet from a device that replaced another is a re-anchor,
+    /// so the aligner places it by its stamp rather than reading the gap
+    /// before it as drift: the same mark `AudioTracks::restart_game` puts on
+    /// a restarted game.
     fresh: bool,
 }
 
@@ -737,7 +737,8 @@ fn pump(
             let packet = Packet {
                 hns,
                 frames: raw.frames,
-                discontinuity: raw.discontinuity || hole || std::mem::take(&mut stream.fresh),
+                discontinuity: raw.discontinuity,
+                reanchor: hole || std::mem::take(&mut stream.fresh),
                 estimated,
                 pcm: raw.pcm,
                 clock,

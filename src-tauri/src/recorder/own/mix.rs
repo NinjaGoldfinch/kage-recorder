@@ -346,10 +346,11 @@ impl TrackMix {
     /// Source `source` has been restarted on a new capture: a reconnected
     /// game's new process (#302). Its stamps start from wherever the new
     /// stream does, which is not where the old one left off, so its first
-    /// packet with a real stamp is marked a discontinuity and every track's
-    /// aligner re-anchors there, placing it exactly as a source that joins
-    /// late is placed, rather than slipping single frames towards it and
-    /// counting the step as drift (#313). A packet stamped from its arrival
+    /// packet with a real stamp is marked a re-anchor (not WASAPI's flag,
+    /// which the aligner does not place by) and every track's aligner
+    /// re-anchors there, placing it exactly as a source that joins late is
+    /// placed, rather than slipping towards it and counting the step as
+    /// drift (#313). A packet stamped from its arrival
     /// before that is placed by the usual rules; it is no anchor.
     pub fn restart(&mut self, source: usize) {
         if let Some(restarted) = self.restarted.get_mut(source) {
@@ -388,7 +389,7 @@ impl TrackMix {
             && !packet.estimated
         {
             *restarted = false;
-            packet.discontinuity = true;
+            packet.reanchor = true;
         }
         for (sums, mixdown) in self.sums.iter().zip(&mut self.mixdowns) {
             if let Some(lane) = sums.iter().position(|&s| s == source) {
@@ -671,6 +672,7 @@ mod tests {
             hns: ORIGIN + hns_of(frames_from_origin),
             frames,
             discontinuity: false,
+            reanchor: false,
             estimated: false,
             pcm: vec![value; frames as usize * 2],
             clock: AudioClock::Qpc,

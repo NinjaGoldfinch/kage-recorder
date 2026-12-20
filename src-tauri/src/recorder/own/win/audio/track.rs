@@ -624,6 +624,7 @@ fn log_source(input: &mut Input, feed: &Feed, padded: u64, late: u64, missing: u
     let s = &a.stats;
     let rate = a.rate();
     let ms = |samples: i64| clock::samples_to_ms(samples, rate);
+    let hold = clock::STEP_HOLD_MS;
     let clock_line = match a.clock() {
         AudioClock::Qpc => format!(
             "clock qpc: raw drift {} ({:.2} ms at the end, worst {:.2} ms); written residual worst \
@@ -666,8 +667,9 @@ fn log_source(input: &mut Input, feed: &Feed, padded: u64, late: u64, missing: u
     info!(
         "recorder",
         "own backend: {} audio {clock_line}; gaps {} ({:.1} ms), overlaps {} ({:.1} ms), of them \
-         {} unflagged jumps in the stamps ({:.1} ms), realigned at once and not counted as drift; \
-         held {} times ({:.1} ms); lead silence {:.1} ms, lead dropped {:.1} ms; padded {:.1} ms \
+         {} jumps in the stamps ({:.1} ms) that held {hold} ms, filled or cut then and not \
+         counted as drift; {} steps past 5 ms came back sooner, {} of them at a flagged packet, \
+         the longest {:.1} ms; held {} times ({:.1} ms); lead silence {:.1} ms, lead dropped {:.1} ms; padded {:.1} ms \
          at the end; {:.3} s written; in the mix, {:.1} ms late and dropped, {:.1} ms silent for \
          want of a packet; {source_line}",
         input.name,
@@ -677,6 +679,9 @@ fn log_source(input: &mut Input, feed: &Feed, padded: u64, late: u64, missing: u
         ms(s.overlap_samples as i64),
         s.jumps,
         ms(s.jump_samples as i64),
+        s.steps_returned,
+        s.steps_returned_flagged,
+        ms(s.step_longest as i64),
         s.holds,
         ms(s.held_samples as i64),
         ms(s.lead_silence as i64),

@@ -635,6 +635,34 @@ Windows CI, the owner's PC.
       names the device that opened or failed.
 - [ ] The owner has tried the checks in the pull request on their PC.
 
+## R2-12 A microphone clock off by more than the slips can hold
+
+On the owner's PC the JBL Quantum800 microphone runs about 2000 ppm slow
+against QPC, and its stamps step 5 to 7 ms off the sample count and come back
+about 2.4 times a second. The aligner answered each step with about 6 ms of
+silence and about 5 ms cut (thousands a game, audible), and rebaselining at
+each one reported about -8000 ppm for a clock that is near -2000.
+
+Read: `src-tauri/src/recorder/own/clock.rs`, `feed.rs`, `mix.rs`,
+`win/audio/endpoint.rs`, `docs/capture.md`. After: R2-11. Checked by: the gate,
+Windows CI, the owner's PC.
+
+- [x] A WASAPI discontinuity flag no longer places a packet by itself; the
+      recorder's own re-anchors still do.
+- [x] A step between 5 and 50 ms is filled or cut only once it has held half a
+      second.
+- [x] Drift is corrected while a step waits.
+- [x] Slips steer by a 16-packet average of the error, are spread through the
+      packet, and hold a device 10,000 ppm off without a jump (the tests'
+      worst residual is 86 samples, 1.8 ms).
+- [x] The raw drift is the device's clock: -2000 ppm on sources fitted to the
+      owner's log.
+- [x] The stop line counts the steps that came back, how many began at a
+      flagged packet, and the longest; the open line names the engine's mix
+      format; `docs/capture.md` says what the corrector holds and what the
+      figures mean.
+- [ ] The owner has tried the checks in the pull request on their PC.
+
 ---
 
 # K1: cloud upload

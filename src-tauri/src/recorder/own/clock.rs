@@ -17,8 +17,8 @@
 //!
 //! [`Aligner`] measures the gap between those clocks (the *raw* drift, what a
 //! pipeline that trusted the sample count would put in the file) and, in
-//! [`AudioClock::Qpc`] mode, corrects it by slipping single frames so the
-//! audio stays on the video's clock. [`AudioClock::Device`] is the fallback
+//! [`AudioClock::Qpc`] mode, corrects it by slipping frames, spread through
+//! each packet, so the audio stays on the video's clock. [`AudioClock::Device`] is the fallback
 //! for a source whose packets carry no usable QPC stamp: process loopback had
 //! never been shown to, so the capture checks its first packet with
 //! [`check_stamp`] before choosing. In that mode [`DeviceTimeline`] stamps the
@@ -81,14 +81,15 @@ pub fn samples_at(rel_hns: i64, rate: u32) -> i64 {
 /// Whose clock the audio's timestamps follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioClock {
-    /// Placed on QPC, the video's clock, by slipping single frames. What the
-    /// shipping pipeline has to do in some form, and the default.
+    /// Placed on QPC, the video's clock, by slipping frames spread through
+    /// each packet. What the shipping pipeline has to do in some form, and the
+    /// default.
     Qpc,
     /// The device's sample count, uncorrected. Aligned once at the start and
     /// then trusted, so the file's end offset is the raw drift itself.
     ///
-    /// The fallback for a source whose packets carry no QPC stamp (#237):
-    /// no frame is slipped, so a caller that stamps packets from the sample
+    /// The fallback for a source whose packets carry no QPC stamp: no frame is
+    /// slipped, so a caller that stamps packets from the sample
     /// count ([`DeviceTimeline`]) gets them appended back to back. Only a
     /// hole or an overlap wider than 50 ms moves the audio, because that is a
     /// stream that stopped delivering, not drift. The raw-drift figures are
@@ -105,21 +106,71 @@ impl AudioClock {
     }
 }
 
+/// What a packet's arrival says about its stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Nothing special: its stamp is trusted to within drift and jitter.
+    Plain,
+    /// WASAPI flagged it `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`. The engine
+    /// glitches this way on some devices several times a second, and the
+    /// stamps afterwards are as good as before, so it is counted and nothing
+    /// else: a step in the stamps is judged like any other.
+    Flagged,
+    /// The recorder re-anchored the source here: it restarted on a new
+    /// process, began again after a hole in device time, or was reopened. The
+    /// stream's stamps begin wherever it began, so the packet is placed
+    /// exactly where its stamp says and the step is not drift.
+    Reanchor,
+}
+
 /// What to do with one packet before appending it.
 ///
-/// Applied in order: write `silence` zero frames, then the packet's frame at
-/// index `skip` repeated `repeat` times, then the packet from `skip` onwards.
+/// Applied in order: write `silence` zero frames, then the packet from `skip`
+/// onwards with `drop` of its frames left out or `double` of them written
+/// twice. The slips are spread through the kept part of the packet, so the
+/// step in the audio is a frame at a time and not a click in one place:
+/// slip `k` of `n` sits at `skip + (2k+1) * kept / (2n)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Placement {
     pub silence: u64,
-    pub repeat: u32,
+    pub double: u32,
+    pub drop: u32,
     pub skip: u32,
 }
 
 impl Placement {
     /// How many frames this placement appends for a packet of `frames`.
     pub fn appended(&self, frames: u32) -> u64 {
-        self.silence + u64::from(self.repeat) + u64::from(frames.saturating_sub(self.skip))
+        let kept = u64::from(frames.saturating_sub(self.skip));
+        (self.silence + kept + u64::from(self.double)).saturating_sub(u64::from(self.drop))
+    }
+
+    /// The indices of the packet's frames in write order: from `skip`, with
+    /// the dropped ones missing and the doubled ones twice.
+    pub fn frames(&self, frames: u32) -> impl Iterator<Item = u32> {
+        let skip = self.skip.min(frames);
+        let kept = frames - skip;
+        let n = if self.drop > 0 {
+            self.drop
+        } else {
+            self.double
+        };
+        let slips: Vec<u32> = (0..n)
+            .map(|k| skip + (u64::from(2 * k + 1) * u64::from(kept) / (2 * u64::from(n))) as u32)
+            .collect();
+        let mut out = Vec::with_capacity(kept as usize + self.double as usize);
+        let mut next = slips.iter().copied().peekable();
+        for i in skip..frames {
+            if next.peek() == Some(&i) {
+                next.next();
+                if self.drop > 0 {
+                    continue;
+                }
+                out.push(i);
+            }
+            out.push(i);
+        }
+        out.into_iter()
     }
 }
 
@@ -128,41 +179,53 @@ impl Placement {
 pub struct AlignStats {
     pub packets: u64,
     pub received: u64,
-    /// Packets WASAPI flagged `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`: a
-    /// glitch in the engine, and a jump in the sample count that is not
-    /// drift. The raw drift is re-anchored across each one.
+    /// Packets WASAPI flagged `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`, or
+    /// that the recorder re-anchored ([`Mark`]).
     pub discontinuities: u64,
-    /// The device clock minus QPC since the first packet, in samples:
+    /// The device clock minus QPC since the reference packet, in samples:
     /// positive means the device delivered more samples than the elapsed
-    /// time accounts for. This is the drift a pipeline would carry if it
-    /// timestamped by sample count.
+    /// time accounts for. It is the samples received against the QPC span,
+    /// plus the holes filled and less the frames cut, so it is the clock and
+    /// not what the aligner did to the audio; it carries across a re-anchor
+    /// and is left unchanged while a step waits. This is the drift a pipeline
+    /// would carry if it timestamped by sample count.
     pub raw_drift_last: i64,
     pub raw_drift_worst: i64,
     /// QPC time of the first packet counted, relative to the video origin.
     pub first_rel: Option<i64>,
     /// QPC time of the last packet counted, relative to the video origin.
     pub last_rel: i64,
-    /// Audio already written minus where the packet belongs, sampled after
-    /// the placement: the A/V misalignment the file actually carries, at
-    /// packet granularity.
+    /// Audio already written, after the whole packet is placed, minus where
+    /// the packet's end belongs: the A/V misalignment the file carries at
+    /// packet granularity. A step that is waiting out [`STEP_HOLD_MS`] is
+    /// measured against its own stamp, so the worst residual is about the
+    /// size of the largest step that came back, and that is expected.
     pub residual_last: i64,
     pub residual_worst: i64,
+    /// Frames dropped and frames written twice to keep the audio on QPC.
     pub slips_dropped: u64,
     pub slips_repeated: u64,
     /// Holes filled with silence at once rather than slipped: wider than the
-    /// gap threshold, at a discontinuity, or a jump ([`AlignStats::jumps`]).
+    /// gap threshold, at a re-anchor, or a step that held ([`AlignStats::jumps`]).
     pub gaps: u64,
     pub gap_samples: u64,
     /// Overlaps dropped at once, on the same terms.
     pub overlaps: u64,
     pub overlap_samples: u64,
-    /// Of those gaps and overlaps, the ones nothing flagged, and how far the
-    /// stamps had moved: they left the sample count by more than the step
-    /// threshold and stayed there (#297). A process-loopback stream can lose
-    /// samples without `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`, and that is
+    /// Of those gaps and overlaps, the steps: the stamps left the sample
+    /// count by more than the step threshold and stayed there for
+    /// [`STEP_HOLD_MS`], flagged or not, and how far they had moved. A
+    /// process-loopback stream can lose samples without a flag, and that is
     /// a hole, not drift.
     pub jumps: u64,
     pub jump_samples: u64,
+    /// Steps past the step threshold that came back before they held, how many
+    /// of them began at a packet WASAPI flagged, and the longest of them in
+    /// frames. A device whose stamps step off the sample count and return
+    /// shows here and nowhere else.
+    pub steps_returned: u64,
+    pub steps_returned_flagged: u64,
+    pub step_longest: u64,
     /// Samples discarded because they were captured before the video began.
     pub lead_dropped: u64,
     /// Silence written at the start because audio began after the video.
@@ -174,35 +237,57 @@ pub struct AlignStats {
     pub held_samples: u64,
 }
 
+/// How long a step in the stamps must hold before it is filled or cut, in
+/// milliseconds.
+pub const STEP_HOLD_MS: u32 = 500;
+
+/// Packets the steering error is averaged over.
+const STEER_PACKETS: usize = 16;
+
+/// One frame is slipped per this many samples of mean steering error.
+const SLIP_GAIN: u64 = 16;
+
+/// A packet slips at most one frame in this many, about 20,800 ppm.
+const SLIP_EVERY: u32 = 48;
+
 /// Places audio packets on the video's timeline and measures the clocks.
 pub struct Aligner {
     rate: u32,
     clock: AudioClock,
     /// Samples appended to the file so far.
     written: u64,
-    /// Offset subtracted from the raw drift so it reads zero at the first
-    /// packet and carries across discontinuities without jumping.
-    raw_baseline: i64,
-    /// Samples received since the first counted packet.
+    /// Samples received since the reference packet, and where it was placed.
     received_since_first: i64,
     first_position: Option<i64>,
+    /// Silence filled in, less frames cut, at packets after the reference:
+    /// the part of the sample count's offset from the stamps that the
+    /// aligner answered, which is not the clock.
+    holes: i64,
+    /// The raw drift when the reference last moved, and whether a re-anchor
+    /// is waiting for its first settled packet to move it.
+    carried: i64,
+    rebase: bool,
     /// Place packets exactly where their stamps say, with silence or a cut,
-    /// until one lands within the slip threshold: set by a discontinuity (a
-    /// glitch, a device-time re-anchor, or a source restarted on a new
-    /// process) and by a confirmed jump.
+    /// until one lands within the slip threshold: set by a re-anchor and by a
+    /// step that held.
     realign: bool,
-    /// Consecutive packets more than the step threshold off the line, all on
-    /// one side, and which side: `true` for audio short of its stamps.
-    off_line: u32,
+    /// The steering errors of the last packets, their running sum, and where
+    /// the next goes.
+    errors: [i64; STEER_PACKETS],
+    next_error: usize,
+    error_count: usize,
+    error_sum: i64,
+    /// A step more than the step threshold off the line is waiting to see
+    /// whether it holds: the frames of the packets that waited, which side
+    /// (`true` for audio short of its stamps), the steering error when it
+    /// began and whether it began at a flagged packet.
+    waiting: bool,
+    off_frames: u64,
     off_short: bool,
+    off_step: i64,
+    off_flagged: bool,
     pub stats: AlignStats,
 }
-
-/// How many packets in a row must sit more than the step threshold off the
-/// line before it is a jump. One stamp taken from a packet's arrival can be
-/// that far out on its own and the next back on the line; a stream that lost
-/// samples stays out.
-const JUMP_PACKETS: u32 = 3;
 
 impl Aligner {
     pub fn new(rate: u32, clock: AudioClock) -> Self {
@@ -210,12 +295,21 @@ impl Aligner {
             rate,
             clock,
             written: 0,
-            raw_baseline: 0,
             received_since_first: 0,
             first_position: None,
+            holes: 0,
+            carried: 0,
+            rebase: false,
             realign: false,
-            off_line: 0,
+            errors: [0; STEER_PACKETS],
+            next_error: 0,
+            error_count: 0,
+            error_sum: 0,
+            waiting: false,
+            off_frames: 0,
             off_short: false,
+            off_step: 0,
+            off_flagged: false,
             stats: AlignStats::default(),
         }
     }
@@ -228,38 +322,99 @@ impl Aligner {
         self.written
     }
 
-    /// Half a millisecond. A misalignment below this is left alone; above it
-    /// one frame is slipped per packet, which at 10 ms packets corrects up to
-    /// about 2000 ppm, some fifty times what a sound card is expected to be off
-    /// by.
+    /// Half a millisecond. A misalignment under this ends a realignment: the
+    /// audio is on its stamps and drift takes it from there.
     fn slip_threshold(&self) -> i64 {
         i64::from(self.rate / 2000).max(1)
     }
 
     /// 50 ms. Past this the stream has a hole or an overlap, not drift, and
-    /// slipping one frame per packet would take seconds to close it.
+    /// slipping would take seconds to close it, so it is filled or cut at
+    /// once.
     fn gap_threshold(&self) -> i64 {
         i64::from(self.rate / 20).max(1)
     }
 
-    /// 5 ms. Slips hold real drift within the slip threshold, up to about
-    /// 2000 ppm, so audio this far off the line for [`JUMP_PACKETS`] packets
-    /// in a row is not drift: the stream jumped (#297). It is realigned at
-    /// once, like a gap, instead of by the 240 single-frame slips even a 5 ms
-    /// step would take, with the audio off by it for seconds meanwhile.
+    /// 5 ms. Slips hold real drift, at least 10,000 ppm of it, under this, so
+    /// audio further off than this is a step in the stamps. A step waits
+    /// [`STEP_HOLD_MS`] and is filled or cut only if it holds, because a
+    /// device's stamps can step off the sample count and come back.
     fn step_threshold(&self) -> i64 {
         i64::from(self.rate / 200).max(1)
+    }
+
+    /// How many frames a step waits, at the device rate.
+    fn step_hold(&self) -> u64 {
+        u64::from(self.rate) * u64::from(STEP_HOLD_MS) / 1000
+    }
+
+    fn clear_errors(&mut self) {
+        self.errors = [0; STEER_PACKETS];
+        self.next_error = 0;
+        self.error_count = 0;
+        self.error_sum = 0;
+    }
+
+    fn push_error(&mut self, e: i64) {
+        self.error_sum += e - self.errors[self.next_error];
+        self.errors[self.next_error] = e;
+        self.next_error = (self.next_error + 1) % STEER_PACKETS;
+        self.error_count = (self.error_count + 1).min(STEER_PACKETS);
+    }
+
+    /// The mean steering error of the packets in the ring.
+    fn mean_error(&self) -> i64 {
+        if self.error_count == 0 {
+            0
+        } else {
+            self.error_sum / self.error_count as i64
+        }
+    }
+
+    /// Ends an open wait because the step came back.
+    fn return_step(&mut self, frames: u32) {
+        self.stats.steps_returned += 1;
+        self.stats.steps_returned_flagged += u64::from(self.off_flagged);
+        self.stats.step_longest = self
+            .stats
+            .step_longest
+            .max(self.off_frames + u64::from(frames));
+        self.waiting = false;
+    }
+
+    /// Fills or cuts `error` frames at once: the audio is written before
+    /// (positive) or short of (negative) where the packet belongs.
+    fn move_at_once(&mut self, error: i64, frames: u32, placement: &mut Placement, counted: bool) {
+        if error < 0 {
+            placement.silence = error.unsigned_abs();
+            self.stats.gaps += 1;
+            self.stats.gap_samples += placement.silence;
+            if counted {
+                self.holes += error.abs();
+            }
+        } else {
+            placement.skip = error.min(i64::from(frames)) as u32;
+            self.stats.overlaps += 1;
+            self.stats.overlap_samples += u64::from(placement.skip);
+            if counted {
+                self.holes -= i64::from(placement.skip);
+            }
+        }
+        // Whatever was measured before is from where the audio was.
+        self.waiting = false;
+        self.clear_errors();
     }
 
     /// Decide where a packet of `frames` goes. `rel_hns` is the QPC time of
     /// its first frame relative to the video origin (tick 0), which can be
     /// negative for audio captured before the first video frame.
     ///
-    /// `discontinuity` re-anchors: the packet is placed exactly where its
-    /// stamp says, whatever the distance, as a source that joins late is,
-    /// and the step is not counted as drift. A source restarted on a new
-    /// process needs that as much as a flagged glitch does (#313).
-    pub fn place(&mut self, frames: u32, rel_hns: i64, discontinuity: bool) -> Placement {
+    /// A [`Mark::Reanchor`] packet is placed exactly where its stamp says,
+    /// whatever the distance, as a source that joins late is, and the step is
+    /// not counted as drift. Any other packet within the gap threshold is
+    /// steered onto its stamp by slips, and a step of more than the step
+    /// threshold waits to see whether it holds.
+    pub fn place(&mut self, frames: u32, rel_hns: i64, mark: Mark) -> Placement {
         let position = samples_at(rel_hns, self.rate);
         let end = position + i64::from(frames);
 
@@ -272,13 +427,10 @@ impl Aligner {
             };
         }
 
-        let offset = self.count(frames, position, rel_hns, discontinuity);
+        let offset = self.count(frames, position, rel_hns, mark);
+        let referenced = offset.is_some();
 
         let mut placement = Placement::default();
-        // Whether this packet is a raw-drift sample, and whether the baseline
-        // moves under it so the figure carries on from where it was.
-        let mut sample = true;
-        let mut rebaseline = discontinuity;
         if self.written == 0 && self.stats.lead_silence == 0 {
             // The first packet that reaches the file lines up with the origin
             // exactly, in either mode: drop what came before tick 0, or pad
@@ -293,62 +445,58 @@ impl Aligner {
         } else {
             // Holes and overlaps are handled in either mode: past the gap
             // threshold the stream stopped delivering or restarted, which is
-            // not drift. Jumps and slips below it are the QPC mode's alone.
+            // not drift. Steps and slips below it are the QPC mode's alone.
             let error = self.written as i64 - position;
             let qpc = self.clock == AudioClock::Qpc;
-            if discontinuity {
+            if mark == Mark::Reanchor {
                 self.realign = true;
+                self.rebase = true;
             }
-            let mut jump = false;
-            if error.abs() <= self.step_threshold() || error.abs() > self.gap_threshold() {
-                self.off_line = 0;
-            } else if qpc && !self.realign {
-                let short = error < 0;
-                if self.off_short != short {
-                    self.off_line = 0;
-                    self.off_short = short;
-                }
-                self.off_line += 1;
-                if self.off_line >= JUMP_PACKETS {
-                    self.off_line = 0;
-                    self.realign = true;
-                    jump = true;
+            let abs = error.abs();
+            if abs > self.gap_threshold() || (self.realign && abs > self.slip_threshold()) {
+                self.move_at_once(error, frames, &mut placement, referenced);
+            } else if qpc {
+                let steer = if abs > self.step_threshold() {
+                    let short = error < 0;
+                    if self.waiting && self.off_short != short {
+                        self.return_step(frames);
+                    }
+                    if self.waiting {
+                        self.off_frames += u64::from(frames);
+                    } else {
+                        self.waiting = true;
+                        self.off_short = short;
+                        self.off_step = error - self.mean_error();
+                        self.off_flagged = mark == Mark::Flagged;
+                        self.off_frames = 0;
+                    }
+                    if self.off_frames >= self.step_hold() {
+                        self.realign = true;
+                        self.stats.jumps += 1;
+                        self.stats.jump_samples += error.unsigned_abs();
+                        self.move_at_once(error, frames, &mut placement, referenced);
+                        None
+                    } else {
+                        // A waiting packet steers by the drift alone: the step
+                        // is not yet known to be one.
+                        Some(error - self.off_step)
+                    }
                 } else {
-                    // Drift or a jump, and not yet known which: left out of
-                    // the raw figure until it is.
-                    sample = false;
+                    if self.waiting {
+                        self.return_step(frames);
+                    }
+                    Some(error)
+                };
+                if let Some(e) = steer {
+                    self.steer(e, frames, &mut placement);
                 }
-            }
-            let exact = self.realign && error.abs() > self.slip_threshold();
-            if error < -self.gap_threshold() || (exact && error < 0) {
-                placement.silence = (-error) as u64;
-                self.stats.gaps += 1;
-                self.stats.gap_samples += placement.silence;
-                rebaseline = true;
-            } else if error > self.gap_threshold() || (exact && error > 0) {
-                placement.skip = error.min(i64::from(frames)) as u32;
-                self.stats.overlaps += 1;
-                self.stats.overlap_samples += u64::from(placement.skip);
-                rebaseline = true;
-            } else if qpc && error > self.slip_threshold() && frames > 1 {
-                placement.skip = 1;
-                self.stats.slips_dropped += 1;
-            } else if qpc && error < -self.slip_threshold() && frames > 0 {
-                placement.repeat = 1;
-                self.stats.slips_repeated += 1;
-            }
-            if jump {
-                self.stats.jumps += 1;
-                self.stats.jump_samples += error.unsigned_abs();
             }
         }
 
-        // The residual is measured where this packet's first kept frame lands
-        // against where it belongs, which is the misalignment a viewer would
-        // see at that moment.
-        let landed = self.written as i64 + placement.silence as i64 + i64::from(placement.repeat);
-        let belongs = position + i64::from(placement.skip);
-        let residual = landed - belongs;
+        // The residual is where the audio stands after the whole packet
+        // against where the packet's end belongs, which is the misalignment a
+        // viewer would see at that moment.
+        let residual = (self.written + placement.appended(frames)) as i64 - end;
         self.stats.residual_last = residual;
         if residual.abs() > self.stats.residual_worst.abs() {
             self.stats.residual_worst = residual;
@@ -359,26 +507,41 @@ impl Aligner {
         }
 
         if let Some(offset) = offset {
-            self.record_raw(offset, sample, rebaseline);
+            self.record_raw(offset, position, frames);
         }
         self.written += placement.appended(frames);
         placement
     }
 
+    /// Slips frames to bring the audio onto its stamps: one per
+    /// [`SLIP_GAIN`] samples of the mean of the last [`STEER_PACKETS`]
+    /// steering errors, at most one frame in [`SLIP_EVERY`] of the packet,
+    /// spread through it. Averaging is what keeps a device's jittery stamps
+    /// from being chased and still lets the slips follow the drift.
+    fn steer(&mut self, e: i64, frames: u32, placement: &mut Placement) {
+        self.push_error(e);
+        let kept = frames.saturating_sub(placement.skip);
+        let cap = (kept / SLIP_EVERY).max(1);
+        let n = (self.error_sum.unsigned_abs() / (STEER_PACKETS as u64 * SLIP_GAIN))
+            .min(u64::from(cap)) as u32;
+        if self.error_sum > 0 {
+            let n = n.min(kept.saturating_sub(1));
+            placement.drop = n;
+            self.stats.slips_dropped += u64::from(n);
+        } else if self.error_sum < 0 && kept > 0 {
+            placement.double = n;
+            self.stats.slips_repeated += u64::from(n);
+        }
+    }
+
     /// Counts a packet in, and returns the device clock against QPC at it:
     /// the samples received before it less how far its stamp has moved since
-    /// the first packet, in samples. `None` for the first, the reference.
-    fn count(
-        &mut self,
-        frames: u32,
-        position: i64,
-        rel_hns: i64,
-        discontinuity: bool,
-    ) -> Option<i64> {
+    /// the reference, in samples. `None` for the first, the reference.
+    fn count(&mut self, frames: u32, position: i64, rel_hns: i64, mark: Mark) -> Option<i64> {
         self.stats.packets += 1;
         self.stats.received += u64::from(frames);
         self.stats.last_rel = rel_hns;
-        if discontinuity {
+        if mark != Mark::Plain {
             self.stats.discontinuities += 1;
         }
 
@@ -394,18 +557,27 @@ impl Aligner {
         Some(offset)
     }
 
-    /// Records the raw drift at a packet. One the aligner filled or cut a
-    /// hole for, flagged or not, is a jump in the sample count and not drift:
-    /// the baseline moves so the raw figure carries on from where it was, and
-    /// the stop line's ppm stays a statement about two clocks (#297, #313).
-    fn record_raw(&mut self, offset: i64, sample: bool, rebaseline: bool) {
-        if rebaseline {
-            self.raw_baseline = offset - self.stats.raw_drift_last;
-        }
-        if !sample {
+    /// Records the raw drift at a packet: the reference's carried figure, the
+    /// samples received against the stamps' span, and the holes the aligner
+    /// filled or cut, which are in the stamps and not the clock. Only a
+    /// settled packet is a sample: one waiting out a step, or still being
+    /// realigned, says nothing yet about the clock. A re-anchor is the one
+    /// place the reference moves: at its first settled packet the figure so
+    /// far is carried and the count begins again, so a new stream's offset is
+    /// never drift.
+    fn record_raw(&mut self, offset: i64, position: i64, frames: u32) {
+        if self.waiting || self.realign {
             return;
         }
-        let drift = offset - self.raw_baseline;
+        if self.rebase {
+            self.rebase = false;
+            self.carried = self.stats.raw_drift_last;
+            self.first_position = Some(position);
+            self.received_since_first = i64::from(frames);
+            self.holes = 0;
+            return;
+        }
+        let drift = self.carried + offset + self.holes;
         self.stats.raw_drift_last = drift;
         if drift.abs() > self.stats.raw_drift_worst.abs() {
             self.stats.raw_drift_worst = drift;
@@ -446,8 +618,12 @@ impl Aligner {
             self.stats.lead_silence = silence;
         }
         self.written = target;
+        if self.first_position.is_some() {
+            self.holes += silence as i64;
+        }
         // Whatever was off the line was measured from where the audio was.
-        self.off_line = 0;
+        self.waiting = false;
+        self.clear_errors();
         self.stats.holds += 1;
         self.stats.held_samples += silence;
         silence
@@ -755,6 +931,11 @@ mod tests {
         samples * HNS_PER_SECOND / i64::from(RATE)
     }
 
+    /// What a device-time timeline's hole is to the aligner.
+    fn mark(hole: bool) -> Mark {
+        if hole { Mark::Reanchor } else { Mark::Plain }
+    }
+
     #[test]
     fn ticks_land_on_an_exact_grid() {
         assert_eq!(tick_time(0, 60), 0);
@@ -780,7 +961,7 @@ mod tests {
     fn a_perfect_clock_has_no_drift_and_no_corrections() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
         for i in 0..60_000i64 {
-            let p = a.place(PACKET, hns_of(i * i64::from(PACKET)), false);
+            let p = a.place(PACKET, hns_of(i * i64::from(PACKET)), Mark::Plain);
             assert_eq!(p, Placement::default(), "packet {i}");
         }
         assert_eq!(a.stats.raw_drift_worst, 0);
@@ -799,7 +980,7 @@ mod tests {
             // QPC time at which the device had produced that many samples.
             let rel = (device_samples as f64 / (1.0 + 50e-6) * HNS_PER_SECOND as f64
                 / f64::from(RATE)) as i64;
-            a.place(PACKET, rel, false);
+            a.place(PACKET, rel, Mark::Plain);
         }
         a
     }
@@ -845,7 +1026,7 @@ mod tests {
             let device_samples = i * i64::from(PACKET);
             let rel = (device_samples as f64 / (1.0 - 50e-6) * HNS_PER_SECOND as f64
                 / f64::from(RATE)) as i64;
-            a.place(PACKET, rel, false);
+            a.place(PACKET, rel, Mark::Plain);
         }
         assert!(a.stats.slips_repeated > 1_000);
         assert!(a.stats.residual_worst.abs() <= 25);
@@ -856,15 +1037,15 @@ mod tests {
     fn audio_before_the_origin_is_dropped_and_after_it_is_padded() {
         let mut early = Aligner::new(RATE, AudioClock::Qpc);
         // Entirely before tick 0.
-        assert_eq!(early.place(PACKET, hns_of(-1000), false).skip, PACKET);
+        assert_eq!(early.place(PACKET, hns_of(-1000), Mark::Plain).skip, PACKET);
         // Straddling it: the 100 samples before 0 go.
-        let p = early.place(PACKET, hns_of(-100), false);
+        let p = early.place(PACKET, hns_of(-100), Mark::Plain);
         assert_eq!(p.skip, 100);
         assert_eq!(early.written(), 380);
         assert_eq!(early.stats.residual_last, 0);
 
         let mut late = Aligner::new(RATE, AudioClock::Device);
-        let p = late.place(PACKET, hns_of(2_400), false);
+        let p = late.place(PACKET, hns_of(2_400), Mark::Plain);
         assert_eq!(p.silence, 2_400);
         assert_eq!(late.written(), 2_880);
         assert_eq!(late.stats.residual_last, 0);
@@ -873,24 +1054,27 @@ mod tests {
     #[test]
     fn a_hole_is_filled_with_silence_and_not_counted_as_drift() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
-        a.place(PACKET, 0, false);
+        a.place(PACKET, 0, Mark::Plain);
         // 200 ms go missing, and the engine says so.
-        let p = a.place(PACKET, hns_of(480 + 9_600), true);
+        let p = a.place(PACKET, hns_of(480 + 9_600), Mark::Flagged);
         assert_eq!(p.silence, 9_600);
         assert_eq!(a.stats.gaps, 1);
         assert_eq!(a.stats.discontinuities, 1);
         assert_eq!(a.stats.raw_drift_last, 0);
-        let p = a.place(PACKET, hns_of(480 + 9_600 + 480), false);
+        let p = a.place(PACKET, hns_of(480 + 9_600 + 480), Mark::Plain);
         assert_eq!(p, Placement::default());
     }
 
     #[test]
     fn an_unflagged_hole_past_the_gap_threshold_is_not_counted_as_drift_either() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
-        a.place(PACKET, 0, false);
+        a.place(PACKET, 0, Mark::Plain);
         // 200 ms go missing and nothing says so: a hole all the same.
-        assert_eq!(a.place(PACKET, hns_of(480 + 9_600), false).silence, 9_600);
-        a.place(PACKET, hns_of(480 + 9_600 + 480), false);
+        assert_eq!(
+            a.place(PACKET, hns_of(480 + 9_600), Mark::Plain).silence,
+            9_600
+        );
+        a.place(PACKET, hns_of(480 + 9_600 + 480), Mark::Plain);
         assert_eq!(
             (
                 a.stats.gaps,
@@ -901,12 +1085,11 @@ mod tests {
         );
     }
 
-    /// #313: the game's source restarted on a new process mid-recording. The
-    /// new stream's stamps begin wherever it began, not where the old one
-    /// would have gone on to, and the first packet with a real stamp is
-    /// flagged. Before, an offset under the gap threshold was walked there by
-    /// single-frame slips and counted as drift: -2446 ppm and 2354 slips on
-    /// the box. Now it is placed exactly, as a source that joins late is.
+    /// The game's source restarted on a new process mid-recording. The new
+    /// stream's stamps begin wherever it began, not where the old one would
+    /// have gone on to, and the first packet with a real stamp is a re-anchor.
+    /// An offset under the gap threshold is placed exactly, as a source that
+    /// joins late is, and is not walked there by slips and counted as drift.
     #[test]
     fn a_restarted_source_is_reanchored_not_slipped() {
         // 30 ms after where the old stream would have been, 30 ms before it
@@ -915,11 +1098,12 @@ mod tests {
         for offset in [1_440i64, -1_440, 300, 10, 4 * i64::from(RATE)] {
             let mut a = Aligner::new(RATE, AudioClock::Qpc);
             for i in 0..1_000i64 {
-                a.place(PACKET, hns_of(i * 480), false);
+                a.place(PACKET, hns_of(i * 480), Mark::Plain);
             }
             let restart = 1_000 * 480 + offset;
             for i in 0..3_000i64 {
-                a.place(PACKET, hns_of(restart + i * 480), i == 0);
+                let mark = if i == 0 { Mark::Reanchor } else { Mark::Plain };
+                a.place(PACKET, hns_of(restart + i * 480), mark);
             }
             let s = &a.stats;
             assert_eq!(s.slips_dropped + s.slips_repeated, 0, "{offset}: {s:?}");
@@ -947,11 +1131,11 @@ mod tests {
     fn a_restart_after_a_hold_lands_where_its_stamp_says() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
         for i in 0..100i64 {
-            a.place(PACKET, hns_of(i * 480), false);
+            a.place(PACKET, hns_of(i * 480), Mark::Plain);
         }
         a.hold(hns_of(48_000 + 4 * 48_000));
         let restart = 48_000 + 4 * 48_000 + 960;
-        let p = a.place(PACKET, hns_of(restart), true);
+        let p = a.place(PACKET, hns_of(restart), Mark::Reanchor);
         assert_eq!(
             p,
             Placement {
@@ -961,7 +1145,7 @@ mod tests {
         );
         for i in 1..500i64 {
             assert_eq!(
-                a.place(PACKET, hns_of(restart + i * 480), false),
+                a.place(PACKET, hns_of(restart + i * 480), Mark::Plain),
                 Placement::default()
             );
         }
@@ -969,68 +1153,79 @@ mod tests {
         assert_eq!(a.stats.raw_drift_worst, 0);
     }
 
-    /// #297: the stamps step 10.9 ms past the sample count with nothing
-    /// flagged and stay there: samples went missing. It used to be closed by
-    /// 499 single-frame repeats over five seconds, and read as -600 ppm.
+    /// The stamps step 10.9 ms past the sample count with nothing flagged and
+    /// stay there: samples went missing. It waits half a second (50 packets)
+    /// to be sure it is not a step that comes back, and is then filled at
+    /// once: no slips on the way, because the drift is nil, and not drift.
     #[test]
-    fn an_unflagged_jump_is_filled_at_once_and_not_counted_as_drift() {
+    fn an_unflagged_jump_is_filled_at_once_once_it_holds_and_not_counted_as_drift() {
         let jump = 523i64;
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
+        let mut filled_at = None;
         for i in 0..1_800i64 {
             let late = if i >= 600 { jump } else { 0 };
-            a.place(PACKET, hns_of(i * 480 + late), false);
+            let p = a.place(PACKET, hns_of(i * 480 + late), Mark::Plain);
+            if p.silence > 0 {
+                filled_at = Some(i);
+            }
         }
         let s = &a.stats;
-        // Two packets to be sure it is not one bad stamp, one slip each.
-        assert_eq!(s.slips_repeated, u64::from(JUMP_PACKETS - 1));
+        assert_eq!(filled_at, Some(650), "600 and the 50 packets it waited");
+        assert_eq!(s.slips_dropped + s.slips_repeated, 0);
         assert_eq!((s.jumps, s.gaps, s.overlaps), (1, 1, 0));
-        assert_eq!(s.gap_samples, (jump - 2) as u64);
+        assert_eq!(s.gap_samples, jump as u64);
         assert_eq!(s.jump_samples, s.gap_samples);
         assert_eq!(
             (s.raw_drift_last, s.raw_drift_worst, s.residual_last),
             (0, 0, 0)
         );
         assert!((s.residual_worst + jump).abs() <= 1, "{}", s.residual_worst);
+        assert_eq!((s.steps_returned, s.step_longest), (0, 0));
         assert_eq!(a.raw_ppm(), Some(0.0));
         assert_eq!(a.written(), (1_800 * 480 + jump) as u64);
     }
 
     #[test]
-    fn a_jump_backwards_is_cut_at_once() {
+    fn a_jump_backwards_is_cut_at_once_once_it_holds() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
         for i in 0..1_000i64 {
             let early = if i >= 300 { 600 } else { 0 };
-            a.place(PACKET, hns_of(i * 480 - early), false);
+            a.place(PACKET, hns_of(i * 480 - early), Mark::Plain);
         }
         let s = &a.stats;
-        // 598 frames to cut, more than a packet: the next packet finishes it.
+        // 600 frames to cut, more than a packet: the next packet finishes it.
+        // Nothing is slipped while it waits, because the drift is nil.
         assert_eq!((s.jumps, s.overlaps, s.gaps), (1, 2, 0));
-        assert_eq!(s.overlap_samples, 600 - 2);
-        assert_eq!(s.slips_dropped, u64::from(JUMP_PACKETS - 1));
+        assert_eq!(s.overlap_samples, 600);
+        assert_eq!(s.slips_dropped + s.slips_repeated, 0);
         assert_eq!((s.raw_drift_last, s.residual_last), (0, 0));
         assert_eq!(a.written(), 1_000 * 480 - 600);
     }
 
     /// One stamp far out on its own (say, one taken from its packet's
-    /// arrival) is not a jump: one slip, and it is no drift sample either.
+    /// arrival) is not a jump: it waits, comes back, and is no drift sample
+    /// either.
     #[test]
     fn one_stray_stamp_is_not_a_jump() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
         for i in 0..1_000i64 {
             let late = if i == 500 { 400 } else { 0 };
-            a.place(PACKET, hns_of(i * 480 + late), false);
+            a.place(PACKET, hns_of(i * 480 + late), Mark::Plain);
         }
         let s = &a.stats;
         assert_eq!(
             (s.jumps, s.gaps, s.overlaps, s.slips_repeated),
-            (0, 0, 0, 1)
+            (0, 0, 0, 0)
+        );
+        assert_eq!(
+            (s.steps_returned, s.steps_returned_flagged, s.step_longest),
+            (1, 0, 480)
         );
         assert_eq!(s.raw_drift_worst, 0);
     }
 
     /// Real drift, even far past what a sound card is expected to show, is
-    /// still held by slips and measured: the jump rule never sees it,
-    /// because slips keep it within the slip threshold.
+    /// still held by slips and measured.
     #[test]
     fn drift_within_what_slips_can_hold_is_still_drift() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
@@ -1038,7 +1233,7 @@ mod tests {
             let device_samples = i * i64::from(PACKET);
             let rel = (device_samples as f64 / (1.0 - 1_500e-6) * HNS_PER_SECOND as f64
                 / f64::from(RATE)) as i64;
-            a.place(PACKET, rel, false);
+            a.place(PACKET, rel, Mark::Plain);
         }
         let s = &a.stats;
         assert_eq!((s.jumps, s.gaps), (0, 0));
@@ -1060,7 +1255,7 @@ mod tests {
     #[test]
     fn finish_pads_to_the_video_end() {
         let mut a = Aligner::new(RATE, AudioClock::Qpc);
-        a.place(PACKET, 0, false);
+        a.place(PACKET, 0, Mark::Plain);
         assert_eq!(a.finish(hns_of(1_000)), (520, 0));
         assert_eq!(a.written(), 1_000);
         assert_eq!(a.finish(hns_of(900)), (0, 100));
@@ -1069,14 +1264,14 @@ mod tests {
     #[test]
     fn the_device_clock_fills_a_hole_but_never_slips() {
         let mut a = Aligner::new(RATE, AudioClock::Device);
-        a.place(PACKET, 0, false);
+        a.place(PACKET, 0, Mark::Plain);
         // 30 ms late: under the gap threshold, so trusted as it is.
         assert_eq!(
-            a.place(PACKET, hns_of(480 + 1_440), false),
+            a.place(PACKET, hns_of(480 + 1_440), Mark::Plain),
             Placement::default()
         );
         // 200 ms late: a stream that stopped, filled with silence.
-        let p = a.place(PACKET, hns_of(960 + 9_600), true);
+        let p = a.place(PACKET, hns_of(960 + 9_600), Mark::Flagged);
         assert_eq!(p.silence, 9_600);
         assert_eq!(
             (a.stats.gaps, a.stats.slips_dropped + a.stats.slips_repeated),
@@ -1092,18 +1287,18 @@ mod tests {
         assert_eq!(a.stats.lead_silence, 4_800);
         assert_eq!(a.hold(hns_of(4_000)), 0, "never backwards");
         // A packet from 90 ms: within the gap threshold of what was held,
-        // so it is slipped rather than cut.
-        let p = a.place(PACKET, hns_of(4_320), false);
-        assert_eq!((p.skip, p.silence), (1, 0));
+        // so it waits to see whether the step holds, and nothing is cut.
+        let p = a.place(PACKET, hns_of(4_320), Mark::Plain);
+        assert_eq!((p.skip, p.silence), (0, 0));
         // Hold again past a long quiet stretch, then a packet from inside it:
         // the part already filled is dropped as an overlap.
         a.hold(hns_of(48_000));
-        let p = a.place(PACKET, hns_of(48_000 - 4_800), false);
+        let p = a.place(PACKET, hns_of(48_000 - 4_800), Mark::Plain);
         assert_eq!(p.skip, PACKET);
         assert_eq!(a.stats.overlaps, 1);
         assert_eq!(
             (a.stats.holds, a.stats.held_samples),
-            (2, 4_800 + 48_000 - 5_279)
+            (2, 4_800 + 48_000 - 5_280)
         );
     }
 
@@ -1241,7 +1436,7 @@ mod tests {
             let arrival = origin + hns_of(480 * (i + 1)) + (i % 3) * 20_000;
             let (stamp, hole) = t.stamp(PACKET, arrival);
             assert_eq!(
-                a.place(PACKET, stamp - origin, hole),
+                a.place(PACKET, stamp - origin, mark(hole)),
                 Placement::default(),
                 "{i}"
             );
@@ -1250,7 +1445,7 @@ mod tests {
         // Half a second with no packets, then the stream resumes.
         let arrival = origin + hns_of(480 * 101) + HNS_PER_SECOND / 2;
         let (stamp, hole) = t.stamp(PACKET, arrival);
-        let p = a.place(PACKET, stamp - origin, hole);
+        let p = a.place(PACKET, stamp - origin, mark(hole));
         assert!(hole && p.silence > 20_000, "{p:?}");
         assert_eq!(a.stats.residual_last, 0);
     }
@@ -1316,5 +1511,293 @@ mod tests {
                 lag: hns_of(480) + 20_000
             })
         );
+    }
+
+    /// A test-only xorshift, so the jitter is the same every run and needs no
+    /// dependency.
+    struct Rng(u64);
+
+    impl Rng {
+        /// A whole number in `-max..=max`.
+        fn jitter(&mut self, max: i64) -> i64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % (2 * max as u64 + 1)) as i64 - max
+        }
+    }
+
+    /// Where packet `i` of a device `ppm` off QPC is stamped, in samples: it
+    /// has made `480 i` samples by then. Offset so the first packet is
+    /// positive and on the line.
+    fn stamp_of(i: i64, ppm: f64) -> i64 {
+        (480.0 * i as f64 / (1.0 + ppm * 1e-6)).round() as i64 + 100
+    }
+
+    /// Runs `packets` packets of a device `ppm` off QPC through an aligner,
+    /// stamped with `jitter` samples of noise either way, and `shape` says
+    /// how packet `i` departs from that: how many samples late its stamp is,
+    /// and what the packet is marked.
+    fn run(packets: i64, ppm: f64, jitter: i64, shape: impl Fn(i64) -> (i64, Mark)) -> Aligner {
+        let mut a = Aligner::new(RATE, AudioClock::Qpc);
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        for i in 0..packets {
+            let (late, mark) = shape(i);
+            let noise = if i == 0 { 0 } else { rng.jitter(jitter) };
+            a.place(PACKET, hns_of(stamp_of(i, ppm) + noise + late), mark);
+        }
+        a
+    }
+
+    /// The QPC span the packets arrived in less the samples the device
+    /// delivered in it (the last packet's own frames are not in the span):
+    /// what the slips have to add to the audio, net.
+    fn net_to_slip(a: &Aligner) -> i64 {
+        let span = a.stats.last_rel - a.stats.first_rel.unwrap();
+        let received = a.stats.received as i64 - i64::from(PACKET);
+        span * i64::from(RATE) / HNS_PER_SECOND - received
+    }
+
+    /// The slips a drifting source needs, and nothing more: the net is the
+    /// drift and the total is not far above it.
+    fn assert_slips_follow_the_drift(a: &Aligner) {
+        let need = net_to_slip(a);
+        let net = a.stats.slips_repeated as i64 - a.stats.slips_dropped as i64;
+        assert!(
+            (net - need).abs() * 100 <= need.abs(),
+            "net {net}, need {need}"
+        );
+        let total = a.stats.slips_repeated + a.stats.slips_dropped;
+        assert!(
+            total as f64 <= need.abs() as f64 * 1.1,
+            "total {total}, need {need}"
+        );
+    }
+
+    /// The owner's headset, source 1 as the log reads: a microphone 2000 ppm
+    /// slow, and a packet flagged every 24th with its own stamp 6 ms early,
+    /// whose neighbours are on the line. On the box that was 2,499 jumps in
+    /// ten minutes, 15.1 s of silence and 14.1 s cut, and -1697 ppm reported.
+    #[test]
+    fn source_1_flagged_stamps_6_ms_early_are_steps_that_come_back() {
+        let a = run(60_000, -2_000.0, 24, |i| {
+            if i % 24 == 0 && i > 0 {
+                (-288, Mark::Flagged)
+            } else {
+                (0, Mark::Plain)
+            }
+        });
+        let s = &a.stats;
+        assert_eq!((s.jumps, s.gaps, s.overlaps), (0, 0, 0), "{s:?}");
+        let ppm = a.raw_ppm().unwrap();
+        assert!((ppm + 2_000.0).abs() < 100.0, "{ppm}");
+        assert_slips_follow_the_drift(&a);
+        // The audio stands a little short of its stamps, so a stamp 288 early
+        // is not always more than the step threshold from it.
+        assert_eq!(s.steps_returned, s.steps_returned_flagged);
+        assert!(s.steps_returned >= 2_400, "{}", s.steps_returned);
+        // The worst residual is about the size of the largest step that came
+        // back (295 samples here), not a small one.
+        assert!(s.residual_worst.abs() > 200, "{}", s.residual_worst);
+    }
+
+    /// Source 2: the same microphone, with the stamps 6 ms late and unflagged
+    /// for twelve packets after each flag, and back on the line at the next.
+    /// On the box: 2,500 jumps, 16.1 s of silence, 15.1 s cut, -1707 ppm.
+    #[test]
+    fn source_2_unflagged_steps_6_ms_late_are_steps_that_come_back() {
+        let a = run(60_000, -2_000.0, 24, |i| match i % 24 {
+            0 if i > 0 => (0, Mark::Flagged),
+            12..=23 => (298, Mark::Plain),
+            _ => (0, Mark::Plain),
+        });
+        let s = &a.stats;
+        assert_eq!((s.jumps, s.gaps, s.overlaps), (0, 0, 0), "{s:?}");
+        let ppm = a.raw_ppm().unwrap();
+        assert!((ppm + 2_000.0).abs() < 100.0, "{ppm}");
+        assert_slips_follow_the_drift(&a);
+        assert_eq!(s.steps_returned_flagged, 0);
+        assert!(s.steps_returned >= 2_400, "{}", s.steps_returned);
+        assert_eq!(s.step_longest, 12 * 480);
+        assert!(s.residual_worst.abs() > 200, "{}", s.residual_worst);
+    }
+
+    /// Source 1's microphone with 960 samples (20 ms) going missing at a
+    /// flagged packet, and staying missing: the step waits half a second and
+    /// is filled once. The fill is the confirming packet's own error, so it
+    /// is not exactly 960: the audio already stood a little short of its
+    /// stamps, and the stamp has its jitter.
+    #[test]
+    fn a_flagged_hole_that_stays_is_filled_once_after_the_wait() {
+        let a = run(6_000, -2_000.0, 24, |i| {
+            if i >= 3_000 {
+                (
+                    960,
+                    if i == 3_000 {
+                        Mark::Flagged
+                    } else {
+                        Mark::Plain
+                    },
+                )
+            } else {
+                (0, Mark::Plain)
+            }
+        });
+        let s = &a.stats;
+        assert_eq!((s.jumps, s.gaps, s.overlaps), (1, 1, 0), "{s:?}");
+        assert!(
+            (s.gap_samples as i64 - 960).abs() <= 72,
+            "{}",
+            s.gap_samples
+        );
+        assert_eq!(s.steps_returned, 0);
+        let ppm = a.raw_ppm().unwrap();
+        assert!((ppm + 2_000.0).abs() < 100.0, "{ppm}");
+    }
+
+    /// A device 10,000 ppm off QPC, either way, on clean stamps: held without
+    /// a jump, a gap or an overlap, and measured exactly. The worst residual
+    /// the slips leave is about 1.8 ms, well under the step threshold.
+    #[test]
+    fn drift_of_10000_ppm_is_held_without_a_jump() {
+        for ppm in [-10_000.0, 10_000.0] {
+            let a = run(6_000, ppm, 0, |_| (0, Mark::Plain));
+            let s = &a.stats;
+            assert_eq!((s.jumps, s.gaps, s.overlaps), (0, 0, 0), "{ppm}: {s:?}");
+            assert_eq!(s.steps_returned, 0, "{ppm}");
+            let got = a.raw_ppm().unwrap();
+            assert!((got - ppm).abs() < 5.0, "{ppm}: {got}");
+            // Measured: 86 samples either way.
+            assert!(s.residual_worst.abs() <= 90, "{ppm}: {}", s.residual_worst);
+            assert_slips_follow_the_drift(&a);
+        }
+    }
+
+    /// The same drift with jittery stamps and source 1's flagged early ones:
+    /// still no jump, gap or overlap. At this drift the audio stands about
+    /// 80 samples short, so none of those stamps is a step.
+    #[test]
+    fn drift_of_10000_ppm_with_jitter_and_flagged_stamps_is_still_held() {
+        for ppm in [-10_000.0, 10_000.0] {
+            let a = run(6_000, ppm, 24, |i| {
+                if i % 24 == 0 && i > 0 {
+                    (-288, Mark::Flagged)
+                } else {
+                    (0, Mark::Plain)
+                }
+            });
+            let s = &a.stats;
+            assert_eq!((s.jumps, s.gaps, s.overlaps), (0, 0, 0), "{ppm}: {s:?}");
+            let got = a.raw_ppm().unwrap();
+            assert!((got - ppm).abs() < 100.0, "{ppm}: {got}");
+        }
+    }
+
+    /// A flagged packet whose stamp is only a little off the sample count is
+    /// not placed exactly: no small gap or cut. On the box the engine flags
+    /// about four packets a second, and each wrote a gap of about 1 ms.
+    #[test]
+    fn a_small_flagged_step_is_neither_a_gap_nor_a_cut() {
+        let a = run(30_000, -2_000.0, 48, |i| {
+            if i % 25 == 0 && i > 0 {
+                (0, Mark::Flagged)
+            } else {
+                (0, Mark::Plain)
+            }
+        });
+        let s = &a.stats;
+        assert_eq!((s.gaps, s.overlaps, s.jumps), (0, 0, 0), "{s:?}");
+        assert!(s.discontinuities >= 1_000);
+        let ppm = a.raw_ppm().unwrap();
+        assert!((ppm + 2_000.0).abs() < 100.0, "{ppm}");
+    }
+
+    /// A re-anchor that arrives while a step waits places the packet exactly
+    /// and closes the wait: it did not come back, so it is not counted as
+    /// a step that did.
+    #[test]
+    fn a_reanchor_during_a_wait_closes_it_uncounted() {
+        let mut a = Aligner::new(RATE, AudioClock::Qpc);
+        for i in 0..100i64 {
+            a.place(PACKET, hns_of(i * 480), Mark::Plain);
+        }
+        // 600 samples late, waiting.
+        for i in 100..103i64 {
+            a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);
+        }
+        let p = a.place(PACKET, hns_of(103 * 480 + 600), Mark::Reanchor);
+        assert_eq!(p.silence, 600);
+        for i in 104..300i64 {
+            a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);
+        }
+        let s = &a.stats;
+        assert_eq!((s.steps_returned, s.jumps, s.gaps), (0, 0, 1));
+        assert_eq!(s.raw_drift_worst, 0);
+    }
+
+    /// A hold while a step waits writes its silence up to the watermark and
+    /// closes the wait, because what was off the line was measured from where
+    /// the audio was.
+    #[test]
+    fn a_hold_during_a_wait_closes_it_uncounted() {
+        let mut a = Aligner::new(RATE, AudioClock::Qpc);
+        for i in 0..100i64 {
+            a.place(PACKET, hns_of(i * 480), Mark::Plain);
+        }
+        for i in 100..103i64 {
+            a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);
+        }
+        // The audio stands 600 + 1440 ahead of 103 packets' stamps; the hold
+        // moves it on, and the next packet on the line is no step back.
+        a.hold(hns_of(103 * 480 + 600));
+        for i in 103..300i64 {
+            a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);
+        }
+        let s = &a.stats;
+        assert_eq!((s.steps_returned, s.jumps), (0, 0));
+        assert_eq!(s.raw_drift_worst, 0);
+    }
+
+    #[test]
+    fn a_placement_lists_its_frames_with_the_slips_spread_through_them() {
+        let none = Placement::default();
+        assert_eq!(none.frames(4).collect::<Vec<_>>(), [0, 1, 2, 3]);
+
+        // Two drops in 8 frames sit at 2 and 6; skip moves them on.
+        let drop = Placement {
+            drop: 2,
+            ..Placement::default()
+        };
+        assert_eq!(drop.frames(8).collect::<Vec<_>>(), [0, 1, 3, 4, 5, 7]);
+        assert_eq!(drop.appended(8), 6);
+        let skipped = Placement { skip: 3, ..drop };
+        // Kept 3..8, five frames: slips at 3 + 5/4 = 4 and 3 + 15/4 = 6.
+        assert_eq!(skipped.frames(8).collect::<Vec<_>>(), [3, 5, 7]);
+        assert_eq!(skipped.appended(8), 3);
+
+        let double = Placement {
+            double: 2,
+            ..Placement::default()
+        };
+        assert_eq!(
+            double.frames(8).collect::<Vec<_>>(),
+            [0, 1, 2, 2, 3, 4, 5, 6, 6, 7]
+        );
+        assert_eq!(double.appended(8), 10);
+
+        // A full packet: the right length, every index once or twice, and
+        // the slips' centres evenly through it.
+        let many = Placement {
+            drop: 10,
+            skip: 5,
+            ..Placement::default()
+        };
+        let kept: Vec<u32> = many.frames(480).collect();
+        assert_eq!(kept.len() as u64, many.appended(480));
+        assert!(kept.windows(2).all(|w| w[0] < w[1]));
+        let missing: Vec<u32> = (5..480).filter(|i| !kept.contains(i)).collect();
+        assert_eq!(missing.len(), 10);
+        assert_eq!(missing[0], 5 + 475 / 20);
+        assert_eq!(missing[9], 5 + 19 * 475 / 20);
     }
 }

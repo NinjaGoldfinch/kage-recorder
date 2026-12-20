@@ -14,7 +14,7 @@
 //!   been written past its end, so the audio track can never end after the
 //!   video one, and at stop the one straddling the last tick is cut to it.
 //! - **Every packet goes through one [`Aligner`]**, which decides what is
-//!   dropped, repeated or padded, and whose counters are what the log
+//!   dropped, repeated (spread through the packet) or padded, and whose counters are what the log
 //!   reports.
 //! - **The track ends where the video does**, padded with silence.
 //!
@@ -25,7 +25,7 @@
 
 use std::collections::VecDeque;
 
-use super::clock::{self, Aligner, AudioClock};
+use super::clock::{self, Aligner, AudioClock, Mark};
 
 /// One packet, stereo f32, as the capture thread sends it.
 #[derive(Clone, Debug)]
@@ -35,8 +35,13 @@ pub struct Packet {
     /// [`clock::DeviceTimeline`]'s in [`AudioClock::Device`] mode.
     pub hns: i64,
     pub frames: u32,
-    /// WASAPI's `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`, or a re-anchor.
+    /// WASAPI's `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`, and only that: the
+    /// aligner counts it and does not place the packet by it.
     pub discontinuity: bool,
+    /// The recorder re-anchors the source here (a restart on a new process, a
+    /// hole in device time, a reopened device), so the packet is placed exactly
+    /// where its stamp says.
+    pub reanchor: bool,
     /// `hns` was estimated from when the packet was taken, because its own
     /// stamp failed `clock::check_stamp` or was flagged as a timestamp error
     /// (`clock::Stamper::substituted`). A restarted source is re-anchored at
@@ -48,6 +53,19 @@ pub struct Packet {
     pub pcm: Vec<f32>,
     /// Whose clock `hns` is on, decided by the source at its first packet.
     pub clock: AudioClock,
+}
+
+impl Packet {
+    /// How the aligner sees this packet: a re-anchor wins over a flag.
+    fn mark(&self) -> Mark {
+        if self.reanchor {
+            Mark::Reanchor
+        } else if self.discontinuity {
+            Mark::Flagged
+        } else {
+            Mark::Plain
+        }
+    }
 }
 
 /// Silence goes to the encoder in chunks of at most this many frames, so a
@@ -165,11 +183,9 @@ impl Feed {
         W: FnMut(&[f32], u64) -> Result<(), String>,
     {
         let before = self.aligner.written();
-        let placement = self.aligner.place(
-            packet.frames,
-            packet.hns - self.origin,
-            packet.discontinuity,
-        );
+        let placement = self
+            .aligner
+            .place(packet.frames, packet.hns - self.origin, packet.mark());
         write_silence(before, placement.silence, write)?;
         let frames = packet.frames as usize;
         let skip = (placement.skip as usize).min(frames);
@@ -177,13 +193,11 @@ impl Feed {
             return Ok(());
         }
         // A short `pcm` is read as silence rather than past, as `pcm` does.
-        let mut pcm = Vec::with_capacity((frames - skip + placement.repeat as usize) * 2);
+        let mut pcm = Vec::with_capacity((frames - skip + placement.double as usize) * 2);
         let sample = |i: usize| packet.pcm.get(i).copied().unwrap_or(0.0);
-        for _ in 0..placement.repeat {
-            pcm.extend([sample(skip * 2), sample(skip * 2 + 1)]);
-        }
-        for i in skip * 2..frames * 2 {
-            pcm.push(sample(i));
+        for i in placement.frames(packet.frames) {
+            let i = i as usize;
+            pcm.extend([sample(i * 2), sample(i * 2 + 1)]);
         }
         write(&pcm, before + placement.silence)
     }
@@ -244,6 +258,7 @@ mod tests {
             hns: ORIGIN + hns_of(samples),
             frames: PACKET,
             discontinuity: false,
+            reanchor: false,
             estimated: false,
             pcm: vec![value; PACKET as usize * 2],
             clock,
@@ -310,21 +325,46 @@ mod tests {
         assert_eq!(feed.aligner().stats.lead_silence, 4_800);
     }
 
+    /// A source 10,000 ppm slow has about five frames a packet repeated, and
+    /// they are spread through the packet, not written together.
     #[test]
-    fn a_slip_repeats_the_first_kept_frame() {
+    fn slips_are_spread_through_the_packet() {
         let mut feed = Feed::new(RATE, ORIGIN);
         let mut track = Track::default();
-        feed.push(packet(0, 1.0, AudioClock::Qpc));
-        // 1 ms late, which is past the slip threshold: one frame repeated.
-        let mut late = packet(480 + 48, 2.0, AudioClock::Qpc);
-        late.pcm[0] = 5.0;
-        late.pcm[1] = 6.0;
-        feed.push(late);
-        feed.write_ready(hns_of(2_000), &mut track.writer())
+        for i in 0..200i64 {
+            let samples = (480.0 * i as f64 / (1.0 - 0.01)).round() as i64 + 100;
+            // Every frame has a value of its own, in both channels.
+            let pcm: Vec<f32> = (i * 480..(i + 1) * 480)
+                .flat_map(|n| [n as f32, n as f32])
+                .collect();
+            feed.push(Packet {
+                hns: ORIGIN + hns_of(samples),
+                frames: PACKET,
+                discontinuity: false,
+                reanchor: false,
+                estimated: false,
+                pcm,
+                clock: AudioClock::Qpc,
+            });
+        }
+        feed.write_ready(hns_of(1_000_000), &mut track.writer())
             .unwrap();
-        assert_eq!(track.frames(), 961);
-        assert_eq!(&track.samples[960..964], &[5.0, 6.0, 5.0, 6.0]);
-        assert_eq!(feed.aligner().stats.slips_repeated, 1);
+        let repeated = feed.aligner().stats.slips_repeated;
+        assert!(repeated > 500, "{repeated}");
+        assert_eq!(track.frames(), feed.aligner().written());
+        // The first packet is lead silence; after it, a frame equal to the one
+        // before it is a doubled one.
+        let left: Vec<f32> = track.samples.chunks(2).map(|f| f[0]).collect();
+        let doubled: Vec<f32> = left
+            .windows(2)
+            .filter(|w| w[0] == w[1] && w[0] != 0.0)
+            .map(|w| w[0])
+            .collect();
+        assert_eq!(doubled.len() as u64, repeated);
+        assert!(
+            doubled.windows(2).all(|w| w[1] > w[0] + 1.0),
+            "two doubled frames are adjacent"
+        );
     }
 
     #[test]
@@ -336,11 +376,12 @@ mod tests {
         let mut track = Track::default();
         for i in 0..1_000i64 {
             let arrival = ORIGIN + hns_of(480 * (i + 1)) + (i % 5) * 10_000;
-            let (hns, discontinuity) = timeline.stamp(PACKET, arrival);
+            let (hns, hole) = timeline.stamp(PACKET, arrival);
             feed.push(Packet {
                 hns,
                 frames: PACKET,
-                discontinuity,
+                discontinuity: false,
+                reanchor: hole,
                 estimated: false,
                 pcm: vec![1.0; PACKET as usize * 2],
                 clock: AudioClock::Device,
