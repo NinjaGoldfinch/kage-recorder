@@ -17,6 +17,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::clock::{self, Aligner, AudioClock};
+use super::pacing;
 use super::status::Status;
 use crate::mp4::write::Repaired;
 use crate::recorder::audio::AudioLayout;
@@ -122,11 +123,14 @@ impl Cadence {
     }
 
     /// One tick written, `late` (100 ns units) after the time it stands for.
-    pub fn tick(&mut self, late: i64) {
+    /// Returns whether it repeated the tick before.
+    pub fn tick(&mut self, late: i64) -> bool {
+        let repeated = self.stale;
         self.ticks += 1;
-        self.repeated += u64::from(self.stale);
+        self.repeated += u64::from(repeated);
         self.stale = true;
         self.worst_late = self.worst_late.max(late);
+        repeated
     }
 }
 
@@ -197,10 +201,13 @@ pub struct Stop {
     /// The fragments the file was closed with (`own::mux`, one per GOP), or
     /// `None` if the finalize did not get that far.
     pub fragments: Option<u64>,
+    /// What happened to the frames WGC delivered (`own::pacing`).
+    pub frames: pacing::Totals,
 }
 
 /// The stop line: `own: stopped <file>: <s> s, <n> ticks, <p>% repeated,
-/// worst tick <x> f late; per source: …; mix clipped <n>; <MB> MB; <f>
+/// worst tick <x> f late, <n> frames from WGC, <d> dropped (no free slot), <s>
+/// skipped, pool <p> slots (at most <b> busy); per source: …; mix clipped <n>; <MB> MB; <f>
 /// fragments; finalize <ok|failed>`.
 ///
 /// `bytes` is the file's size after the finalize, if it could be read.
@@ -217,10 +224,16 @@ pub fn render_stop(
         "0.000 s, no ticks written".to_string()
     } else {
         format!(
-            "{seconds:.3} s, {} ticks, {:.2}% repeated, worst tick {:.2} f late",
+            "{seconds:.3} s, {} ticks, {:.2}% repeated, worst tick {:.2} f late, {} frames from \
+             WGC, {} dropped (no free slot), {} skipped, pool {} slots (at most {} busy)",
             c.ticks,
             c.repeated as f64 * 100.0 / c.ticks as f64,
-            clock::hns_to_frames(c.worst_late, fps)
+            clock::hns_to_frames(c.worst_late, fps),
+            stop.frames.delivered,
+            stop.frames.no_slot,
+            stop.frames.skipped,
+            stop.frames.largest_pool,
+            stop.frames.busy_max
         )
     };
     let audio = match &stop.audio {
@@ -493,12 +506,12 @@ mod tests {
     #[test]
     fn cadence_counts_repeats_and_the_worst_late_tick() {
         let mut c = Cadence::default();
-        c.tick(1_000); // the first frame, fresh
-        c.tick(2_000); // nothing new: repeated
+        assert!(!c.tick(1_000), "the first frame, fresh");
+        assert!(c.tick(2_000), "nothing new: repeated");
         c.frame();
         c.frame(); // two frames between ticks still make one fresh tick
-        c.tick(50_000);
-        c.tick(0); // repeated
+        assert!(!c.tick(50_000));
+        assert!(c.tick(0));
         assert_eq!((c.ticks, c.repeated, c.worst_late), (4, 2, 50_000));
     }
 
@@ -547,12 +560,20 @@ mod tests {
                 clipped: 12,
             }),
             fragments: Some(50),
+            frames: pacing::Totals {
+                delivered: 14_400,
+                no_slot: 3,
+                skipped: 1,
+                largest_pool: 12,
+                busy_max: 9,
+            },
         };
         let line = render_stop(path(), 60, &stop, &Ok(()), Some(104_857_600));
         assert_eq!(
             line,
             "own: stopped 2026-09-26_12-00-00.mp4: 100.000 s, 6000 ticks, 1.00% repeated, worst \
-             tick 0.50 f late; per source: game clock=qpc raw=-12.35 ppm slips=7 gaps=1 holds=3, \
+             tick 0.50 f late, 14400 frames from WGC, 3 dropped (no free slot), 1 skipped, pool 12 slots \
+             (at most 9 busy); per source: game clock=qpc raw=-12.35 ppm slips=7 gaps=1 holds=3, \
              microphone clock=device slips=0 gaps=2 holds=0 ended early; mix clipped 12; 104.9 \
              MB; 50 fragments; finalize ok"
         );
@@ -588,6 +609,7 @@ mod tests {
                 clipped: 0,
             }),
             fragments: None,
+            frames: pacing::Totals::default(),
         };
         let line = render_stop(path(), 60, &stop, &Ok(()), Some(0));
         assert!(
@@ -611,6 +633,7 @@ mod tests {
                 clipped: 0,
             }),
             fragments: None,
+            frames: pacing::Totals::default(),
         };
         let line = render_stop(path(), 60, &stop, &Ok(()), None);
         assert!(line.contains("slips=7 gaps=1 jumps=2 holds=3"), "{line}");

@@ -94,6 +94,9 @@ pub fn media_foundation() -> Result<(), String> {
 pub struct Adapter {
     pub adapter: IDXGIAdapter1,
     pub info: select::Adapter,
+    /// `DedicatedVideoMemory`, in bytes: what the slot pool's growth is
+    /// capped by (`own::slots`).
+    pub dedicated: u64,
 }
 
 pub fn adapters() -> Result<Vec<Adapter>, String> {
@@ -121,6 +124,7 @@ pub fn adapters() -> Result<Vec<Adapter>, String> {
                 vendor: desc.VendorId,
                 software: desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
             },
+            dedicated: desc.DedicatedVideoMemory as u64,
         });
     }
     Ok(out)

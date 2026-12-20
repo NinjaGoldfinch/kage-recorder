@@ -37,6 +37,8 @@
 //! - `nv12` — BGRA to NV12 on the CPU, BT.709 studio range, for a device with
 //!   no video processor.
 //! - `pcm` — endpoint sample formats to stereo f32 for the mixer (or i16).
+//! - `pacing` — what happens to frames between WGC and the file, counted per
+//!   window of 10 s, and which windows are worth a log line.
 //! - `plan` — which sources a preset's layout opens and what each written
 //!   track sums, and the layout that is left once some fail to open.
 //! - `problem` — which capture outcomes are failures to tell someone about
@@ -51,6 +53,8 @@
 //! - `select` — which H.264 encoder to use (hardware first, the software MFT
 //!   only as a marked fallback), the Windows build floor, and the checked
 //!   layout of an audio preset.
+//! - `slots` — how many slots a recording has, and when and how far the pool
+//!   may grow.
 //! - `stats` — the session summary: one line in the log at start, one at
 //!   stop (and one for the repair and the remux), rendered from plain
 //!   counters.
@@ -95,6 +99,8 @@ pub mod mix;
 pub mod mux;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub mod nv12;
+#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+pub mod pacing;
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod pcm;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
@@ -107,6 +113,8 @@ pub mod reattach;
 pub mod root;
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod select;
+#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+pub mod slots;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 pub mod stats;
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]

@@ -1276,3 +1276,55 @@ window's wording), Windows CI (`session.rs`, `host.rs`, `own/win/mod.rs`,
       ready is said once as not recorded.
 - [x] `docs/capture.md` and the stale comment on `start_recording` say how a
       start that is not ready is handled.
+
+## R4-07 Frames dropped in a fight: counted, and more slots when they run out
+
+One game on the owner's PC (RTX 4080, NVIDIA H.264 Encoder MFT, 2560x1440,
+League capped at 240 fps on a 480 Hz monitor, no VSync, 2026-12-20) recorded at
+about 50 fps instead of 60 in four stretches of 12 to 42 s: about 10 ticks in
+60 repeated the tick before, and almost none outside them. The game felt
+smooth. The worst tick was 0.53 f late and nothing was logged, so the session
+thread did not stall and the window did not change. A second recorder (Ascent)
+was running on the same GPU. Two causes are left, and nothing in the log tells
+them apart: WGC delivered fewer frames, or frames came and were dropped because
+the encoder held every slot (`session.rs` `take_frame`; `SLOTS` is a fixed 8,
+and a drop there is not counted). The figures from the owner's file are a
+frame-size estimate, not a measurement.
+
+Decided: the recorder never injects into the game, so League's frame rate is
+read from outside it, by WGC's own frames and their `SystemRelativeTime`. That
+is a floor on the game's rate, and `docs/capture.md` says so. The owner chose a
+slot pool that grows only when it runs out, so a machine that never drops a
+frame for want of a slot keeps today's 8, and the growth is capped by the
+adapter's video memory so a budget card is not squeezed. Proposed by the plan:
+the step, the cap and the logging threshold. Unknown: how much a new slot costs
+to create mid-game, which the plan says how it will find out.
+
+Read: `src-tauri/src/recorder/own/win/session.rs`, `win/capture.rs`,
+`win/convert.rs`, `win/output.rs`, `win/h264.rs`, `win/device.rs`,
+`own/stats.rs`, `own/mft.rs`, `docs/capture.md`, `docs/measurement.md`.
+Checked by: the gate (the counters, the growth decision, the wording), Windows
+CI (`session.rs`, `capture.rs`, `convert.rs`), the owner's PC.
+
+- [x] The session counts, per window of 10 s: frames WGC delivered (including
+      ones `newest_frame` discards), the longest gap between their
+      `SystemRelativeTime`s, frames placed, frames dropped because no slot was
+      free, frames the fitter skipped, ticks written and ticks repeated, the
+      most slots busy at once, and the deepest encoder queue. The counting is
+      plain data in a pure module, unit-tested on any host.
+- [x] While a window has repeated ticks above the background, the worker logs
+      one line for it, and one when a run of them ends; a recording with none
+      logs nothing new.
+- [x] A recording starts with 8 slots. A frame dropped because no slot was free
+      grows the pool, the slot textures and the encoder's per-slot frames
+      together, up to a cap worked out from the adapter's dedicated video
+      memory and the frame size. The pool never shrinks during a recording and
+      starts at 8 again for the next. The growth and the cap are a pure, tested
+      decision, and each growth is logged with the new size.
+- [x] The stop line adds the totals: frames delivered, frames dropped for want
+      of a slot, frames skipped, and the largest the pool grew to.
+- [x] `docs/capture.md` and `docs/measurement.md` say what each figure means,
+      that the delivered rate is a floor on the game's own rate, how to tell
+      "the game sent fewer" from "the recorder dropped them" in the log, and
+      how the pool grows and where it stops.
+- [ ] The owner has tried the checks in the pull request on their PC.

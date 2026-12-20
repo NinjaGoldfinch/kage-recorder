@@ -277,6 +277,15 @@ The states:
 - **Label the run fully**: backend, encoder, state, and the build, for
   example `v2.0.0-rc1 devtools, own (hardware), recording`.
 
+### 4.6 Frames dropped and the slot pool
+
+The recorder counts what happens to frames between WGC and the file ([capture.md](capture.md#frames-dropped-and-the-slot-pool)). As a measurement method:
+
+- **Paste** the start line (`slot pool 8, may grow to N ...`), every `own: frames ...` and `slot pool grown ...` line, and the stop line. A recording with none of the first two is a clean one, and the stop line's totals say so.
+- **Read the delivered figure as a floor** on the game's own rate, never as the rate.
+- **A frame-size estimate from a file is not a measurement.** Ticks that repeated, read from a file's frame sizes, say that something repeated; the window lines say which cause did.
+- **The cost of a growth** is the time its line gives and the `worst tick` of the window it falls in. Both are the owner's to measure on their machine; nothing is filled in here.
+
 ## 5. Targets
 
 Targets, held until measured. A target that has not been measured is not claimed as met.

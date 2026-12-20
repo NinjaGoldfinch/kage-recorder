@@ -112,6 +112,7 @@ Startup recovery runs the same remux on a recovered file, after `mp4::write::rep
 - **The notice has its own field.** `Recorder::software_encoding` (the reason, or `None`; only `OwnRecorder` overrides it) reaches the UI as `CaptureStatus::software_encoding`, and carries the same reason `backend_name` gives after "because", so the notice cannot blame a missing hardware encoder under a line that says software was forced. The `warn` line is written once per decision, not once per answer, because the supervisor pre-warms on every dispatch and a warm worker answers with the status it already has. It is sticky across the client closing (`own::status::Status::software_encoding`), because Settings is usually opened after a game; only a new encoder bring-up changes it. The UI re-reads the status on each game-state edge.
 - **Checked twice.** Once on the ranking and again on what was activated (`own::status::check_loaded`), so the diagnostics name the encoder the file was really made with.
 - **Forcing it.** A devtools build started with `KAGE_FORCE_SOFTWARE_ENCODER=1` picks the software encoder as a `SoftwareFallback` whose reason is "forced by KAGE_FORCE_SOFTWARE_ENCODER (devtools)" (`select::choose`), so the log line, `backend_name`, the stop summary and the diagnostics are exactly a real fallback's. The daemon decides (`select::software_forced`: devtools, and exactly `1`) and hands the answer to the worker explicitly, setting the variable or removing it, so a release build neither reads it nor lets its worker inherit it. It is a way to test a path, never a setting.
+- **A smaller starting pool.** A devtools build started with `KAGE_SLOT_POOL_START=<n>`, a whole number from 2 to 8, starts each recording with `n` slots instead of 8, so [the pool's growth](#frames-dropped-and-the-slot-pool) can be exercised on a machine whose encoder never falls behind. Anything else is ignored (`slots::start_override`). The daemon decides, logs a warning naming the variable when it is in force, and hands the answer to the worker explicitly, setting the variable or removing it, so a release build neither reads it nor lets its worker inherit it. A test path, never a setting.
 - **The second GPU vendor is unverified.** Only NVIDIA hardware and software-only have been tried, so the AMD and Intel orderings are untested ([measurement.md](measurement.md#62-the-capture-gate)). The software path's CPU cost on the gameplay machine is in [measurement.md](measurement.md#63-the-exit-run).
 - **The floor.** Build 19041 or newer (`recorder::own::select::MIN_BUILD`, pinned by a test) ([0006](decisions/0006-windows-build-19041-floor.md)). A devtools build started with `KAGE_IGNORE_OS_FLOOR=1` offers the backend below the floor, logging a warning each time (`select::floor_ignored`); a release build never reads the variable.
 - **Defaults.** 1080p60, H.264 CBR at the chosen quality, 8 Mbps by default; resolution follows the game window. The quality is a setting with three levels, Smaller 5 Mbps, Standard 8 Mbps and Sharper 12 Mbps (`recorder::video`), read from `settings_kv` when each recording starts and sent to the worker in `Start`, so it applies from the next recording and never to one in progress. Only the bitrate differs between levels. The sizes Settings shows for a thirty-minute game are worked out, not measured: the video plus one 160 kbps audio track, in decimal GB, 1.2, 1.8 and 2.7.
@@ -481,7 +482,7 @@ The values below show the shape and are not a measurement:
 
 ```text
 [recorder] own: recording 2026-09-26_12-00-00.mp4: 1920x1080 from NVIDIA GeForce RTX 3070, encoder NVIDIA H.264 Encoder MFT [VEN_10DE] (hardware), sources: game=PID 4242 (the game window's owner, named League of Legends.exe), microphone=default, Discord.exe=left out (no Discord.exe process is running); tracks: Everything
-[recorder] own: stopped 2026-09-26_12-00-00.mp4: 1800.000 s, 108000 ticks, 0.41% repeated, worst tick 0.62 f late; per source: game clock=qpc raw=-12.35 ppm slips=7 gaps=0 holds=3, microphone clock=device slips=0 gaps=1 holds=0; mix clipped 0; 1836.0 MB; 900 fragments; finalize ok
+[recorder] own: stopped 2026-09-26_12-00-00.mp4: 1800.000 s, 108000 ticks, 0.41% repeated, worst tick 0.62 f late, 432700 frames from WGC, 0 dropped (no free slot), 0 skipped, pool 8 slots (at most 5 busy); per source: game clock=qpc raw=-12.35 ppm slips=7 gaps=0 holds=3, microphone clock=device slips=0 gaps=1 holds=0; mix clipped 0; 1836.0 MB; 900 fragments; finalize ok
 [recorder] own: remux 2026-09-26_12-00-00.mp4: ok in 812 ms
 ```
 
@@ -501,7 +502,11 @@ the share that **repeated** the tick before because no new picture had arrived
 (a static or minimised window, or capture falling behind), and the **worst
 lateness** of any tick, in frames: how long after its own time it was written.
 Those two are counted for this line (`stats::Cadence`); nothing counted them
-before. Then per source, from its aligner: the clock it ran on, the raw drift
+before. Then the frame totals (`own::pacing`): the **frames WGC delivered**,
+those **dropped because no slot was free**, those the fitter **skipped**, the
+**pool** the recording ended on and the **most slots busy** at once. What each
+means, and how to read them, is [below](#frames-dropped-and-the-slot-pool).
+Then per source, from its aligner: the clock it ran on, the raw drift
 in ppm (QPC clock only: on the device clock the audio is stamped from its own
 sample count, so there is nothing to compare, and it is left out rather than
 printed as a meaningless number), slips (frames dropped or repeated, spread through
@@ -527,6 +532,41 @@ did not close the file itself (it died, or its finalize failed), the daemon
 runs `mp4::write::repair` first, and the same line says so before the
 remux result: `repaired first (<n> whole fragments kept, <b> torn bytes
 cut), then ok in <ms> ms`, or `not repaired (<why>), then …`.
+
+## Frames dropped and the slot pool
+
+A tick that finds no new picture repeats the one before, which the stop line counts as `repeated`. That is a symptom with more than one cause, and the session counts what tells them apart (`own::pacing`, plain counters, tested on every host).
+
+**What is counted.** Per window of 10 s, from the recording's origin:
+
+| Figure | What it is |
+|---|---|
+| `WGC delivered` | Frames WGC handed over, **including** ones a newer frame replaced in the same pass. |
+| `longest gap` | The longest time between two delivered frames' `SystemRelativeTime`. Not printed for a window with fewer than two frames; a window with none says `WGC delivered no frame`. |
+| `placed` | Frames copied into a slot. |
+| `no free slot` | Frames dropped because every slot was held. |
+| `skipped` | Frames the fitter did not place (a window too small to place). |
+| `ticks`, `repeated` | Ticks written, and those that repeated the tick before **while the game window was there**. Ticks written while it was gone are named apart (`ticks with the game window gone, not counted`) and never judged: every game ends with seconds of black. |
+| `worst tick` | The most any tick was written after its own time, in frames. A growth that cost the cadence something shows here. |
+| `slots busy at most`, `of` | The most slots the encoder held at once, and the pool's size. |
+| `encoder queue at most` | The deepest the hardware encoder's frame queue was. |
+
+**When a line is logged.** A window whose `repeated` is more than 5% of its ticks gets one line; the first window after a run of them gets one `frames back to normal` line; a run the stop cut short says `the recording ended during a run` instead. A recording with none logs nothing new. The background measured so far is 1.35 to 3.1% ([measurement.md](measurement.md#62-the-capture-gate)). At most 360 window lines are logged in a recording (an hour of windows), and the last says so. The 5% and the 360 are proposals, not measurements. A line at the very end of a recording whose window was gone for part of it is the game closing.
+
+**How to read them.** Delivered is **not** placed + no free slot + skipped: the rest are frames a newer one replaced in the same pass, which lose nothing. Several frames arrive per tick (a game at 240 fps against 60 ticks), so a frame without a slot is **not** a repeated tick either.
+
+- *The game, WGC or the compositor sent fewer*: repeated ticks with `delivered` low (below the tick rate) and `no free slot` 0. A low delivered figure cannot tell which of the three it was. Whether a cursor-only change produces a frame is unverified, and WGC's own two-buffer pool can drop frames before the recorder sees them.
+- *The recorder dropped them*: repeated ticks while `delivered` stays high and `no free slot` is above zero. The pool is exhausted when **one slot fewer than its size** is busy, because the slot the next tick shows is not busy until it is written.
+- *The encoder was slow*: a deep `encoder queue`, with or without free slots. The pool cannot help an encoder that has stalled; it reaches its cap and stops there.
+- *The session thread was late*: `worst tick` above a frame.
+
+**The delivered rate is a floor on the game's own rate.** The recorder never injects into the game, so League's frame rate is read from outside it: by WGC's frames and their `SystemRelativeTime`. Windows composites at most what the monitor refreshes, and the game's rate can be higher. It is a floor also because it assumes every frame carries a new picture, and a cursor-only change may produce one.
+
+**How the pool grows.** A recording starts with 8 slots (`slots::START`). A frame that finds none free is dropped and counted, and **after the due tick has been written** the pool grows by 4 (`slots::STEP`): the BGRA slot textures and the hardware encoder's per-slot NV12 textures together, or neither. Each growth logs `slot pool grown from 8 to 12 (cap 26) in 0.4 ms`; the time is that of the create calls. Whether a driver commits the memory at creation or at first use is unverified, so that time may not be the whole cost, and the window line's `worst tick` is what shows whether the cadence paid for it. Nothing is logged for a dropped frame once the pool is at its cap. A growth that fails sets the cap to the pool's size, logs one warning and leaves the recording going.
+
+**Where it stops.** At `clamp(dedicated video memory / 32 / bytes per slot, 8, 32)`, where a slot costs its BGRA texture (width x height x 4) plus, with texture input, its NV12 texture (width x height x 3/2), and the dedicated memory is DXGI's `DedicatedVideoMemory` for the adapter the device is on (0 on WARP). The start line gives the real figures: `slot pool 8, may grow to N (dedicated video memory X MB, Y MB a slot)`. A card reports somewhat less than its nominal size, so no card's cap is stated here. An adapter with little dedicated memory, which includes integrated graphics, stays at 8. Only a hardware encoder's texture input can grow the pool: with system-memory input (the software encoder) no slot is ever held, and the start line says the pool stays at 8.
+
+**It never shrinks** during a recording, and the next recording starts at 8 again. The step, the cap and the 1/32 share are proposals; what a growth costs mid-game is unknown until it is measured on a machine with a hardware encoder.
 
 ## The capture check
 
