@@ -667,9 +667,10 @@ pub struct Callbacks {
 ///   once), and holds `recorder` across `pending_game`, `last_finalized`,
 ///   `lockfile`, `rank_before`, `waiting_start`, the database and the
 ///   callbacks.
-/// - `start_recording` holds `recorder` to its end, taking `session`,
-///   `waiting_start`, the database and the callbacks under it, so a stop sees
-///   the outcome of a start whole.
+/// - `start_recording` holds `recorder` from its first line to its last,
+///   taking `machine`, `session`, `waiting_start`, the database and the
+///   callbacks under it, so a stop sees the outcome of a start whole, and a
+///   retry is refused before anything is read or said.
 /// - `status` holds `machine`, `last_finalized` and `session` at once, as
 ///   temporaries of one expression, in that order.
 /// - `on_snapshot` holds `session` while taking `pending_game`, and drops
@@ -681,10 +682,10 @@ pub struct Callbacks {
 ///   state read, which is the order above. It is held for the length of a
 ///   capture check, so `sync_capture_backend` and the rest wait for it.
 ///
-/// **The database.** A database call is made under the recorder lock (the
-/// finalize, retention) or under no supervisor lock. It is never made under
-/// `machine`, `session`, `last_finalized` or `pending_game`, and nothing in
-/// `db` calls back into the supervisor.
+/// **The database.** A database call is made under the recorder lock (a
+/// start, the finalize, retention) or under no supervisor lock. It is never
+/// made under `machine`, `session`, `last_finalized` or `pending_game`, and
+/// nothing in `db` calls back into the supervisor.
 ///
 /// **The callbacks** (`Callbacks`) run with at most the recorder lock held
 /// (`publish_finalized` clones what it needs and lets go of `last_finalized`
@@ -1546,11 +1547,35 @@ impl Supervisor {
         self.start_attempt(false);
     }
 
-    /// One start. A `retry` first checks, with the recorder lock held, that
-    /// the wait it is for is still live: a stop takes the wait under that
-    /// lock, so a wait that is gone, or a machine that has left `Recording`,
-    /// means the game ended since the retry was decided, and nothing starts.
+    /// One start, with the recorder lock held from its first line to its
+    /// last: the settings it reads, the disk-space refusal, the start and what
+    /// follows it.
+    ///
+    /// A `retry` first checks that the wait it is for is still live: a stop
+    /// takes the wait under that lock, so a wait that is gone, or a machine
+    /// that has left `Recording`, means the game ended since the retry was
+    /// decided, and nothing starts or is said.
+    ///
+    /// A game's first start drops any wait it finds, because it never
+    /// continues one. One can be left by a game whose whole stop ran in the
+    /// moment between the machine moving to `Recording` and its first start
+    /// taking the lock: that start's not-ready answer finds the machine in
+    /// `Finalizing` and keeps its entry for a stop that has already been
+    /// (`wait_for_window`). Left in place, it would make the next game's own
+    /// wait look like a continuation, said by nobody.
     fn start_attempt(self: &Arc<Self>, retry: bool) {
+        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
+        if retry {
+            if !self.wait_is_live() {
+                debug!(
+                    "state_machine",
+                    "not retrying the start: the game ended while it waited"
+                );
+                return;
+            }
+        } else {
+            self.lock(Lock::WaitingStart, &self.waiting_start).take();
+        }
         // Read once, at this recording's start: the floor and the encoder's
         // bitrate come from the same level, so they always agree.
         let quality = self.db.get_video_quality().unwrap_or_else(|e| {
@@ -1612,15 +1637,7 @@ impl Supervisor {
         // The backend's name is read under the same lock as the start, so the
         // line below names the one that started this recording rather than
         // whatever is in the box a moment later. The audio layout likewise,
-        // for the row below. The guard is held to the end of the function.
-        let mut recorder = self.lock(Lock::Recorder, &self.recorder);
-        if retry && !self.wait_is_live() {
-            debug!(
-                "state_machine",
-                "not retrying the start: the game ended while it waited"
-            );
-            return;
-        }
+        // for the row below.
         // Before every start rather than once: the box can be replaced
         // with another backend between games (`daemon::backends`).
         recorder.watch_capture(self.capture_watch());
@@ -1819,8 +1836,11 @@ impl Supervisor {
         // Read after the write, so the entry is never left behind by a game
         // that ended while this attempt was out. `Finalizing` is a stop that
         // is waiting for the recorder lock this holds, and it takes the entry
-        // itself. Any other state means the stop has already run: take the
-        // entry back, and say nothing.
+        // itself. (Or, for a game's first start only, a stop that ran in the
+        // moment before this took the lock; the entry kept for it is dropped
+        // by the next game's first start, in `start_attempt`.) Any other
+        // state means the stop has already run: take the entry back, and say
+        // nothing.
         let state = self
             .lock(Lock::Machine, &self.machine)
             .machine
@@ -3849,6 +3869,50 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, ContractEvent::RecordingStarted { .. }))
         );
+    }
+
+    /// A wait left in place by an earlier game is dropped by the next game's
+    /// first start, which says its own wait and counts its own attempts. The
+    /// entry is put there by hand: the interleaving that leaves one (a whole
+    /// stop between the move to `Recording` and the first start taking the
+    /// recorder) has no seam a test can hold open.
+    #[test]
+    fn a_first_start_drops_a_wait_an_earlier_game_left() {
+        let (recorder, starts) = ScriptedRecorder::new(Answer::NeverReady);
+        let (sup, seen, told) = supervisor_recording_with(Box::new(recorder));
+        *sup.waiting_start.lock().unwrap() = Some(WaitingStart {
+            first_failed_at: Instant::now(),
+            last_attempt_at: Instant::now(),
+            attempts: 7,
+            last_reason: "the last game's".into(),
+        });
+
+        game_up(&sup);
+
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(waiting_notices(&seen), 1, "this game says its own wait");
+        assert!(toasts(&told).is_empty());
+        {
+            let waiting = sup.waiting_start.lock().unwrap();
+            let wait = waiting.as_ref().expect("this game's wait");
+            assert_eq!(wait.attempts, 1);
+            assert_eq!(wait.last_reason, "2x2");
+        }
+
+        // And a first start that records leaves no wait, and does not say it
+        // waited.
+        let (recorder, _) = ScriptedRecorder::new(Answer::NotReadyFor(0));
+        let (sup, seen, _told) = supervisor_recording_with(Box::new(recorder));
+        *sup.waiting_start.lock().unwrap() = Some(WaitingStart {
+            first_failed_at: Instant::now(),
+            last_attempt_at: Instant::now(),
+            attempts: 7,
+            last_reason: "the last game's".into(),
+        });
+        game_up(&sup);
+        assert!(!waiting(&sup));
+        assert!(sup.session.lock().unwrap().is_some());
+        assert_eq!(waiting_notices(&seen), 0);
     }
 
     /// A refusal that is not "not ready" is final: told as it always was, and

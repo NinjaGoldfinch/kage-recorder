@@ -827,8 +827,11 @@ fn own_backend_records_a_window() {
                 WS_OVERLAPPEDWINDOW,
                 100,
                 100,
-                641,
-                481,
+                // Odd on purpose, and big enough that the client area, after
+                // the title bar and borders, is above the game start's floor
+                // (`status::READY_FLOOR`).
+                801,
+                601,
                 None,
                 None,
                 Some(instance.into()),
