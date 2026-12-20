@@ -258,6 +258,33 @@ impl Db {
         )? > 0)
     }
 
+    /// Finished recordings with no skin and an archived `live` document: the
+    /// skin pass's work list (`derive::rederive_outdated`). A row whose
+    /// document yields no skin is listed again at the next start, as the
+    /// platform pass lists one whose document names none.
+    pub fn recordings_missing_skin(&self) -> Result<Vec<i64>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT r.id FROM recordings r
+             WHERE r.finished_at IS NOT NULL AND r.skin_num IS NULL
+               AND EXISTS (SELECT 1 FROM game_documents d
+                           WHERE d.recording_id = r.id AND d.kind = 'live')
+             ORDER BY r.started_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Writes a skin read from the archive, only where the row has none. One
+    /// the polls read came from the game itself; the archive fills a gap and
+    /// never corrects.
+    pub fn fill_skin(&self, recording_id: i64, skin_num: i64) -> Result<bool, DbError> {
+        Ok(self.pool.write().execute(
+            "UPDATE recordings SET skin_num = ?2 WHERE id = ?1 AND skin_num IS NULL",
+            params![recording_id, skin_num],
+        )? > 0)
+    }
+
     /// Records the last catch-up attempt for a recording.
     pub fn record_archive_attempt(
         &self,
@@ -360,6 +387,35 @@ mod tests {
         db.put_document(open, DocumentKind::Match, "{}", 0).unwrap();
 
         assert_eq!(db.recordings_missing_platform().unwrap(), vec![(listed, 7)]);
+    }
+
+    #[test]
+    fn recordings_missing_a_skin_are_the_finished_ones_with_a_live_document() {
+        let db = Db::open_temporary().unwrap();
+        let listed = a_finished_game(&db, "/a.mp4", None);
+        db.put_document(listed, DocumentKind::Live, "{}", 0)
+            .unwrap();
+        let no_document = a_finished_game(&db, "/b.mp4", None);
+        db.put_document(no_document, DocumentKind::Match, "{}", 0)
+            .unwrap();
+        let has_skin = a_finished_game(&db, "/c.mp4", None);
+        db.put_document(has_skin, DocumentKind::Live, "{}", 0)
+            .unwrap();
+        db.fill_skin(has_skin, 0).unwrap();
+        let open = db.begin_recording("/d.mp4", 3000, None).unwrap();
+        db.put_document(open, DocumentKind::Live, "{}", 0).unwrap();
+
+        assert_eq!(db.recordings_missing_skin().unwrap(), vec![listed]);
+    }
+
+    #[test]
+    fn the_archive_fills_a_skin_and_never_replaces_one() {
+        let db = Db::open_temporary().unwrap();
+        let id = a_finished_game(&db, "/a.mp4", None);
+        assert_eq!(db.recording_skin(id).unwrap(), None);
+        assert!(db.fill_skin(id, 0).unwrap());
+        assert!(!db.fill_skin(id, 23).unwrap());
+        assert_eq!(db.recording_skin(id).unwrap(), Some(0));
     }
 
     #[test]

@@ -1,0 +1,49 @@
+{
+  "activePlayer": {
+    "level": 5,
+    "riotId": "Placeholder#TAG",
+    "riotIdGameName": "Placeholder",
+    "riotIdTagLine": "TAG",
+    "summonerName": "Nasus"
+  },
+  "allPlayers": [
+    {
+      "championName": "Nasus",
+      "riotId": "Another#EUW",
+      "riotIdGameName": "Another",
+      "riotIdTagLine": "EUW",
+      "scores": { "assists": 0, "creepScore": 0, "deaths": 0, "kills": 0 },
+      "skinID": 23,
+      "summonerName": "Nasus",
+      "team": "ORDER"
+    },
+    {
+      "championName": "Nasus",
+      "riotId": "Placeholder#TAG",
+      "riotIdGameName": "Placeholder",
+      "riotIdTagLine": "TAG",
+      "scores": { "assists": 1, "creepScore": 10, "deaths": 0, "kills": 2 },
+      "skinID": 3,
+      "summonerName": "Nasus",
+      "team": "ORDER"
+    },
+    {
+      "championName": "Nasus",
+      "riotId": "Placeholder#OTHER",
+      "riotIdGameName": "Placeholder",
+      "riotIdTagLine": "OTHER",
+      "scores": { "assists": 0, "creepScore": 4, "deaths": 1, "kills": 0 },
+      "skinID": 7,
+      "summonerName": "Nasus",
+      "team": "CHAOS"
+    }
+  ],
+  "events": { "Events": [] },
+  "gameData": {
+    "gameMode": "ONEFORALL",
+    "gameTime": 300.0,
+    "mapName": "Map11",
+    "mapNumber": 11,
+    "mapTerrain": "Default"
+  }
+}

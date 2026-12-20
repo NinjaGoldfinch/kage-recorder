@@ -600,6 +600,7 @@ impl RecordingSession {
                 .and_then(|s| serde_json::to_string(s).ok()),
             game_id: self.game.game_id,
             queue: self.game.queue_id,
+            skin_num: self.live.skin,
         }
     }
 

@@ -642,6 +642,41 @@ fn review_data_is_204_for_a_live_vod_and_404_or_400_otherwise() {
 }
 
 #[test]
+fn the_skin_is_204_for_a_live_vod_and_404_or_400_otherwise() {
+    let mut api = FakeApi::new(1);
+    let up = created(&mut api, "a", 1000);
+    let path = format!("/v1/vods/{}/skin", up["vodId"].as_str().unwrap());
+    for ok in [
+        json!({ "skinId": 0 }),
+        json!({ "skinId": 999 }),
+        json!({ "skinId": null }),
+    ] {
+        assert_eq!(call(&mut api, "PUT", &path, ok.clone()).0, 204, "{ok}");
+    }
+    for bad in [
+        json!({ "skinId": 1000 }),
+        json!({ "skinId": -1 }),
+        json!({ "skinId": "3" }),
+        json!({ "skinId": 2.5 }),
+        json!({}),
+        json!([3]),
+    ] {
+        let (status, body) = call(&mut api, "PUT", &path, bad.clone());
+        assert_eq!((status, code(&body)), (400, "VALIDATION"), "{bad}");
+    }
+    assert_eq!(
+        call(
+            &mut api,
+            "PUT",
+            "/v1/vods/nope/skin",
+            json!({ "skinId": 3 })
+        )
+        .0,
+        404
+    );
+}
+
+#[test]
 fn the_listing_pages_oldest_first_and_a_deleting_vod_is_listed_once() {
     let mut api = FakeApi::new(1);
     let mut vods = Vec::new();

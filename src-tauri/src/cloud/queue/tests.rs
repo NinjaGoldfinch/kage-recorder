@@ -59,6 +59,8 @@ struct Knobs {
     review: Vec<(u16, String)>,
     /// How long the next review call is held before it is answered, once.
     review_delay: Option<Duration>,
+    /// What the next skin calls are answered with, in order; `204` after.
+    skin: Vec<(u16, String)>,
     /// `GET /v1/me` and the pages of `GET /v1/vods`. Unanswered (`404`) by
     /// default, so a sync in a test that is not about sync is incomplete and
     /// changes nothing.
@@ -180,6 +182,14 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
                 None => answer,
             }
         }
+        ("PUT", "/v1/vods/VOD1/skin") => {
+            if k.skin.is_empty() {
+                reply(204, "")
+            } else {
+                let (status, body) = k.skin.remove(0);
+                reply(status, &body)
+            }
+        }
         ("PUT", p) if p.starts_with("/store/") => {
             let n: u32 = p.trim_start_matches("/store/").parse().unwrap();
             if k.stall_all || k.stall.contains(&n) {
@@ -290,6 +300,7 @@ impl Env {
             stored: BTreeMap::new(),
             review: Vec::new(),
             review_delay: None,
+            skin: Vec::new(),
             me: None,
             listing: None,
             listing_error: None,
@@ -463,6 +474,11 @@ impl Env {
     /// The review calls the server has seen.
     fn reviews(&self) -> Vec<Req> {
         self.fake.calls("PUT", "/review")
+    }
+
+    /// The skin calls the server has seen.
+    fn skins(&self) -> Vec<Req> {
+        self.fake.calls("PUT", "/skin")
     }
 
     /// Queues the first recording and sends it through to `done`.
@@ -1733,4 +1749,5 @@ mod audio;
 mod events;
 mod metered;
 mod preflight;
+mod skin;
 mod syncing;

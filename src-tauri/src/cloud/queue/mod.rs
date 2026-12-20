@@ -63,6 +63,22 @@
 //! (unlinked, address changed, too old, a game) keeps the recording due; a
 //! `429` with a wait keeps it too.
 //!
+//! ## The skin
+//!
+//! A recording's champion skin is sent for its VOD's cover: [`skin::send`],
+//! one call in a slot of its own that `plan::next` decides
+//! ([`Action::SendSkin`], [`Action::StopSkin`]), under the same blockers as
+//! the review. What is due is worked out from the rows on every pass
+//! ([`skin::due`]): a usable `vodId`, a skin, no custom game, and nothing
+//! remembered in `cloud_uploads.skin_sent_for` for that `vodId`. That is also
+//! how a VOD uploaded before the skin was kept is sent once.
+//!
+//! **Only the retry schedule is held in memory.** A network error or a `5xx`
+//! is tried again on the schedule of [`plan::retry_at`]; a `429` with a wait
+//! holds every skin until it is over; a hold keeps it due. A `404` and a `400`
+//! are remembered for that `vodId` and not sent again for it. The call never
+//! changes the upload.
+//!
 //! ## Sync
 //!
 //! [`sync::fetch`] is a future the loop polls, like a review send. It only
@@ -123,6 +139,7 @@ use super::pace::Pace;
 use super::plan::{self, Action, Answer, WaitReason};
 use super::report::Report;
 use super::review::{self, Sent};
+use super::skin;
 use super::sync::{self, Fetched};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
@@ -395,6 +412,7 @@ impl Handle {
 
 type RunFuture = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 type ReviewFuture = Pin<Box<dyn Future<Output = Sent> + Send>>;
+type SkinFuture = Pin<Box<dyn Future<Output = skin::Sent> + Send>>;
 type SyncFuture = Pin<Box<dyn Future<Output = Fetched> + Send>>;
 type AbortFuture = Pin<Box<dyn Future<Output = (i64, AbortResult)> + Send>>;
 
@@ -406,6 +424,21 @@ struct Run {
 struct ReviewRun {
     id: i64,
     future: ReviewFuture,
+}
+
+struct SkinRun {
+    id: i64,
+    /// The `vodId` the plan saw when it started the call.
+    vod_id: String,
+    future: SkinFuture,
+}
+
+/// How a skin call for one `vodId` is backing off. Memory only.
+struct SkinRetry {
+    vod_id: String,
+    failures: u32,
+    /// Not tried again before this time (unix milliseconds).
+    not_before: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -488,6 +521,10 @@ pub fn spawn(
         review_stop_at: None,
         review_not_before: None,
         review_became_due: false,
+        skin: None,
+        skin_stop_at: None,
+        skin_not_before: None,
+        skin_retry: HashMap::new(),
         sync: None,
         // The start-up sync is asked for here, and runs once the queue is
         // ready and an account is linked. Unlinked then, the request is
@@ -558,6 +595,15 @@ struct Queue {
     review_not_before: Option<i64>,
     /// An id became due during this pass, so the plan is stale.
     review_became_due: bool,
+    /// The skin call in flight. Its own slot: it neither takes nor waits for
+    /// the upload's.
+    skin: Option<SkinRun>,
+    /// When the skin call in flight is dropped if it has not ended.
+    skin_stop_at: Option<Instant>,
+    /// No skin is sent before this time (unix milliseconds).
+    skin_not_before: Option<i64>,
+    /// The backoff of each recording whose skin call did not settle.
+    skin_retry: HashMap<i64, SkinRetry>,
     /// The listing in flight. It only reads; a game or an account change
     /// drops it.
     sync: Option<SyncFuture>,
@@ -595,6 +641,18 @@ async fn next_review(review: &mut Option<ReviewRun>) -> (i64, Sent) {
             let id = r.id;
             *review = None;
             (id, sent)
+        }
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_skin(skin: &mut Option<SkinRun>) -> (i64, String, skin::Sent) {
+    match skin {
+        Some(s) => {
+            let sent = s.future.as_mut().await;
+            let (id, vod_id) = (s.id, std::mem::take(&mut s.vod_id));
+            *skin = None;
+            (id, vod_id, sent)
         }
         None => std::future::pending().await,
     }
@@ -654,6 +712,18 @@ impl Queue {
                         info!("cloud", "review data of recording {}: stopped, the grace is over", run.id);
                         // It was not sent.
                         self.push_due_front(run.id);
+                    }
+                    self.pass();
+                }
+                (id, vod_id, sent) = next_skin(&mut self.skin) => {
+                    self.skin_stop_at = None;
+                    self.skin_ended(id, vod_id, sent);
+                }
+                () = at(self.skin_stop_at) => {
+                    self.skin_stop_at = None;
+                    if let Some(run) = self.skin.take() {
+                        // Not sent, so it is still due.
+                        info!("cloud", "skin of recording {}: stopped, the grace is over", run.id);
                     }
                     self.pass();
                 }
@@ -1003,6 +1073,24 @@ impl Queue {
             self.review = None;
             self.review_stop_at = None;
         }
+        // The skins due come from the rows; only the backoff is remembered, and
+        // only for the `vodId` it was earned on.
+        let skin_due = skin::due(&rows);
+        self.skin_retry
+            .retain(|id, r| skin_due.iter().any(|(i, v)| i == id && *v == r.vod_id));
+        if let Some(run) = &self.skin
+            && !rows.iter().any(|r| r.upload.recording_id == run.id)
+        {
+            self.skin = None;
+            self.skin_stop_at = None;
+        }
+        let skins_due: Vec<plan::SkinDue> = skin_due
+            .iter()
+            .map(|(id, _)| plan::SkinDue {
+                recording_id: *id,
+                not_before_ms: self.skin_retry.get(id).map(|r| r.not_before),
+            })
+            .collect();
         // A row deleted (retention, or a delete that cascaded) takes its
         // upload with it, so its run stops now. The server's upload is left
         // to expire.
@@ -1059,6 +1147,9 @@ impl Queue {
             reviews_due: &self.reviews_due,
             review_in_flight: self.review.as_ref().map(|r| r.id),
             review_not_before_ms: self.review_not_before,
+            skins_due: &skins_due,
+            skin_in_flight: self.skin.as_ref().map(|r| r.id),
+            skin_not_before_ms: self.skin_not_before,
         });
         self.carry_out(actions, &rows);
         self.arm_metered_recheck(!live.is_empty());
@@ -1101,6 +1192,7 @@ impl Queue {
         let mut waits = HashMap::new();
         let mut wants_stop = false;
         let mut wants_review_stop = false;
+        let mut wants_skin_stop = false;
         let in_flight = self.run.as_ref().map(|r| r.id);
         self.wake_at = None;
         for action in actions {
@@ -1162,6 +1254,15 @@ impl Queue {
                     self.start_review(id);
                 }
                 Action::StopReview(_) => wants_review_stop = true,
+                Action::SendSkin(id) => {
+                    let vod = skin::due(rows)
+                        .into_iter()
+                        .find_map(|(due, vod)| (due == id).then_some(vod));
+                    if let Some(vod) = vod {
+                        self.start_skin(id, vod);
+                    }
+                }
+                Action::StopSkin(_) => wants_skin_stop = true,
                 Action::WakeAt(at) => self.wake_at = Some(at),
             }
         }
@@ -1171,6 +1272,13 @@ impl Queue {
             }
         } else {
             self.review_stop_at = None;
+        }
+        if wants_skin_stop && self.skin.is_some() {
+            if self.skin_stop_at.is_none() {
+                self.skin_stop_at = Some(Instant::now() + self.timing.stop_grace);
+            }
+        } else {
+            self.skin_stop_at = None;
         }
         // Armed once; a plan that asks again does not move it, and one that
         // stops asking disarms it.
@@ -1392,6 +1500,82 @@ impl Queue {
                     .min(plan::backoff_ms(plan::MAX_ATTEMPTS));
                 self.review_not_before = Some((self.now)().saturating_add(wait));
                 self.push_due_front(id);
+            }
+        }
+        self.pass();
+    }
+
+    fn start_skin(&mut self, id: i64, vod_id: String) {
+        if self.skin.is_some() {
+            warn!(
+                "cloud",
+                "skin of recording {id}: the plan asked for a second send; ignored"
+            );
+            return;
+        }
+        let (db, account, now, timing, report, pace) = (
+            Arc::clone(&self.db),
+            Arc::clone(&self.account),
+            Arc::clone(&self.now),
+            self.timing.transfer,
+            Arc::clone(&self.report),
+            Arc::clone(&self.pace),
+        );
+        let future = async move {
+            let ctx = Ctx {
+                account: &account,
+                db: &db,
+                now: &*now,
+                timing,
+                report: &report,
+                pace,
+            };
+            skin::send(&ctx, id).await
+        };
+        self.skin = Some(SkinRun {
+            id,
+            vod_id,
+            future: Box::pin(future),
+        });
+    }
+
+    /// A hold keeps the skin due. A failure backs off on the queue's schedule.
+    /// An answer that settles the `vodId` leaves the row not due, because the
+    /// call wrote that down; should that write have failed, the row is still
+    /// due and the first step of the schedule keeps it from being sent at once
+    /// in a loop. `Skipped` backs off the same way, for the same reason.
+    fn skin_ended(&mut self, id: i64, vod_id: String, sent: skin::Sent) {
+        let now = (self.now)();
+        let back_off = |this: &mut Self, from: u32| {
+            let failures = match this.skin_retry.get(&id) {
+                Some(r) if r.vod_id == vod_id => r.failures.max(from).saturating_add(1),
+                _ => from.max(1),
+            };
+            this.skin_retry.insert(
+                id,
+                SkinRetry {
+                    vod_id: vod_id.clone(),
+                    failures,
+                    not_before: plan::retry_at(now, failures, None),
+                },
+            );
+        };
+        match sent {
+            skin::Sent::Delivered | skin::Sent::Gone | skin::Sent::Refused(_) => {
+                self.skin_retry.remove(&id);
+                back_off(self, 1);
+            }
+            skin::Sent::Retry(_) | skin::Sent::Skipped => back_off(self, 0),
+            skin::Sent::Unlinked => {}
+            skin::Sent::AddressChanged => self.hold = Some(Hold::AddressChanged),
+            skin::Sent::ClientTooOld => self.client_too_old = true,
+            skin::Sent::RateLimited(seconds) => {
+                // Never longer than the schedule's longest wait, as the
+                // review's: it is held in memory.
+                let wait = i64::try_from(seconds.saturating_mul(1000))
+                    .unwrap_or(i64::MAX)
+                    .min(plan::backoff_ms(plan::MAX_ATTEMPTS));
+                self.skin_not_before = Some(now.saturating_add(wait));
             }
         }
         self.pass();

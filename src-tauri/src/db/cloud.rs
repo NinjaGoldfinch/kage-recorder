@@ -131,6 +131,32 @@ pub struct QueueRow {
     /// `recordings.finished_at IS NOT NULL`.
     pub finished: bool,
     pub settle: crate::settle::States,
+    /// `recordings.skin_num`: `None` when it was never read.
+    pub skin_num: Option<i64>,
+    /// The `vod_id` the skin call was settled for (`cloud_uploads.skin_sent_for`).
+    pub skin_sent_for: Option<String>,
+    /// A custom game, read as `upload_auto_facts` reads one
+    /// (`custom_game`). No skin is sent for it.
+    pub custom: bool,
+}
+
+/// Whether a recording's diagnostics JSON says it was a custom game. False
+/// when there are none or they do not parse.
+fn diagnostics_say_custom(diagnostics: Option<&str>) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Diagnostics {
+        #[serde(default)]
+        is_custom: bool,
+    }
+    diagnostics
+        .and_then(|j| serde_json::from_str::<Diagnostics>(j).ok())
+        .is_some_and(|d| d.is_custom)
+}
+
+/// A custom game: the client's flag in the diagnostics, or queue 0. The one
+/// rule the automatic upload (`cloud::auto::decide`) and the skin call share.
+pub fn custom_game(queue: Option<i64>, diagnostics: Option<&str>) -> bool {
+    diagnostics_say_custom(diagnostics) || queue == Some(0)
 }
 
 /// What `upload_enqueue` did.
@@ -215,6 +241,34 @@ impl Db {
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
     }
 
+    /// Remembers that the skin call is settled for `vod_id` (a `204`, a `404`
+    /// or a `400`). Matches on the row's current `vod_id` too, so a call that
+    /// ends after a start over cannot mark the new one. Answers whether the
+    /// row changed.
+    pub fn upload_set_skin_sent(&self, recording_id: i64, vod_id: &str) -> Result<bool, DbError> {
+        let n = self.pool.write().execute(
+            "UPDATE cloud_uploads SET skin_sent_for = ?2
+             WHERE recording_id = ?1 AND vod_id = ?2",
+            rusqlite::params![recording_id, vod_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The skin number kept for a recording, `None` when it was never read or
+    /// there is no such recording.
+    pub fn recording_skin(&self, recording_id: i64) -> Result<Option<i64>, DbError> {
+        let found = self.pool.read().query_row(
+            "SELECT skin_num FROM recordings WHERE id = ?1",
+            [recording_id],
+            |r| r.get(0),
+        );
+        match found {
+            Ok(skin) => Ok(skin),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(DbError::from(e)),
+        }
+    }
+
     /// The server made a new upload. A new upload has no parts, so whatever the
     /// table holds belongs to an older one and goes.
     pub fn upload_created(
@@ -232,7 +286,8 @@ impl Db {
         )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = ?2, upload_id = ?3, part_size = ?4,
-                    bytes_sent = 0, state = 'uploading', visibility = NULL
+                    bytes_sent = 0, state = 'uploading', visibility = NULL,
+                    skin_sent_for = NULL
              WHERE recording_id = ?1",
             rusqlite::params![recording_id, vod_id, upload_id, part_size],
         )?;
@@ -323,7 +378,8 @@ impl Db {
         )?;
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = NULL, upload_id = NULL, part_size = NULL,
-                    bytes_sent = 0, state = 'preparing', visibility = NULL
+                    bytes_sent = 0, state = 'preparing', visibility = NULL,
+                    skin_sent_for = NULL
              WHERE recording_id = ?1",
             [recording_id],
         )?;
@@ -421,7 +477,8 @@ impl Db {
                     u.source_path, u.source_bytes, u.part_size, u.bytes_sent, u.attempts,
                     u.next_attempt_at, u.last_error, u.reason, u.queued_at,
                     r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state,
-                    u.done_at, u.visibility
+                    u.done_at, u.visibility, r.skin_num, u.skin_sent_for, r.queue,
+                    r.diagnostics_json
              FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
              ORDER BY u.queued_at, u.recording_id",
         )?;
@@ -464,6 +521,9 @@ impl Db {
                     trim: step(16)?,
                     summary: step(17)?,
                 },
+                skin_num: r.get(20)?,
+                skin_sent_for: r.get(21)?,
+                custom: custom_game(r.get(22)?, r.get::<_, Option<String>>(23)?.as_deref()),
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
@@ -493,11 +553,6 @@ impl Db {
         &self,
         recording_id: i64,
     ) -> Result<Option<crate::cloud::auto::AutoFacts>, DbError> {
-        #[derive(serde::Deserialize)]
-        struct Diagnostics {
-            #[serde(default)]
-            is_custom: bool,
-        }
         let conn = self.pool.read();
         let found = conn.query_row(
             "SELECT r.finished_at IS NOT NULL, r.pinned, r.duration_s, r.queue, r.game_mode,
@@ -514,9 +569,7 @@ impl Db {
                     duration_s: r.get(2)?,
                     queue: r.get(3)?,
                     game_mode: r.get(4)?,
-                    is_custom: diagnostics
-                        .and_then(|j| serde_json::from_str::<Diagnostics>(&j).ok())
-                        .is_some_and(|d| d.is_custom),
+                    is_custom: diagnostics_say_custom(diagnostics.as_deref()),
                     has_upload_row: r.get(6)?,
                 })
             },
@@ -574,7 +627,7 @@ impl Db {
                     "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
                             part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
                             last_error = NULL, done_at = NULL, refused_bytes = NULL,
-                            refused_mtime = NULL, visibility = NULL, source_path = ?2, source_bytes = ?3,
+                            refused_mtime = NULL, visibility = NULL, skin_sent_for = NULL, source_path = ?2, source_bytes = ?3,
                             reason = ?4, queued_at = ?5
                      WHERE recording_id = ?1",
                     rusqlite::params![
@@ -1010,6 +1063,7 @@ mod tests {
                 col("refused_bytes", "INTEGER", 0, None, 0),
                 col("refused_mtime", "INTEGER", 0, None, 0),
                 col("visibility", "TEXT", 0, None, 0),
+                col("skin_sent_for", "TEXT", 0, None, 0),
             ]
         );
         assert_eq!(
@@ -1169,8 +1223,15 @@ mod tests {
     }
 
     fn snapshot(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
+        // The columns the version-20 schema had, so a column added since does
+        // not count as a changed row.
+        let columns = if table == "recordings" {
+            "id, path, started_at, finished_at, duration_s, champion, win"
+        } else {
+            "*"
+        };
         let mut stmt = conn
-            .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+            .prepare(&format!("SELECT {columns} FROM {table} ORDER BY rowid"))
             .unwrap();
         let n = stmt.column_count();
         let rows = stmt
@@ -1373,6 +1434,64 @@ mod tests {
             (UploadState::Preparing, None, None, None, 0)
         );
         assert!(db.upload_parts(id).unwrap().is_empty());
+    }
+
+    fn queue_row(db: &Db, id: i64) -> QueueRow {
+        db.upload_queue_rows()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.upload.recording_id == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_skin_is_remembered_for_one_vod_id_and_forgotten_with_it() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        db.put_upload_row(id, "client-1", "a.mp4", 2500);
+        // Nothing is marked while the row has no `vod_id`, or another one.
+        assert!(!db.upload_set_skin_sent(id, "vod-a").unwrap());
+        db.upload_created(id, "vod-a", "up", 1000).unwrap();
+        assert!(!db.upload_set_skin_sent(id, "vod-stale").unwrap());
+        assert!(db.upload_set_skin_sent(id, "vod-a").unwrap());
+        assert_eq!(queue_row(&db, id).skin_sent_for.as_deref(), Some("vod-a"));
+
+        // A new attempt, even under the same id, sends again.
+        db.upload_created(id, "vod-a", "up2", 1000).unwrap();
+        assert_eq!(queue_row(&db, id).skin_sent_for, None);
+
+        db.upload_set_skin_sent(id, "vod-a").unwrap();
+        db.upload_clear_for_start_over(id).unwrap();
+        assert_eq!(queue_row(&db, id).skin_sent_for, None);
+
+        db.upload_created(id, "vod-b", "up3", 1000).unwrap();
+        db.upload_set_skin_sent(id, "vod-b").unwrap();
+        db.upload_mark_cancelled(id).unwrap();
+        enqueue(&db, id, UploadReason::Manual, 10);
+        assert_eq!(queue_row(&db, id).skin_sent_for, None);
+    }
+
+    #[test]
+    fn a_queue_row_carries_the_skin_and_whether_the_game_was_custom() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        db.put_upload_row(id, "client-1", "a.mp4", 2500);
+        let row = queue_row(&db, id);
+        assert_eq!((row.skin_num, row.custom), (None, false));
+
+        db.fill_skin(id, 23).unwrap();
+        exec(&db, "UPDATE recordings SET queue = 0").unwrap();
+        let row = queue_row(&db, id);
+        assert_eq!((row.skin_num, row.custom), (Some(23), true));
+
+        exec(
+            &db,
+            "UPDATE recordings SET queue = 420, diagnostics_json = '{\"is_custom\":true}'",
+        )
+        .unwrap();
+        assert!(queue_row(&db, id).custom);
+        exec(&db, "UPDATE recordings SET diagnostics_json = 'not json'").unwrap();
+        assert!(!queue_row(&db, id).custom);
     }
 
     fn enqueue(db: &Db, id: i64, reason: UploadReason, bytes: i64) -> Enqueued {

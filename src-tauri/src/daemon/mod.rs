@@ -922,6 +922,8 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                         reason: LibraryChangeReason::Edited,
                     });
                 }
+                // Always plans a pass, which is also what sends the skin
+                // the pass above read for a VOD uploaded before it was kept.
                 queue.review_changed(rederived.scoreboards);
             });
         }

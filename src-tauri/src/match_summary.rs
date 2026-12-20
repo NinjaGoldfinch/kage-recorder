@@ -1331,6 +1331,7 @@ mod tests {
             win,
             role: Some("Middle".into()),
             viego: false,
+            skin: None,
         }
     }
 

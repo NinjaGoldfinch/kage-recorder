@@ -188,6 +188,9 @@ pub struct LiveMatch {
     /// exposes either. Read once per game while it is still running.
     pub game_id: Option<i64>,
     pub queue: Option<i64>,
+    /// Written with `COALESCE`, so a poll that cannot read it never clears
+    /// what an earlier one did.
+    pub skin_num: Option<i64>,
 }
 
 /// Shared row mapper for the `recordings` SELECT list used by
@@ -407,7 +410,8 @@ impl Db {
                 kda_k = ?5, kda_d = ?6, kda_a = ?7,
                 game_mode = ?8, cs = ?9,
                 game_id = ?10, queue = ?11,
-                scoreboard_json = ?12
+                scoreboard_json = ?12,
+                skin_num = COALESCE(?13, skin_num)
              WHERE id = ?1",
             params![
                 recording_id,
@@ -422,6 +426,7 @@ impl Db {
                 m.game_id,
                 m.queue,
                 m.scoreboard_json,
+                m.skin_num,
             ],
         )?;
         Ok(())

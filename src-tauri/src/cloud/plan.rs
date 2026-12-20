@@ -15,6 +15,10 @@
 //! slot of its own: [`Action::SendReview`] and [`Action::StopReview`]. Which
 //! recordings are due is the queue's, held in memory; a restart forgets them.
 //!
+//! The champion skin sent for a VOD's cover has a slot of its own as well:
+//! [`Action::SendSkin`] and [`Action::StopSkin`], under the same blockers. Which
+//! rows are due, and each one's backoff, are the queue's, held in memory.
+//!
 //! The backoff schedule lives here too, so nothing else decides when to
 //! retry.
 
@@ -113,6 +117,22 @@ pub struct Inputs<'a> {
     /// The server asked for a wait: no review data is sent before this time, in
     /// milliseconds.
     pub review_not_before_ms: Option<i64>,
+    /// Recordings whose skin is to be sent, first to go first.
+    pub skins_due: &'a [SkinDue],
+    /// The recording whose skin is being sent right now. Its own slot, like
+    /// the review's.
+    pub skin_in_flight: Option<i64>,
+    /// The server asked for a wait: no skin is sent before this time, in
+    /// milliseconds.
+    pub skin_not_before_ms: Option<i64>,
+}
+
+/// A recording whose skin is due, with the end of its own backoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkinDue {
+    pub recording_id: i64,
+    /// A failed call is not tried again before this time, in milliseconds.
+    pub not_before_ms: Option<i64>,
 }
 
 /// Why a row is not moving.
@@ -162,6 +182,11 @@ pub enum Action {
     /// Stop sending it: a blocker came up while it was in flight. It is due
     /// again afterwards.
     StopReview(i64),
+    /// Send a recording's skin for its VOD's cover.
+    SendSkin(i64),
+    /// Stop sending it: a blocker came up while it was in flight. It is due
+    /// again afterwards.
+    StopSkin(i64),
     /// Plan again at this time.
     WakeAt(i64),
 }
@@ -243,7 +268,10 @@ fn starts_over(row: &Row) -> bool {
 /// goes one recording at a time under the same blockers: `SendReview` for the
 /// first due one when none is in flight and none is blocked or asked to wait,
 /// `StopReview` for the one in flight when a blocker comes up. `WakeAt` comes
-/// at most once, last, and is the earlier of the backoff and the review wait.
+/// at most once, last, and is the earliest of the backoff, the review wait and
+/// the skin's waits. The skin follows the review's rules in its own slot:
+/// `SendSkin` for the first due one whose own backoff and the server's wait
+/// are over.
 pub fn next(inputs: &Inputs) -> Vec<Action> {
     let blocker = if inputs.client_too_old {
         Some(WaitReason::ClientTooOld)
@@ -404,6 +432,26 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             _ => out.push(Action::SendReview(id)),
         }
     }
+    if let Some(id) = inputs.skin_in_flight {
+        if blocker.is_some() {
+            out.push(Action::StopSkin(id));
+        }
+    } else if blocker.is_none() {
+        let ready_at = |d: &SkinDue| {
+            d.not_before_ms
+                .unwrap_or(0)
+                .max(inputs.skin_not_before_ms.unwrap_or(0))
+        };
+        if let Some(d) = inputs
+            .skins_due
+            .iter()
+            .find(|d| ready_at(d) <= inputs.now_ms)
+        {
+            out.push(Action::SendSkin(d.recording_id));
+        } else if let Some(until) = inputs.skins_due.iter().map(ready_at).min() {
+            wake = Some(wake.map_or(until, |w| w.min(until)));
+        }
+    }
     out.extend(wake.map(Action::WakeAt));
     out
 }
@@ -433,6 +481,9 @@ mod tests {
         reviews_due: Vec<i64>,
         review_in_flight: Option<i64>,
         review_not_before_ms: Option<i64>,
+        skins_due: Vec<SkinDue>,
+        skin_in_flight: Option<i64>,
+        skin_not_before_ms: Option<i64>,
     }
 
     impl Default for World {
@@ -452,6 +503,9 @@ mod tests {
                 reviews_due: Vec::new(),
                 review_in_flight: None,
                 review_not_before_ms: None,
+                skins_due: Vec::new(),
+                skin_in_flight: None,
+                skin_not_before_ms: None,
             }
         }
     }
@@ -471,6 +525,9 @@ mod tests {
                 reviews_due: &self.reviews_due,
                 review_in_flight: self.review_in_flight,
                 review_not_before_ms: self.review_not_before_ms,
+                skins_due: &self.skins_due,
+                skin_in_flight: self.skin_in_flight,
+                skin_not_before_ms: self.skin_not_before_ms,
             })
         }
     }
@@ -532,7 +589,11 @@ mod tests {
             Action::Cancel { recording_id, .. } | Action::Wait { recording_id, .. } => {
                 Some(recording_id)
             }
-            Action::SendReview(_) | Action::StopReview(_) | Action::WakeAt(_) => None,
+            Action::SendReview(_)
+            | Action::StopReview(_)
+            | Action::SendSkin(_)
+            | Action::StopSkin(_)
+            | Action::WakeAt(_) => None,
         }
     }
 
@@ -1490,6 +1551,131 @@ mod tests {
             ));
         }
         check(cases);
+    }
+
+    fn skins(due: &[(i64, Option<i64>)], in_flight: Option<i64>, w: World) -> World {
+        World {
+            skins_due: due
+                .iter()
+                .map(|&(recording_id, not_before_ms)| SkinDue {
+                    recording_id,
+                    not_before_ms,
+                })
+                .collect(),
+            skin_in_flight: in_flight,
+            ..w
+        }
+    }
+
+    #[test]
+    fn the_skin_follows_the_review_rules_in_its_own_slot() {
+        let clear = World::default();
+        let blockers = [
+            World {
+                settings: Settings {
+                    paused: true,
+                    on_metered: MeteredChoice::Pause,
+                },
+                ..clear.clone()
+            },
+            World {
+                account: AccountState::Unlinked,
+                ..clear.clone()
+            },
+            World {
+                client_too_old: true,
+                ..clear.clone()
+            },
+            World {
+                phase: Some(GameflowPhase::InProgress),
+                ..clear.clone()
+            },
+        ];
+        let mut cases = vec![
+            (
+                "due and clear sends the first",
+                skins(&[(7, None), (8, None)], None, clear.clone()),
+                vec![Action::SendSkin(7)],
+            ),
+            ("nothing due", skins(&[], None, clear.clone()), vec![]),
+            (
+                "in flight and clear carries on",
+                skins(&[(8, None)], Some(7), clear.clone()),
+                vec![],
+            ),
+            (
+                "a row whose backoff is over is first",
+                skins(
+                    &[(7, Some(NOW + 5_000)), (8, Some(NOW))],
+                    None,
+                    clear.clone(),
+                ),
+                vec![Action::SendSkin(8)],
+            ),
+            (
+                "every row backing off wakes at the earliest",
+                skins(
+                    &[(7, Some(NOW + 5_000)), (8, Some(NOW + 2_000))],
+                    None,
+                    clear.clone(),
+                ),
+                vec![Action::WakeAt(NOW + 2_000)],
+            ),
+            (
+                "the server's wait holds every row",
+                skins(
+                    &[(7, None)],
+                    None,
+                    World {
+                        skin_not_before_ms: Some(NOW + 4_000),
+                        ..clear.clone()
+                    },
+                ),
+                vec![Action::WakeAt(NOW + 4_000)],
+            ),
+            (
+                "its own slot: an upload in flight does not hold it",
+                skins(
+                    &[(7, None)],
+                    None,
+                    World {
+                        rows: vec![with_state(1, Uploading)],
+                        in_flight: Some(1),
+                        ..clear.clone()
+                    },
+                ),
+                vec![Action::SendSkin(7)],
+            ),
+        ];
+        for blocked in blockers {
+            cases.push((
+                "a blocker holds it",
+                skins(&[(7, None)], None, blocked.clone()),
+                vec![],
+            ));
+            cases.push((
+                "a blocker stops the one in flight",
+                skins(&[], Some(7), blocked),
+                vec![Action::StopSkin(7)],
+            ));
+        }
+        check(cases);
+    }
+
+    #[test]
+    fn a_skin_wait_a_review_wait_and_a_backoff_give_one_wake_at_the_earliest() {
+        let mut backing_off = row(1);
+        backing_off.next_attempt_at = Some(NOW + 9_000);
+        let w = World {
+            rows: vec![backing_off],
+            reviews_due: vec![7],
+            review_not_before_ms: Some(NOW + 6_000),
+            ..World::default()
+        };
+        let w = skins(&[(8, Some(NOW + 3_000))], None, w);
+        assert_eq!(w.plan().last(), Some(&Action::WakeAt(NOW + 3_000)));
+        let w = skins(&[(8, Some(NOW + 30_000))], None, w);
+        assert_eq!(w.plan().last(), Some(&Action::WakeAt(NOW + 6_000)));
     }
 
     #[test]

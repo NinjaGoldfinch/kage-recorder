@@ -558,6 +558,20 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         ALTER TABLE cloud_uploads ADD COLUMN visibility TEXT
             CHECK (visibility IN ('private', 'unlisted', 'shared', 'public', 'unknown'));
         ",
+    ),
+    M::up(
+        "
+        -- The recording player's skin number within the champion, 0 to 999,
+        -- as the live client reported it (a chroma reports its own number).
+        -- NULL when it was never read, which is not the base skin. The polls
+        -- write it and never clear it; the daemon fills older rows from the
+        -- archived `live` document.
+        ALTER TABLE recordings ADD COLUMN skin_num INTEGER
+            CHECK (skin_num BETWEEN 0 AND 999);
+        -- The `vod_id` the skin call was settled for, by a 204, a 404 or a
+        -- 400. A different `vod_id` sends it again; NULL has sent nothing.
+        ALTER TABLE cloud_uploads ADD COLUMN skin_sent_for TEXT;
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

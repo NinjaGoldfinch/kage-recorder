@@ -812,6 +812,9 @@ fn inputs(rows: &[plan::Row], now_ms: i64) -> plan::Inputs<'_> {
         reviews_due: &[],
         review_in_flight: None,
         review_not_before_ms: None,
+        skins_due: &[],
+        skin_in_flight: None,
+        skin_not_before_ms: None,
     }
 }
 

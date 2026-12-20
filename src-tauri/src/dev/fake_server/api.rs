@@ -503,6 +503,7 @@ impl FakeApi {
             ("POST", ["v1", "uploads", id, "complete"]) => self.complete(req, id, now, rid),
             ("DELETE", ["v1", "uploads", id]) => self.cancel(id, rid),
             ("PUT", ["v1", "vods", id, "review"]) => self.review(req, id, now, rid),
+            ("PUT", ["v1", "vods", id, "skin"]) => self.skin(req, id, rid),
             ("GET", ["v1", "vods"]) => self.list(req, rid),
             ("DELETE", ["v1", "vods", id]) => self.delete_vod(id, rid),
             _ => error(404, "NOT_FOUND", "no such route", rid, Value::Null),
@@ -837,6 +838,34 @@ impl FakeApi {
         match self.vods.iter_mut().find(|v| v.id == id) {
             Some(v) if matches!(v.status, VodStatus::Uploading | VodStatus::Ready) => {
                 v.review_updated_at = Some(now);
+                reply(204, "")
+            }
+            _ => error(404, "NOT_FOUND", "no such VOD", rid, Value::Null),
+        }
+    }
+
+    /// The skin for a VOD's cover. The body is `{"skinId": 0 to 999 | null}`;
+    /// nothing else is kept, because the fake draws no cover.
+    fn skin(&mut self, req: &Req, id: &str, rid: &str) -> Reply {
+        let valid = match serde_json::from_slice::<Value>(&req.body) {
+            Ok(Value::Object(body)) => match body.get("skinId") {
+                Some(Value::Null) => true,
+                Some(n) => n.as_i64().is_some_and(|n| (0..=999).contains(&n)),
+                None => false,
+            },
+            _ => false,
+        };
+        if !valid {
+            return error(
+                400,
+                "VALIDATION",
+                "skinId must be an integer from 0 to 999, or null",
+                rid,
+                Value::Null,
+            );
+        }
+        match self.vods.iter().find(|v| v.id == id) {
+            Some(v) if matches!(v.status, VodStatus::Uploading | VodStatus::Ready) => {
                 reply(204, "")
             }
             _ => error(404, "NOT_FOUND", "no such VOD", rid, Value::Null),
