@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use super::protocol::{self, Line, PROTOCOL_VERSION, Reply, Request};
 use crate::recorder::own::select;
+use crate::recorder::own::slots;
 use crate::warn;
 
 /// How long a fresh worker has to answer the handshake. It has loaded the
@@ -90,6 +91,16 @@ impl Worker {
             );
         }
         pass_software_override(&mut command, forced);
+        let pool_start = slots::start_override_in_this_build(|name| std::env::var(name).ok());
+        if let Some(n) = pool_start {
+            warn!(
+                "recorder",
+                "{}={n}: the capture worker will start each recording with {n} slots, for testing \
+                 only",
+                slots::START_ENV
+            );
+        }
+        pass_pool_start(&mut command, pool_start);
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
@@ -341,6 +352,16 @@ fn pass_software_override(command: &mut Command, forced: bool) {
     }
 }
 
+/// Hands the daemon's decision about the starting pool size
+/// (`slots::START_ENV`) to the worker the same way: set to the number when the
+/// daemon honours it, removed when it does not.
+fn pass_pool_start(command: &mut Command, start: Option<usize>) {
+    match start {
+        Some(n) => command.env(slots::START_ENV, n.to_string()),
+        None => command.env_remove(slots::START_ENV),
+    };
+}
+
 /// `exited with code 3`, `exited with code 0xc0000005`, `ended without an
 /// exit code (signal: 9)`: whatever the platform can say, once. The status's
 /// own text only repeats a code (`exit code: 1` on Windows), so it is kept
@@ -571,5 +592,29 @@ mod tests {
             panic!("the worker saw the override")
         };
         assert!(why.contains("code 5"), "{why}");
+    }
+
+    /// A stand-in worker that completes the handshake only if the starting
+    /// pool size is exactly `want`, or unset for `None`.
+    fn needs_pool_start(want: Option<&str>) -> Command {
+        let var = slots::START_ENV;
+        let want = want.unwrap_or("unset");
+        fake(&format!(
+            r#"read l; [ "${{{var}:-unset}}" = {want} ] || exit 6; echo '{HELLO}'; read l"#
+        ))
+    }
+
+    #[test]
+    fn a_starting_pool_size_reaches_the_worker_and_a_declined_one_does_not() {
+        let mut command = needs_pool_start(Some("2"));
+        pass_pool_start(&mut command, Some(2));
+        let worker = Worker::spawn_command(command, None).expect("the worker saw 2");
+        worker.shut_down(Duration::from_secs(5));
+
+        let mut command = needs_pool_start(None);
+        command.env(slots::START_ENV, "2"); // as if inherited
+        pass_pool_start(&mut command, None);
+        let worker = Worker::spawn_command(command, None).expect("the worker saw nothing");
+        worker.shut_down(Duration::from_secs(5));
     }
 }

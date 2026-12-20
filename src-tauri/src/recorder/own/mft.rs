@@ -110,7 +110,6 @@ impl<T> AsyncPump<T> {
     }
 
     /// Frames waiting for a credit.
-    #[cfg(test)]
     pub fn queued(&self) -> usize {
         self.queue.len()
     }

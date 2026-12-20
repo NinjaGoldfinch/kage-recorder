@@ -28,9 +28,11 @@ use crate::recorder::CaptureProblem;
 use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::own::clock;
 use crate::recorder::own::fit::{self, Insets, Size};
+use crate::recorder::own::pacing::Pacing;
 use crate::recorder::own::plan::{self, CapturePlan};
 use crate::recorder::own::root;
 use crate::recorder::own::select::{self, Choice};
+use crate::recorder::own::slots;
 use crate::recorder::own::stats;
 use crate::recorder::own::status::{self, Status};
 use crate::recorder::own::watch::{self, Candidate, Due, Lost, Verdict, Watch};
@@ -41,10 +43,6 @@ use crate::{info, warn};
 
 /// The grid every recording is written on (DEVELOPMENT.md §2.4's 60 fps).
 pub const FPS: u32 = 60;
-
-/// Textures frames are copied into. Enough that the encoder holding a few
-/// never leaves the capture without somewhere to put the next one.
-const SLOTS: usize = 8;
 
 /// How many changes of the window's frame one recording logs. It changes
 /// when the game switches between Windowed and borderless, or moves to a
@@ -207,6 +205,12 @@ struct Warm {
     device: Device,
     /// The adapter the capture runs on, for the start line.
     adapter: String,
+    /// The dedicated video memory of the adapter the device is on, in bytes;
+    /// 0 on WARP, which has none to speak of. Caps the slot pool's growth.
+    video_memory: u64,
+    /// The slots a recording starts with: [`slots::START`], or the devtools
+    /// override of it.
+    pool_start: usize,
 }
 
 struct Session {
@@ -293,6 +297,15 @@ impl Session {
                 }
             );
         }
+        let pool_start = slots::start_override_in_this_build(|name| std::env::var(name).ok());
+        if let Some(n) = pool_start {
+            warn!(
+                "recorder",
+                "{}={n}: each recording starts with {n} slots instead of {}, for testing only",
+                slots::START_ENV,
+                slots::START
+            );
+        }
         let adapter = match &choice {
             Choice::Unavailable { reason } => return Err(reason.clone()),
             Choice::Hardware { adapter, .. } => &adapters[*adapter],
@@ -329,10 +342,16 @@ impl Session {
                 Err(error) => refused.push((ask, error)),
             }
         };
+        let video_memory = match got.source {
+            select::DeviceSource::ChosenAdapter => adapter.dedicated,
+            select::DeviceSource::Warp => 0,
+        };
         info!(
             "recorder",
-            "own backend warm: capture on {}; encoder {}; offered: {}",
+            "own backend warm: capture on {} ({} MB dedicated video memory); encoder {}; \
+             offered: {}",
             select::describe_device(&adapter.info.name, got, &refused),
+            video_memory / 1_000_000,
             Status::from_choice(&choice, &encoders).backend_name(),
             offered(&encoders)
         );
@@ -352,6 +371,8 @@ impl Session {
             choice,
             device,
             adapter,
+            video_memory,
+            pool_start: pool_start.unwrap_or(slots::START),
         })
     }
 
@@ -557,6 +578,13 @@ struct Recording {
     /// The encoders and the file. `None` once finalized.
     output: Option<Output>,
     slots: Vec<Slot>,
+    /// The most slots the pool may grow to, which is its size when it may
+    /// not, and what it is set to when a growth fails (`grow_pool`).
+    slot_cap: usize,
+    /// A frame found no slot free since the pool was last considered.
+    grow_wanted: bool,
+    /// What happens to the frames between WGC and the file, per window.
+    pacing: Pacing,
     /// The slot holding the frame the next tick shows.
     latest: usize,
     next_slot: usize,
@@ -688,7 +716,7 @@ impl Recording {
         // of the budget.
         let frame_deadline = deadline.max(Instant::now() + Duration::from_secs(1));
         let first = loop {
-            if let Some(frame) = capture.newest_frame() {
+            if let Some(frame) = capture.newest_frame(&mut |_| {}) {
                 break frame;
             }
             if Instant::now() >= frame_deadline {
@@ -700,7 +728,7 @@ impl Recording {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let slots = capture::create_slots(&warm.device.device, width, height, SLOTS)?;
+        let slots = capture::create_slots(&warm.device.device, width, height, warm.pool_start)?;
         let mut fitter = Fitter::new(Size::new(width, height));
         fitter.set_insets(insets);
         let (texture, content) = capture.texture(&warm.device, &first)?;
@@ -757,7 +785,41 @@ impl Recording {
             fps: FPS,
             params: video,
         };
-        let output = Output::create(path, &warm.device, format, chosen, SLOTS, tracks)?;
+        let output = Output::create(path, &warm.device, format, chosen, warm.pool_start, tracks)?;
+        let per_slot = slots::slot_bytes(width, height, output.per_slot());
+        let slot_cap = if output.per_slot() {
+            slots::cap(warm.video_memory, per_slot).max(warm.pool_start)
+        } else {
+            warm.pool_start
+        };
+        if !output.per_slot() {
+            info!(
+                "recorder",
+                "own backend: slot pool {}, stays at {}: the encoder takes system memory and \
+                 never holds a slot",
+                warm.pool_start,
+                warm.pool_start
+            );
+        } else if slot_cap <= warm.pool_start {
+            info!(
+                "recorder",
+                "own backend: slot pool {}, stays at {} (dedicated video memory {} MB, {} MB a \
+                 slot)",
+                warm.pool_start,
+                warm.pool_start,
+                warm.video_memory / 1_000_000,
+                per_slot / 1_000_000
+            );
+        } else {
+            info!(
+                "recorder",
+                "own backend: slot pool {}, may grow to {slot_cap} (dedicated video memory {} MB, \
+                 {} MB a slot)",
+                warm.pool_start,
+                warm.video_memory / 1_000_000,
+                per_slot / 1_000_000
+            );
+        }
         let (status, warning) = status::check_loaded(
             &warm.choice,
             &warm.adapters,
@@ -791,6 +853,9 @@ impl Recording {
             capture,
             output: Some(output),
             slots,
+            slot_cap,
+            grow_wanted: false,
+            pacing: Pacing::new(FPS, warm.pool_start),
             latest: 0,
             next_slot: 1,
             status,
@@ -877,6 +942,8 @@ impl Recording {
                 return Ended::Problem(format!("the GPU device was lost ({reason})"));
             }
             self.watch_window(device);
+            let busy = self.slots.iter().filter(|slot| slot.busy()).count();
+            self.pacing.busy(busy);
             if self.watch.is_lost() {
                 self.go_black(device);
             } else if let Err(e) = self.take_frame(device) {
@@ -890,6 +957,14 @@ impl Recording {
                 && let Err(e) = output.poll()
             {
                 return Ended::Problem(lost_or(device, format!("{e} (at tick {})", self.ticks)));
+            }
+            // After the due tick is written, so the cost of the textures
+            // lands in the time before the next one.
+            if self.grow_wanted {
+                self.grow_pool(device);
+            }
+            for line in self.pacing.roll(device::qpc_hns() - origin) {
+                info!("recorder", "{line}");
             }
             // Audio keeps flowing after the window closes, under the black
             // frames: a crashed game goes quiet, and the mixer's watermark
@@ -923,7 +998,11 @@ impl Recording {
     /// Puts WGC's newest frame, if there is one, into a free slot. No frame
     /// (a minimised window sends none) leaves the last one showing.
     fn take_frame(&mut self, device: &Device) -> Result<(), String> {
-        let Some(frame) = self.capture.newest_frame() else {
+        let pacing = &mut self.pacing;
+        let Some(frame) = self
+            .capture
+            .newest_frame(&mut |time| pacing.delivered(time))
+        else {
             return Ok(());
         };
         let (texture, content) = self.capture.texture(device, &frame)?;
@@ -938,7 +1017,9 @@ impl Recording {
             }
         }
         // No free slot means the encoder is holding every one: the frame is
-        // dropped and the tick repeats the last, which is what CFR asks for.
+        // dropped, which is counted, and the pool grows once the due tick is
+        // written (`grow_pool`). The tick repeats the last, which is what CFR
+        // asks for.
         if let Some(i) = self.free_slot() {
             let placed = self
                 .fitter
@@ -947,9 +1028,56 @@ impl Recording {
                 self.latest = i;
                 self.next_slot = i + 1;
                 self.summary.cadence.frame();
+                self.pacing.placed();
+            } else {
+                self.pacing.skipped();
             }
+        } else {
+            self.pacing.no_slot();
+            self.grow_wanted = true;
         }
         Ok(())
+    }
+
+    /// Adds slots to the pool, if the cap allows: the BGRA textures and the
+    /// encoder's per-slot frames together, or neither. Run between ticks,
+    /// after the due one was written; the time it takes is logged, because
+    /// what it costs a recording is not known until it is measured. A failure
+    /// stops the growth for the rest of the recording and leaves it going.
+    fn grow_pool(&mut self, device: &Device) {
+        self.grow_wanted = false;
+        let len = self.slots.len();
+        let Some(to) = slots::grow(len, self.slot_cap) else {
+            return;
+        };
+        let Some(output) = self.output.as_mut() else {
+            return;
+        };
+        let started = Instant::now();
+        let (width, height) = self.size;
+        let made = capture::create_slots(&device.device, width, height, to - len)
+            .and_then(|added| output.grow_slots(device, to - len).map(|()| added));
+        match made {
+            Ok(added) => {
+                self.slots.extend(added);
+                self.pacing.pool(to);
+                info!(
+                    "recorder",
+                    "own backend: no free slot for a frame; slot pool grown from {len} to {to} \
+                     (cap {}) in {:.1} ms",
+                    self.slot_cap,
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            Err(e) => {
+                self.slot_cap = len;
+                warn!(
+                    "recorder",
+                    "own backend: could not grow the slot pool from {len} to {to} ({e}); it stays \
+                     at {len} for this recording"
+                );
+            }
+        }
     }
 
     /// Asks whatever `watch` says is due: whether the window is still there,
@@ -1037,6 +1165,8 @@ impl Recording {
         // The old capture goes here; the new pool is at the new window's
         // size, and the fitter letterboxes that into the encoder's.
         self.capture = capture;
+        // Its frames' times are not comparable with the old capture's.
+        self.pacing.reset_gap();
         self.watch.attached(window, now);
         self.black = false;
         // A new window: its frame is measured at its first frame.
@@ -1121,8 +1251,10 @@ impl Recording {
                 let t = clock::tick_time(self.ticks, FPS);
                 let d = clock::tick_time(self.ticks + 1, FPS) - t;
                 output.write(device, &self.slots, self.latest, t, d)?;
+                self.pacing.queue(output.queued());
                 self.ticks += 1;
-                self.summary.cadence.tick(now - t);
+                let repeated = self.summary.cadence.tick(now - t);
+                self.pacing.tick(repeated, self.watch.is_lost(), now - t);
             }
         }
         Ok(())
@@ -1144,6 +1276,10 @@ impl Recording {
     fn finish(mut self) -> (Result<(), String>, stats::Stop, Vec<CaptureProblem>) {
         drop(self.capture);
         let end = clock::tick_time(self.ticks, FPS);
+        for line in self.pacing.finish(end) {
+            info!("recorder", "{line}");
+        }
+        self.summary.frames = self.pacing.totals();
         let mut problems = Vec::new();
         if let Some(audio) = self.audio.take() {
             match self.output.as_mut() {

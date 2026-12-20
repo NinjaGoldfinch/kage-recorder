@@ -92,6 +92,23 @@ impl Output {
         &self.video.loaded
     }
 
+    /// Whether the encoder takes a texture per slot, so a bigger pool needs
+    /// more of them (`Frames::per_slot`).
+    pub fn per_slot(&self) -> bool {
+        self.frames.per_slot()
+    }
+
+    /// Makes the encoder's per-slot frames for `added` more slots. All or
+    /// nothing.
+    pub fn grow_slots(&mut self, device: &Device, added: usize) -> Result<(), String> {
+        self.frames.grow(device, added)
+    }
+
+    /// Frames the asynchronous video encoder has queued, waiting for it.
+    pub fn queued(&self) -> usize {
+        self.video.queued()
+    }
+
     /// How the video is encoded, for the log line at start: the driving,
     /// the frames, and anything the encoder refused.
     pub fn describe(&self) -> String {

@@ -439,6 +439,11 @@ impl VideoEncoder {
         self.events.is_some()
     }
 
+    /// Frames queued for an asynchronous encoder now; 0 for a synchronous one.
+    pub fn queued(&self) -> usize {
+        self.events.as_ref().map_or(0, |(_, pump)| pump.queued())
+    }
+
     /// The deepest an asynchronous encoder's frame queue has been.
     pub fn deepest_queue(&self) -> usize {
         self.events.as_ref().map_or(0, |(_, pump)| pump.deepest)

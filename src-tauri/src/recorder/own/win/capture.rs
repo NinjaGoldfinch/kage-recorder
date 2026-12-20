@@ -234,10 +234,17 @@ impl Capture {
     }
 
     /// The newest frame WGC has, discarding any older ones queued behind it,
-    /// or `None` if nothing new has arrived.
-    pub fn newest_frame(&self) -> Option<Direct3D11CaptureFrame> {
+    /// or `None` if nothing new has arrived. `seen` is called once for every
+    /// frame pulled, the discarded ones included, with the frame's
+    /// `SystemRelativeTime` (100 ns units) when it has one: that is how many
+    /// frames WGC delivered, and how far apart (`own::pacing`).
+    pub fn newest_frame(
+        &self,
+        seen: &mut impl FnMut(Option<i64>),
+    ) -> Option<Direct3D11CaptureFrame> {
         let mut newest = None;
         while let Ok(frame) = self.pool.TryGetNextFrame() {
+            seen(frame.SystemRelativeTime().ok().map(|t| t.Duration));
             newest = Some(frame);
         }
         newest

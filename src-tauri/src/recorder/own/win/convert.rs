@@ -15,6 +15,10 @@
 //! costs one GPU blit per new frame. The third is what the CI runner does
 //! (WARP has no video processor), and what a VM with no GPU would do.
 //!
+//! **The number of NV12 textures follows the slots'**: one per slot, as many
+//! as the recording's pool has at the time (`Frames::grow`, which the session
+//! calls when the pool grows).
+//!
 //! **A texture handed to a hardware encoder is the slot's own**, and the
 //! sample wrapping it is tracked with the slot's callback, so
 //! `Slot::busy` still says whether the encoder holds it. A slot the encoder
@@ -172,6 +176,28 @@ impl Frames {
             converted: None,
             bytes: Vec::new(),
         })
+    }
+
+    /// Whether each slot has an NV12 texture of its own, which is what the
+    /// pool's growth must add to (`grow`). With system-memory input one
+    /// texture serves every slot.
+    pub fn per_slot(&self) -> bool {
+        self.input == InputMode::Texture
+    }
+
+    /// `added` more slots' NV12 textures, after the ones there are, so the
+    /// slots and the textures stay index for index. All are made before any
+    /// is kept: a failure leaves the textures as they were. A no-op with
+    /// system-memory input.
+    pub fn grow(&mut self, device: &Device, added: usize) -> Result<(), String> {
+        if !self.per_slot() {
+            return Ok(());
+        }
+        let made = (0..added)
+            .map(|_| create_nv12(device, self.size))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.textures.extend(made);
+        Ok(())
     }
 
     /// How frames are made, for the log.
