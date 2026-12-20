@@ -3,6 +3,7 @@
 
 pub mod finalize;
 pub mod machine;
+mod start_retry;
 pub mod supervisor;
 
 // `SupervisorEvent` is the daemon's now: `lib.rs` used to match on it to raise

@@ -34,6 +34,7 @@ use crate::recorder::own::select::{self, Choice};
 use crate::recorder::own::stats;
 use crate::recorder::own::status::{self, Status};
 use crate::recorder::own::watch::{self, Candidate, Due, Lost, Verdict, Watch};
+use crate::recorder::own::worker::protocol::StartFailure;
 use crate::recorder::video::VideoParams;
 use crate::recorder::window;
 use crate::{info, warn};
@@ -52,7 +53,10 @@ const FRAME_LINES: u32 = 8;
 
 /// How long `start` waits for the game window to report a real size and for
 /// WGC's first frame, together. `start` runs under the recorder lock on the
-/// supervisor's path, so this bounds how long that path can stall.
+/// supervisor's path, so this bounds how long that path can stall. A game
+/// window that is not ready in that time is answered as not ready
+/// ([`StartFailure::NotReady`]), and the daemon tries again while the game
+/// runs.
 const START_WAIT: Duration = Duration::from_secs(3);
 
 /// How long the session waits for `start`'s caller to send the origin. The
@@ -139,7 +143,7 @@ pub enum Command {
         video: VideoParams,
         /// The window to capture.
         target: Target,
-        reply: Sender<Result<Started, String>>,
+        reply: Sender<Result<Started, StartFailure>>,
         origin: Receiver<i64>,
     },
     /// Stop and finalize. Answers with how that went ([`Stopped`]).
@@ -182,10 +186,10 @@ fn refuse_all(commands: &Receiver<Command>, why: &str) {
     while let Ok(command) = commands.recv() {
         match command {
             Command::Prepare(reply) => {
-                let _ = reply.send(Err(why.to_string()));
+                let _ = reply.send(Err(why.into()));
             }
             Command::Start { reply, .. } => {
-                let _ = reply.send(Err(why.to_string()));
+                let _ = reply.send(Err(why.into()));
             }
             Command::Stop(reply) => {
                 let _ = reply.send(Stopped::not_recording());
@@ -360,14 +364,14 @@ impl Session {
         plan: &CapturePlan,
         video: VideoParams,
         target: Target,
-        reply: Sender<Result<Started, String>>,
+        reply: Sender<Result<Started, StartFailure>>,
         origin: Receiver<i64>,
         commands: &Receiver<Command>,
     ) -> bool {
         let warm = match self.warm_up() {
             Ok(warm) => warm,
             Err(e) => {
-                let _ = reply.send(Err(e));
+                let _ = reply.send(Err(e.into()));
                 return false;
             }
         };
@@ -600,13 +604,27 @@ impl Recording {
     /// Finds the window, starts WGC, waits for the first frame, then brings
     /// the encoder up and checks it. Everything that can fail does so before
     /// `start` returns, so a start that succeeds is one that is recording.
+    ///
+    /// For the game, a window that is not ready is
+    /// [`StartFailure::NotReady`]: no window with a real size in time, no
+    /// area to capture, a picture below [`status::READY_FLOOR`], or no first
+    /// frame. Everything else, and all of the capture check's failures, are
+    /// [`StartFailure::Failed`].
     fn begin(
         warm: &Warm,
         path: &std::path::Path,
         plan: &CapturePlan,
         video: VideoParams,
         target: Target,
-    ) -> Result<Recording, String> {
+    ) -> Result<Recording, StartFailure> {
+        let game = matches!(target, Target::Game);
+        let unready = |why: String| {
+            if game {
+                StartFailure::NotReady(why)
+            } else {
+                StartFailure::Failed(why)
+            }
+        };
         let deadline = Instant::now() + START_WAIT;
         let hwnd = loop {
             let found = match target {
@@ -619,7 +637,7 @@ impl Recording {
                 break hwnd;
             }
             if Instant::now() >= deadline {
-                return Err(match target {
+                return Err(unready(match target {
                     Target::Game => format!(
                         "no League game window with a real size within {} s (class {})",
                         START_WAIT.as_secs(),
@@ -629,7 +647,7 @@ impl Recording {
                         "the test window had no real size within {} s",
                         START_WAIT.as_secs()
                     ),
-                });
+                }));
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -648,8 +666,21 @@ impl Recording {
         let item = Size::from_i32(size.Width, size.Height);
         let picture = fit::source_rect(item, insets);
         log_frame(measured, insets, item);
-        let (width, height) = status::even_size(picture.width as i32, picture.height as i32)
-            .ok_or("the game window has no area to capture (minimised?)")?;
+        let Some((width, height)) = status::even_size(picture.width as i32, picture.height as i32)
+        else {
+            return Err(unready(
+                "the game window has no area to capture (minimised?)".to_string(),
+            ));
+        };
+        // Before the first frame, the slots, the audio and the encoder: a
+        // picture this small is answered at once, not after a wait.
+        if game && !status::ready_to_record(width, height) {
+            let (floor_width, floor_height) = status::READY_FLOOR;
+            return Err(StartFailure::NotReady(format!(
+                "the game window is {width}x{height}, below the \
+                 {floor_width}x{floor_height} a recording needs"
+            )));
+        }
         info!("recorder", "own backend: WGC border {}", capture.border);
 
         // WGC sends a frame on start for anything visible; a minimised window
@@ -661,11 +692,11 @@ impl Recording {
                 break frame;
             }
             if Instant::now() >= frame_deadline {
-                return Err(
+                return Err(unready(
                     "no frame from WGC for the game window: a minimised window produces none, \
                      and exclusive fullscreen may produce none"
                         .to_string(),
-                );
+                ));
             }
             std::thread::sleep(Duration::from_millis(5));
         };
@@ -716,7 +747,7 @@ impl Recording {
                 .encoders
                 .get(*encoder)
                 .ok_or("the ranked encoder is not in the list")?,
-            Choice::Unavailable { reason } => return Err(reason.clone()),
+            Choice::Unavailable { reason } => return Err(reason.clone().into()),
         };
         // Nothing is on disk yet: the file is created at the first keyframe.
         let size = Size::new(width, height);
@@ -838,7 +869,7 @@ impl Recording {
                     let _ = reply.send(Ok(self.status.clone()));
                 }
                 Ok(Command::Start { reply, .. }) => {
-                    let _ = reply.send(Err("already recording".to_string()));
+                    let _ = reply.send(Err("already recording".into()));
                 }
                 Err(TryRecvError::Empty) => {}
             }

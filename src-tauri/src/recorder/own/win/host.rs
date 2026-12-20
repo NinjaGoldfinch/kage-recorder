@@ -19,7 +19,9 @@ use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::plan::CapturePlan;
 use crate::recorder::own::stats::Outcome;
 use crate::recorder::own::status::Status;
-use crate::recorder::own::worker::protocol::{CheckRun, SourceCheck, SourceOutcome, Started};
+use crate::recorder::own::worker::protocol::{
+    CheckRun, SourceCheck, SourceOutcome, StartFailure, Started,
+};
 use crate::recorder::own::worker::serve::{Host, Stopped};
 use crate::recorder::video::VideoParams;
 use crate::warn;
@@ -75,7 +77,7 @@ impl Host for SessionHost {
         path: PathBuf,
         plan: AudioLayout,
         video: VideoParams,
-    ) -> Result<Started, String> {
+    ) -> Result<Started, StartFailure> {
         self.origin = None;
         // The plan arrived as the layout it describes (`protocol::Request`).
         let plan = CapturePlan {

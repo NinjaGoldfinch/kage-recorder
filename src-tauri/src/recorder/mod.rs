@@ -137,6 +137,12 @@ pub enum RecorderError {
     #[error("recorder backend error: {0}")]
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Backend(String),
+    /// The game window is not ready to record: it has no real size yet, is
+    /// below the floor (`own::status::READY_FLOOR`), or gave no first frame.
+    /// The only start failure the supervisor retries, while the game runs.
+    #[error("the game window is not ready to record: {0}")]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    NotReady(String),
 }
 
 pub trait Recorder: Send {

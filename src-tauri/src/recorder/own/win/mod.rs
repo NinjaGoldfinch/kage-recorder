@@ -56,7 +56,7 @@ use super::problem::{self, StopAnswer};
 use super::status::Status;
 use super::worker::client::{OnClose, Worker};
 use super::worker::lifetime::{Action, Call, Lifetime};
-use super::worker::protocol::{CheckRun, Reply, Request, Started};
+use super::worker::protocol::{CheckRun, Reply, Request, StartFailure, Started};
 use super::{plan, select, stats};
 use crate::recorder::audio::{AudioLayout, MicIdentity};
 use crate::recorder::{
@@ -300,7 +300,10 @@ impl Recorder for OwnRecorder {
     ///
     /// **Video time zero is the last thing this does.** The worker's session
     /// finds the window, waits (about 3 s at most) for a real size and WGC's
-    /// first frame, and brings the encoder up; only then does this read the
+    /// first frame, and brings the encoder up. A game window with no real
+    /// size, a picture below the floor (`status::READY_FLOOR`) or no first
+    /// frame is answered as [`RecorderError::NotReady`], which the supervisor
+    /// retries while the game runs; only then does this read the
     /// performance counter and send that instant over as the origin of the
     /// tick grid. QPC is one clock for the whole machine, so the instant read
     /// here is the instant the worker places tick 0 at. It is taken
@@ -358,7 +361,10 @@ impl Recorder for OwnRecorder {
             found_microphone,
         } = match started {
             Ok(started) => started,
-            Err(e) => {
+            // A window that is not ready says nothing about the backend, so the
+            // status stays as it was.
+            Err(StartFailure::NotReady(e)) => return Err(RecorderError::NotReady(e)),
+            Err(StartFailure::Failed(e)) => {
                 if self.status == Status::Idle {
                     self.status = Status::Unavailable { reason: e.clone() };
                 }

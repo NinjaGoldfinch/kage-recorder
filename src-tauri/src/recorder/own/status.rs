@@ -21,6 +21,24 @@ pub fn even_size(width: i32, height: i32) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
+/// The smallest picture a game recording starts from, in pixels:
+/// 640 x 360.
+///
+/// A choice with one known data point on each side, not a measurement of what
+/// any encoder needs. 640 x 360 is the capture check's own window
+/// (`own/win/check_window.rs`), the smallest picture this backend is known to
+/// encode, including on the reporting machine's AMDh264Encoder on 2026-12-19.
+/// A 2 x 2 game window is known to fail there (`SetOutputType`, 0xC00D36B4).
+/// Nothing between the two was measured, and neither was League's smallest
+/// window size.
+pub const READY_FLOOR: (u32, u32) = (640, 360);
+
+/// Whether a captured picture of `width` x `height` is big enough to start a
+/// game recording from: at least [`READY_FLOOR`] in both directions.
+pub fn ready_to_record(width: u32, height: u32) -> bool {
+    width >= READY_FLOOR.0 && height >= READY_FLOOR.1
+}
+
 /// What was actually activated as the video encoder, read back from the
 /// transform's own attributes (and its activation object's, for what the
 /// transform does not say) once it is created.
@@ -222,6 +240,16 @@ pub fn check_loaded(
 mod tests {
     use super::*;
     use crate::recorder::own::select::VENDOR_NVIDIA;
+
+    #[test]
+    fn the_floor_is_the_capture_checks_window_and_nothing_smaller() {
+        assert!(!ready_to_record(2, 2));
+        assert!(!ready_to_record(639, 360));
+        assert!(!ready_to_record(640, 359));
+        assert!(ready_to_record(640, 360));
+        assert!(ready_to_record(800, 600));
+        assert!(ready_to_record(1920, 1080));
+    }
 
     #[test]
     fn dimensions_round_down_to_even() {

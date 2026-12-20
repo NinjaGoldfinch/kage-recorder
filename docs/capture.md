@@ -16,9 +16,57 @@ worker's pipe loop ([daemon.md](daemon.md#the-capture-worker)). `prepare` is the
 pre-warm ([0009](decisions/0009-capture-worker-only-while-league-runs.md)): COM, `MFStartup`, the adapters and encoders,
 `select::rank`, the D3D11 device. `start` finds the game window by class, waits
 about three seconds at most for a real size and WGC's first frame, and brings
-the encoders up ([how the encoders are driven](#how-the-encoders-are-driven)); `stop` drains them, writes
+the encoders up ([how the encoders are driven](#how-the-encoders-are-driven)); a game window that is
+not ready in that time is answered as not ready, and the daemon tries again
+([below](#a-game-window-that-is-not-ready)); `stop` drains them, writes
 the file's `mfra`, and runs the shared faststart remux; `release` ends the
 worker, or, during a recording, does so after `stop`.
+
+## A game window that is not ready
+
+The game window can be there and not be one to record: League minimised or
+alt-tabbed through the loading screen has been seen reporting a 2x2 window.
+On the owner's PC (AMD Radeon RX 9070 XT, `AMDh264Encoder`, 2026-12-19) an
+encoder sized from it refused every output type (`SetOutputType`, `0xC00D36B4`)
+and two ranked games were not recorded.
+
+**Decided.** The owner treats the 2x2 refusal as AMD-specific; the fix does not
+depend on the vendor and nothing branches on it. For the game window (not the
+capture check's own), `Recording::begin` answers *not ready*
+(`StartFailure::NotReady`, `RecorderError::NotReady`) in four cases, and every
+other failure stays final:
+
+1. No window with a real size within the three seconds (`window::client_size`
+   only says the window has a size at all).
+2. No area to capture after the title bar is cropped and the size rounded to
+   even (`status::even_size`).
+3. A picture below the floor, `status::READY_FLOOR`: 640x360. This is asked
+   before the first frame, the slots, the audio and the encoder, so a 2x2
+   window is answered at once and not after a second.
+4. No first frame from WGC.
+
+**A choice, not a measurement.** 640x360 is the capture check's own window, the
+smallest picture this backend is known to encode, including on that machine's
+AMD encoder. 2x2 is known to fail there. Nothing between them was measured, and
+League's smallest window size was not measured either: a game played in a window
+smaller than the floor would be waited for to its end and not recorded. The
+floor is applied to WGC's picture, which is real pixels, and not to
+`GetClientRect`, which can be DPI-scaled in the worker.
+
+**Unknown.** Why League's window is 2x2 without being iconic, and whether
+another encoder accepts 2x2.
+
+The supervisor retries a not-ready start every 5 s, counted from the end of the
+last attempt, while the game is in progress, with no cap (`state_machine::start_retry`).
+The 5 s is a choice: an attempt can hold the recorder lock and the Live Client
+poll for up to three seconds, so this leaves the poll at least two in five, and
+a recording starts within about six seconds of the window being ready. The retry
+is driven from the Live Client poll, so it ends with the game. The window is told
+once, as one `waitingForWindow` problem, with no toast; a late start records from
+that point, so its markers and graph line up with its own video. If the game
+ends first, nothing is stopped: it is said once, as `notStarted` ("the game
+window was never ready to record"), with one notification, replacing the waiting
+notice.
 
 ## Video time zero
 

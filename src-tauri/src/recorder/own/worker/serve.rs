@@ -20,7 +20,9 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use super::protocol::{self, CheckRun, Line, PROTOCOL_VERSION, Reply, Request, Started};
+use super::protocol::{
+    self, CheckRun, Line, PROTOCOL_VERSION, Reply, Request, StartFailure, Started,
+};
 use crate::recorder::CaptureProblem;
 use crate::recorder::audio::AudioLayout;
 use crate::recorder::own::status::Status;
@@ -38,7 +40,7 @@ pub trait Host {
         path: PathBuf,
         plan: AudioLayout,
         video: VideoParams,
-    ) -> Result<Started, String>;
+    ) -> Result<Started, StartFailure>;
     /// The origin for the start that was just answered.
     fn origin(&mut self, qpc_hns: i64);
     /// How the stop went, the stop summary line if a recording was
@@ -227,8 +229,8 @@ impl Host for Refusing {
         _path: PathBuf,
         _plan: AudioLayout,
         _video: VideoParams,
-    ) -> Result<Started, String> {
-        Err("the own capture backend records on Windows only".to_string())
+    ) -> Result<Started, StartFailure> {
+        Err("the own capture backend records on Windows only".into())
     }
 
     fn origin(&mut self, _qpc_hns: i64) {}
@@ -275,9 +277,12 @@ mod tests {
             path: PathBuf,
             plan: AudioLayout,
             video: VideoParams,
-        ) -> Result<Started, String> {
+        ) -> Result<Started, StartFailure> {
             self.calls.push(format!("start {}", path.display()));
             self.videos.push(video);
+            if path.as_os_str() == "not-ready" {
+                return Err(StartFailure::NotReady("2x2".into()));
+            }
             if path.as_os_str() == "refuse" {
                 return Err("no window".into());
             }
@@ -447,6 +452,36 @@ mod tests {
                 result: Err("no window".into())
             }
         );
+    }
+
+    #[test]
+    fn a_start_that_is_not_ready_reaches_the_daemon_as_not_ready() {
+        let input = lines(&[
+            hello(),
+            Request::Start {
+                path: "not-ready".into(),
+                plan: no_audio(),
+                video: VideoParams::default(),
+            },
+            Request::Origin { qpc_hns: 6 },
+            Request::Release,
+        ]);
+        let mut output = Vec::new();
+        let mut host = Fake::default();
+        serve(&input[..], &mut output, &mut host);
+        assert!(
+            !host.calls.iter().any(|c| c.starts_with("origin")),
+            "{:?}",
+            host.calls
+        );
+        let replies = replies(&output);
+        assert_eq!(
+            replies[1],
+            Reply::Started {
+                result: Err(StartFailure::NotReady("2x2".into()))
+            }
+        );
+        assert!(matches!(replies[2], Reply::Refused { .. }));
     }
 
     #[test]

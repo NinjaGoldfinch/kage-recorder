@@ -74,6 +74,11 @@ pub enum CaptureProblem {
         #[ts(optional)]
         explained: Option<Explained>,
     },
+    /// The game window was not ready when the game started, so the recording
+    /// has not started yet. Not a failure: the supervisor tries again while
+    /// the game runs, and says this once per wait, with no recording to attach
+    /// it to. Never in a `RecordingOutput`, so `notification` does not tell it.
+    WaitingForWindow { reason: String },
     /// Nothing was recorded: the backend refused to start.
     NotStarted { reason: String },
     /// The recording could not be finished, and nothing was kept.
@@ -103,6 +108,7 @@ impl CaptureProblem {
             | CaptureProblem::SourceEnded { reason, .. }
             | CaptureProblem::SourceSubstituted { reason, .. }
             | CaptureProblem::EndedEarly { reason, .. }
+            | CaptureProblem::WaitingForWindow { reason }
             | CaptureProblem::NotStarted { reason }
             | CaptureProblem::NotSaved { reason } => reason,
         }
@@ -115,7 +121,9 @@ impl CaptureProblem {
             | CaptureProblem::SourceEnded { explained, .. }
             | CaptureProblem::SourceSubstituted { explained, .. }
             | CaptureProblem::EndedEarly { explained, .. } => explained.as_ref(),
-            CaptureProblem::NotStarted { .. } | CaptureProblem::NotSaved { .. } => None,
+            CaptureProblem::WaitingForWindow { .. }
+            | CaptureProblem::NotStarted { .. }
+            | CaptureProblem::NotSaved { .. } => None,
         }
     }
 
@@ -155,6 +163,7 @@ impl CaptureProblem {
                 )
             }
             CaptureProblem::EndedEarly { .. } => "The recording ended early".to_string(),
+            CaptureProblem::WaitingForWindow { .. } => "Waiting for the game window".to_string(),
             CaptureProblem::NotStarted { .. } => "The game was not recorded".to_string(),
             CaptureProblem::NotSaved { .. } => "The recording could not be saved".to_string(),
         }
@@ -377,6 +386,14 @@ mod tests {
         assert!(CaptureProblem::NotStarted { reason: "x".into() }.is_whole());
         assert!(CaptureProblem::NotSaved { reason: "x".into() }.is_whole());
         assert!(!failed("game", "x").is_whole());
+        let waiting = CaptureProblem::WaitingForWindow { reason: "x".into() };
+        assert_eq!(waiting.headline(), "Waiting for the game window");
+        assert!(!waiting.is_whole());
+        assert_eq!(waiting.explained(), None);
+        assert_eq!(
+            serde_json::to_value(&waiting).unwrap(),
+            serde_json::json!({"kind": "waitingForWindow", "reason": "x"})
+        );
     }
 
     /// The owner's example, made a test: the source, the call that failed
@@ -535,6 +552,7 @@ mod tests {
             failed("Discord.exe", "a\nb"),
             ended("microphone", "c"),
             early("d"),
+            CaptureProblem::WaitingForWindow { reason: "w".into() },
             CaptureProblem::NotStarted { reason: "e".into() },
             CaptureProblem::NotSaved { reason: "f".into() },
             CaptureProblem::SourceEnded {

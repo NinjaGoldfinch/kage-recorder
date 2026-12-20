@@ -276,25 +276,33 @@ exactly one place to change it.
 
 ### The supervisor's locks
 
-The supervisor has nine mutexes. The state machine and the moment it last moved
+The supervisor has ten mutexes. The state machine and the moment it last moved
 share one (`machine`); the rest stand alone: `recorder` (shared with `Ctx`),
 `last_finalized`, `session`, `pending_game`, `lockfile`, `rank_before`,
-`gameflow_task` and `live_client_task`. `pending_game` and `rank_before` are
+`gameflow_task`, `live_client_task` and `waiting_start` (a start the game window
+was not ready for, being retried). `pending_game` and `rank_before` are
 reset together but read at different moments, so they stay apart.
 
 **The order** is one total order, and a thread only waits for a lock later than
 every lock it holds:
 
 `recorder` → `machine` → `last_finalized` → `session` → `pending_game` →
-{`lockfile`, `rank_before`, `gameflow_task`, `live_client_task`}
+{`lockfile`, `rank_before`, `gameflow_task`, `live_client_task`, `waiting_start`}
 
-The last four are leaves. `try_lock` sites cannot wait at all. Every nesting in
+`start_recording` holds `recorder` from its first line to its last, and
+`stop_recording` takes `recorder` before `session`, so a stop sees the outcome
+of a start whole. A retry asks under that lock whether its wait is still live
+before it reads or says anything, and a game's first start drops any wait an
+earlier game left.
+
+The last five are leaves. `try_lock` sites cannot wait at all. Every nesting in
 `supervisor.rs` follows it, and the argument is written on the `Supervisor`
 struct so a change can be checked against it.
 
-**The database** is called under the recorder lock (the finalize, retention) or
-under no supervisor lock, never under `machine`, `session`, `last_finalized` or
-`pending_game`, and nothing in `db` calls back into the supervisor.
+**The database** is called under the recorder lock (a start, the finalize,
+retention) or under no supervisor lock, never under `machine`, `session`,
+`last_finalized` or `pending_game`, and nothing in `db` calls back into the
+supervisor.
 
 **The callbacks** (`Callbacks`: the notifier, the contract-event sink and the
 settle requester) are given when the supervisor is built, through

@@ -40,6 +40,7 @@ const KINDS = new Set([
   "sourceEnded",
   "sourceSubstituted",
   "endedEarly",
+  "waitingForWindow",
   "notStarted",
   "notSaved",
 ]);
@@ -69,6 +70,9 @@ export function lossLabel(problem: CaptureProblem): string {
       return sourceLabel(problem.source);
     case "endedEarly":
       return "the end of the game";
+    case "waitingForWindow":
+      // Not a loss of a saved recording; for exhaustiveness.
+      return "the start of the game";
     case "notStarted":
     case "notSaved":
       return "the whole game";
@@ -156,6 +160,17 @@ export function noticeFor(event: CaptureProblemsEvent): CaptureNotice | null {
     ? ` If this keeps happening, please report it with your Windows version ` +
       `(${buildPhrase(event.windowsBuild)}).`
     : "";
+  // Not a failure: the game window was not ready, and the daemon is trying
+  // again. Worded to stay true after a late start, so nothing clears it.
+  const waitingFor = problems.find((p) => p.kind === "waitingForWindow");
+  if (waitingFor && problems.length === 1) {
+    return {
+      kind: "warn",
+      text:
+        `The game window was not ready when this game started ` +
+        `(${trimStop(waitingFor.reason)}). The recording starts when it is.`,
+    };
+  }
   const whole = problems.find((p) => p.kind === "notStarted" || p.kind === "notSaved");
   if (whole) {
     const lead =

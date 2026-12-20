@@ -676,6 +676,12 @@ always was, now naming the Windows build, beside the crashed `recordingStopped`
 and a `captureProblems` with no id carrying `notStarted`. A stop that keeps
 nothing is the same with `notSaved`.
 
+A start whose game window is not ready is not that: it is one
+`captureProblems` with a `waitingForWindow` problem and no toast, then retried
+while the game runs ([capture.md](capture.md#a-game-window-that-is-not-ready)).
+A game that ends first is the `notStarted` above, once, with no
+`recordingStopped`.
+
 ### The review's game (WS9)
 
 Beside `begin_recording`, `start_game` opens a `games` row in one

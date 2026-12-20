@@ -116,6 +116,22 @@ describe("CaptureStrip", () => {
     );
   });
 
+  it("shows a waiting reason as text, as a warning", async () => {
+    await load();
+    const hostile = "<b>2x2</b>";
+    send({
+      type: "captureProblems",
+      recordingId: null,
+      windowsBuild: 1,
+      problems: [{ kind: "waitingForWindow", reason: hostile }],
+    });
+    const strip = host.querySelector(".capture-strip");
+    expect(strip?.getAttribute("data-kind")).toBe("warn");
+    expect(strip?.querySelector("b")).toBeNull();
+    expect(strip?.textContent).toContain(`(${hostile})`);
+    expect(strip?.textContent).toContain("The recording starts when it is.");
+  });
+
   /** The reason is untrusted: markup in it is shown, not built. */
   it("shows markup in a reason as text", async () => {
     await load();
