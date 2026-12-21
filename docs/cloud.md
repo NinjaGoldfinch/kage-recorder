@@ -247,7 +247,7 @@ decisions of K2-07.
 
 ## Tables
 
-One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`, and a fourth adds `skin_sent_for`; nothing else existing changes shape.
+One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`, and a fourth adds `skin_sent_for`. A fifth adds `recordings.client_vod_id` and two columns that record the account of a row (`account_api_base`, `account_user_id`); nothing else existing changes shape.
 
 ```mermaid
 erDiagram
@@ -259,10 +259,11 @@ erDiagram
         TEXT path UK
         INTEGER size_bytes
         INTEGER pinned
+        TEXT client_vod_id UK "nullable, minted at the first queue and kept"
     }
     cloud_uploads {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
-        TEXT client_vod_id UK "UUID minted when the row is queued"
+        TEXT client_vod_id UK "always the recording's client_vod_id"
         TEXT vod_id "nullable until the server answers"
         TEXT upload_id "nullable"
         TEXT state "one of the nine states"
@@ -280,6 +281,8 @@ erDiagram
         INTEGER refused_mtime "nullable, its modified time, unix millis"
         TEXT visibility "nullable, who can open the VOD as the last sync read it"
         TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
+        TEXT account_api_base "nullable, the address of the link the row was uploaded under"
+        TEXT account_user_id "nullable, the user.id of /v1/me read under that link"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -297,6 +300,29 @@ erDiagram
   new attempt always sends again, even if the server ever returned the same id.
   NULL has sent nothing, which is also what every row from before the column
   holds.
+- **`recordings.client_vod_id` is the recording's one `clientVodId`.** It is
+  minted (a UUID) the first time the recording is queued, in the same
+  transaction that writes the row, and it is kept when the row is removed. Every
+  later queue of the recording sends it, so a row lost or removed never makes a
+  second VOD. It is unique where it is not NULL, and `cloud_uploads.client_vod_id`
+  keeps its own `UNIQUE` and always equals it. The migration copies every
+  existing row's id to its recording; a recording with no row has none until it
+  is queued. A recording a sync adopts by time takes the VOD's `clientVodId`.
+- **A row records the account it was uploaded to**: `account_api_base`, the
+  stored link's address, and `account_user_id`, the `user.id` of a `GET /v1/me`
+  answer read under that same link. Both are set together, or both are NULL.
+  Never the device id or the token: linking the same account again gives a new
+  device and token. The user id is the server's text, and is stored only when it
+  is 1 to 128 ASCII letters, digits, `_` or `-` and is not the token. The queue
+  writes it when a run ends and it holds that answer under the link the run began
+  under; otherwise a sync claims the row ("Keeping the two libraries in step").
+  A new upload, a start over, and a cancelled or `done` row queued again clear
+  it. A row from before this change has none until a sync claims it.
+- **The linked account's user is held in memory only**, with the link it was
+  read under, and is used only while the stored link is that one. After a
+  daemon start it is not known until the first `GET /v1/me` of a sync or a
+  status: until then a row at the linked address is shown as before and its
+  review data, skin and cloud delete wait.
 - **`ON DELETE CASCADE` from `recordings` is deliberate.** When retention or the
   user removes a local recording, its upload rows go with it. The cloud copy
   does not: deleting a local file never deletes a cloud copy.
@@ -414,7 +440,13 @@ known to be a custom game must say so.
 ```
 
 `status` is `uploading`, or `ready` on a repeat of an upload that has already
-finished. `expiresAt` is when the upload expires if nothing more happens.
+finished. A `ready` answer carries the `vodId` of the copy the server holds, and
+the recorder stores it on the row (when it is shaped like one), so the row can be
+sent its review data and skin and be cloud-deleted. kage-api answers `200` with
+that VOD for a `clientVodId` that belongs to one of the user's `uploading` or
+`ready` VODs, and `400 VALIDATION` ("clientVodId: already used for a file of a
+different size.") when `sizeBytes` differs: the row is `failed` with the server's
+text, and no new id is made, because the recording keeps its own. `expiresAt` is when the upload expires if nothing more happens.
 
 ### The rules the server holds an upload to
 
@@ -842,8 +874,13 @@ only when `nextCursor` is `null`. Each VOD:
 |---|---|---|
 | `ready`, and its `clientVodId` matches a local row | `uploading` or `completing` | Local becomes `done`. The answer to `complete` was lost |
 | `ready`, `review` is `null` | `done` | Send the review data |
-| Absent, `deleting` or only `failed` | `done` | The local upload row is removed; the recording shows as not uploaded |
-| `ready` | No local recording | Nothing. The cloud copy outlives the local file, by design |
+| Absent, `deleting` or only `failed` | `done`, for the listing's account | The local upload row is removed; the recording shows as not uploaded |
+| Anything | `done`, for another account | Nothing: no removal, review data, skin, visibility change or cloud delete. `upload_list` leaves the row out |
+| Absent, `deleting` or only `failed` | `done`, no account | Nothing: a row with no account is never removed |
+| `ready`, and its `clientVodId` matches | `done`, no account | The row is claimed: it records the listing's account (and the listed `vodId` when it holds none), then it is treated as the listing's |
+| `ready`, and its `clientVodId` is a recording's | No row, a `cancelled` one, `done` for another account, or `failed` with no server upload | The recording becomes `done` for the listing's account with the listed `vodId` ("Adoption") |
+| `ready`, and its `clientVodId` is no recording's | No row, or a `cancelled` one, on the one recording that started when the VOD was recorded | The same, and the recording takes the VOD's `clientVodId` ("Adoption") |
+| `ready` | No local recording, or none that matches | Nothing. The cloud copy outlives the local file, by design |
 | Plan and usage, from `/v1/me` | Cached values | Replaced; `over_quota` rows are queued again if there is room now |
 
 **The cloud never causes a local file to be deleted, and a local delete never
@@ -904,15 +941,64 @@ What is decided where the table is silent (K1-26):
   listing may predate it. For the same reason a review is not sent for it; the
   done path has made it due. A `done` row with no `done_at` is never removed.
   A removed row takes its parts with it; the recording and its file stay.
-- **A different account.** A row does not record which account it was uploaded
-  to. After an unlink and a link to another account, or to another server, the
-  next sync removes every `done` row left from the earlier one, because none of
-  them is in the new listing. No file and no cloud copy is touched. Linking back
-  does not bring the rows back, and a recording queued again gets a new
-  `clientVodId`, so a second cloud copy. This is the table as written, and
-  matches what an unfinished row does, which starts over on the new account.
-  Tying a row to an account needs a column, which is a migration and the
-  owner's decision.
+- **A different account.** A row records the account it was uploaded to, and
+  sync works only with rows of the account it listed. `GET /v1/me` names the
+  user (`user.id`); the account is that and the stored link's address. After an
+  unlink and a link to another account, or to another server, a `done` row of
+  the first is not removed, is sent no review data, skin or visibility change,
+  and cannot be cloud-deleted (refused with no request). `upload_list` leaves
+  it out, so the recording shows as not uploaded, with no `vodUrl`; queuing it
+  starts it again on the linked account under the same `clientVodId`. Linking
+  back to the first account makes the row the linked account's again, with its
+  badge and link, and nothing is uploaded. An unfinished row starts over on the
+  new account as before, now under the same `clientVodId`. A row follows the
+  account that lists it: where a sync of one account finds the recording's
+  `clientVodId` `ready`, the row becomes that account's ("Adoption"), and a
+  sync of the other account takes it back the same way. A row of another account
+  whose id the listing does not hold `ready` is left as it is.
+- **A row with no account.** A row made before the account was recorded, or
+  whose run ended while the user was not known, holds none. It is never removed
+  and gets no review data, skin, visibility change or cloud delete until a sync
+  whose listing has its VOD `ready` claims it. A row that no listing ever claims
+  stays `done`, and still counts as uploaded for retention. `list` shows it as
+  before, without a `vodUrl`: its `vodId` belongs to a server the row does not
+  name.
+- **When it happens.** Linking starts no sync, so a claim or an adoption comes
+  with the sync at daemon start or up to thirty minutes after a link. A row lost
+  before this change is recovered on whichever account syncs first.
+- **Everything a listing writes is for the listing's account.** A sync that
+  finds the linked account is not the one it read the listing for changes
+  nothing, and says so in one log line. Claim, adoption and removal compare the
+  listing's account, never a second read of the link. A key learned from a sync
+  or a status, and a key that changes, publish `cloudAccountChanged` so the
+  window lists again.
+
+### Adoption
+
+Sync marks a recording uploaded when the linked account already lists its copy.
+It makes the recording `done` for the listing's account with the listed
+`vodId`, size and visibility, clears a failure and its parts, removes an upload
+copy the `failed` row names, and makes the review data due when the listed
+`review` is `null`. Only a `ready` VOD whose ids are shaped like ids is adopted.
+
+- **By id.** A `ready` VOD whose `clientVodId` is a recording's own, where the
+  recording has no row, a `cancelled` one, a `done` one of another account, or a
+  `failed` one with no `upload_id` (a create the server refused, such as the
+  `400` for a different size). A `failed` row that holds an `upload_id` is the
+  queue's own `GET` to settle, and a busy row is left to its run.
+- **By recording time.** A `ready` VOD whose `clientVodId` is no recording's
+  (no row and no recording holds it) goes to the one finished recording with no
+  row, or a `cancelled` one, whose `started_at` equals the VOD's `recordedAt`,
+  and whose platform and game id agree with the VOD's `game.platformId` and
+  `game.gameId` where both sides know them. The recording's own id, if it has
+  one, is not listed in any status. The VOD's `clientVodId` becomes the
+  recording's. A recording with a `done` or `failed` row is never matched by
+  time. Size is not compared: an upload copy is not the recording's size.
+- **Ambiguity.** Two or more recordings for one VOD, or two or more VODs for
+  one recording, adopt nothing. The sync logs one line with the count and the
+  `recordedAt` values, never a listed id that fails its shape check.
+- The log's summary line names each row claimed and each adopted, with `by id`
+  or `by time`.
 
 ## What the server checks, and what the recorder does about it
 
@@ -1042,7 +1128,10 @@ capture backend.
 ### The commands
 
 - **`upload_enqueue(recordingId)`** answers `new`, `requeued` or `alreadyQueued`.
-  It is refused while a cancel of the same upload is still being sent.
+  It is refused while a cancel of the same upload is still being sent. It sends
+  the recording's own `clientVodId`, minting it the first time. A `done` row of
+  another account is started again on the linked one (`requeued`) under the
+  same id.
 - **`upload_cancel(recordingId)`**, **`upload_retry(recordingId)`** (answers
   whether a row changed), **`upload_pause_all`**, **`upload_resume_all`**.
 - **`upload_list`** answers one `UploadEntry` per row, with the state, the
@@ -1053,9 +1142,14 @@ capture backend.
   `unlisted`, `shared`, `public` or `unknown`; `null` until a sync has read it)
   and `vodUrl`, the VOD's address on the site, or `null` ("What the window
   shows"). The token stays inside `cloud::account`, which answers only the
-  address of the stored link.
-- **`cloud_delete_vod(recordingId)`** is for a recording whose row is `done` and
-  has a `vod_id`; any other row is refused with no request. It calls
+  address of the stored link. A `done` row of another account is left out, so
+  the recording reads as not uploaded, and a row with no account has no `vodUrl`.
+- **`cloud_delete_vod(recordingId)`** is for a recording whose row is `done` for
+  the linked account and has a `vod_id`; any other row is refused with no
+  request. A row of another account is refused ("this copy was uploaded to
+  another account"); one with no account, or while the linked user is not read
+  yet, is refused with "not yet matched to the linked account; try again after
+  the next sync", and asks for a sync. It calls
   `DELETE /v1/vods/{id}`: a `204` is success, a `404` is "the cloud has no such
   copy, or it belongs to another account", a `403` is "the upload has not
   finished; cancel it instead", and a `401` unlinks as every call does. It
@@ -1064,8 +1158,7 @@ capture backend.
   `deleting` (which counts as absent). After a `404`, a `403` or no answer it
   asks for none. A game does not hold it back: it is one small request the user
   made, as a cancel is not held back. It cannot delete a cloud copy whose row is
-  `done` with no `vod_id`, or one that was uploaded under another account (the
-  rows do not record which account), and both are left open.
+  `done` with no `vod_id`, which is left open.
 - **`cloud_status`** reads the plan and usage from the queue's cache when it
   holds them, and asks `GET /v1/me` only when it holds none. Linking keeps what
   the link read as the cache, so a status after a link asks nothing. What the
@@ -1363,10 +1456,11 @@ usage bar, `warn` when full).
   `https://<host>/vod/<vodId>`. It must be `https` with no port, credentials,
   query, fragment or path, a host name and not an IP address, and what follows
   `api.` must contain a dot. Any other address (the dev portal's fake server,
-  loopback, a bare host) gives none, and no "Copy link" is shown. A row does not
-  record which server it was uploaded to, so after a link to another server a
-  done row can show the new server's address until the next sync removes it ("A
-  different account"). With no link stored there is no address. The window
+  loopback, a bare host) gives none, and no "Copy link" is shown. A row
+  has an address only when its own account's address is the linked one: a row of
+  another account is not listed, and a row that records no account has none
+  until a sync claims it ("A different account"). With no link stored there is
+  no address. The window
   re-reads the list on `cloudAccountChanged`, because the address follows the
   link.
 - *Later*: the verification state on a row, the audio

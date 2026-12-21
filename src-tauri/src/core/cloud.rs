@@ -4,7 +4,7 @@
 //! None of these returns the token, and none logs its arguments.
 
 use super::Ctx;
-use crate::cloud::account::CloudStatus;
+use crate::cloud::account::{self, CloudStatus, Owner};
 use crate::cloud::queue::{Handle, UploadEntry};
 use crate::db::{Enqueued, UploadState};
 
@@ -93,10 +93,13 @@ pub async fn upload_list(ctx: &Ctx) -> Result<Vec<UploadEntry>, String> {
     queue(ctx)?.list().await
 }
 
-/// Deletes the cloud copy of a recording whose upload is `done`. A read, one
-/// request and a request for a sync: no row is written and no file touched,
-/// and the next sync drops the `done` row once the cloud lists the VOD as
-/// `deleting`. Not held back by a game: it is one small request the user made.
+/// Deletes the cloud copy of a recording whose upload is `done` for the linked
+/// account. A read, one request and a request for a sync: no row is written
+/// and no file touched, and the next sync drops the `done` row once the cloud
+/// lists the VOD as `deleting`. A row of another account, or one not yet
+/// matched to the linked one, is refused with no request: its VOD id belongs
+/// to a server this link may not be. Not held back by a game: it is one small
+/// request the user made.
 pub async fn cloud_delete_vod(ctx: &Ctx, recording_id: i64) -> Result<(), String> {
     let uploads = queue(ctx)?;
     let row = ctx
@@ -106,6 +109,18 @@ pub async fn cloud_delete_vod(ctx: &Ctx, recording_id: i64) -> Result<(), String
         .ok_or("there is no upload for this recording")?;
     if row.state != UploadState::Done {
         return Err("the upload has not finished; cancel it instead".to_string());
+    }
+    let (base, key) = ctx.cloud.linked_pair();
+    match account::owner(row.account.as_ref(), base.as_deref(), key.as_ref()) {
+        Owner::Mine => {}
+        Owner::Other => return Err("this copy was uploaded to another account".to_string()),
+        Owner::Unclaimed | Owner::Unknown => {
+            uploads.sync_soon();
+            return Err(
+                "this copy is not yet matched to the linked account; try again after the next sync"
+                    .to_string(),
+            );
+        }
     }
     let vod_id = row
         .vod_id
@@ -118,7 +133,7 @@ pub async fn cloud_delete_vod(ctx: &Ctx, recording_id: i64) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::account::API_BASE_KEY;
+    use crate::cloud::account::{API_BASE_KEY, AccountKey};
     use crate::cloud::queue::{self, Fixed, Timing};
     use crate::cloud::report::Report;
     use crate::cloud::transfer::fake::{Fake, Pages, Reply, Req, me, reply, vod};
@@ -226,7 +241,13 @@ mod tests {
         )
         .unwrap();
         db.upload_created(id, "VOD1", "UP1", 1000).unwrap();
-        db.upload_mark_done(id, 2).unwrap();
+        // The row belongs to the linked account, as a run that finished while
+        // the user was read would have left it.
+        let key = AccountKey {
+            api_base: fake.base.clone(),
+            user_id: "u".to_string(),
+        };
+        db.upload_mark_done(id, 2, Some(&key)).unwrap();
 
         let events: Arc<Mutex<Vec<Event>>> = Arc::default();
         let sink = Arc::clone(&events);
@@ -370,6 +391,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_row_of_another_account_or_with_none_is_refused_with_no_request() {
+        within(async {
+            let s = setup(Duration::from_secs(3600)).await;
+            let other = AccountKey {
+                api_base: s.fake.base.clone(),
+                user_id: "someone-else".to_string(),
+            };
+            s.ctx.db.upload_mark_done(s.id, 3, Some(&other)).unwrap();
+            let err = cloud_delete_vod(&s.ctx, s.id).await.unwrap_err();
+            assert!(err.contains("another account"), "{err}");
+
+            s.ctx.db.upload_mark_done(s.id, 3, None).unwrap();
+            let err = cloud_delete_vod(&s.ctx, s.id).await.unwrap_err();
+            assert!(err.contains("not yet matched"), "{err}");
+            assert_eq!(calls(&s, "DELETE", "/v1/vods/VOD1"), 0);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn after_a_daemon_start_the_delete_waits_for_a_sync_to_name_the_user() {
+        within(async {
+            let s = setup(Duration::from_millis(20)).await;
+            until(|| calls(&s, "GET", "/v1/me") == 1).await;
+            s.ctx.uploads.get().unwrap().list().await.unwrap();
+            // The key is not held, as at a start.
+            s.ctx.cloud.forget_key_for_test();
+            let err = cloud_delete_vod(&s.ctx, s.id).await.unwrap_err();
+            assert!(err.contains("not yet matched"), "{err}");
+            assert_eq!(calls(&s, "DELETE", "/v1/vods/VOD1"), 0);
+            // The refusal asked for a sync, which reads `/v1/me`.
+            until(|| calls(&s, "GET", "/v1/me") >= 2).await;
+            until(|| s.ctx.cloud.linked_key().is_some()).await;
+            cloud_delete_vod(&s.ctx, s.id).await.unwrap();
+            assert_eq!(calls(&s, "DELETE", "/v1/vods/VOD1"), 1);
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn a_row_that_is_not_done_or_has_no_vod_id_is_refused_with_no_request() {
         within(async {
             let s = setup(Duration::from_secs(3600)).await;
@@ -403,7 +464,11 @@ mod tests {
                     .contains("not finished")
             );
             // Done, as a ready create leaves it, with no VOD id.
-            s.ctx.db.upload_mark_done(other, 2).unwrap();
+            let key = AccountKey {
+                api_base: s.fake.base.clone(),
+                user_id: "u".to_string(),
+            };
+            s.ctx.db.upload_mark_done(other, 2, Some(&key)).unwrap();
             assert!(
                 cloud_delete_vod(&s.ctx, other)
                     .await

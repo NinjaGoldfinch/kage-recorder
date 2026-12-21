@@ -2,6 +2,8 @@
 //! holds, spelled as its `CHECK`s spell them. docs/cloud.md has the state
 //! machine. The queries `cloud::transfer` and `cloud::queue` make are here.
 
+use crate::cloud::account::AccountKey;
+
 /// Generates an enum from one list of `Variant => "spelling"`, with the list
 /// of all its values, its database spelling and the parse from it. One list
 /// means no variant can be missing from `ALL`, which the drift test relies on.
@@ -92,6 +94,69 @@ pub struct UploadRow {
     pub last_error: Option<String>,
     /// As of the last sync; `None` until one has read it.
     pub visibility: Option<VodVisibility>,
+    /// The account the row was uploaded to; `None` until it is known.
+    pub account: Option<AccountKey>,
+}
+
+/// Both account columns, or `None` when either is missing.
+fn stored_account(base: Option<String>, user: Option<String>) -> Option<AccountKey> {
+    Some(AccountKey {
+        api_base: base?,
+        user_id: user?,
+    })
+}
+
+/// What a recording holds in `cloud_uploads`, as far as an adoption cares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldRow {
+    /// No row.
+    None,
+    Cancelled,
+    /// `done`, for this account.
+    DoneFor(AccountKey),
+    /// `failed` with no server upload: a create the server refused.
+    FailedNoUpload,
+}
+
+/// A recording a sync may adopt a listed VOD for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptionRow {
+    pub recording_id: i64,
+    /// `recordings.client_vod_id`.
+    pub client_vod_id: Option<String>,
+    pub started_at: i64,
+    pub platform: Option<String>,
+    pub game_id: Option<i64>,
+    pub finished: bool,
+    pub held: HeldRow,
+}
+
+/// What [`Db::upload_adopt`] writes.
+#[derive(Debug, Clone)]
+pub struct Adopted<'a> {
+    pub recording_id: i64,
+    /// The `clientVodId` the row and the recording hold afterwards.
+    pub client_vod_id: &'a str,
+    pub vod_id: &'a str,
+    pub size_bytes: Option<i64>,
+    pub visibility: Option<VodVisibility>,
+    /// Found by time: only a recording with no row or a cancelled one.
+    pub by_time: bool,
+    pub account: &'a AccountKey,
+    pub now: i64,
+}
+
+/// What [`Db::upload_enqueue_with`] is given.
+#[derive(Debug, Clone)]
+pub struct Enqueue<'a> {
+    /// Used only when the recording has no id of its own yet.
+    pub candidate_id: &'a str,
+    pub source_path: &'a str,
+    pub source_bytes: i64,
+    pub reason: UploadReason,
+    pub now: i64,
+    /// A `done` row is started again, as a `cancelled` one is.
+    pub restart_done: bool,
 }
 
 /// A stored visibility. Text this build cannot parse reads as `Unknown`, so
@@ -188,7 +253,8 @@ impl Db {
         let row = conn
             .query_row(
                 "SELECT client_vod_id, vod_id, upload_id, state, source_path, source_bytes,
-                        part_size, bytes_sent, attempts, next_attempt_at, last_error, visibility
+                        part_size, bytes_sent, attempts, next_attempt_at, last_error, visibility,
+                        account_api_base, account_user_id
                  FROM cloud_uploads WHERE recording_id = ?1",
                 [recording_id],
                 |r| {
@@ -214,6 +280,7 @@ impl Db {
                         next_attempt_at: r.get(9)?,
                         last_error: r.get(10)?,
                         visibility: stored_visibility(r.get(11)?),
+                        account: stored_account(r.get(12)?, r.get(13)?),
                     })
                 },
             )
@@ -287,7 +354,7 @@ impl Db {
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = ?2, upload_id = ?3, part_size = ?4,
                     bytes_sent = 0, state = 'uploading', visibility = NULL,
-                    skin_sent_for = NULL
+                    skin_sent_for = NULL, account_api_base = NULL, account_user_id = NULL
              WHERE recording_id = ?1",
             rusqlite::params![recording_id, vod_id, upload_id, part_size],
         )?;
@@ -379,7 +446,7 @@ impl Db {
         tx.execute(
             "UPDATE cloud_uploads SET vod_id = NULL, upload_id = NULL, part_size = NULL,
                     bytes_sent = 0, state = 'preparing', visibility = NULL,
-                    skin_sent_for = NULL
+                    skin_sent_for = NULL, account_api_base = NULL, account_user_id = NULL
              WHERE recording_id = ?1",
             [recording_id],
         )?;
@@ -478,7 +545,7 @@ impl Db {
                     u.next_attempt_at, u.last_error, u.reason, u.queued_at,
                     r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state,
                     u.done_at, u.visibility, r.skin_num, u.skin_sent_for, r.queue,
-                    r.diagnostics_json
+                    r.diagnostics_json, u.account_api_base, u.account_user_id
              FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
              ORDER BY u.queued_at, u.recording_id",
         )?;
@@ -511,6 +578,7 @@ impl Db {
                     next_attempt_at: r.get(10)?,
                     last_error: r.get(11)?,
                     visibility: stored_visibility(r.get(19)?),
+                    account: stored_account(r.get(24)?, r.get(25)?),
                 },
                 reason: UploadReason::parse(&reason).ok_or_else(|| bad(12, "upload reason"))?,
                 queued_at: r.get(13)?,
@@ -581,19 +649,17 @@ impl Db {
         }
     }
 
-    /// Queues a recording. No row: a new one. A `cancelled` row starts fresh
-    /// under the same `client_vod_id`: nothing of its old upload is kept, so a
+    /// Queues a recording. The recording's own `clientVodId` is used, and
+    /// minted from `candidate_id` the first time. No row: a new one. A
+    /// `cancelled` row, and a `done` one when `restart_done` is set, start
+    /// fresh under the same id: nothing of the old upload is kept, so a
     /// recording trimmed after the cancel is measured again. A `failed` or
-    /// `over_quota` row keeps its ids, as `upload_retry` does. A live or
-    /// finished row is left alone.
-    pub fn upload_enqueue(
+    /// `over_quota` row keeps its ids, as `upload_retry` does. A live row, and
+    /// a `done` one without `restart_done`, are left alone.
+    pub fn upload_enqueue_with(
         &self,
         recording_id: i64,
-        client_vod_id: &str,
-        source_path: &str,
-        source_bytes: i64,
-        reason: UploadReason,
-        now: i64,
+        with: &Enqueue<'_>,
     ) -> Result<Enqueued, DbError> {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
@@ -608,6 +674,47 @@ impl Db {
                 rusqlite::Error::QueryReturnedNoRows => Ok(None),
                 other => Err(other),
             })?;
+        let own: Option<String> = tx.query_row(
+            "SELECT client_vod_id FROM recordings WHERE id = ?1",
+            [recording_id],
+            |r| r.get(0),
+        )?;
+        let client_vod_id = match own {
+            Some(own) => own,
+            None => {
+                tx.execute(
+                    "UPDATE recordings SET client_vod_id = ?2 WHERE id = ?1",
+                    rusqlite::params![recording_id, with.candidate_id],
+                )?;
+                with.candidate_id.to_string()
+            }
+        };
+        let (source_path, source_bytes, reason, now) =
+            (with.source_path, with.source_bytes, with.reason, with.now);
+        let restart = |tx: &rusqlite::Transaction<'_>| -> rusqlite::Result<()> {
+            tx.execute(
+                "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+                [recording_id],
+            )?;
+            tx.execute(
+                "UPDATE cloud_uploads SET state = 'queued', client_vod_id = ?6, vod_id = NULL,
+                        upload_id = NULL, part_size = NULL, bytes_sent = 0, attempts = 0,
+                        next_attempt_at = NULL, last_error = NULL, done_at = NULL,
+                        refused_bytes = NULL, refused_mtime = NULL, visibility = NULL,
+                        skin_sent_for = NULL, account_api_base = NULL, account_user_id = NULL,
+                        source_path = ?2, source_bytes = ?3, reason = ?4, queued_at = ?5
+                 WHERE recording_id = ?1",
+                rusqlite::params![
+                    recording_id,
+                    source_path,
+                    source_bytes,
+                    reason.as_str(),
+                    now,
+                    client_vod_id
+                ],
+            )?;
+            Ok(())
+        };
         let outcome = match state.as_deref().map(UploadState::parse) {
             None => {
                 tx.execute(
@@ -619,25 +726,11 @@ impl Db {
                 Enqueued::New
             }
             Some(Some(UploadState::Cancelled)) => {
-                tx.execute(
-                    "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
-                    [recording_id],
-                )?;
-                tx.execute(
-                    "UPDATE cloud_uploads SET state = 'queued', vod_id = NULL, upload_id = NULL,
-                            part_size = NULL, bytes_sent = 0, attempts = 0, next_attempt_at = NULL,
-                            last_error = NULL, done_at = NULL, refused_bytes = NULL,
-                            refused_mtime = NULL, visibility = NULL, skin_sent_for = NULL, source_path = ?2, source_bytes = ?3,
-                            reason = ?4, queued_at = ?5
-                     WHERE recording_id = ?1",
-                    rusqlite::params![
-                        recording_id,
-                        source_path,
-                        source_bytes,
-                        reason.as_str(),
-                        now
-                    ],
-                )?;
+                restart(&tx)?;
+                Enqueued::Requeued
+            }
+            Some(Some(UploadState::Done)) if with.restart_done => {
+                restart(&tx)?;
                 Enqueued::Requeued
             }
             Some(Some(UploadState::Failed | UploadState::OverQuota)) => {
@@ -653,6 +746,30 @@ impl Db {
         };
         tx.commit()?;
         Ok(outcome)
+    }
+
+    /// [`Db::upload_enqueue_with`] for a test that does not restart a done row.
+    #[cfg(test)]
+    pub(crate) fn upload_enqueue(
+        &self,
+        recording_id: i64,
+        client_vod_id: &str,
+        source_path: &str,
+        source_bytes: i64,
+        reason: UploadReason,
+        now: i64,
+    ) -> Result<Enqueued, DbError> {
+        self.upload_enqueue_with(
+            recording_id,
+            &Enqueue {
+                candidate_id: client_vod_id,
+                source_path,
+                source_bytes,
+                reason,
+                now,
+                restart_done: false,
+            },
+        )
     }
 
     /// Preparing begins. Written before anything is sent, so a create that
@@ -689,12 +806,196 @@ impl Db {
         Ok(())
     }
 
-    pub fn upload_mark_done(&self, recording_id: i64, now: i64) -> Result<(), DbError> {
+    /// The row is done, for `account` when the queue holds it.
+    pub fn upload_mark_done(
+        &self,
+        recording_id: i64,
+        now: i64,
+        account: Option<&AccountKey>,
+    ) -> Result<(), DbError> {
         self.pool.write().execute(
-            "UPDATE cloud_uploads SET state = 'done', done_at = ?2 WHERE recording_id = ?1",
-            rusqlite::params![recording_id, now],
+            "UPDATE cloud_uploads SET state = 'done', done_at = ?2,
+                    account_api_base = ?3, account_user_id = ?4
+             WHERE recording_id = ?1",
+            rusqlite::params![
+                recording_id,
+                now,
+                account.map(|a| a.api_base.as_str()),
+                account.map(|a| a.user_id.as_str())
+            ],
         )?;
         Ok(())
+    }
+
+    /// A `done` row with no account is the account's. Answers whether it was.
+    pub fn upload_claim(&self, recording_id: i64, account: &AccountKey) -> Result<bool, DbError> {
+        let n = self.pool.write().execute(
+            "UPDATE cloud_uploads SET account_api_base = ?2, account_user_id = ?3
+             WHERE recording_id = ?1 AND state = 'done'
+               AND (account_api_base IS NULL OR account_user_id IS NULL)",
+            rusqlite::params![recording_id, account.api_base, account.user_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The VOD a `ready` create or a claim names.
+    pub fn upload_set_vod_id(&self, recording_id: i64, vod_id: &str) -> Result<bool, DbError> {
+        let n = self.pool.write().execute(
+            "UPDATE cloud_uploads SET vod_id = ?2 WHERE recording_id = ?1",
+            rusqlite::params![recording_id, vod_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Every recording a sync may adopt a VOD for: no upload row, a
+    /// `cancelled` one, a `done` one of an account, or a `failed` one with no
+    /// server upload.
+    pub fn upload_adoption_candidates(&self) -> Result<Vec<AdoptionRow>, DbError> {
+        let conn = self.pool.read();
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.client_vod_id, r.started_at, r.platform, r.game_id,
+                    r.finished_at IS NOT NULL, u.state, u.upload_id,
+                    u.account_api_base, u.account_user_id
+               FROM recordings r LEFT JOIN cloud_uploads u ON u.recording_id = r.id
+              WHERE u.recording_id IS NULL OR u.state IN ('cancelled', 'done', 'failed')
+              ORDER BY r.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let state: Option<String> = r.get(6)?;
+            let upload_id: Option<String> = r.get(7)?;
+            let account = stored_account(r.get(8)?, r.get(9)?);
+            let held = match (state.as_deref(), account) {
+                (None, _) => Some(HeldRow::None),
+                (Some("cancelled"), _) => Some(HeldRow::Cancelled),
+                (Some("done"), Some(key)) => Some(HeldRow::DoneFor(key)),
+                (Some("failed"), _) if upload_id.is_none() => Some(HeldRow::FailedNoUpload),
+                _ => None,
+            };
+            Ok(held.map(|held| AdoptionRow {
+                recording_id: r.get(0).unwrap_or_default(),
+                client_vod_id: r.get(1).unwrap_or_default(),
+                started_at: r.get(2).unwrap_or_default(),
+                platform: r.get(3).unwrap_or_default(),
+                game_id: r.get(4).unwrap_or_default(),
+                finished: r.get(5).unwrap_or_default(),
+                held,
+            }))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.extend(row?);
+        }
+        Ok(out)
+    }
+
+    /// Makes a recording `done` for the listing's account with the listed VOD.
+    /// Everything is checked again inside the transaction: the row is still
+    /// one an adoption may take, and no other recording holds the id. Answers
+    /// whether it was written.
+    pub fn upload_adopt(&self, with: &Adopted<'_>) -> Result<bool, DbError> {
+        let mut conn = self.pool.write();
+        let tx = conn.transaction()?;
+        let found = tx.query_row(
+            "SELECT path, client_vod_id FROM recordings WHERE id = ?1",
+            [with.recording_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        );
+        let (path, own) = match found {
+            Ok(found) => found,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+            Err(e) => return Err(DbError::from(e)),
+        };
+        let row = tx.query_row(
+            "SELECT state, upload_id, account_api_base, account_user_id
+               FROM cloud_uploads WHERE recording_id = ?1",
+            [with.recording_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    stored_account(r.get(2)?, r.get(3)?),
+                ))
+            },
+        );
+        let row = match row {
+            Ok(row) => Some(row),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(DbError::from(e)),
+        };
+        let open = match &row {
+            None => true,
+            Some((state, _, _)) if state == "cancelled" => true,
+            Some((state, upload_id, _)) if state == "failed" => {
+                !with.by_time && upload_id.is_none()
+            }
+            Some((state, _, account)) if state == "done" => {
+                !with.by_time && account.as_ref().is_some_and(|a| a != with.account)
+            }
+            Some(_) => false,
+        };
+        if !open || (!with.by_time && own.as_deref() != Some(with.client_vod_id)) {
+            return Ok(false);
+        }
+        let taken: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM recordings WHERE client_vod_id = ?1 AND id <> ?2)
+                 OR EXISTS(SELECT 1 FROM cloud_uploads WHERE client_vod_id = ?1 AND recording_id <> ?2)",
+            rusqlite::params![with.client_vod_id, with.recording_id],
+            |r| r.get(0),
+        )?;
+        if taken {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE recordings SET client_vod_id = ?2 WHERE id = ?1",
+            rusqlite::params![with.recording_id, with.client_vod_id],
+        )?;
+        tx.execute(
+            "DELETE FROM cloud_upload_parts WHERE recording_id = ?1",
+            [with.recording_id],
+        )?;
+        let visibility = with.visibility.map(VodVisibility::as_str);
+        if row.is_some() {
+            tx.execute(
+                "UPDATE cloud_uploads SET state = 'done', client_vod_id = ?2, vod_id = ?3,
+                        upload_id = NULL, part_size = NULL, bytes_sent = 0, attempts = 0,
+                        next_attempt_at = NULL, last_error = NULL, done_at = ?4, queued_at = ?4,
+                        refused_bytes = NULL, refused_mtime = NULL, visibility = ?5,
+                        skin_sent_for = NULL, account_api_base = ?6, account_user_id = ?7,
+                        source_path = ?8, source_bytes = COALESCE(?9, source_bytes)
+                 WHERE recording_id = ?1",
+                rusqlite::params![
+                    with.recording_id,
+                    with.client_vod_id,
+                    with.vod_id,
+                    with.now,
+                    visibility,
+                    with.account.api_base,
+                    with.account.user_id,
+                    path,
+                    with.size_bytes
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO cloud_uploads
+                    (recording_id, client_vod_id, vod_id, state, source_path, source_bytes,
+                     reason, queued_at, done_at, visibility, account_api_base, account_user_id)
+                 VALUES (?1, ?2, ?3, 'done', ?4, ?5, 'manual', ?6, ?6, ?7, ?8, ?9)",
+                rusqlite::params![
+                    with.recording_id,
+                    with.client_vod_id,
+                    with.vod_id,
+                    path,
+                    with.size_bytes.unwrap_or(0),
+                    with.now,
+                    visibility,
+                    with.account.api_base,
+                    with.account.user_id
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn upload_mark_paused(&self, recording_id: i64) -> Result<(), DbError> {
@@ -728,16 +1029,39 @@ impl Db {
     /// Removes a `done` row that the cloud no longer lists, with its parts (the
     /// cascade). Only a row marked done strictly before `listed_at`: one done
     /// after the listing began may be missing from it only because the
-    /// listing is older. A row with no `done_at` is kept. Nothing else is
+    /// listing is older. A row with no `done_at` is kept, and so is a row
+    /// whose account is not the listing's or is not known. Nothing else is
     /// touched: the recording and its file stay. Answers whether a row went.
-    pub fn upload_remove_done(&self, recording_id: i64, listed_at: i64) -> Result<bool, DbError> {
+    pub fn upload_remove_done(
+        &self,
+        recording_id: i64,
+        listed_at: i64,
+        account: &AccountKey,
+    ) -> Result<bool, DbError> {
         let removed = self.pool.write().execute(
             "DELETE FROM cloud_uploads
               WHERE recording_id = ?1 AND state = 'done'
-                AND done_at IS NOT NULL AND done_at < ?2",
-            rusqlite::params![recording_id, listed_at],
+                AND done_at IS NOT NULL AND done_at < ?2
+                AND account_api_base = ?3 AND account_user_id = ?4",
+            rusqlite::params![recording_id, listed_at, account.api_base, account.user_id],
         )?;
         Ok(removed > 0)
+    }
+
+    /// The write connection, for a test that sets a table up by hand.
+    #[cfg(test)]
+    pub(crate) fn pool_for_test(&self) -> impl std::ops::Deref<Target = rusqlite::Connection> + '_ {
+        self.pool.write()
+    }
+
+    /// The recording's own `clientVodId`.
+    #[cfg(test)]
+    pub(crate) fn recording_client_vod_id(&self, id: i64) -> Result<Option<String>, DbError> {
+        Ok(self.pool.read().query_row(
+            "SELECT client_vod_id FROM recordings WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
     }
 
     /// A queued row, as a test sets one up without going through the queue.
@@ -756,6 +1080,13 @@ impl Db {
                     (recording_id, client_vod_id, state, source_path, source_bytes, reason, queued_at)
                  VALUES (?1, ?2, 'queued', ?3, ?4, 'auto', 1)",
                 rusqlite::params![recording_id, client_vod_id, source_path, source_bytes],
+            )
+            .unwrap();
+        self.pool
+            .write()
+            .execute(
+                "UPDATE recordings SET client_vod_id = ?2 WHERE id = ?1",
+                rusqlite::params![recording_id, client_vod_id],
             )
             .unwrap();
     }
@@ -809,6 +1140,11 @@ mod tests {
         state: &str,
         reason: &str,
     ) -> rusqlite::Result<usize> {
+        // The recording's own id is the row's, as the migration leaves it.
+        db.pool.write().execute(
+            "UPDATE recordings SET client_vod_id = ?2 WHERE id = ?1",
+            rusqlite::params![id, client_vod_id],
+        )?;
         db.pool.write().execute(
             "INSERT INTO cloud_uploads
                 (recording_id, client_vod_id, state, source_path, source_bytes, reason, queued_at)
@@ -1064,6 +1400,8 @@ mod tests {
                 col("refused_mtime", "INTEGER", 0, None, 0),
                 col("visibility", "TEXT", 0, None, 0),
                 col("skin_sent_for", "TEXT", 0, None, 0),
+                col("account_api_base", "TEXT", 0, None, 0),
+                col("account_user_id", "TEXT", 0, None, 0),
             ]
         );
         assert_eq!(
@@ -1664,7 +2002,7 @@ mod tests {
             db.upload_row(id).unwrap().unwrap().state,
             UploadState::Cancelled
         );
-        db.upload_mark_done(id, 1234).unwrap();
+        db.upload_mark_done(id, 1234, None).unwrap();
         assert_eq!(db.upload_row(id).unwrap().unwrap().state, UploadState::Done);
         assert_eq!(count(&db, "SELECT done_at FROM cloud_uploads"), 1234);
     }
@@ -1696,6 +2034,191 @@ mod tests {
         assert!(!db.upload_retry(id + 100).unwrap());
     }
 
+    fn acct() -> AccountKey {
+        AccountKey {
+            api_base: "https://api.example".to_string(),
+            user_id: "user-a".to_string(),
+        }
+    }
+
+    fn other_acct() -> AccountKey {
+        AccountKey {
+            api_base: "https://api.example".to_string(),
+            user_id: "user-b".to_string(),
+        }
+    }
+
+    fn client_of(db: &Db, id: i64) -> Option<String> {
+        db.recording_client_vod_id(id).unwrap()
+    }
+
+    #[test]
+    fn the_account_migration_copies_every_rows_id_to_its_recording() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        MIGRATIONS
+            .0
+            .to_version(&mut conn, (MIGRATIONS.1 - 1) as usize)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 2), ('b.mp4', 3, 4);
+             INSERT INTO cloud_uploads (recording_id, client_vod_id, state, source_path, source_bytes, reason, queued_at)
+                VALUES (1, 'cid-1', 'done', 'a.mp4', 10, 'auto', 1);",
+        )
+        .unwrap();
+        Db::init(&mut conn).unwrap();
+        let ids: Vec<Option<String>> = conn
+            .prepare("SELECT client_vod_id FROM recordings ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // A recording with no upload row has no id until it is queued.
+        assert_eq!(ids, vec![Some("cid-1".to_string()), None]);
+        let account: (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT account_api_base, account_user_id FROM cloud_uploads",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(account, (None, None));
+        // The id is unique where it is set.
+        assert!(
+            conn.execute(
+                "UPDATE recordings SET client_vod_id = 'cid-1' WHERE id = 2",
+                []
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_recording_keeps_the_id_minted_at_its_first_enqueue_after_the_row_is_removed() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        assert_eq!(client_of(&db, id), None);
+        enqueue(&db, id, UploadReason::Manual, 10);
+        let minted = client_of(&db, id).unwrap();
+        assert_eq!(db.upload_row(id).unwrap().unwrap().client_vod_id, minted);
+        db.upload_mark_done(id, 100, Some(&acct())).unwrap();
+        assert!(db.upload_remove_done(id, 101, &acct()).unwrap());
+        assert_eq!(client_of(&db, id), Some(minted.clone()));
+        // Queued again with another candidate: the recording's id is sent.
+        let again = db
+            .upload_enqueue(id, "fresh", "a.mp4", 10, UploadReason::Manual, 5)
+            .unwrap();
+        assert_eq!(again, Enqueued::New);
+        assert_eq!(db.upload_row(id).unwrap().unwrap().client_vod_id, minted);
+    }
+
+    #[test]
+    fn restarting_a_done_row_starts_it_fresh_under_the_same_id_and_only_when_asked() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        let minted = client_of(&db, id).unwrap();
+        db.upload_created(id, "VOD", "UP", 4).unwrap();
+        db.upload_mark_done(id, 100, Some(&other_acct())).unwrap();
+        db.upload_set_visibility(id, VodVisibility::Public).unwrap();
+        let with = |restart_done| Enqueue {
+            candidate_id: "unused",
+            source_path: "a.mp4",
+            source_bytes: 10,
+            reason: UploadReason::Manual,
+            now: 200,
+            restart_done,
+        };
+        assert_eq!(
+            db.upload_enqueue_with(id, &with(false)).unwrap(),
+            Enqueued::AlreadyQueued
+        );
+        assert_eq!(
+            db.upload_enqueue_with(id, &with(true)).unwrap(),
+            Enqueued::Requeued
+        );
+        let row = db.upload_row(id).unwrap().unwrap();
+        assert_eq!(row.state, UploadState::Queued);
+        assert_eq!(row.client_vod_id, minted);
+        assert_eq!(
+            (row.vod_id, row.upload_id, row.account, row.visibility),
+            (None, None, None, None)
+        );
+    }
+
+    #[test]
+    fn remove_done_keeps_a_row_of_another_account_or_with_none() {
+        let db = db();
+        let id = recording(&db, "a.mp4");
+        enqueue(&db, id, UploadReason::Manual, 10);
+        db.upload_mark_done(id, 100, Some(&other_acct())).unwrap();
+        assert!(!db.upload_remove_done(id, 500, &acct()).unwrap());
+        db.upload_mark_done(id, 100, None).unwrap();
+        assert!(!db.upload_remove_done(id, 500, &acct()).unwrap());
+        assert!(db.upload_claim(id, &acct()).unwrap());
+        assert!(
+            !db.upload_claim(id, &other_acct()).unwrap(),
+            "only a row with none"
+        );
+        assert_eq!(db.upload_row(id).unwrap().unwrap().account, Some(acct()));
+        assert!(db.upload_remove_done(id, 500, &acct()).unwrap());
+    }
+
+    fn adopt_of<'a>(id: i64, client: &'a str, key: &'a AccountKey, by_time: bool) -> Adopted<'a> {
+        Adopted {
+            recording_id: id,
+            client_vod_id: client,
+            vod_id: "VODX",
+            size_bytes: Some(77),
+            visibility: Some(VodVisibility::Public),
+            by_time,
+            account: key,
+            now: 900,
+        }
+    }
+
+    #[test]
+    fn adopting_writes_a_done_row_and_checks_the_row_and_the_id_again() {
+        let db = db();
+        let key = acct();
+        let a = recording(&db, "a.mp4");
+        let b = recording(&db, "b.mp4");
+        // By time, no row: the recording takes the VOD's id.
+        assert!(db.upload_adopt(&adopt_of(a, "lost", &key, true)).unwrap());
+        let row = db.upload_row(a).unwrap().unwrap();
+        assert_eq!(
+            (
+                row.state,
+                row.vod_id.as_deref(),
+                row.source_bytes,
+                row.account
+            ),
+            (UploadState::Done, Some("VODX"), 77, Some(key.clone()))
+        );
+        assert_eq!(row.visibility, Some(VodVisibility::Public));
+        assert_eq!(client_of(&db, a).as_deref(), Some("lost"));
+        // Another recording may not take an id that is held.
+        assert!(!db.upload_adopt(&adopt_of(b, "lost", &key, true)).unwrap());
+        // Already the account's: left alone.
+        assert!(!db.upload_adopt(&adopt_of(a, "lost", &key, false)).unwrap());
+        // By id needs the recording's own id.
+        assert!(!db.upload_adopt(&adopt_of(b, "other", &key, false)).unwrap());
+        // A row of another account is taken by id, never by time.
+        db.upload_mark_done(a, 1, Some(&other_acct())).unwrap();
+        assert!(!db.upload_adopt(&adopt_of(a, "lost", &key, true)).unwrap());
+        assert!(db.upload_adopt(&adopt_of(a, "lost", &key, false)).unwrap());
+        assert_eq!(
+            db.upload_row(a).unwrap().unwrap().account,
+            Some(key.clone())
+        );
+        // A failed row with a server upload is the queue's to settle.
+        enqueue(&db, b, UploadReason::Manual, 10);
+        let own = client_of(&db, b).unwrap();
+        db.upload_created(b, "V", "UP", 4).unwrap();
+        db.upload_set_state(b, UploadState::Failed).unwrap();
+        assert!(!db.upload_adopt(&adopt_of(b, &own, &key, false)).unwrap());
+    }
+
     #[test]
     fn remove_done_takes_the_row_and_its_parts_and_nothing_else() {
         let db = db();
@@ -1705,16 +2228,16 @@ mod tests {
         db.upload_store_part(id, 1, "etag", "md5").unwrap();
         assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_upload_parts"), 1);
         // Not done yet.
-        assert!(!db.upload_remove_done(id, i64::MAX).unwrap());
-        db.upload_mark_done(id, 100).unwrap();
+        assert!(!db.upload_remove_done(id, i64::MAX, &acct()).unwrap());
+        db.upload_mark_done(id, 100, Some(&acct())).unwrap();
         // Done at the moment the listing began: kept. Before it: removed.
-        assert!(!db.upload_remove_done(id, 100).unwrap());
-        assert!(!db.upload_remove_done(id, 50).unwrap());
-        assert!(db.upload_remove_done(id, 101).unwrap());
+        assert!(!db.upload_remove_done(id, 100, &acct()).unwrap());
+        assert!(!db.upload_remove_done(id, 50, &acct()).unwrap());
+        assert!(db.upload_remove_done(id, 101, &acct()).unwrap());
         assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_uploads"), 0);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_upload_parts"), 0);
         assert_eq!(count(&db, "SELECT COUNT(*) FROM recordings"), 1);
-        assert!(!db.upload_remove_done(id, 101).unwrap());
+        assert!(!db.upload_remove_done(id, 101, &acct()).unwrap());
     }
 
     #[test]
@@ -1723,7 +2246,7 @@ mod tests {
         let id = recording(&db, "a.mp4");
         enqueue(&db, id, UploadReason::Manual, 10);
         db.upload_set_state(id, UploadState::Done).unwrap();
-        assert!(!db.upload_remove_done(id, i64::MAX).unwrap());
+        assert!(!db.upload_remove_done(id, i64::MAX, &acct()).unwrap());
         for state in [
             UploadState::Queued,
             UploadState::Uploading,
@@ -1731,9 +2254,12 @@ mod tests {
             UploadState::OverQuota,
         ] {
             db.upload_set_state(id, state).unwrap();
-            db.upload_mark_done(id, 1).unwrap();
+            db.upload_mark_done(id, 1, Some(&acct())).unwrap();
             db.upload_set_state(id, state).unwrap();
-            assert!(!db.upload_remove_done(id, i64::MAX).unwrap(), "{state:?}");
+            assert!(
+                !db.upload_remove_done(id, i64::MAX, &acct()).unwrap(),
+                "{state:?}"
+            );
         }
         assert_eq!(count(&db, "SELECT COUNT(*) FROM cloud_uploads"), 1);
     }
@@ -1744,7 +2270,7 @@ mod tests {
         let id = recording(&db, "a.mp4");
         enqueue(&db, id, UploadReason::Manual, 10);
         assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, None);
-        db.upload_mark_done(id, 77).unwrap();
+        db.upload_mark_done(id, 77, None).unwrap();
         assert_eq!(db.upload_queue_rows().unwrap()[0].done_at, Some(77));
     }
 
@@ -1760,7 +2286,7 @@ mod tests {
         assert_eq!(visibility_of(&db, id), None);
         assert!(!db.upload_set_visibility(id, VodVisibility::Public).unwrap());
         assert_eq!(visibility_of(&db, id), None);
-        db.upload_mark_done(id, 1).unwrap();
+        db.upload_mark_done(id, 1, None).unwrap();
         assert!(db.upload_set_visibility(id, VodVisibility::Public).unwrap());
         assert!(!db.upload_set_visibility(id, VodVisibility::Public).unwrap());
         assert_eq!(visibility_of(&db, id), Some(VodVisibility::Public));
@@ -1780,7 +2306,7 @@ mod tests {
         let db = db();
         let id = recording(&db, "a.mp4");
         enqueue(&db, id, UploadReason::Manual, 10);
-        db.upload_mark_done(id, 1).unwrap();
+        db.upload_mark_done(id, 1, None).unwrap();
         let set = |db: &Db| {
             db.upload_set_state(id, UploadState::Done).unwrap();
             assert!(db.upload_set_visibility(id, VodVisibility::Shared).unwrap());

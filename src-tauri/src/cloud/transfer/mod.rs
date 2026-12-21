@@ -425,8 +425,17 @@ async fn run_prepare(ctx: &Ctx<'_>, id: i64, create: &CreateUpload) -> Result<Ou
     let answer: CreateAnswer = parse(&reply.body)?;
 
     if answer.status == "ready" {
-        // The `vodId` it carries is not stored: a row that reaches here has
-        // the one an earlier create gave it, and a row that does not has none.
+        // The server already holds this file: the VOD it names is the row's.
+        if super::account::usable_vod_id(&answer.vod_id) {
+            ctx.db
+                .upload_set_vod_id(id, &answer.vod_id)
+                .map_err(db_fail)?;
+        } else {
+            warn!(
+                "cloud",
+                "upload {id}: the create answered ready with a VOD id that cannot be used"
+            );
+        }
         return Ok(Outcome::Finished);
     }
     if answer.status != "uploading" {

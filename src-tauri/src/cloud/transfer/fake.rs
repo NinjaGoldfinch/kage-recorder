@@ -164,8 +164,13 @@ pub fn vod_visible(
 
 /// `GET /v1/me`, with the plan and usage figures sync reads.
 pub fn me(quota: i64, used: i64, reserved: i64) -> serde_json::Value {
+    me_for("u", quota, used, reserved)
+}
+
+/// `GET /v1/me` for the user `user`.
+pub fn me_for(user: &str, quota: i64, used: i64, reserved: i64) -> serde_json::Value {
     serde_json::json!({
-        "user": { "id": "u", "displayName": "Sam", "homeRegion": "euw" },
+        "user": { "id": user, "displayName": "Sam", "homeRegion": "euw" },
         "device": { "id": "d", "name": "PC" },
         "plan": { "id": "free", "status": "active", "quotaBytes": quota, "maxVodBytes": 500_000,
                   "retentionDays": null, "maxDevices": 2 },
