@@ -1066,3 +1066,53 @@ async fn a_row_of_another_account_the_listing_lacks_is_unchanged_by_adoption() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_listing_read_for_one_account_writes_nothing_once_the_link_is_another() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        env.after(31);
+        let before = env.row(env.id);
+        let pages = env.listings();
+
+        // The listing for "a" is held back while the link becomes "b" (the
+        // same token, so the fetch itself notices nothing).
+        env.tweak(|k| k.listing_delay = Some(Duration::from_secs(2)));
+        env.handle.sync_soon();
+        until(|| env.listings() > pages).await;
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        tokio::time::sleep(Duration::from_millis(3000)).await;
+        env.barrier().await;
+        // An empty listing for "a" would have removed the row.
+        assert_eq!(env.row(env.id), before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_that_ends_after_the_link_changed_leaves_the_account_to_a_sync() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.tweak(|k| {
+            k.create = Some((
+                200,
+                json!({ "vodId": "V", "uploadId": "U", "status": "ready" }).to_string(),
+            ));
+            k.create_delay = Some(Duration::from_secs(2));
+        });
+        env.enqueue().await;
+        env.phase(Lobby);
+        until(|| env.fake.calls("POST", "/v1/uploads").len() == 1).await;
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as("b", vec![]);
+        env.until_state(env.id, UploadState::Done).await;
+        assert_eq!(env.row_account(), None);
+    })
+    .await;
+}

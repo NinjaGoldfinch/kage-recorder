@@ -1933,8 +1933,16 @@ impl Queue {
         let adoption = sync::adopt(&listing, &local, &candidates, &busy);
         for a in &adoption.adopt {
             let id = a.recording_id;
-            // A refused create may have left an upload copy beside the file.
-            self.drop_copy(id);
+            // A refused create may have left an upload copy beside the file;
+            // it goes only once the adoption is written.
+            let copy_of = match (self.db.upload_row(id), self.db.upload_source(id)) {
+                (Ok(Some(row)), Ok(Some((recording, _))))
+                    if audio::is_copy_of(Path::new(&row.source_path), Path::new(&recording)) =>
+                {
+                    Some(recording)
+                }
+                _ => None,
+            };
             let written = self.db.upload_adopt(&Adopted {
                 recording_id: id,
                 client_vod_id: &a.client_vod_id,
@@ -1947,6 +1955,9 @@ impl Queue {
             });
             match written {
                 Ok(true) => {
+                    if let Some(recording) = &copy_of {
+                        audio::remove_copy(Path::new(recording));
+                    }
                     self.forget(id);
                     self.row_written(id);
                     if a.review_is_null {

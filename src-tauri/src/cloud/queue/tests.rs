@@ -95,7 +95,10 @@ fn sim(base: &str, db: &Db, knobs: &Mutex<Knobs>, clock: &AtomicI64, req: &Req) 
                 k.create_states.push(row.upload.state);
             }
             if let Some((status, body)) = k.create.clone() {
-                return reply(status, &body);
+                return match k.create_delay {
+                    Some(delay) => reply(status, &body).delayed(delay),
+                    None => reply(status, &body),
+                };
             }
             let late = k.create_delay;
             let answer = json(

@@ -2254,7 +2254,7 @@ mod tests {
             UploadState::OverQuota,
         ] {
             db.upload_set_state(id, state).unwrap();
-            db.upload_mark_done(id, 1, None).unwrap();
+            db.upload_mark_done(id, 1, Some(&acct())).unwrap();
             db.upload_set_state(id, state).unwrap();
             assert!(
                 !db.upload_remove_done(id, i64::MAX, &acct()).unwrap(),
