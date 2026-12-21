@@ -43,6 +43,10 @@ pub struct ActivePlayer {
     pub summoner_name: String,
     #[serde(rename = "riotIdGameName", default)]
     pub riot_id_game_name: String,
+    /// `GameName#TAG`. The only identity that is unique to a player in every
+    /// mode (`skin::our_skin`).
+    #[serde(rename = "riotId", default)]
+    pub riot_id: String,
     /// *Unspent* gold, not gold earned — the only gold figure the Live
     /// Client Data API exposes, and only for us. See `team_diff`.
     #[serde(rename = "currentGold", default)]
@@ -96,6 +100,14 @@ pub struct PlayerEntry {
     pub summoner_name: String,
     #[serde(rename = "riotIdGameName", default)]
     pub riot_id_game_name: String,
+    /// `GameName#TAG`, as `ActivePlayer::riot_id`.
+    #[serde(rename = "riotId", default)]
+    pub riot_id: String,
+    /// The skin number within the champion, as the game wrote it. Kept as a
+    /// JSON value so a type nobody has seen costs the skin and not the whole
+    /// poll (`skin::skin_number` reads it).
+    #[serde(rename = "skinID", default)]
+    pub skin_id: Option<serde_json::Value>,
     /// The champion's display name, e.g. "Ahri". Taken straight from the
     /// response rather than resolved from an id, which is why the live
     /// path needs no id-to-name table at all (`lcu::match_data` does).
@@ -616,6 +628,9 @@ pub struct LiveSummary {
     /// the wire: it exists so `absorb` can tell a possession from a pick.
     #[serde(skip)]
     pub viego: bool,
+    /// Our skin number within the champion, 0 to 999 (`skin::our_skin`).
+    /// `None` is "never read", not the base skin.
+    pub skin: Option<i64>,
 }
 
 impl LiveSummary {
@@ -646,6 +661,9 @@ impl LiveSummary {
         }
         if newer.role.is_some() {
             self.role = newer.role;
+        }
+        if newer.skin.is_some() {
+            self.skin = newer.skin;
         }
     }
 }
@@ -1064,6 +1082,7 @@ pub fn self_summary(snapshot: &AllGameData) -> LiveSummary {
             .map(str::to_string),
         win: outcome(snapshot),
         role: us.and_then(|p| live_position(&p.position)),
+        skin: super::skin::our_skin(snapshot),
     }
 }
 
@@ -1339,7 +1358,7 @@ fn champion_of(players: &[PlayerEntry], name: &str) -> Option<String> {
 /// (matching `summonerName`, not the `gameName#tagLine`-style `riotId`) —
 /// the `#`-stripping is low-cost tolerance for a format that might still
 /// show up in some other game mode, not a confirmed requirement.
-fn names_match(a: &str, b: &str) -> bool {
+pub(super) fn names_match(a: &str, b: &str) -> bool {
     fn base(s: &str) -> String {
         s.split('#').next().unwrap_or(s).trim().to_lowercase()
     }
@@ -1729,6 +1748,21 @@ mod tests {
             Some("Ahri"),
             "everything else still tracks the newest poll"
         );
+    }
+
+    #[test]
+    fn absorb_never_clears_a_skin_a_later_poll_cannot_read() {
+        let mut live = LiveSummary {
+            skin: Some(6),
+            ..Default::default()
+        };
+        live.absorb(LiveSummary::default());
+        assert_eq!(live.skin, Some(6));
+        live.absorb(LiveSummary {
+            skin: Some(7),
+            ..Default::default()
+        });
+        assert_eq!(live.skin, Some(7));
     }
 
     #[test]

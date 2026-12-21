@@ -72,8 +72,9 @@ only carries out the actions it returns.
 takes as inputs and nothing else decides: what the server said about a row
 (finished, expired), which rows were started over once, that the server refused
 this build's version, the game phase, the recordings whose review data is due,
-and the time before which the server asked for no review data. A restart
-forgets the started-over flag, the due reviews and that wait. Pause all is kept
+and the time before which the server asked for no review data, and the
+backoff of each skin call that did not settle. A restart forgets the
+started-over flag, the due reviews, those waits and those backoffs. Pause all is kept
 in `settings_kv` (`cloud.paused`): the queue loads it when it starts and writes
 it on each change, so a restart keeps it. A `403 ACCOUNT_READ_ONLY` on a create, or a `cloud.api_base` that is no
 longer where the token was issued, leaves the row untouched with no attempt
@@ -173,6 +174,7 @@ K1-22 has a test case, as data, for every row.
 | **Not on a metered connection, if so chosen** | While Windows says the connection is metered and `cloud.metered` is `pause` (the default), nothing is sent, an upload in flight pauses and review data is held. The row waits `metered`. It is after the person's own pause and before the game in the order of reasons: client too old, unlinked, paused by the user, metered, game. A sync only reads and still runs. See "The upload cap and metered connections" under Settings |
 | **Settled first** | A recording with a remux, trim or summary step still `pending` (`recordings.remux_state`, `trim_state`, `summary_state`) is never prepared. It stays `queued` and the window says why. The trim replaces the file, so uploading before it settles would send the wrong bytes |
 | Review data | After `done`, and again when a rewritten scoreboard or gold curve is reported, one `PUT` per recording, one at a time, in a slot of its own that does not wait for an upload. The blockers above hold it: a game, pause all, unlinked, too old, and a metered connection when the choice is `pause`. One in flight when one comes up is stopped after the grace and is due again. A `429` wait holds it until the time the server named, six hours at most |
+| The skin | Once a row has a usable `vod_id` and its recording has a skin, while the upload is `uploading`, `paused`, `completing` or `done`, one `PUT /v1/vods/{id}/skin`, in a slot of its own that does not wait for an upload and never changes one. **Never for a custom game** (`recordings.queue` 0, or the client's custom flag in the diagnostics, as the automatic upload reads it): no call, and nothing remembered. The blockers above hold it, as they hold the review data. Which `vod_id` it was settled for is kept in `cloud_uploads.skin_sent_for`, so a new `vod_id` sends it again and a restart does not. See "Sending the skin" |
 | One upload at a time | Parts go in parallel inside one upload; recordings go one after another, oldest first, manual ahead of automatic |
 | Backoff | 30 s, 2 min, 10 min, 1 h, then 6 h, capped. A `retryAfter` from the server overrides it. Ten failures in a row, then `failed`: a part that is stored clears the count, so a long upload on a link that keeps dropping is not failed while it still moves |
 | Resume, never restart | After a daemon restart or a crash, `GET /v1/uploads/{id}` lists the parts the store holds, with their ETags and sizes. Only the missing or wrong ones are sent. Local `cloud_upload_parts` is a hint; the server's list is the truth |
@@ -245,7 +247,7 @@ decisions of K2-07.
 
 ## Tables
 
-One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`; nothing else existing changes shape.
+One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`, and a fourth adds `skin_sent_for`; nothing else existing changes shape.
 
 ```mermaid
 erDiagram
@@ -277,6 +279,7 @@ erDiagram
         INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
         INTEGER refused_mtime "nullable, its modified time, unix millis"
         TEXT visibility "nullable, who can open the VOD as the last sync read it"
+        TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -287,6 +290,13 @@ erDiagram
 ```
 
 - **`state` is a `CHECK`** over the nine states, as every enum in the schema is.
+- **`skin_sent_for` is the `vod_id` the skin call was settled for**, by a `204`,
+  a `404` or a `400` ("Sending the skin"). The skin is due while it differs
+  from `vod_id`. It is set to NULL wherever `vod_id` is written or cleared: a
+  new upload is created, a start over, and a cancelled row queued again. So a
+  new attempt always sends again, even if the server ever returned the same id.
+  NULL has sent nothing, which is also what every row from before the column
+  holds.
 - **`ON DELETE CASCADE` from `recordings` is deliberate.** When retention or the
   user removes a local recording, its upload rows go with it. The cloud copy
   does not: deleting a local file never deletes a cloud copy.
@@ -473,6 +483,7 @@ milliseconds; identifiers are 26-character ULIDs. Every answer carries
 | `POST /v1/uploads/{id}/complete` | Finish: the server checks the size | `200` | K1 |
 | `DELETE /v1/uploads/{id}` | Abort, and release the reservation | `204` | K1 |
 | `PUT /v1/vods/{id}/review` | The review data, one document up to 2 MiB | `204` | K1 |
+| `PUT /v1/vods/{id}/skin` | The champion skin for the VOD's cover, `{"skinId": 0 to 999}` | `204` | R5-01 |
 | `GET /v1/vods` | This user's VODs, paged | `200` | K1 |
 | `DELETE /v1/vods/{id}` | Delete the cloud copy | `204` | K1 |
 | `POST /v1/device/code`, `POST /v1/device/token` | Link by a short code, in place of a pasted token | | *later* |
@@ -725,6 +736,75 @@ a settle pass while the summary is still pending, so the row is never `done`.
 **The limit, stated plainly.** Which recordings are due is held in memory. A
 re-send that is due when the daemon stops, or that fails, is lost, and sync does
 not send it, because the VOD's `review` is no longer `null`.
+
+## Sending the skin
+
+`kage-api` renders a cover for each verified VOD from Match-v5, which has no
+skin, so without this every cover shows the champion's base splash. The
+recorder sends the skin its player wore, and the server draws the cover again
+when it arrives: `PUT /v1/vods/{id}/skin`, the device token, body
+`{"skinId": <integer 0 to 999>}`, answered `204`. The recorder never sends
+`null`. The path, the body and what each status means are written once, in
+`cloud/skin.rs`. **The route was built against this text before the server's
+side was merged**, and `kage-api`'s `openapi.json` is the contract where it
+differs.
+
+**What is sent.** The skin **number** within the champion, as
+`allPlayers[].skinID` of the Live Client Data reports it (Data Dragon's
+`skins[].num`). A value of 1000 or more would be Riot's full skin id and is
+reduced to its number; none has been seen. **A chroma is sent as the game
+reported it** (23 for "Battlecast Nasus (Pearl)"): nothing in the recorder maps
+it to its parent skin, and the server decides what art a number has.
+
+**Which player.** `live_client::skin::our_skin`, one pure function used by the
+polls and by the archive pass. It matches on the Riot ID and never on
+`summonerName`, which is the champion's name for the other nine players and the
+same for all ten in One for All. With a usable `activePlayer.riotId` (not empty
+and not `#`) it matches on that alone, exactly, so another player who shares
+our game name under another tag cannot make it ambiguous. Only without one does
+a non-empty `riotIdGameName` stand in, and two entries that match give no skin.
+A missing, non-integer or negative `skinID` is no skin. This is separate from
+the scoreboard's and the library row's own matching, which is unchanged.
+
+**Where it is kept.** `recordings.skin_num`, 0 to 999, NULL when it was never
+read (which is not the base skin). Each poll writes the last value it read, and
+a poll that cannot read it never clears it. Recordings from before the column
+get it at the daemon's start and after a catch-up, from their archived `live`
+document ([data-model.md](data-model.md#derived-data-is-re-derived-from-the-archive)).
+
+**When.** Once a row has a usable `vod_id`, while it is `uploading`, `paused`,
+`completing` or `done`, and its recording has a skin and is not a custom game,
+one call is made, and `skin_sent_for` is set to that `vod_id`. A different
+`vod_id` (an expired attempt, a requeue) sends it again; a restart does not.
+**Never for a custom game**, read as the automatic upload reads one:
+`recordings.queue` is 0, or the diagnostics say `is_custom`. Such a row makes no
+call and keeps `skin_sent_for` NULL. A VOD uploaded before the skin was kept is
+covered by the same rule: a row with a `vod_id`, a skin and nothing remembered
+for that `vod_id` is sent once, on the pass after the archive pass. Nothing else
+is swept.
+
+**The queue's rules, in a slot of its own**, as the review data's: never from
+champion select to the end-of-game screen, not while paused, unlinked, too old or
+held by a metered connection. One in flight when a blocker comes up has the
+usual grace and is then dropped and sent later. The call never holds, fails or
+changes the upload: its state, attempts and `last_error` are not written.
+
+| Answer | What the recorder does |
+|---|---|
+| `204` | Remembered for this `vod_id`. One log line: the recording, the VOD and the number |
+| `404` | The VOD is not this account's, or is gone. Remembered for this `vod_id`, logged as a warning, not sent again for it |
+| `400` | The body was refused. Remembered for this `vod_id`, logged as a warning, not sent again for it |
+| `401`, `426`, a changed address | Held as every call is, and the skin stays due |
+| `429` with a `retryAfter` of 1 s or more | Every skin waits that long, six hours at most |
+| A network error, a `5xx`, a `429` without a wait | Tried again on the queue's backoff: 30 s, 2 min, 10 min, 1 h, then 6 h |
+| `403`, any other status, an error on this PC | **The recorder's own choice, not the contract's:** tried again on the same backoff, so it stays due and is not dropped |
+
+The backoff is held in memory, so a restart tries a failed call once at start.
+That is harmless, because the same value sent twice changes nothing.
+
+**Do not run a linked build that sends this against a `kage-api` without the
+route.** It answers `404`, a `404` is remembered, and every existing VOD's skin
+would be given up for its `vod_id`.
 
 ## Keeping the two libraries in step
 
@@ -1331,6 +1411,7 @@ codes and bodies, in the error envelope with an `X-Request-Id`:
 | `POST /v1/uploads/{id}/complete` | `400 VALIDATION` with a message starting `parts:` for a wrong ETag or a missing part; `422 UPLOAD_MISMATCH` for a wrong total, which fails the attempt; otherwise `200` with `verification: pending`, and a repeat answers the same |
 | `DELETE /v1/uploads/{id}` | `403` when ready, otherwise `204` |
 | `PUT /v1/vods/{id}/review` | `204` for a JSON object on an uploading or ready VOD |
+| `PUT /v1/vods/{id}/skin` | `204` for `{"skinId": 0 to 999}` or `null` on an uploading or ready VOD, `404` for another VOD, `400 VALIDATION` for any other body. The value is not kept: the fake draws no cover |
 | `GET /v1/vods` | Every VOD lists `visibility: private`. Oldest first, `limit` 1 to 200, an opaque cursor, `nextCursor` `null` at the end. A VOD being deleted is listed `deleting` once and then left out, so the sync path for a cloud copy that went away can be tried |
 | `DELETE /v1/vods/{id}` | `403` while uploading, `404` if unknown, otherwise `204` and `deleting` |
 | anything else | `404 NOT_FOUND` |

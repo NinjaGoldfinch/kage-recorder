@@ -1328,3 +1328,92 @@ CI (`session.rs`, `capture.rs`, `convert.rs`), the owner's PC.
       "the game sent fewer" from "the recorder dropped them" in the log, and
       how the pool grows and where it stops.
 - [ ] The owner has tried the checks in the pull request on their PC.
+
+---
+
+# R5: what `kage-api` asks of the recorder
+
+Calls `kage-api` added for the recorder after K3, which the planning
+repository's task list does not name. A task may be built before its
+`kage-api` task merges, against the contract written here; the pull request is
+checked against `kage-api`'s `openapi.json` once it has. No release that makes
+the call ships before that `kage-api` is deployed: until then the route answers
+`404` or `405`.
+
+The rules of K1 still hold: a recorder that is never linked makes no call to
+`kage-api` and behaves exactly as before.
+
+## R5-01 The champion skin, sent for the VOD's cover
+
+`kage-api` renders a cover for each verified VOD from Match-v5, which has no
+skin, so every cover shows the champion's base splash. The owner decided the
+recorder sends the skin, and `kage-api` (its task C-09) re-renders the cover
+when it arrives: `PUT /v1/vods/{vodId}/skin` with `{"skinId": <0 to 999> |
+null}`, the device token, `204`; `404` for a VOD that is not this account's or
+no longer exists, `400` for a bad body. Sending the same value twice is
+harmless, and it is accepted while the VOD exists, during or after its upload.
+`kage-api`'s `openapi.json` is the contract; where it differs from this text,
+it is right.
+
+Found on `main` (03163c6): nothing reads `skinID` today, and no column holds a
+skin. The poll reads `allgamedata`, whose `allPlayers[]` carry `skinID`;
+`activePlayer` carries none. The owner's captured game
+(`fixtures/live-client/captured-allgamedata.json`) shows it is the skin
+**number** within the champion (Data Dragon's `skins[].num`), not Riot's full
+skin id: all ten values match Data Dragon's numbers and names. A chroma reports
+its own number (`Nasus` `23`, "Battlecast Nasus (Pearl)"), and Data Dragon has
+no splash for a chroma's number, so the server shows the base splash for one.
+Every recording since the archive (#349) keeps its last `allgamedata` poll in
+`game_documents` (`kind = 'live'`), so a skin can be read for old recordings
+too.
+
+Read: `src-tauri/src/live_client/events.rs` (`find_us`, `candidate_names`,
+`LiveSummary`), `src-tauri/src/db/documents.rs` (the platform pass),
+`src-tauri/src/derive.rs`, `src-tauri/src/db/recordings.rs`,
+`src-tauri/src/cloud/review.rs`, `src-tauri/src/cloud/plan.rs`,
+`src-tauri/src/cloud/queue/`, `docs/cloud.md` ("Tables", "Routes", "The rules
+`plan::next` encodes", "Sending the review data", "Testing without a server"),
+`docs/data-model.md`. After: K3-09. Checked by:
+the gate, then the owner's PC once `kage-api` with C-09 is deployed.
+
+- [x] The recording player's skin number is read from an `allgamedata`
+      snapshot by one pure function, matched on the Riot ID (`riotId`,
+      `riotIdGameName`) and never on `summonerName` alone, which is the
+      champion's name for the other nine players and the same for all ten in
+      One for All. A missing, non-integer or negative `skinID` is no skin; a
+      value of 1000 or more is read as a full skin id and becomes its number
+      (`% 1000`). Tested from the captured fixture, and from a snapshot where
+      another player has the same champion.
+- [x] The skin is kept with the recording's other game facts in an appended
+      migration, written as the polls read it (the last value seen; a poll
+      that cannot read it never clears it), so it survives a restart and a
+      delayed upload. A recording whose skin was never read has none, not 0.
+- [x] A recording with no skin and an archived `live` document gets one from
+      that document, once, by the same pure function, the way the platform
+      pass fills `platform`.
+- [x] Once a row has a usable `vodId`, while it is uploading or after it is
+      `done`, the skin is sent with one `PUT`, and which `vodId` it was sent
+      for is remembered, so a new `vodId` (an expired attempt, a requeue) sends
+      it again and a restart does not. No skin, no call, and never for a custom
+      game, read the way K2-07's automatic upload reads one (`recordings.queue`
+      0 or the client's custom flag). The call keeps the
+      queue's rules in a slot of its own, like the review data, and never
+      holds, fails or changes the state of the upload. A network error or a
+      `5xx` is tried again on the queue's backoff and a `429` waits its
+      `retryAfter`; a `401`, a `426` or a changed address keeps it due; a
+      `404` stops it for that `vodId` and is remembered; a `400` is logged and
+      not sent again. The plan proposes where the "sent for" is kept.
+- [x] VODs uploaded before this task are covered by the same rule: each row
+      with a `vodId` and a skin, and nothing remembered for that `vodId`, is
+      sent once. No sweep for any other field.
+- [x] The transfer fakes and the dev portal's fake server answer the route.
+      Tests prove: sent once per `vodId` with the stored value; tried again
+      after a network error and a `5xx`; given up on a `404` with the upload
+      still `done`; no skin means no `PUT`; old rows are sent only when they
+      hold a skin not yet sent for their `vodId`.
+- [x] `docs/cloud.md` (the route, the table, the rules row, what is sent) and
+      `docs/data-model.md` say so. No command, event or setting changes, and
+      the window is unchanged.
+- [ ] The pull request lists what the owner should try once `kage-api` with
+      C-09 is deployed: a game with a skin and one with a chroma, the log line
+      for each send, and each VOD's cover on kagerec.gg.

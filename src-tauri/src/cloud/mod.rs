@@ -14,5 +14,6 @@ pub mod progress;
 pub mod queue;
 pub mod report;
 pub mod review;
+pub mod skin;
 pub mod sync;
 pub mod transfer;

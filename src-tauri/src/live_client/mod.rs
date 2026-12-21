@@ -11,6 +11,7 @@ pub mod poller;
 // being checked by the build everyone runs.
 #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
 pub mod shapes;
+pub mod skin;
 
 pub use client::LiveClientDataClient;
 pub use events::{

@@ -2431,3 +2431,21 @@ fn the_cloud_policy_round_trips_and_an_unrecognised_value_reads_as_its_default()
     );
     assert_eq!(warnings.len(), 6);
 }
+
+#[test]
+fn a_poll_that_cannot_read_the_skin_never_clears_it() {
+    let db = Db::open_temporary().unwrap();
+    let id = db.begin_recording("C:/vods/skin.mp4", 1_000, None).unwrap();
+    assert_eq!(db.recording_skin(id).unwrap(), None);
+
+    let poll = |skin_num| LiveMatch {
+        champion: Some("Nasus".into()),
+        skin_num,
+        ..Default::default()
+    };
+    db.update_live_summary(id, &poll(Some(23))).unwrap();
+    db.update_live_summary(id, &poll(None)).unwrap();
+    assert_eq!(db.recording_skin(id).unwrap(), Some(23));
+    db.update_live_summary(id, &poll(Some(0))).unwrap();
+    assert_eq!(db.recording_skin(id).unwrap(), Some(0));
+}

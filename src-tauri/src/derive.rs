@@ -133,7 +133,10 @@ fn name_by_line(board: &Scoreboard, p: &crate::lcu::ParticipantSummary) -> Optio
 /// Re-derives from the archived documents, locally, with no client: the
 /// scoreboard of every finished recording an older extraction wrote, and the
 /// platform of every finished recording with a match document and none
-/// (`fill_platform`, which never replaces one). Returns how many distinct rows
+/// (`fill_platform`, which never replaces one), and the skin of every one with
+/// a `live` document and none (`fill_skin`, likewise; no view shows a skin, so
+/// it is not counted as a change, and the queue plans a pass after this runs,
+/// which is what sends the skin of a VOD uploaded before it). Returns how many distinct rows
 /// changed by either, so a caller that tests `> 0` knows the library moved, and
 /// apart from that the ones whose scoreboard was rewritten: a platform changes
 /// nothing the cloud's review data carries.
@@ -144,6 +147,7 @@ pub fn rederive_outdated(db: &Db) -> Rederived {
     let mut scoreboards = Vec::new();
     rederive_scoreboards(db, &mut changed, &mut scoreboards);
     fill_platforms(db, &mut changed);
+    fill_skins(db);
     Rederived {
         changed: changed.len(),
         scoreboards,
@@ -239,6 +243,53 @@ fn fill_platforms(db: &Db, changed: &mut HashSet<i64>) {
         "derive",
         "filled the platform of {filled} of {} recording(s)",
         rows.len()
+    );
+}
+
+/// Reads our skin out of each archived `live` document of a recording that
+/// has none, by the function the polls use. A document that yields none is
+/// left and read again at the next start. A recording finalised by path, with
+/// no row during the game, gets its skin only here.
+fn fill_skins(db: &Db) {
+    let ids = match db.recordings_missing_skin() {
+        Ok(ids) => ids,
+        Err(e) => {
+            warn!("derive", "could not list recordings missing a skin: {e}");
+            return;
+        }
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let mut filled = 0;
+    for id in &ids {
+        let text = match db.get_document(*id, DocumentKind::Live) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(e) => {
+                warn!(
+                    "derive",
+                    "could not read the live document of recording {id}: {e}"
+                );
+                continue;
+            }
+        };
+        let Some(skin) = serde_json::from_str::<AllGameData>(&text)
+            .ok()
+            .and_then(|snapshot| live_client::skin::our_skin(&snapshot))
+        else {
+            continue;
+        };
+        match db.fill_skin(*id, skin) {
+            Ok(true) => filled += 1,
+            Ok(false) => {}
+            Err(e) => warn!("derive", "could not write the skin of recording {id}: {e}"),
+        }
+    }
+    info!(
+        "derive",
+        "filled the skin of {filled} of {} recording(s)",
+        ids.len()
     );
 }
 
@@ -584,6 +635,46 @@ mod tests {
             Some("OC1")
         );
         assert_eq!(rederive_outdated(&db).changed, 0);
+    }
+
+    #[test]
+    fn the_skin_is_filled_from_the_archived_live_document_once() {
+        let db = Db::open_temporary().unwrap();
+        let id = finished(&db);
+        let other = {
+            let id = db.begin_recording("C:/vods/b.mp4", 1500, None).unwrap();
+            db.finish_recording(
+                id,
+                &crate::db::NewRecording {
+                    path: "C:/vods/b.mp4".into(),
+                    started_at: 1500,
+                    finished_at: Some(2500),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            id
+        };
+        let snapshot = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fixtures/live-client/skin-same-champion.json"
+        ));
+        db.put_document(id, DocumentKind::Live, snapshot, 0)
+            .unwrap();
+        // A skin the polls read is never replaced by the archive's.
+        db.put_document(other, DocumentKind::Live, snapshot, 0)
+            .unwrap();
+        db.fill_skin(other, 9).unwrap();
+        // The scoreboards are current, so only the skin is left to do.
+        for id in [id, other] {
+            db.write_derived_scoreboard(id, "{\"players\":[]}", None, SCOREBOARD_VERSION)
+                .unwrap();
+        }
+
+        assert_eq!(rederive_outdated(&db).changed, 0);
+        assert_eq!(db.recording_skin(id).unwrap(), Some(3));
+        assert_eq!(db.recording_skin(other).unwrap(), Some(9));
+        assert_eq!(db.recordings_missing_skin().unwrap(), Vec::<i64>::new());
     }
 
     /// A row with a game id but no match document is not touched.

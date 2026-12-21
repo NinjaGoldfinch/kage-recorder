@@ -163,6 +163,7 @@ erDiagram
         INTEGER lp_before "LP when the game started; the other end of the measurement"
         INTEGER lp_delta "what the game moved; NULL where a number would be wrong"
         TEXT    platform "nullable; match document's platformId, e.g. OC1"
+        INTEGER skin_num "nullable, 0 to 999; the player's skin number, NULL if never read"
     }
     markers {
         INTEGER id PK
@@ -201,6 +202,7 @@ erDiagram
         INTEGER refused_bytes "nullable, the file's size when the pre-flight refused it"
         INTEGER refused_mtime "nullable, its modified time, unix millis"
         TEXT visibility "nullable, a CHECK over five spellings"
+        TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
@@ -372,6 +374,7 @@ user's own account of their sessions.
 | 22 | `cloud_uploads.refused_bytes`, `refused_mtime` (nullable) | The size and modified time (unix millis) of the file the recorder's own pre-flight check refused, so the row is not queued again until the file changes. Written by a pre-flight refusal, cleared by every other refusal and whenever the row is queued again. NULL on every other row ([cloud.md](cloud.md#the-shape-check-run-first-by-the-recorder)) |
 | 23 | `settings_kv` row `theme` (deleted) | The light theme is gone, so its stored preference is too: `DELETE FROM settings_kv WHERE key = 'theme'`. The table and every other row stay. The window also removes `kage.theme` from `localStorage` once at start |
 | 24 | `cloud_uploads.visibility` (nullable) | Who can open the row's VOD, as the last sync read it from the server: a `CHECK` over `private`, `unlisted`, `shared`, `public` and `unknown` (the recorder's own spelling for a value it does not know; `db/cloud.rs` keeps the Rust spellings equal to it). NULL means no sync has read it, and is what a new VOD, a start over and a cancelled row queued again hold. Written only for a `done` row ([cloud.md](cloud.md#keeping-the-two-libraries-in-step)) |
+| 25 | `recordings.skin_num` (nullable), `cloud_uploads.skin_sent_for` (nullable) | The recording player's skin number within the champion, a `CHECK` between 0 and 999, as the Live Client Data reported it (a chroma reports its own number). NULL means never read, which is not the base skin. The polls write the last value read through `update_live_summary` with `COALESCE`, so a poll that cannot read it never clears it; the finalize does not touch it. Older rows are filled at the daemon's start from the archive (below). `skin_sent_for` is the `vod_id` the skin call was settled for, NULL when nothing was sent ([cloud.md](cloud.md#sending-the-skin)) |
 
 ### Derived data is re-derived from the archive
 
@@ -418,6 +421,18 @@ list: if it were, every old row and every custom game would be asked about again
 on each connect. **Unknown:** only an OC1 client has been seen, so whether every
 platform's client sends the field is not known. A client that omits it leaves
 the column empty and nothing else waits on it.
+
+**The skin is read from the archive too.** `recordings.skin_num` is the
+recording player's skin number, and the polls write it while the game runs. The
+same pass selects finished rows with no skin and an archived `live` document
+(`Db::recordings_missing_skin`), reads our entry with the function the polls use
+(`live_client::skin::our_skin`, matched on the Riot ID) and fills only where the
+column is NULL (`Db::fill_skin`). A document that yields none is read again at
+each start. It runs after the platform pass and before the upload queue plans,
+and is not counted as a change, because no view shows a skin. **A recording
+finalised by path, with no row opened during the game, has no polled skin: it
+gets one only from this pass, which runs at the daemon's start and after a
+catch-up, and only if its `live` document was archived.**
 
 **Recordings from before the archive are caught up once, automatically.**
 They have no documents, so nothing can re-derive them. Whenever the League
