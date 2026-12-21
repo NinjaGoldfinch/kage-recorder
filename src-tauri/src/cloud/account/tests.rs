@@ -1053,3 +1053,87 @@ async fn delete_vod_refuses_an_unusable_id_or_no_link_and_sends_nothing() {
     })
     .await;
 }
+
+// ------------------------------------------------------------- the account key
+
+fn key(base: &str, user: &str) -> AccountKey {
+    AccountKey {
+        api_base: base.into(),
+        user_id: user.into(),
+    }
+}
+
+#[test]
+fn the_owner_of_a_row_is_decided_from_its_address_and_user() {
+    let row = key("https://a", "u1");
+    let same = key("https://a", "u1");
+    let other_user = key("https://a", "u2");
+    assert_eq!(
+        owner(None, Some("https://a"), Some(&same)),
+        Owner::Unclaimed
+    );
+    assert_eq!(owner(None, None, None), Owner::Unclaimed);
+    assert_eq!(owner(Some(&row), None, None), Owner::Unknown);
+    assert_eq!(owner(Some(&row), Some("https://b"), None), Owner::Other);
+    assert_eq!(owner(Some(&row), Some("https://a"), None), Owner::Unknown);
+    assert_eq!(
+        owner(Some(&row), Some("https://a"), Some(&same)),
+        Owner::Mine
+    );
+    assert_eq!(
+        owner(Some(&row), Some("https://a"), Some(&other_user)),
+        Owner::Other
+    );
+}
+
+#[test]
+fn a_user_id_is_read_only_when_it_has_the_shape_and_is_not_the_token() {
+    let token = DeviceToken::new("kgd_secret-token_value".into());
+    let body = |id: &str| {
+        format!(
+            r#"{{"user":{{"id":"{id}","displayName":"x"}},"plan":{{"id":"free","status":"active","quotaBytes":1,"maxVodBytes":1,"retentionDays":null,"maxDevices":1}},"usage":{{"usedBytes":0,"reservedBytes":0,"vodCount":0}}}}"#
+        )
+    };
+    assert_eq!(
+        user_id(body("01JABCDEF").as_bytes(), &token).as_deref(),
+        Some("01JABCDEF")
+    );
+    assert_eq!(
+        user_id(body("dev-local").as_bytes(), &token).as_deref(),
+        Some("dev-local")
+    );
+    for bad in [
+        "",
+        "has space",
+        "a/b",
+        "kgd_secret-token_value",
+        "xkgd_secret-token_valuex",
+    ] {
+        assert_eq!(user_id(body(bad).as_bytes(), &token), None, "{bad:?}");
+    }
+    assert_eq!(user_id(&[b'x'; 3], &token), None);
+    let missing = br#"{"user":{"displayName":"x"},"plan":{"id":"free","status":"active","quotaBytes":1,"maxVodBytes":1,"retentionDays":null,"maxDevices":1},"usage":{"usedBytes":0,"reservedBytes":0,"vodCount":0}}"#;
+    assert_eq!(user_id(missing, &token), None);
+    assert!(!usable_user_id(&"x".repeat(129)));
+}
+
+#[test]
+fn the_key_is_held_only_for_the_link_it_was_read_under() {
+    let account = Account::new();
+    assert_eq!(account.linked_pair(), (None, None));
+    account.link_for_test_as("https://a", "kgd_one", "u1");
+    assert_eq!(account.linked_key(), Some(key("https://a", "u1")));
+    // Another token at the same address: the user is not read yet.
+    account.link_for_test("https://a", "kgd_two");
+    account.forget_key_for_test();
+    assert_eq!(account.linked_pair(), (Some("https://a".to_string()), None));
+    // A read under a link that is no longer stored is not kept.
+    let stale = account.link().unwrap().unwrap();
+    account.link_for_test("https://a", "kgd_three");
+    assert!(!account.remember_key(&stale, "u9".into()));
+    let now = account.link().unwrap().unwrap();
+    assert!(account.remember_key(&now, "u3".into()));
+    assert_eq!(account.linked_key(), Some(key("https://a", "u3")));
+    account.unlink_for_test();
+    assert_eq!(account.linked_key(), None);
+}

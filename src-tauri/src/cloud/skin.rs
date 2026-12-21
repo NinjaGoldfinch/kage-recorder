@@ -212,6 +212,7 @@ mod tests {
                 attempts: 0,
                 next_attempt_at: None,
                 last_error: None,
+                account: None,
                 visibility: None,
             },
             reason: UploadReason::Auto,

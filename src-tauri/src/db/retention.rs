@@ -31,7 +31,9 @@ impl Db {
 
     /// Ids of the recordings whose upload is `done`. A done row is the best
     /// local knowledge that a cloud copy exists: `cloud::sync` removes the row
-    /// when the copy is gone, so it can be stale until the next sync.
+    /// when the account it records no longer lists the copy, so it can be stale
+    /// until the next sync. A row of another account, or one no sync has
+    /// claimed, is never removed and still counts as uploaded.
     pub fn upload_done_ids(&self) -> Result<HashSet<i64>, DbError> {
         let conn = self.pool.read();
         let mut stmt =

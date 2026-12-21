@@ -22,11 +22,11 @@
 mod tests;
 
 use super::account::store::StoredLink;
-use super::account::{self, ApiError};
+use super::account::{self, AccountKey, ApiError};
 use super::account::{CloudPlan, CloudUsage};
 use super::plan;
 use super::transfer::Ctx;
-use crate::db::{UploadState, VodVisibility};
+use crate::db::{AdoptionRow, HeldRow, UploadState, VodVisibility};
 use crate::lcu::GameflowPhase;
 use reqwest::Method;
 use serde_json::Value;
@@ -67,6 +67,14 @@ pub struct Vod {
     /// `null` or something that is not text. A spelling this build does not
     /// know is `Some(Unknown)`.
     pub visibility: Option<VodVisibility>,
+    /// `recordedAt`, unix milliseconds, when the listing gave a whole number.
+    pub recorded_at: Option<i64>,
+    /// `game.platformId`, when it is text.
+    pub platform_id: Option<String>,
+    /// `game.gameId`, when it is a whole number.
+    pub game_id: Option<i64>,
+    /// `sizeBytes`, when it is a whole number.
+    pub size_bytes: Option<i64>,
 }
 
 /// The whole listing and what was read with it.
@@ -78,6 +86,8 @@ pub struct Listing {
     /// Unix milliseconds, read before the first call: the listing is no
     /// newer than this.
     pub started_at: i64,
+    /// The account the listing was read for.
+    pub account: AccountKey,
 }
 
 /// A local upload row, the parts sync reads.
@@ -90,6 +100,8 @@ pub struct Local {
     pub done_at: Option<i64>,
     pub source_bytes: i64,
     pub visibility: Option<VodVisibility>,
+    /// The account the row was uploaded to; `None` until a sync claims it.
+    pub account: Option<AccountKey>,
 }
 
 /// What a sync asks the queue to do to one row.
@@ -97,6 +109,9 @@ pub struct Local {
 pub enum Change {
     /// The cloud has the VOD `ready`: the row is done.
     MarkDone(i64),
+    /// A `done` row with no account: the listing's account has its VOD `ready`.
+    /// Comes before the row's `SendReview` and `SetVisibility`.
+    Claim(i64),
     /// The VOD's `review` is null: the review data is due.
     SendReview(i64),
     /// The VOD's visibility is not the one the row holds. Comes after the
@@ -145,7 +160,17 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
                 }
             }
             UploadState::Done => match cloud_of(listing, row) {
+                // A row of another account is no business of this listing.
+                _ if row.account.as_ref().is_some_and(|a| *a != listing.account) => {}
                 Cloud::Matched(vod) if vod.status == VodStatus::Ready => {
+                    if row.account.is_none() {
+                        let claim = agreed(row, vod, Change::Claim(id));
+                        let claims = matches!(claim, Change::Claim(_));
+                        changes.push(claim);
+                        if !claims {
+                            continue;
+                        }
+                    }
                     // The done path made this review due, and a send may
                     // not have landed yet.
                     let fresh = row.done_at.is_some_and(|at| at >= listing.started_at);
@@ -156,7 +181,10 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
                         set_visibility(row, vod, &mut changes);
                     }
                 }
-                Cloud::Absent if row.done_at.is_some_and(|at| at < listing.started_at) => {
+                Cloud::Absent
+                    if row.account.is_some()
+                        && row.done_at.is_some_and(|at| at < listing.started_at) =>
+                {
                     changes.push(Change::Remove(id));
                 }
                 _ => {}
@@ -179,6 +207,172 @@ pub fn reconcile(listing: &Listing, rows: &[Local], busy: &[i64]) -> Vec<Change>
         }
     }
     changes
+}
+
+// ------------------------------------------------------------------- adopt
+
+/// One adoption: the recording becomes `done` for the listing's account with
+/// the listed VOD.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adopt {
+    pub recording_id: i64,
+    pub client_vod_id: String,
+    pub vod_id: String,
+    pub size_bytes: Option<i64>,
+    pub visibility: Option<VodVisibility>,
+    pub review_is_null: bool,
+    pub by_time: bool,
+    pub recorded_at: Option<i64>,
+}
+
+/// What [`adopt`] decided.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Adoption {
+    pub adopt: Vec<Adopt>,
+    /// The `recordedAt` of each VOD, or recording, that could not be told
+    /// apart from another. Nothing is adopted for them.
+    pub ambiguous: Vec<i64>,
+}
+
+/// A `clientVodId` the server could have been given: 1 to 64 of
+/// `[A-Za-z0-9_-]`.
+pub fn usable_client_vod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A listed VOD fit to be stored: both its ids pass their checks.
+fn storable(vod: &Vod) -> bool {
+    vod.status == VodStatus::Ready
+        && usable_client_vod_id(&vod.client_vod_id)
+        && account::usable_vod_id(&vod.id)
+}
+
+/// Pure. Marks recordings uploaded when the listing's account lists their
+/// copy. `candidates` are the recordings with no row, a `cancelled` one, a
+/// `done` one of an account or a `failed` one with no server upload; `rows`
+/// are every upload row, so an id that is a row's is never taken by time.
+///
+/// - By id: a `ready` VOD whose `clientVodId` is a candidate's own.
+/// - By time: a `ready` VOD whose `clientVodId` is no recording's goes to the
+///   one finished candidate with no row (or a cancelled one) whose `started_at`
+///   is its `recordedAt`, and whose platform and game id agree where both are
+///   known, and whose own id the listing does not hold. Two or more on either
+///   side adopts nothing.
+///
+/// Size is not compared: an upload copy is not the recording's size.
+pub fn adopt(
+    listing: &Listing,
+    rows: &[Local],
+    candidates: &[AdoptionRow],
+    busy: &[i64],
+) -> Adoption {
+    let mut out = Adoption::default();
+    let free = |c: &&AdoptionRow| !busy.contains(&c.recording_id);
+    // By id.
+    let mut by_id = HashSet::new();
+    for c in candidates.iter().filter(free) {
+        let Some(own) = &c.client_vod_id else {
+            continue;
+        };
+        let wanted = match &c.held {
+            HeldRow::DoneFor(key) => *key != listing.account,
+            _ => true,
+        };
+        if !wanted {
+            continue;
+        }
+        if let Some(vod) = listing
+            .vods
+            .iter()
+            .find(|v| v.client_vod_id == *own && v.status == VodStatus::Ready && storable(v))
+        {
+            by_id.insert(c.recording_id);
+            out.adopt
+                .push(adopt_of(c.recording_id, vod, own.clone(), false));
+        }
+    }
+    // By time.
+    let known = |id: &str| {
+        rows.iter().any(|r| r.client_vod_id == id)
+            || candidates
+                .iter()
+                .any(|c| c.client_vod_id.as_deref() == Some(id))
+    };
+    let eligible: Vec<&AdoptionRow> = candidates
+        .iter()
+        .filter(free)
+        .filter(|c| c.finished && matches!(c.held, HeldRow::None | HeldRow::Cancelled))
+        .filter(|c| !by_id.contains(&c.recording_id))
+        .filter(|c| {
+            c.client_vod_id
+                .as_deref()
+                .is_none_or(|own| !listing.vods.iter().any(|v| v.client_vod_id == own))
+        })
+        .collect();
+    let orphans: Vec<&Vod> = listing
+        .vods
+        .iter()
+        .filter(|v| storable(v) && !known(&v.client_vod_id))
+        .collect();
+    let agrees = |c: &AdoptionRow, v: &Vod| {
+        v.recorded_at == Some(c.started_at)
+            && match (&c.platform, &v.platform_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+            && match (c.game_id, v.game_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    };
+    let mut matches: Vec<(&AdoptionRow, &Vod)> = Vec::new();
+    for v in &orphans {
+        let found: Vec<&&AdoptionRow> = eligible.iter().filter(|c| agrees(c, v)).collect();
+        match found.as_slice() {
+            [] => {}
+            [one] => {
+                // Two VODs for one recording is as unclear as two recordings
+                // for one VOD.
+                matches.push((**one, v));
+            }
+            _ => out.ambiguous.extend(v.recorded_at),
+        }
+    }
+    for (c, v) in &matches {
+        if matches
+            .iter()
+            .filter(|(o, _)| o.recording_id == c.recording_id)
+            .count()
+            > 1
+        {
+            if let Some(at) = v.recorded_at
+                && !out.ambiguous.contains(&at)
+            {
+                out.ambiguous.push(at);
+            }
+            continue;
+        }
+        out.adopt
+            .push(adopt_of(c.recording_id, v, v.client_vod_id.clone(), true));
+    }
+    out
+}
+
+fn adopt_of(recording_id: i64, vod: &Vod, client_vod_id: String, by_time: bool) -> Adopt {
+    Adopt {
+        recording_id,
+        client_vod_id,
+        vod_id: vod.id.clone(),
+        size_bytes: vod.size_bytes,
+        visibility: vod.visibility,
+        review_is_null: vod.review_is_null,
+        by_time,
+        recorded_at: vod.recorded_at,
+    }
 }
 
 /// `SetVisibility` when the listing names a visibility other than the row's.
@@ -321,6 +515,14 @@ pub async fn fetch(ctx: &Ctx<'_>) -> Fetched {
     let Some((plan, usage)) = account::plan_and_usage(&body, &link.token) else {
         return Fetched::Incomplete(NOT_UNDERSTOOD.to_string());
     };
+    let Some(user_id) = account::user_id(&body, &link.token) else {
+        return Fetched::Incomplete("the server's answer did not name the account".to_string());
+    };
+    ctx.account.remember_key(&link, user_id.clone());
+    let key = AccountKey {
+        api_base: link.api_base.clone(),
+        user_id,
+    };
 
     let mut vods = Vec::new();
     let mut cursor: Option<String> = None;
@@ -341,6 +543,7 @@ pub async fn fetch(ctx: &Ctx<'_>) -> Fetched {
                     plan,
                     usage,
                     started_at,
+                    account: key,
                 });
             }
             Some(next) => {
@@ -451,5 +654,16 @@ fn parse_vod(value: &Value) -> Option<Vod> {
             .get("visibility")
             .and_then(Value::as_str)
             .map(|v| VodVisibility::parse(v).unwrap_or(VodVisibility::Unknown)),
+        recorded_at: vod.get("recordedAt").and_then(Value::as_i64),
+        platform_id: vod
+            .get("game")
+            .and_then(|g| g.get("platformId"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        game_id: vod
+            .get("game")
+            .and_then(|g| g.get("gameId"))
+            .and_then(Value::as_i64),
+        size_bytes: vod.get("sizeBytes").and_then(Value::as_i64),
     })
 }

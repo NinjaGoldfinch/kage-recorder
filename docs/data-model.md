@@ -134,6 +134,7 @@ erDiagram
 
     recordings {
         INTEGER id PK
+        TEXT    client_vod_id UK "nullable, the recording's one clientVodId"
         TEXT    path UK "absolute path to the MP4"
         INTEGER started_at "unix millis"
         REAL    duration_s "nullable"
@@ -203,6 +204,8 @@ erDiagram
         INTEGER refused_mtime "nullable, its modified time, unix millis"
         TEXT visibility "nullable, a CHECK over five spellings"
         TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
+        TEXT account_api_base "nullable, the link's address the row was uploaded under"
+        TEXT account_user_id "nullable, the user.id read under that link"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
@@ -375,6 +378,7 @@ user's own account of their sessions.
 | 23 | `settings_kv` row `theme` (deleted) | The light theme is gone, so its stored preference is too: `DELETE FROM settings_kv WHERE key = 'theme'`. The table and every other row stay. The window also removes `kage.theme` from `localStorage` once at start |
 | 24 | `cloud_uploads.visibility` (nullable) | Who can open the row's VOD, as the last sync read it from the server: a `CHECK` over `private`, `unlisted`, `shared`, `public` and `unknown` (the recorder's own spelling for a value it does not know; `db/cloud.rs` keeps the Rust spellings equal to it). NULL means no sync has read it, and is what a new VOD, a start over and a cancelled row queued again hold. Written only for a `done` row ([cloud.md](cloud.md#keeping-the-two-libraries-in-step)) |
 | 25 | `recordings.skin_num` (nullable), `cloud_uploads.skin_sent_for` (nullable) | The recording player's skin number within the champion, a `CHECK` between 0 and 999, as the Live Client Data reported it (a chroma reports its own number). NULL means never read, which is not the base skin. The polls write the last value read through `update_live_summary` with `COALESCE`, so a poll that cannot read it never clears it; the finalize does not touch it. Older rows are filled at the daemon's start from the archive (below). `skin_sent_for` is the `vod_id` the skin call was settled for, NULL when nothing was sent ([cloud.md](cloud.md#sending-the-skin)) |
+| 26 | `recordings.client_vod_id` (nullable, unique where set), `cloud_uploads.account_api_base`, `cloud_uploads.account_user_id` (nullable) | The recording's one `clientVodId`, minted the first time it is queued and kept when its upload row is removed; the migration copies every existing row's id to its recording, and `cloud_uploads.client_vod_id` (still `UNIQUE`) always equals it. The two account columns record the account a row was uploaded to: the stored link's address and the `user.id` of a `/v1/me` answer read under it. Both set, or both NULL, which is what every row from before the migration holds until a sync claims it ([cloud.md](cloud.md#tables)) |
 
 ### Derived data is re-derived from the archive
 
@@ -1055,8 +1059,10 @@ much room there is, and whether or not it is uploaded. Pinned recordings count
 toward usage but are never candidates. "Uploaded" means the recording's
 `cloud_uploads` row is `done`, read by `Db::upload_done_ids`; a recorder that
 was never linked has none, so its retention is unchanged. The preview and the
-dev portal's preview read the same set. A `done` row can be stale until the
-next sync removes it; that is accepted.
+dev portal's preview read the same set. A `done` row can be stale: a sync
+removes it only when the listing is from the account the row records, so a row
+of another account, or one no sync has claimed, is never removed and still
+counts as uploaded. That is accepted.
 
 **When it runs:** app start (after reconcile), after every finalize, and
 immediately when the policy is changed from the settings view, so a tightened

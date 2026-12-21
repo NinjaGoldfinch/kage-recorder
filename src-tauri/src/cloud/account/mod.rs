@@ -6,6 +6,14 @@
 //! memory in a test) and nowhere else: not in SQLite, not in a log, not in an
 //! event or a command result, and not in an error message.
 //!
+//! ## The account key
+//!
+//! An [`AccountKey`] is the stored link's address and the `user.id` of a
+//! `GET /v1/me` answer read under that link. The user is held in memory only,
+//! with the link it was read under, and [`Account::linked_key`] answers only
+//! while the stored link is still that one. [`owner`] is the pure decision of
+//! whose a row is. The token is never part of a key.
+//!
 //! ## Three operations and one rule
 //!
 //! - [`Account::link_with_token`] checks a candidate against `GET /v1/me` and
@@ -245,6 +253,8 @@ struct MeWire {
 #[serde(rename_all = "camelCase")]
 struct UserWire {
     display_name: String,
+    #[serde(default)]
+    id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +328,18 @@ fn status_from_me(
         error: None,
         uploads_paused,
     }
+}
+
+/// The user id of a `/v1/me` answer, when it is fit to store and compare: the
+/// shape of [`usable_user_id`], and not the token. `None` otherwise, and the
+/// caller stores and logs nothing.
+pub(crate) fn user_id(body: &[u8], token: &DeviceToken) -> Option<String> {
+    let me: MeWire = serde_json::from_slice(body).ok()?;
+    user_id_of(me.user.id?, token)
+}
+
+fn user_id_of(id: String, token: &DeviceToken) -> Option<String> {
+    (usable_user_id(&id) && !id.contains(token.expose())).then_some(id)
 }
 
 /// A request path as it is logged: without its query, which may hold a cursor.
@@ -531,6 +553,55 @@ pub struct Account {
     /// stays broken is not logged on every list.
     store_error_logged: AtomicBool,
     on_unlinked: Option<UnlinkedHook>,
+    /// The user id read from `/v1/me` under a stored link, memory only. Used
+    /// only while the stored link equals the one it was read under. Never held
+    /// across `store_lock` or an `await`.
+    known: Mutex<Option<(StoredLink, String)>>,
+}
+
+/// The account a row was uploaded to or a listing was read from: the address
+/// of the link and the server's user id. Never holds the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountKey {
+    pub api_base: String,
+    pub user_id: String,
+}
+
+/// Whose a row is, relative to the linked account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// The row's account is the linked one.
+    Mine,
+    /// The row's account is another.
+    Other,
+    /// The row records no account.
+    Unclaimed,
+    /// The row's account is at the linked address and the linked user is not
+    /// read yet, or nothing is linked.
+    Unknown,
+}
+
+/// Pure: whose a row is. `linked_base` is the stored link's address, `linked`
+/// the key once the user is read under that link.
+pub fn owner(
+    row: Option<&AccountKey>,
+    linked_base: Option<&str>,
+    linked: Option<&AccountKey>,
+) -> Owner {
+    let Some(row) = row else {
+        return Owner::Unclaimed;
+    };
+    let Some(base) = linked_base else {
+        return Owner::Unknown;
+    };
+    if row.api_base != base {
+        return Owner::Other;
+    }
+    match linked {
+        None => Owner::Unknown,
+        Some(key) if key == row => Owner::Mine,
+        Some(_) => Owner::Other,
+    }
 }
 
 impl Account {
@@ -545,7 +616,50 @@ impl Account {
             unlinking: AtomicBool::new(false),
             store_error_logged: AtomicBool::new(false),
             on_unlinked: None,
+            known: Mutex::new(None),
         }
+    }
+
+    fn set_known(&self, link: &StoredLink, user_id: String) {
+        *self.known.lock().unwrap_or_else(|e| e.into_inner()) = Some((link.clone(), user_id));
+    }
+
+    fn clear_known(&self) {
+        *self.known.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Remembers the user a `/v1/me` answer named under `link`, only while
+    /// `link` is still the stored one. True when it is kept.
+    pub(crate) fn remember_key(&self, link: &StoredLink, user_id: String) -> bool {
+        let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(self.store.load(), Ok(Some(stored)) if stored == *link) {
+            return false;
+        }
+        self.set_known(link, user_id);
+        true
+    }
+
+    /// The stored link's address and, once its user is read under that very
+    /// link, the account. One read of the store.
+    pub fn linked_pair(&self) -> (Option<String>, Option<AccountKey>) {
+        let Some(stored) = self.store.load().ok().flatten() else {
+            return (None, None);
+        };
+        let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let key = match known.as_ref() {
+            Some((link, user_id)) if *link == stored => Some(AccountKey {
+                api_base: stored.api_base.clone(),
+                user_id: user_id.clone(),
+            }),
+            _ => None,
+        };
+        (Some(stored.api_base), key)
+    }
+
+    /// The linked account, once its user is read under the link that is stored
+    /// now. One read of the store.
+    pub fn linked_key(&self) -> Option<AccountKey> {
+        self.linked_pair().1
     }
 
     #[cfg(target_os = "windows")]
@@ -581,6 +695,21 @@ impl Account {
             token: DeviceToken::new(token.into()),
         };
         self.store.save(&link).unwrap();
+        self.set_known(&link, "u".to_string());
+    }
+
+    /// A link made without asking a server, with the user it belongs to read.
+    #[cfg(test)]
+    pub(crate) fn link_for_test_as(&self, api_base: &str, token: &str, user_id: &str) {
+        self.link_for_test(api_base, token);
+        let link = self.store.load().unwrap().unwrap();
+        self.set_known(&link, user_id.to_string());
+    }
+
+    /// The user is forgotten, as after a daemon start.
+    #[cfg(test)]
+    pub(crate) fn forget_key_for_test(&self) {
+        self.clear_known();
     }
 
     /// The link removed without asking a server.
@@ -768,6 +897,7 @@ impl Account {
             warn!("cloud", "could not delete the rejected token: {e}");
             return false;
         }
+        self.clear_known();
         clear_cached_name(db);
         true
     }
@@ -864,6 +994,11 @@ impl Account {
         match self.send(db, Method::GET, "/v1/me", &link, None).await {
             Ok(reply) => match serde_json::from_slice::<MeWire>(&reply.body) {
                 Ok(me) => {
+                    let user = me
+                        .user
+                        .id
+                        .clone()
+                        .and_then(|id| user_id_of(id, &link.token));
                     let status =
                         status_from_me(api_base.clone(), me, &link.token, stored_pause(db));
                     let name = status.display_name.clone().unwrap_or_default();
@@ -876,6 +1011,9 @@ impl Account {
                             ),
                             _ => CloudStatus::unlinked(api_base, stored_pause(db)),
                         });
+                    }
+                    if let Some(user) = user {
+                        self.remember_key(&link, user);
                     }
                     Ok(status)
                 }
@@ -919,16 +1057,22 @@ impl Account {
         };
         let me: MeWire = serde_json::from_slice(&reply.body)
             .map_err(|_| "the server's answer was not understood".to_string())?;
+        let user = me.user.id.clone().and_then(|id| user_id_of(id, &token));
         let status = status_from_me(api_base.clone(), me, &token, stored_pause(db));
 
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let link = StoredLink {
+                api_base: api_base.clone(),
+                token,
+            };
             self.store
-                .save(&StoredLink {
-                    api_base: api_base.clone(),
-                    token,
-                })
+                .save(&link)
                 .map_err(|e| format!("could not store the token: {e}"))?;
+            match user {
+                Some(user) => self.set_known(&link, user),
+                None => self.clear_known(),
+            }
         }
         cache_name(db, status.display_name.as_deref().unwrap_or_default());
         info!("cloud", "linked");
@@ -976,6 +1120,7 @@ impl Account {
             self.store
                 .delete()
                 .map_err(|e| format!("could not delete the stored token: {e}"))?;
+            self.clear_known();
         }
         clear_cached_name(db);
         info!("cloud", "unlinked");
@@ -995,6 +1140,11 @@ pub(crate) fn usable_vod_id(vod_id: &str) -> bool {
         && vod_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A user id fit to store and compare: the same shape as a VOD id.
+pub(crate) fn usable_user_id(user_id: &str) -> bool {
+    usable_vod_id(user_id)
 }
 
 fn cached_name(db: &Db) -> Option<String> {

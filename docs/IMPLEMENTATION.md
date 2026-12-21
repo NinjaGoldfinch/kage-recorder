@@ -1417,3 +1417,75 @@ the gate, then the owner's PC once `kage-api` with C-09 is deployed.
 - [ ] The pull request lists what the owner should try once `kage-api` with
       C-09 is deployed: a game with a skin and one with a chroma, the log line
       for each send, and each VOD's cover on kagerec.gg.
+
+## R5-02 Uploads remembered across a change of account
+
+Found on the owner's PC (2026-12-21, 0.1.0-alpha.32, `main` 3557fc7, `kage-api`
+v0.11.0): the PC was unlinked, linked to another server, then linked back. The
+first sync on the other server removed all 20 `done` rows, because
+`cloud::sync::reconcile` removes a `done` row whose `clientVodId` a listing
+lacks and a row does not record which account it was uploaded to ("A different
+account" in `docs/cloud.md` says so). Nothing brings a removed row back: the
+"ready, no local row" case does nothing, and `upload_enqueue` is given a new
+`Uuid::new_v4()` (`cloud/queue/mod.rs`, `enqueue_as`), so queuing the recording
+again made a second VOD on the owner's account. Two cloud deletes made while
+linked to the other server went there and got `404`.
+
+From `kage-api` v0.11.0 (`routes/uploads.py`, `openapi.json`): a create whose
+`clientVodId` belongs to one of the user's `uploading` or `ready` VODs answers
+`200` with that VOD and upload, and `400 VALIDATION` ("clientVodId: already used
+for a file of a different size.") when `sizeBytes` differs. `GET /v1/me` and the
+link answer both carry `user.id`. Each listed VOD carries `recordedAt`, which the
+recorder sends as the recording's `started_at`, and `game.platformId` and
+`game.gameId`.
+
+Read: `src-tauri/src/cloud/sync/`, `src-tauri/src/cloud/queue/mod.rs`
+(`enqueue_as`, `list`, the sync and delete paths), `src-tauri/src/cloud/transfer/mod.rs`
+(the create's `ready` answer), `src-tauri/src/cloud/account/mod.rs` (`MeWire`,
+`delete_vod`), `src-tauri/src/db/cloud.rs`, `src-tauri/src/db/retention.rs`,
+`docs/cloud.md` ("Tables", "Keeping the two libraries in step", "The
+commands"), `docs/data-model.md`. After: R5-01. Checked by: the gate, then the
+owner's PC.
+
+- [x] Each recording has one `clientVodId`, minted the first time it is queued
+      and kept after its upload row is removed, in an appended migration that
+      copies the id of every existing row. Queuing a recording again sends
+      that id. The plan proposes where it is kept.
+- [x] A create answered `ready` stores the `vodId` it carries, so the row can be
+      cloud-deleted and sent its review data and skin. A `400` for a different
+      size leaves the row `failed` with the server's text and mints no id.
+- [x] A row records the account it was uploaded to: the stored link's address
+      and `user.id` from a `/v1/me` answer read under the same link. It is set
+      when the row becomes `done` if the queue holds that answer, and otherwise
+      by the first sync whose listing has the row's VOD `ready`. A row from
+      before this task has none until a sync claims it this way.
+- [x] Sync removes a `done` row only when the listing is from the account the
+      row records; a row with no account is never removed. A row of another
+      account gets no review data, skin, visibility change or cloud delete
+      (refused with no request); a row with no account waits for its claim
+      before any of these. `upload_list` reports a row of another account as
+      not uploaded and with no `vodUrl`, and queuing it starts it again on the
+      linked account under the same `clientVodId`.
+- [x] Sync adopts: a `ready` VOD whose `clientVodId` is a recording's, with no
+      upload row (or a `cancelled` one), marks that recording `done` for the
+      listing's account with the listed `vodId`. The plan proposes whether a
+      `ready` VOD whose `clientVodId` is no recording's is adopted by a
+      recording with no row whose `started_at` equals its `recordedAt` (and
+      whose platform and game id agree where both are known), and what an
+      ambiguous match does.
+      A sync also marks a recording uploaded when the linked account already
+      lists its copy: adoption by the recording's own `clientVodId` takes a
+      recording whose row is `done` for another account, or `failed` with no
+      `upload_id`, and never one matched by time.
+- [x] Tests prove: link A, upload, link B (an empty listing), sync, link A
+      again, sync: no row lost, no create sent, the badge back. Queuing a
+      recording that is already `ready` on the server sends one create, gets
+      `200`, sends no parts and stores the `vodId`. A cloud delete of a row of
+      another account sends nothing. Adoption, and a row with no account kept
+      through a sync of another account. The existing test that proves the old
+      removal is changed, not deleted.
+- [x] `docs/cloud.md` ("Tables", the sync table and "A different account", the
+      delete command) and `docs/data-model.md` say so. Retention is unchanged.
+- [x] The pull request lists what the owner should try: unlink, link to
+      another account or server, sync, link back, sync; every recording keeps
+      its badge, and none is uploaded twice.

@@ -40,7 +40,7 @@ impl Env {
             .collect()
     }
 
-    fn accounts(&self) -> Vec<CloudStatus> {
+    pub(super) fn accounts(&self) -> Vec<CloudStatus> {
         self.events()
             .into_iter()
             .filter_map(|e| match e {

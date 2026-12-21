@@ -572,6 +572,24 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         -- 400. A different `vod_id` sends it again; NULL has sent nothing.
         ALTER TABLE cloud_uploads ADD COLUMN skin_sent_for TEXT;
         ",
+    ),
+    M::up(
+        "
+        -- The recording's own `clientVodId`, minted the first time it is
+        -- queued and kept after its upload row is removed. NULL until then.
+        -- A row's `cloud_uploads.client_vod_id` always equals it.
+        ALTER TABLE recordings ADD COLUMN client_vod_id TEXT;
+        UPDATE recordings SET client_vod_id = (
+            SELECT u.client_vod_id FROM cloud_uploads u
+            WHERE u.recording_id = recordings.id
+        );
+        CREATE UNIQUE INDEX idx_recordings_client_vod_id
+            ON recordings(client_vod_id) WHERE client_vod_id IS NOT NULL;
+        -- The account the row was uploaded to: the stored link's address and
+        -- the server's user id. Both set, or both NULL (not yet known).
+        ALTER TABLE cloud_uploads ADD COLUMN account_api_base TEXT;
+        ALTER TABLE cloud_uploads ADD COLUMN account_user_id TEXT;
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

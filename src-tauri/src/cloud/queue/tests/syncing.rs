@@ -3,7 +3,8 @@
 //! `cloud/sync/tests.rs`.
 
 use super::*;
-use crate::cloud::transfer::fake::vod_visible;
+use crate::cloud::account::AccountKey;
+use crate::cloud::transfer::fake::{me_for, vod_visible};
 use crate::db::VodVisibility;
 use crate::lcu::GameflowPhase::{EndOfGame, InProgress, Lobby};
 
@@ -714,14 +715,354 @@ async fn a_done_row_has_an_address_only_for_a_link_that_has_one() {
         // The loopback fake is not a server with a site.
         assert_eq!(env.barrier().await[0].vod_url, None);
 
+        // A row of the account linked on an address with a site has one.
+        let key = AccountKey {
+            api_base: "https://api.kagerec.gg".to_string(),
+            user_id: "u".to_string(),
+        };
+        env.db.upload_mark_done(env.id, 1, Some(&key)).unwrap();
         env.account.link_for_test("https://api.kagerec.gg", TOKEN);
         assert_eq!(
             env.barrier().await[0].vod_url.as_deref(),
             Some("https://kagerec.gg/vod/VOD1")
         );
 
+        // A row that names no account has none: its VOD id belongs to a
+        // server the row does not name.
+        env.db.upload_mark_done(env.id, 1, None).unwrap();
+        assert_eq!(env.barrier().await[0].vod_url, None);
+
+        env.db.upload_mark_done(env.id, 1, Some(&key)).unwrap();
         env.account.unlink_for_test();
         assert_eq!(env.barrier().await[0].vod_url, None);
+    })
+    .await;
+}
+
+impl Env {
+    /// What the server lists as the user `user`.
+    fn serve_as(&self, user: &str, vods: Vec<serde_json::Value>) {
+        self.tweak(|k| {
+            k.me = Some(me_for(user, 1000, 0, 0));
+            k.listing = Some(Pages(vec![(vods, None)]));
+        });
+    }
+
+    /// One more sync, ended and quiet.
+    async fn sync_again(&self) {
+        let before = self.syncs();
+        self.handle.sync_soon();
+        until(|| self.syncs() > before).await;
+        self.quiet().await;
+    }
+
+    fn row_account(&self) -> Option<AccountKey> {
+        self.row(self.id).account
+    }
+}
+
+fn account_of(env: &Env, user: &str) -> AccountKey {
+    AccountKey {
+        api_base: env.fake.base.clone(),
+        user_id: user.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_account_and_back_loses_no_row_and_sends_no_create() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        assert_eq!(env.row_account(), Some(account_of(&env, "a")));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 1);
+        let client = env.client(env.id);
+        let vod_id = env.row(env.id).vod_id.unwrap();
+
+        // Linked to another account that lists nothing, then well after the
+        // upload: the row stays, and is not shown as uploaded.
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as("b", vec![]);
+        env.after(31);
+        env.sync_again().await;
+        env.after(31);
+        env.sync_again().await;
+        assert_eq!(env.state(env.id), UploadState::Done);
+        assert_eq!(env.row_account(), Some(account_of(&env, "a")));
+        assert!(env.barrier().await.is_empty());
+        assert!(env.reviews().iter().all(|r| !r.path.contains("b-")));
+
+        // Back to the first, which lists it.
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.serve_as(
+            "a",
+            vec![vod_visible(&vod_id, &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        assert_eq!(env.state(env.id), UploadState::Done);
+        let list = env.barrier().await;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].state, UploadState::Done);
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 1, "no create");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_with_no_account_is_kept_through_another_accounts_sync_and_claimed_by_its_own() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+        env.db.upload_mark_done(env.id, 1, None).unwrap();
+        assert_eq!(env.row_account(), None);
+
+        env.after(31);
+        env.sync_again().await;
+        assert_eq!(env.state(env.id), UploadState::Done, "never removed");
+        assert_eq!(env.row_account(), None);
+
+        env.serve_as(
+            "a",
+            vec![vod_visible("VOD1", &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        assert_eq!(env.row_account(), Some(account_of(&env, "a")));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn queuing_a_row_of_another_account_starts_it_again_under_the_same_client_id() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as("b", vec![]);
+        env.tweak(|k| k.create = None);
+        assert_eq!(env.enqueue().await, Enqueued::Requeued);
+        env.until_state(env.id, UploadState::Done).await;
+        assert_eq!(env.client(env.id), client);
+        assert_eq!(env.row_account(), Some(account_of(&env, "b")));
+        let creates = env.fake.calls("POST", "/v1/uploads");
+        assert_eq!(creates.len(), 2);
+        assert!(String::from_utf8_lossy(&creates[1].body).contains(&client));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_learned_from_a_sync_moves_a_row_out_of_the_list_and_is_published() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        let before = env.accounts().len();
+
+        // The same address under another user, as after a daemon start: the
+        // user is not read yet, so the row is listed as before.
+        env.account.link_for_test(&env.fake.base, "kgd_other_token");
+        env.account.forget_key_for_test();
+        assert_eq!(env.barrier().await.len(), 1);
+        env.serve_as("z", vec![]);
+        env.sync_again().await;
+        assert!(env.barrier().await.is_empty());
+        assert!(env.accounts().len() > before);
+        assert_eq!(env.state(env.id), UploadState::Done);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_ready_vod_of_a_recording_with_no_row_is_adopted_by_its_id() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("u", vec![]);
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+        env.db
+            .pool_for_test()
+            .execute("DELETE FROM cloud_uploads", [])
+            .unwrap();
+        assert!(env.db.upload_row(env.id).unwrap().is_none());
+
+        env.serve_as(
+            "u",
+            vec![vod_visible("VODX", &client, "ready", false, "public")],
+        );
+        env.sync_again().await;
+        let row = env.row(env.id);
+        assert_eq!(row.state, UploadState::Done);
+        assert_eq!(row.vod_id.as_deref(), Some("VODX"));
+        assert_eq!(row.client_vod_id, client);
+        assert_eq!(row.account, Some(account_of(&env, "u")));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 1, "no create");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_ready_vod_nobody_holds_is_adopted_by_recording_time_and_its_id_becomes_the_recordings() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("u", vec![]);
+        env.uploaded().await;
+        env.quiet().await;
+        let started = env.db.get_recording(env.id).unwrap().unwrap().started_at;
+        env.db
+            .pool_for_test()
+            .execute("DELETE FROM cloud_uploads", [])
+            .unwrap();
+        env.db
+            .pool_for_test()
+            .execute("UPDATE recordings SET client_vod_id = NULL", [])
+            .unwrap();
+
+        let mut lost = vod_visible("VODL", "lost-id", "ready", true, "private");
+        lost["recordedAt"] = json!(started);
+        env.serve_as("u", vec![lost]);
+        env.sync_again().await;
+        let row = env.row(env.id);
+        assert_eq!(row.state, UploadState::Done);
+        assert_eq!(row.vod_id.as_deref(), Some("VODL"));
+        assert_eq!(row.client_vod_id, "lost-id");
+        assert_eq!(
+            env.db.recording_client_vod_id(env.id).unwrap().as_deref(),
+            Some("lost-id")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_failed_by_a_refused_create_becomes_done_when_the_account_lists_its_copy() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("u", vec![]);
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+        env.db
+            .pool_for_test()
+            .execute(
+                "UPDATE cloud_uploads SET state = 'failed', vod_id = NULL, upload_id = NULL,
+                        last_error = 'clientVodId: already used for a file of a different size.',
+                        account_api_base = NULL, account_user_id = NULL",
+                [],
+            )
+            .unwrap();
+        env.serve_as(
+            "u",
+            vec![vod_visible("VODY", &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        let row = env.row(env.id);
+        assert_eq!(row.state, UploadState::Done);
+        assert_eq!(row.vod_id.as_deref(), Some("VODY"));
+        assert_eq!(row.last_error, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_review_that_is_due_while_the_user_is_unknown_is_held_and_sent_after_the_sync() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("u", vec![]);
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+        let vod_id = env.row(env.id).vod_id.unwrap();
+        let sent = env.reviews().len();
+
+        env.account.forget_key_for_test();
+        env.handle.review_changed(vec![env.id]);
+        env.barrier().await;
+        assert_eq!(env.reviews().len(), sent, "held while the owner is unknown");
+
+        env.serve_as(
+            "u",
+            vec![vod_visible(&vod_id, &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        until(|| env.reviews().len() == sent + 1).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_follows_the_account_that_lists_its_copy() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        let client = env.client(env.id);
+
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as("b", vec![]);
+        assert_eq!(env.enqueue().await, Enqueued::Requeued);
+        env.until_state(env.id, UploadState::Done).await;
+        env.quiet().await;
+        assert_eq!(env.row_account(), Some(account_of(&env, "b")));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 2);
+
+        // Back to the first account, which lists its copy: the row is its own.
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.serve_as(
+            "a",
+            vec![vod_visible("VODA", &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        let row = env.row(env.id);
+        assert_eq!(row.state, UploadState::Done);
+        assert_eq!(row.vod_id.as_deref(), Some("VODA"));
+        assert_eq!(row.account, Some(account_of(&env, "a")));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 2, "no create");
+
+        // And back again.
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as(
+            "b",
+            vec![vod_visible("VODB", &client, "ready", true, "private")],
+        );
+        env.sync_again().await;
+        let row = env.row(env.id);
+        assert_eq!(row.vod_id.as_deref(), Some("VODB"));
+        assert_eq!(row.account, Some(account_of(&env, "b")));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 2, "no create");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_of_another_account_the_listing_lacks_is_unchanged_by_adoption() {
+    within(async {
+        let env = Env::syncing(3000, 1000).await;
+        env.serve_as("a", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "a");
+        env.uploaded().await;
+        env.quiet().await;
+        let before = env.row(env.id);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        env.serve_as("b", vec![]);
+        env.after(31);
+        env.sync_again().await;
+        assert_eq!(env.row(env.id), before);
     })
     .await;
 }

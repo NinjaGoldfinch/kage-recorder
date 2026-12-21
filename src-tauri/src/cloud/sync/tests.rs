@@ -2,11 +2,11 @@
 //! network, no clock: the time is a number the test passes.
 
 use super::*;
-use crate::cloud::account::{API_BASE_KEY, Account};
+use crate::cloud::account::{API_BASE_KEY, Account, AccountKey};
 use crate::cloud::report::Report;
 use crate::cloud::transfer::Timing;
 use crate::cloud::transfer::fake::{Fake, Pages, Req, me, reply, vod as listed};
-use crate::db::Db;
+use crate::db::{AdoptionRow, Db, HeldRow};
 use UploadState::*;
 use serde_json::json;
 use std::future::Future;
@@ -45,6 +45,21 @@ fn listing(vods: Vec<Vod>) -> Listing {
             vod_count: 0,
         },
         started_at: T,
+        account: acct(),
+    }
+}
+
+fn acct() -> AccountKey {
+    AccountKey {
+        api_base: "https://api.example".into(),
+        user_id: "user-a".into(),
+    }
+}
+
+fn other_acct() -> AccountKey {
+    AccountKey {
+        api_base: "https://api.example".into(),
+        user_id: "user-b".into(),
     }
 }
 
@@ -55,6 +70,10 @@ fn vod(id: &str, client: &str, status: VodStatus, review_is_null: bool) -> Vod {
         status,
         review_is_null,
         visibility: None,
+        recorded_at: None,
+        platform_id: None,
+        game_id: None,
+        size_bytes: None,
     }
 }
 
@@ -67,6 +86,7 @@ fn row(id: i64, state: UploadState, done_at: Option<i64>) -> Local {
         done_at,
         source_bytes: 100,
         visibility: None,
+        account: Some(acct()),
     }
 }
 
@@ -184,6 +204,216 @@ fn a_done_row_is_removed_only_when_it_was_done_before_the_listing_began() {
     assert_eq!(at(Some(T)), vec![]);
     assert_eq!(at(Some(T + 1)), vec![]);
     assert_eq!(at(None), vec![]);
+    // Only for the account the row records: another account's row, and a row
+    // that records none, are never removed.
+    let mut other = row(1, Done, Some(T - 1));
+    other.account = Some(other_acct());
+    assert_eq!(reconcile(&gone, &[other], &[]), vec![]);
+    let mut unclaimed = row(1, Done, Some(T - 1));
+    unclaimed.account = None;
+    assert_eq!(reconcile(&gone, &[unclaimed], &[]), vec![]);
+}
+
+#[test]
+fn a_row_of_another_account_gets_nothing_and_one_with_no_account_is_claimed_first() {
+    let mut ready = vod("V1", "c1", Ready, true);
+    ready.visibility = Some(VodVisibility::Public);
+    let l = listing(vec![ready]);
+    let mut other = row(1, Done, Some(T - 1));
+    other.account = Some(other_acct());
+    assert_eq!(reconcile(&l, &[other], &[]), vec![]);
+    let mut unclaimed = row(1, Done, Some(T - 1));
+    unclaimed.account = None;
+    assert_eq!(
+        reconcile(&l, &[unclaimed], &[]),
+        vec![
+            Change::Claim(1),
+            Change::SendReview(1),
+            Change::SetVisibility {
+                recording_id: 1,
+                visibility: VodVisibility::Public
+            }
+        ]
+    );
+    // Not listed ready: nothing to claim by.
+    let mut unclaimed = row(1, Done, Some(T - 1));
+    unclaimed.account = None;
+    let l = listing(vec![vod("V1", "c1", Deleting, true)]);
+    assert_eq!(reconcile(&l, &[unclaimed], &[]), vec![]);
+}
+
+// ------------------------------------------------------------------- adopt
+
+fn cand(id: i64, own: Option<&str>, started: i64, held: HeldRow) -> AdoptionRow {
+    AdoptionRow {
+        recording_id: id,
+        client_vod_id: own.map(str::to_string),
+        started_at: started,
+        platform: None,
+        game_id: None,
+        finished: true,
+        held,
+    }
+}
+
+fn timed(id: &str, client: &str, at: i64) -> Vod {
+    let mut v = vod(id, client, Ready, false);
+    v.recorded_at = Some(at);
+    v
+}
+
+fn adopted_ids(a: &Adoption) -> Vec<(i64, &str, bool)> {
+    a.adopt
+        .iter()
+        .map(|x| (x.recording_id, x.vod_id.as_str(), x.by_time))
+        .collect()
+}
+
+#[test]
+fn a_ready_vod_with_a_recordings_own_id_is_adopted_by_id() {
+    let l = listing(vec![timed("V1", "own1", 5)]);
+    let c = [cand(1, Some("own1"), 999, HeldRow::None)];
+    assert_eq!(
+        adopted_ids(&adopt(&l, &[], &c, &[])),
+        vec![(1, "V1", false)]
+    );
+    // A cancelled row, a refused create and a row of another account are taken.
+    for held in [
+        HeldRow::Cancelled,
+        HeldRow::FailedNoUpload,
+        HeldRow::DoneFor(other_acct()),
+    ] {
+        let c = [cand(1, Some("own1"), 999, held)];
+        assert_eq!(
+            adopted_ids(&adopt(&l, &[], &c, &[])),
+            vec![(1, "V1", false)]
+        );
+    }
+    // A row already the listing's account's is left alone, and so is a busy one.
+    let c = [cand(1, Some("own1"), 999, HeldRow::DoneFor(acct()))];
+    assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+    let c = [cand(1, Some("own1"), 999, HeldRow::None)];
+    assert!(adopt(&l, &[], &c, &[1]).adopt.is_empty());
+    // Only a ready VOD.
+    let l = listing(vec![vod("V1", "own1", Deleting, false)]);
+    assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+}
+
+#[test]
+fn a_vod_or_id_that_cannot_be_stored_adopts_nothing() {
+    let c = [cand(1, None, 5, HeldRow::None)];
+    let l = listing(vec![timed("V 1", "own1", 5)]);
+    assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+    let l = listing(vec![timed("V1", &"x".repeat(65), 5)]);
+    assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+}
+
+#[test]
+fn a_vod_with_no_recording_is_adopted_by_time_when_one_recording_matches() {
+    let l = listing(vec![timed("V1", "lost", 500)]);
+    let c = [
+        cand(1, Some("own1"), 500, HeldRow::None),
+        cand(2, None, 600, HeldRow::None),
+    ];
+    let a = adopt(&l, &[], &c, &[]);
+    assert_eq!(adopted_ids(&a), vec![(1, "V1", true)]);
+    assert_eq!(a.adopt[0].client_vod_id, "lost");
+    assert!(a.ambiguous.is_empty());
+    // Not by time: a recording with a done or failed row, an unfinished one,
+    // and a busy one.
+    for held in [HeldRow::DoneFor(other_acct()), HeldRow::FailedNoUpload] {
+        let c = [cand(1, Some("own1"), 500, held)];
+        assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+    }
+    let mut c1 = cand(1, None, 500, HeldRow::None);
+    c1.finished = false;
+    assert!(adopt(&l, &[], &[c1], &[]).adopt.is_empty());
+    assert!(
+        adopt(&l, &[], &[cand(1, None, 500, HeldRow::None)], &[1])
+            .adopt
+            .is_empty()
+    );
+}
+
+#[test]
+fn adoption_by_time_needs_platform_and_game_to_agree_where_both_are_known() {
+    let mut v = timed("V1", "lost", 500);
+    v.platform_id = Some("EUW1".into());
+    v.game_id = Some(77);
+    let l = listing(vec![v]);
+    let with = |platform: Option<&str>, game: Option<i64>| {
+        let mut c = cand(1, None, 500, HeldRow::None);
+        c.platform = platform.map(str::to_string);
+        c.game_id = game;
+        adopt(&l, &[], &[c], &[]).adopt.len()
+    };
+    assert_eq!(with(Some("EUW1"), Some(77)), 1);
+    assert_eq!(with(None, None), 1);
+    assert_eq!(with(Some("EUW1"), None), 1);
+    assert_eq!(with(Some("NA1"), Some(77)), 0);
+    assert_eq!(with(Some("EUW1"), Some(78)), 0);
+}
+
+#[test]
+fn an_ambiguous_match_adopts_nothing_and_is_reported() {
+    // Two recordings for one VOD.
+    let l = listing(vec![timed("V1", "lost", 500)]);
+    let c = [
+        cand(1, None, 500, HeldRow::None),
+        cand(2, None, 500, HeldRow::None),
+    ];
+    let a = adopt(&l, &[], &c, &[]);
+    assert!(a.adopt.is_empty());
+    assert_eq!(a.ambiguous, vec![500]);
+    // Two VODs for one recording.
+    let l = listing(vec![timed("V1", "lost1", 500), timed("V2", "lost2", 500)]);
+    let a = adopt(&l, &[], &[cand(1, None, 500, HeldRow::None)], &[]);
+    assert!(a.adopt.is_empty());
+    assert_eq!(a.ambiguous, vec![500]);
+}
+
+#[test]
+fn a_recording_whose_own_id_is_listed_in_any_status_is_not_matched_by_time() {
+    let l = listing(vec![
+        vod("V0", "own1", Deleting, false),
+        timed("V1", "lost", 500),
+    ]);
+    let c = [cand(1, Some("own1"), 500, HeldRow::None)];
+    assert!(adopt(&l, &[], &c, &[]).adopt.is_empty());
+}
+
+#[test]
+fn a_vod_whose_client_id_is_a_rows_is_never_matched_by_time() {
+    let l = listing(vec![timed("V1", "c9", 500)]);
+    let c = [cand(1, None, 500, HeldRow::None)];
+    let rows = [row(9, Done, Some(1))];
+    // `c9` belongs to recording 9's row.
+    let mut rows = rows.to_vec();
+    rows[0].client_vod_id = "c9".into();
+    assert!(adopt(&l, &rows, &c, &[]).adopt.is_empty());
+}
+
+#[test]
+fn the_owners_pc_is_claimed_adopted_by_time_and_the_older_copy_left_alone() {
+    // Recording 24's row is done under its newer id, no account. Its older
+    // copy is listed under an id no recording holds, with the same time.
+    let l = listing(vec![
+        timed("V24new", "c24", 900),
+        timed("V24old", "old24", 900),
+        timed("V1", "lost1", 100),
+        timed("V2", "lost2", 200),
+    ]);
+    let mut r24 = row(24, Done, Some(T - 1));
+    r24.client_vod_id = "c24".into();
+    r24.account = None;
+    let c = [
+        cand(1, None, 100, HeldRow::None),
+        cand(2, None, 200, HeldRow::None),
+    ];
+    assert_eq!(reconcile(&l, &[r24.clone()], &[])[0], Change::Claim(24));
+    let a = adopt(&l, &[r24], &c, &[]);
+    assert_eq!(adopted_ids(&a), vec![(1, "V1", true), (2, "V2", true)]);
+    assert!(a.ambiguous.is_empty());
 }
 
 #[test]

@@ -25,7 +25,8 @@ mod settle_states;
 mod tests;
 
 pub use cloud::{
-    Enqueued, QueueRow, UploadPart, UploadReason, UploadRow, UploadState, VodVisibility,
+    Adopted, AdoptionRow, Enqueue, Enqueued, HeldRow, QueueRow, UploadPart, UploadReason,
+    UploadRow, UploadState, VodVisibility,
 };
 pub use markers_samples::{MarkerRow, NewMarker, NewSample, SampleRow};
 pub use recordings::{LiveMatch, MatchMetadata, NewRecording, RecordingRow};

@@ -955,7 +955,7 @@ async fn an_unsettled_recording_waits_until_it_settles() {
 }
 
 #[tokio::test]
-async fn a_ready_create_on_a_row_with_no_ids_is_done_without_a_vod_id() {
+async fn a_ready_create_stores_its_vod_id_and_sends_no_parts() {
     within(async {
         let env = Env::new(3000, 1000).await;
         env.tweak(|k| {
@@ -968,8 +968,37 @@ async fn a_ready_create_on_a_row_with_no_ids_is_done_without_a_vod_id() {
         env.phase(GameflowPhase::Lobby);
         env.until_state(env.id, UploadState::Done).await;
         let row = env.row(env.id);
-        assert_eq!((row.vod_id, row.upload_id), (None, None));
+        assert_eq!((row.vod_id.as_deref(), row.upload_id), (Some("V"), None));
+        assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 1);
         assert!(env.fake.puts().is_empty());
+        // The row is the linked account's, and the recording's id is the one sent.
+        assert!(row.account.is_some());
+        let sent = env.fake.calls("POST", "/v1/uploads");
+        assert!(String::from_utf8_lossy(&sent[0].body).contains(&row.client_vod_id));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_400_for_a_different_size_fails_the_row_with_the_servers_text_and_mints_no_id() {
+    within(async {
+        let env = Env::new(3000, 1000).await;
+        let text = "clientVodId: already used for a file of a different size.";
+        env.tweak(|k| {
+            k.create = Some((
+                400,
+                json!({ "error": { "code": "VALIDATION", "message": text, "requestId": "r" } })
+                    .to_string(),
+            ));
+        });
+        env.enqueue().await;
+        let minted = env.db.recording_client_vod_id(env.id).unwrap();
+        env.phase(GameflowPhase::Lobby);
+        env.until_state(env.id, UploadState::Failed).await;
+        let row = env.row(env.id);
+        assert!(row.last_error.unwrap_or_default().contains(text));
+        assert_eq!(env.db.recording_client_vod_id(env.id).unwrap(), minted);
+        assert_eq!(Some(row.client_vod_id), minted);
     })
     .await;
 }
@@ -1401,7 +1430,11 @@ async fn a_done_row_the_sync_removed_is_queued_again_by_a_pin_only_under_pinned_
         use crate::cloud::auto::UploadTrigger::{Everything, Pinned};
         let env = Env::new(3000, 1000).await;
         env.uploaded().await;
-        let _ = env.db.upload_remove_done(env.id, i64::MAX).unwrap();
+        let account = env.db.upload_row(env.id).unwrap().unwrap().account.unwrap();
+        let _ = env
+            .db
+            .upload_remove_done(env.id, i64::MAX, &account)
+            .unwrap();
         env.db.set_pinned(env.id, true).unwrap();
 
         // A settle comes once, and a pin is no trigger under Everything.

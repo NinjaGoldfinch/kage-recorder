@@ -557,7 +557,7 @@ mod tests {
         db.upload_mark_cancelled(cancelled).unwrap();
         assert!(db.upload_done_ids().unwrap().is_empty());
 
-        db.upload_mark_done(done, 10).unwrap();
+        db.upload_mark_done(done, 10, None).unwrap();
         assert_eq!(db.upload_done_ids().unwrap(), ids(&[done]));
 
         std::fs::remove_dir_all(&dir).ok();
@@ -575,7 +575,7 @@ mod tests {
         let (older, older_path) = insert(&db, &dir, "older.mp4", 1);
         let (uploaded, uploaded_path) = insert(&db, &dir, "uploaded.mp4", 2);
         enqueue(&db, uploaded);
-        db.upload_mark_done(uploaded, 10).unwrap();
+        db.upload_mark_done(uploaded, 10, None).unwrap();
 
         let policy = size_policy(5); // two 4-byte files: one must go
         let previewed = preview(&db, &policy).unwrap();

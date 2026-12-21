@@ -28,6 +28,10 @@
 //! - what the server said about a row (`Finished`, `Expired`), from the run's
 //!   [`Outcome`];
 //! - which rows were started over once (no column holds it);
+//! - the account each run began under, and the one a sync read a done for, so a
+//!   row is marked done for it only while it is still the linked account;
+//! - the account the window was last told of, so a user learned or changed
+//!   with no row written is published once;
 //! - the read-only and address-changed holds, fed to the plan as an unlinked
 //!   account, because transfer leaves the row untouched with no attempt
 //!   recorded and the plan has no input for either, so the row would be
@@ -131,7 +135,7 @@ mod tests;
 pub(crate) use describe::fixed::Fixed;
 pub use describe::{Describe, OwnReader, Refusal};
 
-use super::account::{Account, CloudPlan, CloudUsage};
+use super::account::{self, Account, AccountKey, CloudPlan, CloudUsage, Owner};
 use super::address;
 use super::audio::{self, Selection, StopOnDrop, UploadCopy};
 use super::auto;
@@ -143,7 +147,9 @@ use super::skin;
 use super::sync::{self, Fetched};
 use super::transfer::{self, AbortResult, Clock, CreateUpload, Ctx, Outcome};
 use crate::contract::events::Event;
-use crate::db::{Db, Enqueued, QueueRow, UploadReason, UploadState, VodVisibility};
+use crate::db::{
+    Adopted, Db, Enqueue, Enqueued, QueueRow, UploadReason, UploadState, VodVisibility,
+};
 use crate::lcu::GameflowPhase;
 use crate::recorder::audio::AudioLayout;
 use crate::state_machine::machine::GameState;
@@ -485,6 +491,7 @@ pub fn spawn(
     sweep_copies(&db);
     let pace = Arc::new(Pace::new());
     pace.set_cap(policy.max_upload_kbps);
+    let published_key = account.linked_key();
     let queue = Queue {
         pace,
         on_metered: policy.metered,
@@ -536,6 +543,8 @@ pub fn spawn(
         sync_not_before: 0,
         sync_wake_at: None,
         cloud_cache: None,
+        done_keys: HashMap::new(),
+        published_key,
     };
     (Handle { tx }, tokio::spawn(queue.run(rx)))
 }
@@ -617,6 +626,13 @@ struct Queue {
     /// What the last complete sync read of `/v1/me`. Memory only: no column
     /// and no setting hold it.
     cloud_cache: Option<(CloudPlan, CloudUsage)>,
+    /// The account held when each run started, or the listing's account for a
+    /// done a sync asked for. A row is marked done for it only while it is
+    /// still the linked one. Memory only.
+    done_keys: HashMap<i64, AccountKey>,
+    /// The account the window was last told of, so a key learned or changed
+    /// without a row written is published once. Memory only.
+    published_key: Option<AccountKey>,
 }
 
 fn every_ms(timing: Timing) -> i64 {
@@ -943,15 +959,26 @@ impl Queue {
             .len();
         let bytes = i64::try_from(bytes).map_err(|_| "the recording is too large".to_string())?;
         refused_file_unchanged(&self.db, id)?;
+        // A done row of another account starts again on the linked one.
+        let restart_done = match self.db.upload_row(id).map_err(|e| e.to_string())? {
+            Some(row) if row.state == UploadState::Done => {
+                let pair = self.account.linked_pair();
+                owner_of(row.account.as_ref(), &pair) == Owner::Other
+            }
+            _ => false,
+        };
         let result = self
             .db
-            .upload_enqueue(
+            .upload_enqueue_with(
                 id,
-                &uuid::Uuid::new_v4().to_string(),
-                &source.0,
-                bytes,
-                reason,
-                (self.now)(),
+                &Enqueue {
+                    candidate_id: &uuid::Uuid::new_v4().to_string(),
+                    source_path: &source.0,
+                    source_bytes: bytes,
+                    reason,
+                    now: (self.now)(),
+                    restart_done,
+                },
             )
             .map_err(|e| e.to_string())?;
         if result != Enqueued::AlreadyQueued {
@@ -991,11 +1018,18 @@ impl Queue {
 
     fn list(&self) -> Result<Vec<UploadEntry>, String> {
         let rows = self.db.upload_queue_rows().map_err(|e| e.to_string())?;
-        let api_base = self.account.linked_api_base();
+        let pair = self.account.linked_pair();
+        let api_base = pair.0.clone();
         Ok(rows
             .into_iter()
-            .map(|row| {
+            .filter_map(|row| {
                 let id = row.upload.recording_id;
+                let done = row.upload.state == UploadState::Done;
+                let owner = owner_of(row.upload.account.as_ref(), &pair);
+                // A copy on another account is not this account's upload.
+                if done && owner == Owner::Other {
+                    return None;
+                }
                 let waiting = self.waits.get(&id).map(|why| match (why, self.hold) {
                     (WaitReason::Unlinked, Some(Hold::ReadOnly)) => UploadWait::ReadOnly,
                     (WaitReason::Unlinked, Some(Hold::AddressChanged)) => {
@@ -1003,12 +1037,19 @@ impl Queue {
                     }
                     (why, _) => UploadWait::from_plan(why),
                 });
-                let done = row.upload.state == UploadState::Done;
+                // The VOD id belongs to the server the row names.
+                let own_address = row
+                    .upload
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| Some(&a.api_base) == api_base.as_ref());
                 let vod_url = match (&api_base, &row.upload.vod_id) {
-                    (Some(base), Some(vod_id)) if done => address::vod_address(base, vod_id),
+                    (Some(base), Some(vod_id)) if done && own_address => {
+                        address::vod_address(base, vod_id)
+                    }
                     _ => None,
                 };
-                UploadEntry {
+                Some(UploadEntry {
                     recording_id: id,
                     state: row.upload.state,
                     reason: row.reason,
@@ -1021,7 +1062,7 @@ impl Queue {
                     waiting,
                     visibility: row.upload.visibility.filter(|_| done),
                     vod_url,
-                }
+                })
             })
             .collect())
     }
@@ -1060,13 +1101,37 @@ impl Queue {
             .collect();
         self.server.retain(|id, _| live.contains(id));
         self.started_over.retain(|id| live.contains(id));
-        // A due review stays while its row exists, is `done` and has a vodId.
+        let pair = self.account.linked_pair();
+        if pair.1 != self.published_key {
+            // A row becomes the linked account's or another's when the key is
+            // learned or changes, though no row was written.
+            self.published_key = pair.1.clone();
+            self.publish_account();
+        }
+        let owner_of_row = |r: &QueueRow| owner_of(r.upload.account.as_ref(), &pair);
+        // A due review stays while its row exists, is `done`, has a vodId and
+        // is not another account's. It is sent only for the linked account's.
         let sendable: HashSet<i64> = rows
             .iter()
-            .filter(|r| r.upload.state == UploadState::Done && r.upload.vod_id.is_some())
+            .filter(|r| {
+                r.upload.state == UploadState::Done
+                    && r.upload.vod_id.is_some()
+                    && owner_of_row(r) != Owner::Other
+            })
             .map(|r| r.upload.recording_id)
             .collect();
         self.reviews_due.retain(|id| sendable.contains(id));
+        let mine: HashSet<i64> = rows
+            .iter()
+            .filter(|r| r.upload.state == UploadState::Done && owner_of_row(r) == Owner::Mine)
+            .map(|r| r.upload.recording_id)
+            .collect();
+        let reviews_now: Vec<i64> = self
+            .reviews_due
+            .iter()
+            .copied()
+            .filter(|id| mine.contains(id))
+            .collect();
         if let Some(run) = &self.review
             && !rows.iter().any(|r| r.upload.recording_id == run.id)
         {
@@ -1075,7 +1140,14 @@ impl Queue {
         }
         // The skins due come from the rows; only the backoff is remembered, and
         // only for the `vodId` it was earned on.
-        let skin_due = skin::due(&rows);
+        let skin_rows: Vec<QueueRow> = rows
+            .iter()
+            .filter(|r| {
+                r.upload.state != UploadState::Done || mine.contains(&r.upload.recording_id)
+            })
+            .cloned()
+            .collect();
+        let skin_due = skin::due(&skin_rows);
         self.skin_retry
             .retain(|id, r| skin_due.iter().any(|(i, v)| i == id && *v == r.vod_id));
         if let Some(run) = &self.skin
@@ -1144,7 +1216,7 @@ impl Queue {
             free_disk_bytes: self.copier.free_bytes(&self.recordings_dir),
             in_flight: self.run.as_ref().map(|r| r.id),
             now_ms: (self.now)(),
-            reviews_due: &self.reviews_due,
+            reviews_due: &reviews_now,
             review_in_flight: self.review.as_ref().map(|r| r.id),
             review_not_before_ms: self.review_not_before,
             skins_due: &skins_due,
@@ -1394,6 +1466,7 @@ impl Queue {
     fn forget(&mut self, id: i64) {
         self.copy_needed.remove(&id);
         self.visibility_pending.remove(&id);
+        self.done_keys.remove(&id);
         self.server.remove(&id);
         self.started_over.remove(&id);
     }
@@ -1407,7 +1480,13 @@ impl Queue {
     }
 
     fn mark_done(&mut self, id: i64) {
-        if let Err(e) = self.db.upload_mark_done(id, (self.now)()) {
+        // The account the run began under, while it is still the linked one;
+        // otherwise a sync claims the row.
+        let key = self
+            .done_keys
+            .remove(&id)
+            .filter(|k| self.account.linked_key().as_ref() == Some(k));
+        if let Err(e) = self.db.upload_mark_done(id, (self.now)(), key.as_ref()) {
             warn!("cloud", "upload {id}: could not write done: {e}");
         }
         self.row_written(id);
@@ -1415,8 +1494,7 @@ impl Queue {
         if let Some(visibility) = self.visibility_pending.remove(&id) {
             self.write_visibility(id, visibility);
         }
-        // A `ready` create on a row with no ids stores no vodId. Review data
-        // needs one.
+        // Review data needs a vodId.
         match self.db.upload_row(id) {
             Ok(Some(row)) if row.vod_id.is_none() => {
                 warn!("cloud", "upload {id}: done, but the row holds no vodId");
@@ -1687,7 +1765,12 @@ impl Queue {
     /// are now. Every write is one the queue already makes, or the one new
     /// delete of a `done` row.
     fn apply_listing(&mut self, listing: sync::Listing) {
-        if !matches!(self.account.link(), Ok(Some(_))) {
+        // Everything a listing writes is for the listing's account.
+        if self.account.linked_key().as_ref() != Some(&listing.account) {
+            info!(
+                "cloud",
+                "sync: the linked account is not the one the listing was read for; nothing changed"
+            );
             return;
         }
         let read = Some((listing.plan.clone(), listing.usage.clone()));
@@ -1713,6 +1796,7 @@ impl Queue {
                 done_at: r.done_at,
                 source_bytes: r.upload.source_bytes,
                 visibility: r.upload.visibility,
+                account: r.upload.account.clone(),
             })
             .collect();
         self.visibility_pending.clear();
@@ -1726,12 +1810,49 @@ impl Queue {
         };
         let (mut done, mut removed, mut due, mut requeued, mut visible) =
             (Vec::new(), Vec::new(), 0, 0, 0);
+        let (mut claimed, mut adopted) = (Vec::new(), Vec::new());
         for change in sync::reconcile(&listing, &local, &busy) {
             match change {
                 sync::Change::MarkDone(id) => {
                     // The plan's own done path, on its next pass.
                     self.server.insert(id, Server::Finished);
+                    self.done_keys.insert(id, listing.account.clone());
                     done.push(describe_ids(id, vod_of(id)));
+                }
+                sync::Change::Claim(id) => {
+                    match self.db.upload_claim(id, &listing.account) {
+                        Ok(true) => {
+                            // A row made done by a `ready` create before the
+                            // VOD id was stored holds none: take the listed one.
+                            let listed = listing
+                                .vods
+                                .iter()
+                                .find(|v| {
+                                    rows.iter().any(|r| {
+                                        r.upload.recording_id == id
+                                            && r.upload.client_vod_id == v.client_vod_id
+                                    }) && v.status == sync::VodStatus::Ready
+                                })
+                                .map(|v| v.id.clone())
+                                .filter(|v| account::usable_vod_id(v));
+                            if vod_of(id).is_none()
+                                && let Some(vod) = &listed
+                                && let Err(e) = self.db.upload_set_vod_id(id, vod)
+                            {
+                                warn!(
+                                    "cloud",
+                                    "sync: recording {id}: could not store the VOD id: {e}"
+                                );
+                            }
+                            self.row_written(id);
+                            claimed.push(describe_ids(id, vod_of(id).or(listed)));
+                        }
+                        Ok(false) => {}
+                        Err(e) => warn!(
+                            "cloud",
+                            "sync: recording {id}: could not claim the row: {e}"
+                        ),
+                    }
                 }
                 sync::Change::SendReview(id) => {
                     if !self.review.as_ref().is_some_and(|r| r.id == id) {
@@ -1754,7 +1875,10 @@ impl Queue {
                     }
                 }
                 sync::Change::Remove(id) => {
-                    match self.db.upload_remove_done(id, listing.started_at) {
+                    match self
+                        .db
+                        .upload_remove_done(id, listing.started_at, &listing.account)
+                    {
                         Ok(true) => {
                             self.reviews_due.retain(|due| *due != id);
                             self.forget(id);
@@ -1798,11 +1922,65 @@ impl Queue {
                 }
             }
         }
+        // Recordings the listing's account already holds a copy of.
+        let candidates = match self.db.upload_adoption_candidates() {
+            Ok(candidates) => candidates,
+            Err(e) => {
+                warn!("cloud", "sync: could not read the recordings to adopt: {e}");
+                Vec::new()
+            }
+        };
+        let adoption = sync::adopt(&listing, &local, &candidates, &busy);
+        for a in &adoption.adopt {
+            let id = a.recording_id;
+            // A refused create may have left an upload copy beside the file.
+            self.drop_copy(id);
+            let written = self.db.upload_adopt(&Adopted {
+                recording_id: id,
+                client_vod_id: &a.client_vod_id,
+                vod_id: &a.vod_id,
+                size_bytes: a.size_bytes,
+                visibility: a.visibility,
+                by_time: a.by_time,
+                account: &listing.account,
+                now: (self.now)(),
+            });
+            match written {
+                Ok(true) => {
+                    self.forget(id);
+                    self.row_written(id);
+                    if a.review_is_null {
+                        self.push_due(id);
+                        due += 1;
+                    }
+                    adopted.push(format!(
+                        "{} by {}",
+                        describe_ids(id, Some(a.vod_id.clone())),
+                        if a.by_time { "time" } else { "id" }
+                    ));
+                }
+                Ok(false) => {}
+                Err(e) => warn!(
+                    "cloud",
+                    "sync: recording {id}: could not adopt the VOD: {e}"
+                ),
+            }
+        }
+        if !adoption.ambiguous.is_empty() {
+            info!(
+                "cloud",
+                "sync: {} VODs could not be matched to one recording by time; none adopted (recordedAt: {:?})",
+                adoption.ambiguous.len(),
+                adoption.ambiguous
+            );
+        }
         info!(
             "cloud",
-            "sync: {} VODs listed; marked done: [{}]; removed: [{}]; review data made due: {due}; queued again: {requeued}; visibilities changed: {visible}",
+            "sync: {} VODs listed; marked done: [{}]; claimed: [{}]; adopted: [{}]; removed: [{}]; review data made due: {due}; queued again: {requeued}; visibilities changed: {visible}",
             listing.vods.len(),
             done.join(", "),
+            claimed.join(", "),
+            adopted.join(", "),
             removed.join(", ")
         );
     }
@@ -1817,6 +1995,10 @@ impl Queue {
             );
             return;
         }
+        match self.account.linked_key() {
+            Some(key) => self.done_keys.insert(id, key),
+            None => self.done_keys.remove(&id),
+        };
         let (db, account, describe, now, timing, report, pace, copier, recordings_dir) = (
             Arc::clone(&self.db),
             Arc::clone(&self.account),
@@ -2011,6 +2193,11 @@ impl Queue {
             Err(e) => warn!("cloud", "could not read the account to publish it: {e}"),
         }
     }
+}
+
+/// Whose a row is, from the one read of the link.
+fn owner_of(row: Option<&AccountKey>, pair: &(Option<String>, Option<AccountKey>)) -> Owner {
+    account::owner(row, pair.0.as_deref(), pair.1.as_ref())
 }
 
 /// The new pause flag when asking for `want` changes it.
