@@ -1234,7 +1234,7 @@ event is. The mock transport answers every K1 command from fixtures.
 | `cloud_status` | Linked or not, display name, plan, quota and usage, and whether uploads are paused (`uploads_paused`) | K1 |
 | `cloud_link_start` | Ask for a code and start polling; answers the `LinkState`. While an attempt runs, answers it | K4 |
 | `cloud_link_cancel` | Stop the attempt, or clear how it ended | K4 |
-| `cloud_link_status` | Where the attempt stands, from memory, for a window opened again | K4 |
+| `cloud_link_status` | Where the attempt stands, from memory, for a window opened again. A `linked` attempt with nothing stored any more (the credential removed outside Kage) is `idle` | K4 |
 | `cloud_link_with_token` | Accept a pasted device token. Works only in a devtools build; a release build refuses before reading the argument. The row stays in both so the generated contract is the same | K1 |
 | `cloud_unlink` | Revoke the token on the server, then delete it locally. Deletes it locally even if the server cannot be reached | K1 |
 | `upload_enqueue` | Queue one recording by id | K1 |
@@ -1574,7 +1574,10 @@ of that name. Pressing it shows the code, the server's address as host and path
 and opens the address in the browser once; a window that later finds a code
 waiting opens nothing. The card also shows asking, finishing, a server that
 cannot be reached, and each ending in plain words with a way to ask again.
-There is no token field. The usage bar and
+The daemon answers the press only once the server has (the request times out
+after 15 seconds), and that window hears no event and can send nothing until
+then, so it says it is asking with no Cancel; a window opened again while the
+code is being asked for has one. There is no token field. The usage bar and
 the progress bar are the window's own: DESIGN.md's Bars draw a share of a
 maximum, and these are proposed extensions of it (a `text-2` fill, a two-part
 usage bar, `warn` when full).

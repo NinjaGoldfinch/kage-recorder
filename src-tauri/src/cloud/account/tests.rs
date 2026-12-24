@@ -1608,3 +1608,18 @@ async fn cancel_while_me_is_being_asked_stores_nothing_and_revokes() {
     assert_eq!(l.account.link_status(), LinkState::Idle);
     assert_eq!(l.told.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_token_removed_outside_kage_leaves_no_linked_state_behind() {
+    let l = linking_with(vec![minted()], 600).await;
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Linked);
+    l.account.unlink_for_test();
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+    assert_eq!(l.states.lock().unwrap().last(), Some(&LinkState::Idle));
+    assert!(matches!(
+        l.start().await.unwrap(),
+        LinkState::Waiting { .. }
+    ));
+    assert_eq!(l.ending().await, LinkState::Linked);
+}

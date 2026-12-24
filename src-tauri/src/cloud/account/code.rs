@@ -408,8 +408,19 @@ impl Account {
         }
     }
 
+    /// Where the attempt stands. A `linked` one whose token has since left the
+    /// store by another route than an unlink or a `401` (removed from
+    /// Credential Manager by hand, say) is `idle` again, so the window offers
+    /// to link. A store that cannot be read changes nothing.
     pub fn link_status(&self) -> LinkState {
-        self.attempt().state.clone()
+        // `store_lock` first, so no save can come between the read and the
+        // change.
+        let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut attempt = self.attempt();
+        if attempt.state == LinkState::Linked && matches!(self.store.load(), Ok(None)) {
+            self.set_state(&mut attempt, LinkState::Idle);
+        }
+        attempt.state.clone()
     }
 
     /// Stops the attempt. A poll already sent is left to finish, and a token it
@@ -842,6 +853,25 @@ mod tests {
         assert!(openable("http://127.0.0.1:1/link", true).is_some());
         assert!(openable("http://kagerec.gg/link", true).is_none());
         assert!(openable("https://kagerec.gg/link", false).is_some());
+    }
+
+    /// Either clock ends the code: the monotonic one may stand still while the
+    /// PC sleeps, and the wall clock may be set back.
+    #[test]
+    fn a_deadline_ends_when_either_clock_says_so() {
+        let ahead = Duration::from_secs(600);
+        let now = Deadline::after(Duration::ZERO);
+        let slept = Deadline {
+            mono: now.mono + ahead,
+            wall: now.wall - Duration::from_secs(1),
+        };
+        assert_eq!(slept.remaining(), Duration::ZERO);
+        let set_back = Deadline {
+            mono: now.mono,
+            wall: now.wall + ahead,
+        };
+        assert_eq!(set_back.remaining(), Duration::ZERO);
+        assert!(!Deadline::after(ahead).remaining().is_zero());
     }
 
     #[test]

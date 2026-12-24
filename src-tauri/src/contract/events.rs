@@ -434,7 +434,7 @@ mod tests {
     /// variant appearing or disappearing should be a deliberate diff, not a
     /// silent one.
     ///
-    /// **Eighteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
+    /// **Nineteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
     /// addition, and it is one WS3.3 forced rather than one anybody wanted: the
     /// tray moved into the daemon, so Open and Settings have to reach a window
     /// in another process, and the pipe is the only channel between them.
@@ -442,10 +442,11 @@ mod tests {
     /// window as well as a toast, and no existing event carries one.
     /// `RecordingSettled` is the third: a recording owing nothing more is not
     /// any other event's meaning. Appendix B calls itself a draft; this is
-    /// what it looks like to depart from it on purpose. The three cloud events
-    /// (the account, a row's state, an upload's progress) are the last.
+    /// what it looks like to depart from it on purpose. The four cloud events
+    /// (the account, the link attempt, a row's state, an upload's progress)
+    /// are the last.
     #[test]
-    fn the_event_surface_is_eighteen_variants() {
+    fn the_event_surface_is_nineteen_variants() {
         assert_eq!(event_names().len(), 19);
         assert_eq!(event_manifest().len(), 19);
     }

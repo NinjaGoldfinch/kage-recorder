@@ -11,6 +11,8 @@ let host: HTMLElement;
 let instance: Record<string, unknown>;
 let state: LinkState;
 let openFails = false;
+/** Set to hold `cloud_link_start` unanswered, as a slow server does. */
+let startAnswer: Promise<unknown> | null = null;
 const sent: string[] = [];
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const realInvoke = mockTransport.invoke.bind(mockTransport);
@@ -18,9 +20,11 @@ const realInvoke = mockTransport.invoke.bind(mockTransport);
 beforeEach(() => {
   sent.length = 0;
   openFails = false;
+  startAnswer = null;
   state = { kind: "idle" };
   vi.spyOn(mockTransport, "invoke").mockImplementation((command, args) => {
     sent.push(command);
+    if (command === "cloud_link_start" && startAnswer) return startAnswer as never;
     if (command === "cloud_link_status") return Promise.resolve(state) as never;
     if (command === "open_link_page" && openFails) {
       return Promise.reject(new Error("no browser")) as never;
@@ -59,7 +63,11 @@ describe("each state", () => {
     [{ kind: "asking" }, "Asking the server for a code…", ["Cancel"]],
     [{ kind: "finishing" }, "Approved. Finishing the link…", ["Cancel"]],
     [{ kind: "linked" }, "This PC is linked.", []],
-    [{ kind: "expired", early: false }, "The code expired before", ["Get a new code"]],
+    [
+      { kind: "expired", early: false },
+      "The code expired before this PC was linked.",
+      ["Get a new code"],
+    ],
     [{ kind: "expired", early: true }, LISTED, ["Get a new code"]],
     [{ kind: "tooManyDevices" }, "as many devices as it allows", ["Get a new code"]],
     [{ kind: "clientTooOld" }, "too old to link", ["Try again"]],
@@ -124,6 +132,26 @@ describe("waiting", () => {
 });
 
 describe("starting", () => {
+  it.each<LinkState>([{ kind: "idle" }, { kind: "unreachable" }])(
+    "says it is asking, with no Cancel, until the start is answered (%o)",
+    async (before) => {
+      let answer: (value: unknown) => void = () => {};
+      startAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await render(before);
+      const started = startLink();
+      await settle();
+      expect(text()).toContain("Asking the server for a code…");
+      expect(buttons()).toEqual([]);
+      answer({ kind: "notAvailable" });
+      await started;
+      await settle();
+      expect(text()).toContain("does not offer linking with a code");
+      expect(buttons()).toEqual(["Try again"]);
+    },
+  );
+
   it("asks for a code and opens its page once", async () => {
     await render({ kind: "idle" });
     // The mock starts linked, and a linked PC is refused a code.

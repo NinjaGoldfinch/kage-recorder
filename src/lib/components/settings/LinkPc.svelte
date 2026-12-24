@@ -16,6 +16,9 @@ import SettingsSection from "./SettingsSection.svelte";
 
 const link = $derived(uploads.link);
 const busy = $derived(uploads.startingLink || uploads.offline);
+// The daemon answers the start only once the server has, and until then this
+// window hears no event and can send no Cancel. So the press says it is asking.
+const pressed = $derived(uploads.startingLink && link.kind !== "waiting");
 
 // A code may already be waiting: the window may have been closed meanwhile.
 void refreshLink();
@@ -30,7 +33,7 @@ const ending = $derived.by((): { words: string; again: string } | null => {
       return {
         words: link.early
           ? "The server no longer has this code. If you approved it, this PC may already be listed on your account; you can remove it there."
-          : "The code expired before it was approved.",
+          : "The code expired before this PC was linked.",
         again: "Get a new code",
       };
     case "tooManyDevices":
@@ -76,7 +79,9 @@ const ending = $derived.by((): { words: string; again: string } | null => {
 
 <SettingsSection title="Link this PC">
   <div class="cloud-link py-3">
-    {#if link.kind === "idle"}
+    {#if pressed}
+      <p class="m-0 text-sm text-muted" role="status">Asking the server for a code…</p>
+    {:else if link.kind === "idle"}
       <p class="m-0 text-13 text-muted">
         Uploading needs this PC linked to your Kage account. Link this PC gets a code from the
         server and opens the page where you approve it. This PC's name is sent, so you can tell it
