@@ -487,7 +487,7 @@ workflow publishes to. They must name this repository: a manifest address pointi
 | Channel | Manifest |
 |---|---|
 | stable | `releases/latest/download/latest.json` |
-| alpha | `releases/download/alpha/alpha.json`, a permanent prerelease whose single asset is replaced each build |
+| alpha | `releases/download/alpha/alpha.json`, on a permanent prerelease. It names the newest release, stable or alpha: a run of either kind replaces it unless it already names a newer version |
 
 ### What a version number means
 
@@ -499,7 +499,7 @@ A stable release is a tag push, and `npm run release -- cut` is the only thing t
 
 **The guard that will actually fire.** Forgetting to declare the next version after cutting a release leaves `package.json` at a version that is already out, and alphas of it sort **below** it, since `0.9.0-alpha.1 < 0.9.0`, so every alpha would be invisible to the updater while looking perfectly fine in the releases list. A run that would publish fails the `version` job in that case, naming the command to run; a run that only builds prints a warning, so pushes to `main` between a cut and the next declaration still build and test. `release.mjs` also refuses a `next` version at or below the newest stable tag: the version can only go up.
 
-Alphas are prereleases, and that separates the channels ([decision 0026](decisions/0026-alphas-are-prereleases.md)).
+Alphas are prereleases, and that separates the channels ([decision 0026](decisions/0026-alphas-are-prereleases.md), amended by [0033](decisions/0033-alpha-channel-names-the-newest-release.md)).
 
 **The channel picker.** A dropdown in Settings → About, an `updateChannel` row in `settings_kv`, and `UpdaterBuilder::endpoints` chosen per check. No new commands: the preference rides `get_ui_prefs` and `set_ui_pref`. Only the *alpha* endpoint is a constant in `update.rs`; stable's stays in `tauri.conf.json` and is used as configured, so that URL has one copy. **Anything unrecognised reads as stable**, on both sides, so a corrupt value never silently opts an install into prereleases. Changing the channel re-checks immediately. Switching from alpha to stable is a downgrade, and downgrades do not happen: someone on `1.1.0-alpha.3` who switches sees `1.0.0`, is offered nothing, and sits on an alpha until `1.1.0` ships. The dropdown's hint says so. Alpha releases accumulate, and nothing prunes them yet.
 
@@ -675,7 +675,9 @@ sequenceDiagram
     CI->>CI: append standing install caveats
     CI->>CI: latest.json (or alpha.json) from the installer + its .sig
     CI->>G: publish release v<version>, creating the tag
-    Note over G: installed Windows builds poll<br/>releases/latest/download/latest.json
+    CI->>G: read alpha.json on the alpha prerelease
+    CI->>G: replace it, unless it names a newer version
+    Note over G: installed Windows builds poll one of<br/>releases/latest/download/latest.json (stable)<br/>releases/download/alpha/alpha.json (alpha)
 ```
 
 **It publishes rather than drafts.** The `needs: [version, test, notices, build]` gate
@@ -738,6 +740,21 @@ for.
 
 The step fails loudly if the installer or its signature is missing, rather
 than publishing a release whose manifest points at nothing.
+
+**The alpha channel gets the same manifest.** After the release is published,
+`Publish the alpha manifest` puts its manifest on the `alpha` prerelease as
+`alpha.json`, for a stable run as for an alpha one, unless the `alpha.json`
+there names a newer version by semver precedence
+([`scripts/alpha-manifest.mjs`](../scripts/alpha-manifest.mjs)). The same
+version is replaced, because a re-run builds a new installer with a new
+signature. The stable release's own files do not change.
+
+If `alpha.json` is there and cannot be fetched or read, the step fails and does
+not replace it. The release itself is already published by then. A damaged
+manifest and an empty asset left by a failed upload are recovered the same way:
+remove the `alpha.json` asset from the `alpha` prerelease, then re-run the
+failed job while the run's artifacts are kept (7 days). A re-run alone may not
+recover.
 
 ## Signing
 
