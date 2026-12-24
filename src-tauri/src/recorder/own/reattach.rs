@@ -21,9 +21,9 @@
 //!
 //! While the device is away its track is silence, which the mixer's
 //! watermark writes as it does for any source that sends nothing. The thread
-//! marks the first packet from the reopened device a discontinuity, so the
-//! aligner places it where its stamp says rather than treating the gap as
-//! drift.
+//! marks the first packet from the reopened device a re-anchor
+//! (`Packet::reanchor`), so the aligner places it where its stamp says rather
+//! than treating the gap as drift.
 //!
 //! Microsoft's documentation for the calls this answers for.
 //! `IAudioCaptureClient::GetNextPacketSize` lists

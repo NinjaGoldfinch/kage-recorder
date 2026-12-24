@@ -249,8 +249,8 @@ The other three kinds of source are mixed:
   not the helper that plays the sound.
 - **Every source gets the same clock decision, separately.** Each has its own
   `clock::Stamper`, so its own answer to the QPC question (below), and its own
-  `clock::Aligner`, so its own slips, spread through each packet. A source's packets are on the video's
-  timeline before they meet any other source's.
+  `clock::Aligner`, so its own slips, spread through each packet. A source's
+  packets are on the video's timeline before they meet any other source's.
 - **The mix is `own::mix`, and it is pure.** Fixed 10 ms blocks on that
   timeline, summed, clamped to full scale, then quantised to i16 once. A block
   is mixed when every source has delivered it, or once a watermark 150 ms

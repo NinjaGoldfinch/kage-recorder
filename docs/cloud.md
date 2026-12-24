@@ -945,8 +945,8 @@ one call is made, and `skin_sent_for` is set to that `vod_id`. A different
 `recordings.queue` is 0, or the diagnostics say `is_custom`. Such a row makes no
 call and keeps `skin_sent_for` NULL. A VOD uploaded before the skin was kept is
 covered by the same rule: a row with a `vod_id`, a skin and nothing remembered
-for that `vod_id` is sent once, on the pass after the archive pass. Nothing else
-is swept.
+for that `vod_id` is sent once, by the queue's next pass after the archive pass.
+Nothing else is swept.
 
 **The queue's rules, in a slot of its own**, as the review data's: never from
 champion select to the end-of-game screen, not while paused, unlinked, too old or
