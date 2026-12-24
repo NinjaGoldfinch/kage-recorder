@@ -205,6 +205,10 @@ impl Db {
     ///   `patch` swallows a timeline failure and writes the metadata anyway,
     ///   because the timeline is the slower half and can lag the summary.
     ///   That row has its `patch` and no curve, and only this finds it.
+    ///
+    ///   A recording with samples but no measured start can gain no curve
+    ///   either. This rule still selects it, so it is asked about again on
+    ///   each connect until it ages out of the window. Known, and left.
     pub fn recordings_awaiting_summary(&self, since_ms: i64) -> Result<Vec<(i64, i64)>, DbError> {
         let conn = self.pool.read();
         // `'pending' NOT IN (...)`: a recording whose first pass is still

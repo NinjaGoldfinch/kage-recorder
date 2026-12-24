@@ -108,13 +108,24 @@ describe("the window", () => {
   });
 
   it("is measured from the samples once it is", async () => {
-    call.mockResolvedValueOnce([]).mockResolvedValueOnce([sample(12, 0), sample(600, 588)]);
+    call
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([sample(12, 0), sample(13, 1), sample(14, 2), sample(600, 588)]);
     await store.openRecording(row(1));
     store.setDuration(660);
 
     // Capture ran 12s before the clock started, so the game starts there and
     // the window keeps one second of lead-in.
     expect(store.review.window.start).toBe(11);
+    expect(store.review.window.end).toBe(600);
+  });
+
+  it("starts at 0 when the start was not measured", async () => {
+    call.mockResolvedValueOnce([]).mockResolvedValueOnce([sample(12, 0), sample(600, 588)]);
+    await store.openRecording(row(1));
+    store.setDuration(660);
+
+    expect(store.review.window.start).toBe(0);
     expect(store.review.window.end).toBe(600);
   });
 

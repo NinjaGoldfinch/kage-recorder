@@ -41,10 +41,22 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn the_offset_is_worked_out_from_the_rows_sent() {
+    // One sample, with a marker or without, is not a running clock.
     let both = document(&[marker(1, 60.0, 68.0, "{}")], &[sample(12.0, 20.25)], None);
-    assert_eq!(both.recording_offset_ms, Some(-8_250));
+    assert_eq!(both.recording_offset_ms, None);
     assert_eq!(
         document(&[], &[sample(12.0, 20.25)], None).recording_offset_ms,
+        None
+    );
+    // Three in a row are, and an earlier marker with another offset does not
+    // decide it.
+    let run = [
+        sample(12.0, 20.25),
+        sample(13.0, 21.25),
+        sample(14.0, 22.25),
+    ];
+    assert_eq!(
+        document(&[marker(1, 1.0, 3.0, "{}")], &run, None).recording_offset_ms,
         Some(-8_250)
     );
     assert_eq!(document(&[], &[], None).recording_offset_ms, None);
@@ -118,16 +130,17 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
         .unwrap();
     // `games` is given an offset that is not the one the rows say, to show
     // that the document works its own out and never reads it.
-    db.insert_markers(
-        id,
-        &[NewMarker {
-            game_time_s: 60.0,
-            video_time_s: 68.0,
-            kind: "kill".into(),
-            payload_json: "{}".into(),
-        }],
-    )
-    .unwrap();
+    let run = |offset: f64| {
+        [12.0, 13.0, 14.0].map(|game_time_s| NewSample {
+            game_time_s,
+            video_time_s: game_time_s + offset,
+            our_team: Some("ORDER".into()),
+            gold_diff: Some(5.0),
+            kill_diff: Some(1),
+            ..Default::default()
+        })
+    };
+    db.insert_samples(id, &run(8.0)).unwrap();
     let game = db.open_game_for_review(id, 5).unwrap();
     assert_eq!(
         db.get_game_review(game)
@@ -137,7 +150,7 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
             .recording_offset_ms,
         Some(-8_000)
     );
-    db.delete_markers(id).unwrap();
+    db.delete_samples(id).unwrap();
     db.insert_markers(
         id,
         &[NewMarker {
@@ -148,17 +161,7 @@ fn the_fields_are_exactly_these_and_nothing_private_is_in_the_bytes() {
         }],
     )
     .unwrap();
-    db.insert_samples(
-        id,
-        &[NewSample {
-            game_time_s: 12.0,
-            video_time_s: 20.25,
-            our_team: Some("ORDER".into()),
-            gold_diff: Some(5.0),
-            ..Default::default()
-        }],
-    )
-    .unwrap();
+    db.insert_samples(id, &run(8.25)).unwrap();
     db.put_document(id, DocumentKind::Match, r#"{"note":"SENTINEL-ARCHIVE"}"#, 1)
         .unwrap();
     db.upsert_review(

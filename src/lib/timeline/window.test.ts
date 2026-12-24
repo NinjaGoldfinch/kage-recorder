@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fixture from "../../../fixtures/game-start/cases.json";
 import type { SampleRow } from "../../types";
 import {
   clamp,
@@ -7,6 +8,7 @@ import {
   LEAD_IN_S,
   MAX_TAIL_CLIP_S,
   MIN_SKIP_S,
+  measuredStart,
   measureGameEnd,
   measureGameStart,
   parkedAtEnd,
@@ -44,12 +46,19 @@ function sample(game_time_s: number, video_time_s: number): SampleRow {
 describe("measureGameStart", () => {
   it("is the offset between the game clock and the video clock", () => {
     // Capture ran for 12s before the game clock started.
-    expect(measureGameStart([sample(0, 12), sample(30, 42)])).toBe(12);
+    expect(measureGameStart([sample(0, 12), sample(1, 13), sample(2, 14)])).toBe(12);
+  });
+
+  it("is not measured from two samples", () => {
+    expect(measureGameStart([sample(0, 12), sample(30, 42)])).toBe(0);
+    expect(measureGameStart([sample(30, 42), sample(0, 12)])).toBe(0);
   });
 
   it("measures from the lowest game time, not the first element", () => {
     // Samples arrive ordered, but nothing here should depend on that.
-    expect(measureGameStart([sample(30, 42), sample(0, 12)])).toBe(12);
+    expect(measureGameStart([sample(30, 42), sample(1, 13), sample(2, 14), sample(0, 12)])).toBe(
+      12,
+    );
   });
 
   it("returns zero when there is nothing to measure", () => {
@@ -59,14 +68,37 @@ describe("measureGameStart", () => {
   it("refuses to skip a lead-in too short to be one", () => {
     // Below MIN_SKIP_S there is no loading screen worth cutting, and cutting
     // it anyway would trim real footage off the front.
-    expect(measureGameStart([sample(0, MIN_SKIP_S - 0.5)])).toBe(0);
-    expect(measureGameStart([sample(0, MIN_SKIP_S)])).toBe(MIN_SKIP_S);
+    const run = (offset: number) => [0, 1, 2].map((t) => sample(t, t + offset));
+    expect(measureGameStart(run(MIN_SKIP_S - 0.5))).toBe(0);
+    expect(measureGameStart(run(MIN_SKIP_S))).toBe(MIN_SKIP_S);
   });
 
   it("returns zero for a reconnect", () => {
     // Capture started *after* the game did, so the offset is negative and
     // there is no loading screen in front of it to skip.
-    expect(measureGameStart([sample(600, 0)])).toBe(0);
+    const samples = [sample(600, 0.2), sample(601, 1.2), sample(602, 2.2)];
+    expect(measuredStart(samples)).toBeCloseTo(-599.8);
+    expect(measureGameStart(samples)).toBe(0);
+  });
+});
+
+/** The cases `game_start.rs` holds its own copy of the rule to. */
+describe("measuredStart", () => {
+  const cases = fixture as {
+    name: string;
+    rows: [game: number, video: number, goldOnly: boolean][];
+    start: number | null;
+  }[];
+
+  it.each(cases)("$name", ({ rows, start }) => {
+    const samples = rows.map(([game, video, goldOnly]) => ({
+      ...sample(game, video),
+      gold_diff: goldOnly ? 100 : null,
+    }));
+    const measured = measuredStart(samples);
+
+    if (start === null) expect(measured).toBeNull();
+    else expect(measured).toBeCloseTo(start, 6);
   });
 });
 

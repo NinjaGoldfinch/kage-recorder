@@ -1,8 +1,13 @@
 //! Markers and samples: the row types, and the queries behind them.
 
 use super::{Db, DbError};
+use crate::game_start;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+
+/// The shape `replace_gold_samples` writes, and no live sample has: gold and
+/// neither of the live diffs. `SampleRow::is_gold_only` is the same test.
+const GOLD_ONLY: &str = "gold_diff IS NOT NULL AND kill_diff IS NULL AND cs_diff IS NULL";
 
 #[derive(Debug, Clone)]
 pub struct NewMarker {
@@ -49,6 +54,14 @@ pub struct SampleRow {
     pub cs_diff: Option<i64>,
     pub our_gold: Option<f64>,
     pub our_level: Option<i64>,
+}
+
+impl SampleRow {
+    /// Whether this row carries only the post-game gold curve. It was placed
+    /// through an offset measured earlier, so it says nothing about the clock.
+    pub fn is_gold_only(&self) -> bool {
+        self.gold_diff.is_some() && self.kill_diff.is_none() && self.cs_diff.is_none()
+    }
 }
 
 impl Db {
@@ -157,11 +170,7 @@ impl Db {
         let mut conn = self.pool.write();
         let tx = conn.transaction()?;
         tx.execute(
-            "DELETE FROM samples
-             WHERE recording_id = ?1
-               AND gold_diff IS NOT NULL
-               AND kill_diff IS NULL
-               AND cs_diff IS NULL",
+            &format!("DELETE FROM samples WHERE recording_id = ?1 AND {GOLD_ONLY}"),
             [recording_id],
         )?;
         {
@@ -226,8 +235,8 @@ impl Db {
     /// that no longer exists captures as black under WGC, so this is where
     /// the black begins (#120).
     ///
-    /// `None` when there are no samples, which is the same answer as the head
-    /// end gives and means the same thing: nothing knows, so touch nothing.
+    /// `None` when there are no samples: nothing knows, so touch nothing. The
+    /// trim asks only once the head end has a measured start.
     pub fn last_sample_video_time_s(&self, recording_id: i64) -> Result<Option<f64>, DbError> {
         let conn = self.pool.read();
         conn.query_row(
@@ -240,42 +249,49 @@ impl Db {
         .map_err(DbError::from)
     }
 
-    /// The game-time to video-time offset this recording's samples were
-    /// written with, if it has any.
+    /// The `(game_time_s, video_time_s)` of every live sample, gold-only rows
+    /// left out: what the game's start is measured from.
+    pub fn live_points(&self, recording_id: i64) -> Result<Vec<(f64, f64)>, DbError> {
+        let conn = self.pool.read();
+        live_points_in(&conn, recording_id)
+    }
+
+    /// Where the game starts in this recording's video, as the offset from
+    /// game time to video time (`game_start::measure`).
     ///
-    /// Recovered from a sample rather than recomputed. The timeline's
-    /// frames carry a game clock and have to land on the same video
-    /// positions the 1 Hz samples did, but the alignment that produced
-    /// those is gone by the time the timeline arrives — the API it came
-    /// from stops answering the moment the game ends. Reading it back off a
-    /// row that already went through it is that same alignment, not a
-    /// second one.
+    /// Recovered from the rows rather than kept from the recording: the
+    /// gold timeline arrives after the API the live alignment came from has
+    /// stopped answering.
     ///
-    /// `None` when the recording has no samples at all, which is what a
-    /// game whose live poller never came up looks like. The caller writes
-    /// no gold in that case: frames placed through a guessed offset would
+    /// `None` is "not measured": no samples, or no running clock among them.
+    /// The caller cuts and places nothing then, because a guessed offset would
     /// draw the right curve at the wrong times.
     pub fn sample_alignment_offset(&self, recording_id: i64) -> Result<Option<f64>, DbError> {
-        let conn = self.pool.read();
-        conn.query_row(
-            "SELECT video_time_s - game_time_s FROM samples
-             WHERE recording_id = ?1 ORDER BY game_time_s LIMIT 1",
-            [recording_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(DbError::from)
+        Ok(game_start::measure(&self.live_points(recording_id)?))
     }
+}
+
+pub(super) fn live_points_in(
+    conn: &Connection,
+    recording_id: i64,
+) -> Result<Vec<(f64, f64)>, DbError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT game_time_s, video_time_s FROM samples
+         WHERE recording_id = ?1 AND NOT ({GOLD_ONLY})
+         ORDER BY game_time_s, id"
+    ))?;
+    let rows = stmt.query_map([recording_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
 }
 
 /// Drops every marker for one recording.
 ///
 /// The finalize deletes and re-inserts rather than appending, because the
 /// markers written during the game were resolved against whatever alignment
-/// was known at the time. Most were resolved against the first proven
-/// alignment and will not move; the ones captured during the loading screen,
-/// before game time ever advanced, were resolved against a 1:1 fallback and
-/// need the final answer. Re-inserting is how they get it.
+/// was known at the time. Those seen once the start was proven will not move;
+/// the ones seen before, during the loading screen, were resolved against a
+/// tick's alignment or a 1:1 fallback and need the final answer. Re-inserting
+/// is how they get it.
 pub(super) fn delete_markers_in(conn: &Connection, recording_id: i64) -> Result<(), DbError> {
     conn.execute(
         "DELETE FROM markers WHERE recording_id = ?1",

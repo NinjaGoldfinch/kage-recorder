@@ -486,21 +486,48 @@ first poll:
   rather than a running clock.
 
 `0 − 0 = 0` claims the video and the game start together, which puts every
-marker one whole loading screen early. So `AlignmentTracker` waits for
-`gameTime` to **advance**, proving it is a clock and not the frozen 0,
-before measuring anything, and then re-measures on **every** advancing poll.
-Re-measuring also absorbs drift a single offset cannot: a game pause freezes
-the clock while the video keeps rolling, and dropped encoder frames skew a
-fixed offset over a long game.
+marker one whole loading screen early. A rise in `gameTime` is not enough
+either: `gameTime` likely ticks once while the game loads (0, about 0.1, then
+frozen), and a start measured at that tick is under a second into the video.
+That is the likely cause of recordings with a long loading screen and nothing
+cut; it is read from the code and was seen in no log.
+
+So there are two things. `AlignmentTracker` re-measures on **every** advancing
+poll, which absorbs drift a single offset cannot: a game pause freezes the
+clock while the video keeps rolling, and dropped encoder frames skew a fixed
+offset over a long game. And the **game's start** is measured separately, by
+one rule (`game_start.rs`):
+
+- three readings in a row, whose offsets (video time − game time) lie within
+  1 s of each other;
+- and whose game clock advances at about real speed from each to the next,
+  checked step by step: game time over video time between **0.5 and 1.5**;
+- the start is the **median** of the three offsets, so rows placed through it
+  measure back to the same value.
+
+No such run is **not measured**, which is not zero: the trim cuts neither end,
+no gold curve is written, `recordingOffsetMs` is `null` and the player starts
+at 0. The finalize logs the start, or why it was not measured, at info.
+
+The rule's limits:
+
+- The speed bounds are proposed and not measured.
+- Two real-speed steps while the game loads, followed by a freeze, would still
+  be taken for the start. It is not known to happen.
+- A pause before the first three running polls (only a custom game can be
+  paused) moves what was seen before it by the length of the pause.
 
 ```mermaid
 flowchart TB
-    P["poll: (gameTime, elapsed)"] --> Q{"gameTime ><br/>previous gameTime?"}
+    P["poll: (gameTime, elapsed)"] --> R{"start not yet proven, and<br/>the last three polls are<br/>a running clock?"}
+    R -->|"yes"| M["start = median of the three offsets"]
+    P --> Q{"gameTime ><br/>previous gameTime?"}
     Q -->|"no: loading screen,<br/>or paused"| H["hold the last alignment<br/><small>None if there isn't one yet</small>"]
-    Q -->|"yes: the clock is running"| N["alignment = elapsed − gameTime<br/><small>remembered as 'first' if it is</small>"]
+    Q -->|"yes"| N["alignment = elapsed − gameTime<br/><small>proven if there is a start</small>"]
     H --> S["stamp markers/samples from<br/>this poll with that alignment"]
     N --> S
-    S --> F["finalize: video_time = game_time + alignment<br/><small>alignment ?? first proven ?? 0</small>"]
+    M --> F
+    S --> F["finalize: video_time = game_time + alignment<br/><small>with a start: a proven stamp, else the start<br/>without: the stamp, else the first advance, else 0</small>"]
 ```
 
 The **match summary** rides the same path for the same reason, and needs no
@@ -513,24 +540,22 @@ leaves a row that knows which game it was.
 
 **Markers and samples are stored with `game_time_s` and mapped twice.** Each
 is written once as its poll produces it, against the alignment known then, and
-once at finalize against the one the whole game proved. A marker seen
-before the clock ever moved has no alignment yet; it is still collected (and
-still fed to `MarkerTracker`, so its event ID is deduped) and resolved against
-the first alignment the recording ever proved. If the clock never moved at all,
-meaning the game ended during loading, the fallback is a 1:1 mapping. Nothing
-is dropped.
+once at finalize. Once a start is proven, everything seen before the proof,
+the tick's own sample included, is resolved against the start; everything after
+keeps the alignment of its own poll. If no start is ever proven, each keeps its
+own poll's alignment, one seen before the clock moved takes the first
+advance's, and if the clock never moved at all the fallback is a 1:1 mapping.
+Such a marker is still collected (and still fed to `MarkerTracker`, so its
+event ID is deduped). Nothing is dropped.
 
 Twice, because a marker is written to the database as soon as the poll that
 found it returns, against whatever alignment is known then, and rewritten at
-finalize against the alignment the whole game proved (#150). The first write
-is what survives a killed daemon; the second is what makes the position right.
+finalize (#150). The first write is what survives a killed daemon; the second
+is what makes the position right. A recovered recording keeps the live
+positions, and its log line gives the start its samples measure.
 
-The rewrite is cheap because of what `fallback()` returns. It is the **first**
-alignment the recording proved, not a running average, so once the clock has
-been seen to advance every subsequent marker resolves to the same value at
-both writes. Only the ones captured during the loading screen actually move,
-which is why the finalize deletes and re-inserts rather than trying to work
-out which rows changed.
+The finalize deletes and re-inserts rather than trying to work out which rows
+changed: only those seen before the proof move.
 
 A reconnect's first poll reports a clock already at, say, 600, which is
 indistinguishable from a frozen one until it ticks. That costs one poll of
@@ -901,9 +926,9 @@ per-participant `totalGold` per frame, and lands as its own sparser rows in
 `samples`, one a minute against one a second, with every other metric NULL.
 
 The frames carry a game clock, so they go through the same game-time →
-video-time alignment the 1 Hz samples did, recovered from an existing sample
-row. A recording with no samples gets no gold: there is no alignment to place
-frames through.
+video-time alignment the 1 Hz samples did: the game's start, measured from the
+stored live samples. A recording whose start was not measured (no samples, or
+no running clock) gets no gold: there is no alignment to place frames through.
 
 A frame from before the recording started is outside the video, but it is not
 thrown away (#292). Capture starts when Live Client Data first answers, a
@@ -1030,7 +1055,7 @@ it says and records each result as it lands.
 | Step | Where it runs | Written as |
 |---|---|---|
 | Remux | Inside the recorder's stop (Windows) and inside startup recovery, **before the row exists** | `done` or `failed` by the finalize or by recovery, `not_needed` for a backend with no file to remux. **Never pending**: it is recorded where it runs |
-| Trim | `trim::trim_recording`, after the row is stored | `pending` when the recording has samples (they say where the game began), otherwise `not_needed`. A cut is `done`, nothing worth cutting is `not_needed`, an error is `failed` |
+| Trim | `trim::trim_recording`, after the row is stored | `pending` when the recording has samples (they say where the game began), otherwise `not_needed`. A cut is `done`, nothing worth cutting is `not_needed`, as is a recording whose start was not measured (neither end is cut), an error is `failed` |
 | Summary | `match_summary::patch`, with the request the finalize handed over | `pending` when the game has an id, otherwise `not_needed`. Complete is `done`, anything else is `failed` |
 
 The `Run(Remux)` arm exists so `next` is total, and a row set to pending by

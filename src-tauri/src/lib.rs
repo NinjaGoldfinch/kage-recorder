@@ -21,6 +21,7 @@ mod derive;
 #[cfg(feature = "devtools")]
 mod dev;
 mod fixtures;
+mod game_start;
 // `pub` for the same reason as `daemon`: `main.rs` reads the mode.
 pub mod launch;
 /// The own backend's capture worker, for `main.rs`'s `--capture-worker`

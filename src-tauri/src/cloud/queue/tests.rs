@@ -1471,6 +1471,12 @@ async fn review_data_is_sent_once_after_done() {
                 }],
             )
             .unwrap();
+        let run = [12.0, 13.0, 14.0].map(|game_time_s| crate::db::NewSample {
+            game_time_s,
+            video_time_s: game_time_s + 8.25,
+            ..Default::default()
+        });
+        env.db.insert_samples(env.id, &run).unwrap();
         env.uploaded().await;
         until(|| !env.reviews().is_empty()).await;
         env.settled();

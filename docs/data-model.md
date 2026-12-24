@@ -250,7 +250,7 @@ erDiagram
         TEXT    champion "nullable"
         TEXT    matchup "nullable"
         TEXT    result "win or loss, nullable"
-        INTEGER recording_offset_ms "game clock at the first frame; filled on open, NULL if nothing clocked"
+        INTEGER recording_offset_ms "game clock at the first frame; filled on open, NULL if the start was not measured"
     }
     blocks {
         INTEGER id PK
@@ -511,7 +511,7 @@ So a finalize records:
 | `game_id`, `queue_id`, `is_custom` | Whether the client ever told us which game this was. `game_id: null` *is* the reason `queue` is NULL |
 | `polls`, `first_game_time_s`, `last_game_time_s` | How much of the game the poller actually saw. Fewer `polls` than `samples` means the clock was frozen; far fewer than the duration means it was failing |
 | `ever_matched` | Whether we were ever found in `allPlayers`. `false` is the entire explanation for a NULL champion, a NULL KDA and an empty advantage curve |
-| `alignment_offset_s` | The offset markers were mapped through, or `null` if the clock never advanced. A marker that seeks to the wrong moment is this number being wrong |
+| `alignment_offset_s` | The offset in force at the clock's last advance, or `null` if it never advanced. Not the measured start: a single tick while loading gives one. A marker that seeks to the wrong moment may be this number being wrong |
 | `backend` | Which capture backend was live: on Windows possibly `FailedRecorder` carrying its init error |
 | `markers`, `samples` | What the finalize wrote, in the same transaction as the row. A later difference from the tables is something written afterwards, such as the gold series |
 | `capture_problems` | What the recording lost to a capture failure (#10): a list of tagged `CaptureProblem`s (`sourceFailed`, `sourceEnded`, `endedEarly`), each with the failing call's own message and HRESULT, and, when the backend recognised it (#296), an `explained` object: the plain words, fix and whether a report is wanted that the UI and the notification say instead. **Left out when empty**, so a clean recording's JSON is what it was before, and a row from before it reads as empty. A source the preset names that simply was not there (Discord not running) is not in it |
@@ -741,8 +741,8 @@ The one gold row that is not a frame is the first: when the recording started
 between two frames, as it always does by a fraction of a second, a row at
 `video_time_s = 0` is interpolated between them so the curve reaches the left
 edge (#292; see `docs/recording-pipeline.md`). Its `video_time_s - game_time_s`
-is the alignment offset exactly, since `sample_alignment_offset` reads the
-earliest row and a rerun must recover the same one.
+is the alignment offset exactly. `sample_alignment_offset` leaves gold-only
+rows out, so a rerun measures the same start whatever was placed here.
 
 Every diff is stored **pre-signed from the recording player's point of
 view**, with `our_team` alongside, so the sign convention is auditable in the
