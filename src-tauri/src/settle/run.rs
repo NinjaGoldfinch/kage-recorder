@@ -227,15 +227,12 @@ impl Settler {
         match &result {
             Ok(Trimmed::Cut(report)) => {
                 // `head_removed_s` is a *measured* difference rather than a
-                // decision, so a recording that began at or after the game
-                // reports a few hundredths of a second instead of a clean
-                // zero. Nothing was cut from the front in that case, and
-                // `-0.0s loading screen` reads as a fault in a log that is
-                // scanned for faults, so the two cases are said differently
-                // (trim.rs's header has the reasoning).
+                // decision, so a cut of the tail alone reports a few
+                // hundredths of a second instead of a clean zero. Whether a
+                // front cut was asked for is what says there was one.
                 let head = trim::loading_screen_words(
                     report.game_starts_at_s,
-                    (report.head_removed_s > 0.05).then_some(report.head_removed_s),
+                    (report.requested_s > 0.0).then_some(report.head_removed_s),
                 );
                 info!(
                     "trim",

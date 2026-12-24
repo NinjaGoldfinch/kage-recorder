@@ -59,6 +59,16 @@ fn the_offset_is_worked_out_from_the_rows_sent() {
         document(&[marker(1, 1.0, 3.0, "{}")], &run, None).recording_offset_ms,
         Some(-8_250)
     );
+    // Gold-only rows were placed through an earlier offset, so a run of them
+    // before the samples does not decide it either.
+    let gold = [1.0, 2.0, 3.0].map(|t| SampleRow {
+        gold_diff: Some(100.0),
+        kill_diff: None,
+        cs_diff: None,
+        ..sample(t, t + 0.9)
+    });
+    let rows: Vec<SampleRow> = gold.into_iter().chain(run).collect();
+    assert_eq!(document(&[], &rows, None).recording_offset_ms, Some(-8_250));
     assert_eq!(document(&[], &[], None).recording_offset_ms, None);
     // No row with two finite clocks.
     let nan = document(

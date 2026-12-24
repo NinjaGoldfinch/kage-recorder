@@ -1122,8 +1122,7 @@ mod tests {
         assert_eq!(got[0].video_time_s, 0.0);
         assert_eq!(got[0].game_time_s, 0.393);
         assert!((got[0].gold_diff - 132.0 * 0.393 / 60.0).abs() < 1e-9);
-        // The alignment survives: a rerun recovers the same offset from
-        // the earliest sample.
+        // The point at the left edge sits on the same alignment as the rest.
         assert_eq!(got[0].video_time_s - got[0].game_time_s, offset);
         assert_eq!(got[1], placed(60.0, 60.0 + offset, 132.0));
         assert_eq!(got[2], placed(120.0, 120.0 + offset, 400.0));

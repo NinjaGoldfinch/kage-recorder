@@ -46,8 +46,9 @@
 //!   [`Handle::policy_changed`] says it was stored). The probe is read on every
 //!   pass, [`Handle::network_changed`] makes a pass, and while any upload is
 //!   live it is read again every [`Timing::metered_every`];
-//! - the recordings whose review data is due, and the time before which the
-//!   server asked for none to be sent (a `429` with `retryAfter`);
+//! - the recordings whose review data is due, the backoff of each owed re-send,
+//!   and the time before which the server asked for none to be sent (a `429`
+//!   with `retryAfter`);
 //! - the sync's schedule (asked for, due at, not before), and the plan and
 //!   usage the last complete listing read.
 //!
@@ -61,11 +62,17 @@
 //! [`Handle::review_changed`]. A change while that recording's own send is in
 //! flight keeps it due, because the body in flight was built before it.
 //!
-//! **Due recordings live in memory only.** A restart forgets them, and a send
-//! that fails is dropped. A sync makes a recording due when its VOD's
+//! **Those due recordings live in memory only.** A restart forgets them, and a
+//! send that fails is dropped. A sync makes a recording due when its VOD's
 //! `review` is `null`, which is how a send that was lost is made good. A hold
 //! (unlinked, address changed, too old, a game) keeps the recording due; a
 //! `429` with a wait keeps it too.
+//!
+//! **An owed re-send is stored** (`cloud_uploads.review_owed_for`, written by
+//! `db::start_repair`) and read from the rows on every pass ([`review::owed`]).
+//! A delivery, a `404`, a `400` or a document too large to send clears it.
+//! Anything else keeps it: a failure is tried again on the skin's schedule,
+//! and a hold or a wait holds it.
 //!
 //! ## The skin
 //!
@@ -301,6 +308,8 @@ enum Msg {
     /// A recording was pinned.
     Pinned(i64),
     ReviewChanged(Vec<i64>),
+    /// A re-send of review data was written to the library: make a pass.
+    ReviewOwed,
     /// The stored policy changed: read the cap and the metered choice again.
     PolicyChanged,
     /// Windows says the network changed.
@@ -380,6 +389,13 @@ impl Handle {
         }
     }
 
+    /// Makes a pass, which sends what the rows say is owed
+    /// (`cloud_uploads.review_owed_for`) and any skin that is due. The ids are
+    /// not passed: a pass may already have sent one.
+    pub fn review_owed(&self) {
+        let _ = self.tx.send(Msg::ReviewOwed);
+    }
+
     /// The upload policy was stored: the speed limit and the metered choice
     /// apply from now (a part in flight finishes at the old limit).
     pub fn policy_changed(&self) {
@@ -429,6 +445,8 @@ struct Run {
 
 struct ReviewRun {
     id: i64,
+    /// The `vodId` the row owed a re-send for when the call was started.
+    owed: Option<String>,
     future: ReviewFuture,
 }
 
@@ -439,8 +457,9 @@ struct SkinRun {
     future: SkinFuture,
 }
 
-/// How a skin call for one `vodId` is backing off. Memory only.
-struct SkinRetry {
+/// How a skin call, or an owed review send, for one `vodId` is backing off.
+/// Memory only.
+struct Retry {
     vod_id: String,
     failures: u32,
     /// Not tried again before this time (unix milliseconds).
@@ -527,6 +546,7 @@ pub fn spawn(
         review: None,
         review_stop_at: None,
         review_not_before: None,
+        review_retry: HashMap::new(),
         review_became_due: false,
         skin: None,
         skin_stop_at: None,
@@ -602,6 +622,8 @@ struct Queue {
     review_stop_at: Option<Instant>,
     /// No review data is sent before this time (unix milliseconds).
     review_not_before: Option<i64>,
+    /// The backoff of each owed review send that did not settle.
+    review_retry: HashMap<i64, Retry>,
     /// An id became due during this pass, so the plan is stale.
     review_became_due: bool,
     /// The skin call in flight. Its own slot: it neither takes nor waits for
@@ -612,7 +634,7 @@ struct Queue {
     /// No skin is sent before this time (unix milliseconds).
     skin_not_before: Option<i64>,
     /// The backoff of each recording whose skin call did not settle.
-    skin_retry: HashMap<i64, SkinRetry>,
+    skin_retry: HashMap<i64, Retry>,
     /// The listing in flight. It only reads; a game or an account change
     /// drops it.
     sync: Option<SyncFuture>,
@@ -635,6 +657,23 @@ struct Queue {
     published_key: Option<AccountKey>,
 }
 
+/// Records a send for `vod_id` that did not settle: one more step on
+/// [`plan::retry_at`]'s schedule, and at least the step after `from`.
+fn back_off(retries: &mut HashMap<i64, Retry>, id: i64, vod_id: &str, from: u32, now: i64) {
+    let failures = match retries.get(&id) {
+        Some(r) if r.vod_id == vod_id => r.failures.max(from).saturating_add(1),
+        _ => from.max(1),
+    };
+    retries.insert(
+        id,
+        Retry {
+            vod_id: vod_id.to_string(),
+            failures,
+            not_before: plan::retry_at(now, failures, None),
+        },
+    );
+}
+
 fn every_ms(timing: Timing) -> i64 {
     i64::try_from(timing.sync_every.as_millis()).unwrap_or(i64::MAX)
 }
@@ -650,13 +689,13 @@ async fn next_sync(sync: &mut Option<SyncFuture>) -> Fetched {
     }
 }
 
-async fn next_review(review: &mut Option<ReviewRun>) -> (i64, Sent) {
+async fn next_review(review: &mut Option<ReviewRun>) -> (i64, Option<String>, Sent) {
     match review {
         Some(r) => {
             let sent = r.future.as_mut().await;
-            let id = r.id;
+            let (id, owed) = (r.id, r.owed.take());
             *review = None;
-            (id, sent)
+            (id, owed, sent)
         }
         None => std::future::pending().await,
     }
@@ -718,9 +757,9 @@ impl Queue {
                     self.stop_at = None;
                     self.run_ended(id, outcome);
                 }
-                (id, sent) = next_review(&mut self.review) => {
+                (id, owed, sent) = next_review(&mut self.review) => {
                     self.review_stop_at = None;
-                    self.review_ended(id, sent);
+                    self.review_ended(id, owed, sent);
                 }
                 () = at(self.review_stop_at) => {
                     self.review_stop_at = None;
@@ -839,6 +878,7 @@ impl Queue {
                 self.auto(id, auto::Trigger::Pinned);
                 self.pass();
             }
+            Msg::ReviewOwed => self.pass(),
             Msg::ReviewChanged(ids) => {
                 self.review_changed(&ids);
                 self.pass();
@@ -1126,11 +1166,28 @@ impl Queue {
             .filter(|r| r.upload.state == UploadState::Done && owner_of_row(r) == Owner::Mine)
             .map(|r| r.upload.recording_id)
             .collect();
-        let reviews_now: Vec<i64> = self
+        // Owed re-sends come from the rows, after the ones due in memory;
+        // only their backoff is remembered.
+        let owed = review::owed(&rows);
+        self.review_retry
+            .retain(|id, r| owed.iter().any(|(i, v)| i == id && *v == r.vod_id));
+        let mut ids: Vec<i64> = self
             .reviews_due
             .iter()
             .copied()
             .filter(|id| mine.contains(id))
+            .collect();
+        for (id, _) in &owed {
+            if mine.contains(id) && !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        let reviews_now: Vec<plan::Due> = ids
+            .into_iter()
+            .map(|id| plan::Due {
+                recording_id: id,
+                not_before_ms: self.review_retry.get(&id).map(|r| r.not_before),
+            })
             .collect();
         if let Some(run) = &self.review
             && !rows.iter().any(|r| r.upload.recording_id == run.id)
@@ -1156,9 +1213,9 @@ impl Queue {
             self.skin = None;
             self.skin_stop_at = None;
         }
-        let skins_due: Vec<plan::SkinDue> = skin_due
+        let skins_due: Vec<plan::Due> = skin_due
             .iter()
-            .map(|(id, _)| plan::SkinDue {
+            .map(|(id, _)| plan::Due {
                 recording_id: *id,
                 not_before_ms: self.skin_retry.get(id).map(|r| r.not_before),
             })
@@ -1323,7 +1380,12 @@ impl Queue {
                 }
                 Action::SendReview(id) => {
                     self.reviews_due.retain(|due| *due != id);
-                    self.start_review(id);
+                    // However it became due, a row that owes is paid by this
+                    // send.
+                    let owed = review::owed(rows)
+                        .into_iter()
+                        .find_map(|(i, vod_id)| (i == id).then_some(vod_id));
+                    self.start_review(id, owed);
                 }
                 Action::StopReview(_) => wants_review_stop = true,
                 Action::SendSkin(id) => {
@@ -1521,7 +1583,7 @@ impl Queue {
         }
     }
 
-    fn start_review(&mut self, id: i64) {
+    fn start_review(&mut self, id: i64, owed: Option<String>) {
         if self.review.is_some() {
             warn!(
                 "cloud",
@@ -1551,15 +1613,28 @@ impl Queue {
         };
         self.review = Some(ReviewRun {
             id,
+            owed,
             future: Box::pin(future),
         });
     }
 
     /// A hold keeps the recording due; a failure drops it, and so does
     /// everything that was answered.
-    fn review_ended(&mut self, id: i64, sent: Sent) {
+    ///
+    /// `owed` is the `vodId` the row owed a re-send for. A delivery, a `404`,
+    /// a `400` and a document too large to ever be sent pay it; anything else
+    /// keeps it, and a failure backs off as the skin's does.
+    fn review_ended(&mut self, id: i64, owed: Option<String>, sent: Sent) {
+        if let Some(vod_id) = owed {
+            self.settle_owed(id, &vod_id, &sent);
+        }
         match sent {
-            Sent::Delivered | Sent::TooLarge | Sent::Skipped | Sent::Failed(_) => {}
+            Sent::Delivered
+            | Sent::TooLarge
+            | Sent::Skipped
+            | Sent::Gone
+            | Sent::Refused(_)
+            | Sent::Failed(_) => {}
             Sent::Unlinked => self.push_due_front(id),
             Sent::AddressChanged => {
                 self.hold = Some(Hold::AddressChanged);
@@ -1581,6 +1656,34 @@ impl Queue {
             }
         }
         self.pass();
+    }
+
+    /// What an owed send's answer does to the debt and its backoff.
+    fn settle_owed(&mut self, id: i64, vod_id: &str, sent: &Sent) {
+        let now = (self.now)();
+        match sent {
+            Sent::Delivered | Sent::TooLarge | Sent::Gone | Sent::Refused(_) => {
+                if matches!(sent, Sent::Gone | Sent::Refused(_)) {
+                    warn!(
+                        "cloud",
+                        "review data of recording {id} for VOD {vod_id} was refused ({sent:?}); not sent again for it"
+                    );
+                }
+                if let Err(e) = self.db.upload_clear_review_owed(id, vod_id) {
+                    warn!(
+                        "cloud",
+                        "review data of recording {id}: could not remember that it was settled: {e}"
+                    );
+                }
+                // The first step of the schedule: should the debt still be
+                // there, it is not sent at once in a loop.
+                self.review_retry.remove(&id);
+                back_off(&mut self.review_retry, id, vod_id, 1, now);
+            }
+            Sent::Failed(_) | Sent::Skipped => back_off(&mut self.review_retry, id, vod_id, 0, now),
+            // The holds and the server's wait are all that keep these.
+            Sent::Unlinked | Sent::AddressChanged | Sent::ClientTooOld | Sent::RateLimited(_) => {}
+        }
     }
 
     fn start_skin(&mut self, id: i64, vod_id: String) {
@@ -1624,26 +1727,14 @@ impl Queue {
     /// in a loop. `Skipped` backs off the same way, for the same reason.
     fn skin_ended(&mut self, id: i64, vod_id: String, sent: skin::Sent) {
         let now = (self.now)();
-        let back_off = |this: &mut Self, from: u32| {
-            let failures = match this.skin_retry.get(&id) {
-                Some(r) if r.vod_id == vod_id => r.failures.max(from).saturating_add(1),
-                _ => from.max(1),
-            };
-            this.skin_retry.insert(
-                id,
-                SkinRetry {
-                    vod_id: vod_id.clone(),
-                    failures,
-                    not_before: plan::retry_at(now, failures, None),
-                },
-            );
-        };
         match sent {
             skin::Sent::Delivered | skin::Sent::Gone | skin::Sent::Refused(_) => {
                 self.skin_retry.remove(&id);
-                back_off(self, 1);
+                back_off(&mut self.skin_retry, id, &vod_id, 1, now);
             }
-            skin::Sent::Retry(_) | skin::Sent::Skipped => back_off(self, 0),
+            skin::Sent::Retry(_) | skin::Sent::Skipped => {
+                back_off(&mut self.skin_retry, id, &vod_id, 0, now)
+            }
             skin::Sent::Unlinked => {}
             skin::Sent::AddressChanged => self.hold = Some(Hold::AddressChanged),
             skin::Sent::ClientTooOld => self.client_too_old = true,

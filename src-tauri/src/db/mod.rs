@@ -21,6 +21,7 @@ pub mod review;
 pub mod review_import;
 mod settings;
 mod settle_states;
+pub mod start_repair;
 #[cfg(test)]
 mod tests;
 

@@ -49,21 +49,39 @@ pub fn run_start(run: [(f64, f64); RUN_LEN]) -> Option<f64> {
     (offsets[RUN_LEN - 1] - offsets[0] <= RUN_SPREAD_S).then_some(offsets[RUN_LEN / 2])
 }
 
-/// The measured start of a recording from its rows: the first run by game
-/// time. `None` is "not measured", which is not zero.
+/// The first run among a recording's readings, by game time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Run {
+    /// The start it shows: video time minus game time.
+    pub start_s: f64,
+    /// The game time of its first reading. Readings before it are not from a
+    /// clock seen to run.
+    pub from_game_s: f64,
+}
+
+/// The first run by game time, or `None` where there is none.
 ///
 /// The rows must be live samples. A gold-only row was placed through an earlier
 /// offset and a marker's time is not a reading of the clock.
-pub fn measure(points: &[(f64, f64)]) -> Option<f64> {
+pub fn find_run(points: &[(f64, f64)]) -> Option<Run> {
     let mut points: Vec<(f64, f64)> = points
         .iter()
         .copied()
         .filter(|(game, video)| game.is_finite() && video.is_finite())
         .collect();
     points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    points
-        .windows(RUN_LEN)
-        .find_map(|w| run_start([w[0], w[1], w[2]]))
+    points.windows(RUN_LEN).find_map(|w| {
+        run_start([w[0], w[1], w[2]]).map(|start_s| Run {
+            start_s,
+            from_game_s: w[0].0,
+        })
+    })
+}
+
+/// The measured start of a recording from its live samples ([`find_run`]).
+/// `None` is "not measured", which is not zero.
+pub fn measure(points: &[(f64, f64)]) -> Option<f64> {
+    find_run(points).map(|run| run.start_s)
 }
 
 /// The measured start in words, for the log. `samples` is how many live samples
@@ -128,6 +146,8 @@ mod tests {
             db.insert_samples(id, &rows).unwrap();
 
             let measured = db.sample_alignment_offset(id).unwrap();
+            let run = find_run(&db.live_points(id).unwrap());
+            assert_eq!(run.map(|r| r.start_s), measured, "{}", case.name);
 
             match (measured, case.start) {
                 (Some(got), Some(want)) => {
@@ -136,6 +156,23 @@ mod tests {
                 (got, want) => assert_eq!(got, want, "{}", case.name),
             }
         }
+    }
+
+    #[test]
+    fn a_run_says_where_it_begins() {
+        // A tick while loading, then the running clock.
+        let points = [
+            (0.0, 0.9),
+            (0.1, 1.0),
+            (0.1, 10.0),
+            (1.0, 20.9),
+            (2.0, 21.9),
+            (3.0, 22.9),
+        ];
+        let run = find_run(&points).unwrap();
+        assert_eq!(run.from_game_s, 1.0);
+        assert!((run.start_s - 19.9).abs() < 1e-9, "{run:?}");
+        assert_eq!(find_run(&points[..3]), None);
     }
 
     #[test]

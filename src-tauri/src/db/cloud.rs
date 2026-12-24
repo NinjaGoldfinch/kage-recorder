@@ -200,6 +200,9 @@ pub struct QueueRow {
     pub skin_num: Option<i64>,
     /// The `vod_id` the skin call was settled for (`cloud_uploads.skin_sent_for`).
     pub skin_sent_for: Option<String>,
+    /// The `vod_id` a re-send of the review data is owed for
+    /// (`cloud_uploads.review_owed_for`).
+    pub review_owed_for: Option<String>,
     /// A custom game, read as `upload_auto_facts` reads one
     /// (`custom_game`). No skin is sent for it.
     pub custom: bool,
@@ -316,6 +319,21 @@ impl Db {
         let n = self.pool.write().execute(
             "UPDATE cloud_uploads SET skin_sent_for = ?2
              WHERE recording_id = ?1 AND vod_id = ?2",
+            rusqlite::params![recording_id, vod_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Pays the review re-send owed for `vod_id`. A debt for another `vodId`
+    /// is left. Answers whether a row changed.
+    pub fn upload_clear_review_owed(
+        &self,
+        recording_id: i64,
+        vod_id: &str,
+    ) -> Result<bool, DbError> {
+        let n = self.pool.write().execute(
+            "UPDATE cloud_uploads SET review_owed_for = NULL
+             WHERE recording_id = ?1 AND review_owed_for = ?2",
             rusqlite::params![recording_id, vod_id],
         )?;
         Ok(n > 0)
@@ -545,7 +563,8 @@ impl Db {
                     u.next_attempt_at, u.last_error, u.reason, u.queued_at,
                     r.finished_at IS NOT NULL, r.remux_state, r.trim_state, r.summary_state,
                     u.done_at, u.visibility, r.skin_num, u.skin_sent_for, r.queue,
-                    r.diagnostics_json, u.account_api_base, u.account_user_id
+                    r.diagnostics_json, u.account_api_base, u.account_user_id,
+                    u.review_owed_for
              FROM cloud_uploads u JOIN recordings r ON r.id = u.recording_id
              ORDER BY u.queued_at, u.recording_id",
         )?;
@@ -591,6 +610,7 @@ impl Db {
                 },
                 skin_num: r.get(20)?,
                 skin_sent_for: r.get(21)?,
+                review_owed_for: r.get(26)?,
                 custom: custom_game(r.get(22)?, r.get::<_, Option<String>>(23)?.as_deref()),
             })
         })?;
@@ -1402,6 +1422,7 @@ mod tests {
                 col("skin_sent_for", "TEXT", 0, None, 0),
                 col("account_api_base", "TEXT", 0, None, 0),
                 col("account_user_id", "TEXT", 0, None, 0),
+                col("review_owed_for", "TEXT", 0, None, 0),
             ]
         );
         assert_eq!(
@@ -2052,12 +2073,15 @@ mod tests {
         db.recording_client_vod_id(id).unwrap()
     }
 
+    /// The schema version just before the account migration.
+    const BEFORE_THE_ACCOUNT: usize = 25;
+
     #[test]
     fn the_account_migration_copies_every_rows_id_to_its_recording() {
         let mut conn = Connection::open_in_memory().unwrap();
         MIGRATIONS
             .0
-            .to_version(&mut conn, (MIGRATIONS.1 - 1) as usize)
+            .to_version(&mut conn, BEFORE_THE_ACCOUNT)
             .unwrap();
         conn.execute_batch(
             "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 2), ('b.mp4', 3, 4);

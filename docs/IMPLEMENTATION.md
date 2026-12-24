@@ -1067,34 +1067,34 @@ pass), `src-tauri/src/db/markers_samples.rs`, `src-tauri/src/db/review.rs`
 `src-tauri/src/cloud/review.rs`, `docs/cloud.md`, `docs/data-model.md`. After:
 R3-07. Checked by: the gate, then the owner's PC.
 
-- [ ] Once, at the daemon's first start with this version, off the start-up path,
+- [x] Once, at the daemon's first start with this version, off the start-up path,
       each finished recording's start is measured with R3-07's function. Where
       it is measured, the samples and markers from before the run, and the
       gold-only rows, that sit more than 1 s from it are moved to it, never below
       0. Nothing else moves. No measured start means no change.
-- [ ] Rows are updated in place, because a note refers to a marker by id. The
+- [x] Rows are updated in place, because a note refers to a marker by id. The
       measuring and the writes are one transaction for each recording, so a trim
       cannot land between them. A stored `games.recording_offset_ms` of a repaired
       recording is written again; an empty one stays empty.
-- [ ] A second start changes nothing and does not read every sample again. The
+- [x] A second start changes nothing and does not read every sample again. The
       plan proposes how that is remembered.
-- [ ] Each repaired recording whose upload is `done` owes one
+- [x] Each repaired recording whose upload is `done` owes one
       `PUT /v1/vods/{id}/review`, stored in an appended migration and written in
       the repair's own transaction. It is cleared when the send is delivered, by a
       `404`, or by a `400`. A restart, a lost connection, a `5xx`, a `429` and an
       unlinked or different account keep it owed. The plan proposes the retry,
       which reuses the skin's schedule if it can. The queue's rules hold: never
       during a game, nor while paused.
-- [ ] The video is not touched: no trim is owed again, and nothing is uploaded
+- [x] The video is not touched: no trim is owed again, and nothing is uploaded
       again. A recording never linked makes no call.
-- [ ] The log has one line for each repaired recording with the old and the new
+- [x] The log has one line for each repaired recording with the old and the new
       start, and one with the total.
-- [ ] Tests prove: recording 68's shape is repaired and a right one is untouched,
+- [x] Tests prove: recording 68's shape is repaired and a right one is untouched,
       trimmed and reconnect recordings included; a note keeps its marker; the send
       survives a restart and a failed call and happens once; another account's row
       sends nothing.
-- [ ] `docs/cloud.md` and `docs/data-model.md` say so.
-- [ ] The pull request lists what the owner should try: the log lines at the first
+- [x] `docs/cloud.md` and `docs/data-model.md` say so.
+- [x] The pull request lists what the owner should try: the log lines at the first
       start, then recordings 68, 20, 21, 40, 41 and 46 on kagerec.gg.
 
 ---

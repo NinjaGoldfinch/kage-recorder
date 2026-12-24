@@ -13,7 +13,9 @@
 //!
 //! The review data sent after an upload is `done` is planned here too, in a
 //! slot of its own: [`Action::SendReview`] and [`Action::StopReview`]. Which
-//! recordings are due is the queue's, held in memory; a restart forgets them.
+//! recordings are due is the queue's: held in memory, so a restart forgets
+//! them, except a re-send the library says is owed, which has a backoff of its
+//! own.
 //!
 //! The champion skin sent for a VOD's cover has a slot of its own as well:
 //! [`Action::SendSkin`] and [`Action::StopSkin`], under the same blockers. Which
@@ -110,7 +112,7 @@ pub struct Inputs<'a> {
     pub in_flight: Option<i64>,
     pub now_ms: i64,
     /// Recordings whose review data is to be sent, first to go first.
-    pub reviews_due: &'a [i64],
+    pub reviews_due: &'a [Due],
     /// The recording whose review data is being sent right now. Its own slot:
     /// it neither takes nor waits for the upload slot.
     pub review_in_flight: Option<i64>,
@@ -118,7 +120,7 @@ pub struct Inputs<'a> {
     /// milliseconds.
     pub review_not_before_ms: Option<i64>,
     /// Recordings whose skin is to be sent, first to go first.
-    pub skins_due: &'a [SkinDue],
+    pub skins_due: &'a [Due],
     /// The recording whose skin is being sent right now. Its own slot, like
     /// the review's.
     pub skin_in_flight: Option<i64>,
@@ -127,9 +129,10 @@ pub struct Inputs<'a> {
     pub skin_not_before_ms: Option<i64>,
 }
 
-/// A recording whose skin is due, with the end of its own backoff.
+/// A recording whose review data or skin is due, with the end of its own
+/// backoff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SkinDue {
+pub struct Due {
     pub recording_id: i64,
     /// A failed call is not tried again before this time, in milliseconds.
     pub not_before_ms: Option<i64>,
@@ -422,14 +425,15 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
         if blocker.is_some() {
             out.push(Action::StopReview(id));
         }
-    } else if blocker.is_none()
-        && let Some(&id) = inputs.reviews_due.first()
-    {
-        match inputs.review_not_before_ms {
-            Some(until) if until > inputs.now_ms => {
-                wake = Some(wake.map_or(until, |w| w.min(until)))
-            }
-            _ => out.push(Action::SendReview(id)),
+    } else if blocker.is_none() {
+        match first_ready(
+            inputs.reviews_due,
+            inputs.review_not_before_ms,
+            inputs.now_ms,
+        ) {
+            Some(Ok(id)) => out.push(Action::SendReview(id)),
+            Some(Err(until)) => wake = Some(wake.map_or(until, |w| w.min(until))),
+            None => {}
         }
     }
     if let Some(id) = inputs.skin_in_flight {
@@ -437,23 +441,24 @@ pub fn next(inputs: &Inputs) -> Vec<Action> {
             out.push(Action::StopSkin(id));
         }
     } else if blocker.is_none() {
-        let ready_at = |d: &SkinDue| {
-            d.not_before_ms
-                .unwrap_or(0)
-                .max(inputs.skin_not_before_ms.unwrap_or(0))
-        };
-        if let Some(d) = inputs
-            .skins_due
-            .iter()
-            .find(|d| ready_at(d) <= inputs.now_ms)
-        {
-            out.push(Action::SendSkin(d.recording_id));
-        } else if let Some(until) = inputs.skins_due.iter().map(ready_at).min() {
-            wake = Some(wake.map_or(until, |w| w.min(until)));
+        match first_ready(inputs.skins_due, inputs.skin_not_before_ms, inputs.now_ms) {
+            Some(Ok(id)) => out.push(Action::SendSkin(id)),
+            Some(Err(until)) => wake = Some(wake.map_or(until, |w| w.min(until))),
+            None => {}
         }
     }
     out.extend(wake.map(Action::WakeAt));
     out
+}
+
+/// The first of `due` that may be sent now, else the earliest time one may.
+/// `not_before_ms` is the server's wait, which holds all of them.
+fn first_ready(due: &[Due], not_before_ms: Option<i64>, now_ms: i64) -> Option<Result<i64, i64>> {
+    let ready_at = |d: &Due| d.not_before_ms.unwrap_or(0).max(not_before_ms.unwrap_or(0));
+    match due.iter().find(|d| ready_at(d) <= now_ms) {
+        Some(d) => Some(Ok(d.recording_id)),
+        None => due.iter().map(ready_at).min().map(Err),
+    }
 }
 
 #[cfg(test)]
@@ -479,9 +484,11 @@ mod tests {
         free_disk_bytes: u64,
         in_flight: Option<i64>,
         reviews_due: Vec<i64>,
+        /// `(recording id, not before)` of the reviews with a backoff.
+        review_backoff: Vec<(i64, i64)>,
         review_in_flight: Option<i64>,
         review_not_before_ms: Option<i64>,
-        skins_due: Vec<SkinDue>,
+        skins_due: Vec<Due>,
         skin_in_flight: Option<i64>,
         skin_not_before_ms: Option<i64>,
     }
@@ -501,6 +508,7 @@ mod tests {
                 free_disk_bytes: 1_000,
                 in_flight: None,
                 reviews_due: Vec::new(),
+                review_backoff: Vec::new(),
                 review_in_flight: None,
                 review_not_before_ms: None,
                 skins_due: Vec::new(),
@@ -512,6 +520,18 @@ mod tests {
 
     impl World {
         fn plan(&self) -> Vec<Action> {
+            let reviews_due: Vec<Due> = self
+                .reviews_due
+                .iter()
+                .map(|&recording_id| Due {
+                    recording_id,
+                    not_before_ms: self
+                        .review_backoff
+                        .iter()
+                        .find(|(id, _)| *id == recording_id)
+                        .map(|&(_, until)| until),
+                })
+                .collect();
             next(&Inputs {
                 rows: &self.rows,
                 phase: self.phase.as_ref(),
@@ -522,7 +542,7 @@ mod tests {
                 free_disk_bytes: self.free_disk_bytes,
                 in_flight: self.in_flight,
                 now_ms: NOW,
-                reviews_due: &self.reviews_due,
+                reviews_due: &reviews_due,
                 review_in_flight: self.review_in_flight,
                 review_not_before_ms: self.review_not_before_ms,
                 skins_due: &self.skins_due,
@@ -548,6 +568,24 @@ mod tests {
             copy_bytes: None,
             answer: None,
         }
+    }
+
+    #[test]
+    fn a_review_backing_off_does_not_hold_back_a_ready_one() {
+        let mut world = World {
+            reviews_due: vec![7, 8],
+            review_backoff: vec![(7, NOW + 500)],
+            ..World::default()
+        };
+        assert_eq!(world.plan(), vec![Action::SendReview(8)]);
+
+        world.review_backoff = vec![(7, NOW + 500), (8, NOW + 300)];
+        assert_eq!(world.plan(), vec![Action::WakeAt(NOW + 300)]);
+
+        // The server's wait holds all of them.
+        world.review_backoff = vec![(7, NOW + 500)];
+        world.review_not_before_ms = Some(NOW + 900);
+        assert_eq!(world.plan(), vec![Action::WakeAt(NOW + 900)]);
     }
 
     fn with_state(id: i64, state: UploadState) -> Row {
@@ -1557,7 +1595,7 @@ mod tests {
         World {
             skins_due: due
                 .iter()
-                .map(|&(recording_id, not_before_ms)| SkinDue {
+                .map(|&(recording_id, not_before_ms)| Due {
                     recording_id,
                     not_before_ms,
                 })
