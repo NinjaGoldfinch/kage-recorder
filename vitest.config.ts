@@ -49,7 +49,8 @@ export default defineConfig({
     // jsdom lacks `ResizeObserver`, `<video>` playback and `<dialog>`; the
     // file shims what the app needs at import or render time.
     setupFiles: ["src/test-setup.ts"],
-    include: ["src/**/*.test.ts"],
+    // `scripts/` holds rules that CI runs as plain Node, with no packages.
+    include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"],
     // **`src/dev/**` is no longer excluded.** It was, because plan §9 (Q6) had
     // the portal staying on the vanilla stack, so its code was out of scope
     // rather than untested by accident. #72 reversed that: the portal is being

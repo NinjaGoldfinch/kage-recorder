@@ -28,7 +28,8 @@ use crate::state_machine::GameState;
 /// semver says `1.1.0-alpha.1 > 1.0.0` is *true* — so a stable install that
 /// could see the alpha manifest at all would be offered alphas by default.
 /// Two manifests on two URLs is the only arrangement that holds
-/// (DEVELOPMENT.md §15).
+/// (DEVELOPMENT.md §15). The alpha one names the newest release of either
+/// kind; the stable one never names an alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Channel {
@@ -40,16 +41,6 @@ pub enum Channel {
 /// is how every pref in that table works — adding one needs no migration.
 pub const CHANNEL_PREF_KEY: &str = "updateChannel";
 
-/// The alpha manifest's URL.
-///
-/// Only the *alpha* endpoint lives here. Stable's is in `tauri.conf.json`
-/// under `plugins.updater.endpoints` and is used as configured, so there is
-/// one copy of it rather than two that can drift.
-///
-/// This URL is a permanent prerelease whose single asset is replaced on every
-/// build — see `ci.yml`'s "Publish the alpha manifest" step. It cannot be
-/// `/releases/latest/download/`, because GitHub excludes prereleases from
-/// `latest`, which is exactly what keeps the stable channel clean.
 /// The minisign public key every update is checked against.
 ///
 /// The second half of the same copy problem `STABLE_ENDPOINT` has, and the more
@@ -77,6 +68,17 @@ pub const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZX
 pub const STABLE_ENDPOINT: &str =
     "https://github.com/NinjaGoldfinch/kage-recorder/releases/latest/download/latest.json";
 
+/// The alpha manifest's URL.
+///
+/// Only the *alpha* endpoint lives here. Stable's is in `tauri.conf.json`
+/// under `plugins.updater.endpoints` and is used as configured, so there is
+/// one copy of it rather than two that can drift.
+///
+/// This URL is a permanent prerelease whose single asset names the newest
+/// release, stable or alpha, and never goes back a version — see `ci.yml`'s
+/// "Publish the alpha manifest" step. It cannot be
+/// `/releases/latest/download/`, because GitHub excludes prereleases from
+/// `latest`, which is exactly what keeps the stable channel clean.
 pub const ALPHA_ENDPOINT: &str =
     "https://github.com/NinjaGoldfinch/kage-recorder/releases/download/alpha/alpha.json";
 

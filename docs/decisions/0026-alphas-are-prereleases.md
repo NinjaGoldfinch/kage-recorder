@@ -1,6 +1,6 @@
 # 0026. Alphas are prereleases, and the channels are separate endpoints
 
-Status: accepted
+Status: accepted; amended by 0033
 
 Origin: the old design guide, §15, at the base commit. No issue is recorded there.
 

@@ -1074,6 +1074,9 @@ jobs:
           # what separates the channels: semver says 1.1.0-alpha.1 > 1.0.0,
           # so a stable install that could see the alpha manifest at all
           # would be offered alphas by default (DEVELOPMENT.md §15).
+          # The alpha address names the newest release of either kind, so
+          # the last step also puts a stable manifest there; `latest.json`
+          # never names an alpha.
           manifest=latest.json
           [ "$CHANNEL" = "alpha" ] && manifest=alpha.json
           echo "manifest=$manifest" >> "$GITHUB_ENV"
@@ -1126,20 +1129,70 @@ jobs:
       # `/releases/latest/download/` cannot be it — GitHub excludes
       # prereleases from `latest`, which is precisely what keeps the stable
       # channel clean. So one permanent prerelease, tagged `alpha`, holds the
-      # alpha manifest and nothing else, and its single asset is replaced on
-      # every build. The installers stay on their own `-alpha.N` releases;
-      # this only ever points at them.
+      # alpha manifest and nothing else. The installers stay on their own
+      # releases; this only ever points at them.
+      #
+      # It runs for both channels, after the release is public: the alpha
+      # address names the newest release of either kind, and never goes back a
+      # version (`scripts/alpha-manifest.mjs`). The channels are still separate
+      # addresses, and `latest.json` never names an alpha.
+      #
+      # `alpha.json` is uploaded only when it is known to be absent, or has been
+      # read and is not newer. A `view` that fails leads to `create`, which is
+      # safe: when the release exists, the create is refused and the step stops
+      # before any upload. The two temporary directories keep the checkout, and
+      # this release's own files, as they were.
       - name: Publish the alpha manifest
-        if: needs.version.outputs.channel == 'alpha'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! gh release view alpha >/dev/null 2>&1; then
+          fail() {
+            echo "::error::$1. alpha.json was not replaced. To recover, remove the alpha.json asset from the alpha prerelease, then re-run the failed job."
+            exit 1
+          }
+          built_dir=$(mktemp -d)
+          current_dir=$(mktemp -d)
+          built="$built_dir/alpha.json"
+          current="$current_dir/alpha.json"
+          cp "$manifest" "$built"
+
+          if ! found=$(gh release view alpha --json assets \
+            --jq 'if any(.assets[]; .name == "alpha.json") then "present" else "absent" end'); then
             gh release create alpha \
               --prerelease \
               --title "Alpha channel" \
               --target "$GITHUB_SHA" \
-              --notes "Rolling pointer for the alpha update channel. The manifest attached here is what an alpha install polls; the builds themselves are the -alpha.N prereleases."
+              --notes "Rolling pointer for the alpha update channel. The manifest attached here is what an alpha install polls; it names the newest release, stable or alpha. The installers are on their own releases." \
+              || fail "Could not read the alpha prerelease or create it"
+            found=absent
           fi
-          gh release upload alpha alpha.json --clobber
+
+          case "$found" in
+            absent) ;;
+            present)
+              gh release download alpha --pattern alpha.json --dir "$current_dir" \
+                || fail "Could not download alpha.json from the alpha prerelease"
+              verdict=$(node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                import { alphaVerdict } from "./scripts/alpha-manifest.mjs";
+                const [built, current] = process.argv.slice(1).map((path) => readFileSync(path, "utf8"));
+                console.log(alphaVerdict(built, current));
+              ' "$built" "$current") || fail "Could not compare alpha.json with this release's manifest (the error is above)"
+              # Both parsed a moment ago; these are for the log.
+              version='console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)'
+              new_version=$(node -e "$version" "$built")
+              old_version=$(node -e "$version" "$current")
+              case "$verdict" in
+                keep)
+                  echo "::notice::alpha.json kept: it names $old_version, which is newer than $new_version"
+                  exit 0
+                  ;;
+                replace) echo "Replacing alpha.json: $old_version with $new_version" ;;
+                *) fail "Unexpected verdict on alpha.json: '$verdict'" ;;
+              esac
+              ;;
+            *) fail "Unexpected answer about whether alpha.json is there: '$found'" ;;
+          esac
+
+          gh release upload alpha "$built" --clobber || fail "The upload of alpha.json failed"

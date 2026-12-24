@@ -231,6 +231,51 @@ Read: `src-tauri/nsis/installer-hooks.nsh`, `src-tauri/tauri.windows.conf.json`,
 - [x] `docs/daemon.md` says what is, with no "used to", and "The cost,
       accepted" no longer mentions a build that shared the folder.
 
+## R0-08 A stable release reaches the alpha channel
+
+Found on the owner's PC (2026-12-24): an install of 0.1.0-alpha.32 on the alpha
+channel was not offered 0.1.0, which semver sorts above it. The app is right:
+`endpoint_for_channel` reads the alpha manifest only, and `update::is_newer`
+would offer 0.1.0. The release job is what leaves it out: "Publish the alpha
+manifest" in `ci.yml` runs only when the channel is alpha, so after a stable
+release `alpha.json` still names the last alpha, and an alpha install hears
+nothing until the next alpha is published.
+
+The stable channel does not change. It never sees an alpha
+([decision 0026](decisions/0026-alphas-are-prereleases.md)).
+
+Read: `.github/workflows/ci.yml` (the `release` job), `src-tauri/src/update.rs`,
+`scripts/release.mjs`, `docs/ci-and-releases.md` ("Version and channels",
+"Release"), `docs/daemon.md` ("Updates"), decision 0026. After: R0-07. Checked
+by: the gate for the rule, then the owner's next stable release and next alpha,
+because no pull request runs the `release` job.
+
+- [x] A stable release also replaces `alpha.json` on the `alpha` prerelease,
+      after its own release is published, with the manifest it built for
+      `latest.json`: the same version, notes, address and signature. The stable
+      release's own files do not change.
+- [x] `alpha.json` never goes back a version. A run, stable or alpha, leaves it
+      alone when it already names a newer version, and says so in the log. The
+      same version is replaced, because a re-run builds a new installer with a
+      new signature. With no `alpha` prerelease, or none of its manifest on it
+      yet, the run writes it as now. A manifest that is there but cannot be
+      fetched or read fails the step and is not replaced.
+- [x] The comparison is semver's, in one pure function with tests that
+      `just check` runs: `0.1.0` is newer than `0.1.0-alpha.32`,
+      `0.2.0-alpha.1` is newer than `0.1.0`, `alpha.10` is newer than `alpha.9`,
+      the same version is replaced, and a version that does not parse is an
+      error. `sort -V` cannot decide it: it puts `v0.1.0` below
+      `v0.1.0-alpha.32`. The `release` job installs no npm packages, so the
+      function needs none.
+- [x] A new decision record amends 0026: the channels stay separate addresses,
+      and the alpha one names the newest release of either kind. The comments in
+      `ci.yml` and `update.rs`, the text the `alpha` prerelease is created with,
+      and `docs/ci-and-releases.md` (the channel table and the release diagram)
+      say so.
+- [x] The pull request lists what the owner should look at: after the next stable
+      release, `alpha.json` names it and an alpha install is offered it; after
+      the next alpha, `latest.json` still names the stable release.
+
 ---
 
 # R1: the window, restyled

@@ -59,10 +59,11 @@ Optional.
 | [0023](0023-retention-on-by-default.md) | Retention is on by default | accepted | §6 |
 | [0024](0024-one-binary-three-processes.md) | One binary, three processes; the daemon owns what outlives the window | accepted | §12 |
 | [0025](0025-updates-notify-not-auto-install.md) | Updates notify; they never install by themselves | accepted | §14 |
-| [0026](0026-alphas-are-prereleases.md) | Alphas are prereleases, and the channels are separate endpoints | accepted | §15 |
+| [0026](0026-alphas-are-prereleases.md) | Alphas are prereleases, and the channels are separate endpoints | accepted; amended by 0033 | §15 |
 | [0027](0027-review-belongs-to-a-game.md) | A review belongs to a game, and notes are in game time | accepted | §20 |
 | [0028](0028-keep-raw-league-documents.md) | Keep each game's raw League documents and re-derive from them | accepted | §21 |
 | [0029](0029-chosen-microphone-found-stood-in-or-waited-for.md) | A chosen microphone is found again, stood in for, or waited for | accepted | the saved-microphone bug |
 | [0030](0030-free-space-floor-follows-video-level.md) | The free-space floor is one hour of recording at the chosen level | accepted | §6 |
 | [0031](0031-capture-check-records-its-own-window.md) | The capture check records a window of its own, in the capture worker, with no game | accepted | R2-08 |
 | [0032](0032-status-bar.md) | The window has a status bar along the bottom of every view | accepted | R3-05 |
+| [0033](0033-alpha-channel-names-the-newest-release.md) | The alpha channel's manifest names the newest release, stable or alpha | accepted | R0-08 |
