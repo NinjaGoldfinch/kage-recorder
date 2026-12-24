@@ -221,8 +221,8 @@ fn diagnostics_say_custom(diagnostics: Option<&str>) -> bool {
         .is_some_and(|d| d.is_custom)
 }
 
-/// A custom game: the client's flag in the diagnostics, or queue 0. The one
-/// rule the automatic upload (`cloud::auto::decide`) and the skin call share.
+/// A custom game: the client's flag in the diagnostics, or queue 0, as
+/// `cloud::auto::decide` reads one from [`Db::upload_auto_facts`].
 pub fn custom_game(queue: Option<i64>, diagnostics: Option<&str>) -> bool {
     diagnostics_say_custom(diagnostics) || queue == Some(0)
 }
@@ -1581,14 +1581,23 @@ mod tests {
         );
     }
 
+    /// Every row of `table`, every column.
     fn snapshot(conn: &Connection, table: &str) -> Vec<Vec<Value>> {
-        // The columns the version-20 schema had, so a column added since does
-        // not count as a changed row.
-        let columns = if table == "recordings" {
-            "id, path, started_at, finished_at, duration_s, champion, win"
-        } else {
-            "*"
-        };
+        snapshot_of(conn, table, None)
+    }
+
+    /// The names of `table`'s columns now.
+    fn columns_of(conn: &Connection, table: &str) -> String {
+        let stmt = conn
+            .prepare(&format!("SELECT * FROM {table} LIMIT 0"))
+            .unwrap();
+        stmt.column_names().collect::<Vec<_>>().join(", ")
+    }
+
+    /// Every row of `table`, as the columns `columns` names (all of them when
+    /// `None`).
+    fn snapshot_of(conn: &Connection, table: &str, columns: Option<&str>) -> Vec<Vec<Value>> {
+        let columns = columns.unwrap_or("*");
         let mut stmt = conn
             .prepare(&format!("SELECT {columns} FROM {table} ORDER BY rowid"))
             .unwrap();
@@ -1627,7 +1636,14 @@ mod tests {
         )
         .unwrap();
         let tables = ["recordings", "markers", "settings", "settings_kv"];
-        let before: Vec<_> = tables.iter().map(|t| snapshot(&conn, t)).collect();
+        // Compared on the columns the version-20 schema had: a column added
+        // since is not a changed row, and every one that existed still counts.
+        let columns: Vec<String> = tables.iter().map(|t| columns_of(&conn, t)).collect();
+        let before: Vec<_> = tables
+            .iter()
+            .zip(&columns)
+            .map(|(t, c)| snapshot_of(&conn, t, Some(c)))
+            .collect();
         assert_eq!(before[0].len(), 2);
         assert_eq!(before[3].len(), 2);
 
@@ -1637,7 +1653,11 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, MIGRATIONS.1);
-        let after: Vec<_> = tables.iter().map(|t| snapshot(&conn, t)).collect();
+        let after: Vec<_> = tables
+            .iter()
+            .zip(&columns)
+            .map(|(t, c)| snapshot_of(&conn, t, Some(c)))
+            .collect();
         assert_eq!(before, after);
         for t in ["cloud_uploads", "cloud_upload_parts"] {
             assert!(snapshot(&conn, t).is_empty());

@@ -5,7 +5,7 @@ use super::*;
 use crate::cloud::transfer::fake::{me_for, vod_visible};
 
 impl Env {
-    /// The `vodId` the first recording owes a re-send for.
+    /// The `vodId` this recording owes a re-send for.
     fn owed(&self, id: i64) -> Option<String> {
         self.db
             .upload_queue_rows()
@@ -212,6 +212,21 @@ async fn an_owed_review_waits_for_the_game_and_the_pause_and_is_sent_once() {
         until(|| env.owed(env.id).is_none()).await;
         env.plan_owed().await;
         assert_eq!(env.reviews().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_debt_for_an_earlier_vod_is_not_sent_for_the_new_one() {
+    within(async {
+        let env = Env::new(1000, 1000).await;
+        env.delivered().await;
+
+        env.db.owe_review_for_test(env.id);
+        env.db.upload_set_vod_id(env.id, "VOD2").unwrap();
+        env.plan_owed().await;
+        assert_eq!(env.reviews().len(), 1);
+        assert_eq!(env.owed(env.id).as_deref(), Some("VOD1"));
     })
     .await;
 }
