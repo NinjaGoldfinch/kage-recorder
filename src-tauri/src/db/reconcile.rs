@@ -186,6 +186,20 @@ fn recover_unfinished_with(
             &settle,
         )?;
         report.recovered += 1;
+        // A recovered recording reaches no finalize, so its start is logged
+        // here. A failed read costs the line and nothing else.
+        match db.live_points(row.id) {
+            Ok(points) => info!(
+                "db",
+                "recording {}: {}",
+                row.id,
+                crate::game_start::words(crate::game_start::measure(&points), points.len())
+            ),
+            Err(e) => warn!(
+                "db",
+                "recording {}: could not read its samples: {e}", row.id
+            ),
+        }
     }
 
     Ok(report)

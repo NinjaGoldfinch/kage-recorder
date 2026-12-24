@@ -20,6 +20,7 @@ use super::finalize;
 use super::machine::{Action, GameState, StateEvent, StateMachine};
 use super::start_retry::{self, AfterFailure};
 use crate::db::{self, Db};
+use crate::game_start;
 use crate::lcu;
 use crate::live_client::team_diff;
 use crate::live_client::{
@@ -64,8 +65,9 @@ pub struct SessionSample {
 /// loading screen's clock is frozen) and does not stay constant afterwards
 /// (pauses, dropped frames) — see `AlignmentTracker`. So each marker carries
 /// the alignment that was in force when it arrived, and the mapping happens
-/// once, at finalize. A marker seen before the clock ever moved has `None`
-/// here and falls back at that point; it is never dropped.
+/// once, at finalize. `AlignmentTracker::settle` decides then whether that
+/// stamp stands or the measured start replaces it. A marker seen before the
+/// clock ever moved has `None` here; it is never dropped.
 #[derive(Debug, Clone)]
 struct PendingMarker {
     marker: Marker,
@@ -73,8 +75,8 @@ struct PendingMarker {
 }
 
 impl PendingMarker {
-    fn resolve(&self, fallback: TimeAlignment) -> SessionMarker {
-        let alignment = self.alignment.unwrap_or(fallback);
+    fn resolve(&self, align: &AlignmentTracker) -> SessionMarker {
+        let alignment = align.settle(self.alignment);
         SessionMarker {
             video_time_s: alignment.video_time_s(self.marker.game_time_s),
             marker: self.marker.clone(),
@@ -125,8 +127,8 @@ struct PendingSample {
 }
 
 impl PendingSample {
-    fn resolve(&self, fallback: TimeAlignment) -> SessionSample {
-        let alignment = self.alignment.unwrap_or(fallback);
+    fn resolve(&self, align: &AlignmentTracker) -> SessionSample {
+        let alignment = align.settle(self.alignment);
         SessionSample {
             game_time_s: self.game_time_s,
             video_time_s: alignment.video_time_s(self.game_time_s),
@@ -431,7 +433,7 @@ impl RecordingSession {
     /// the current alignment or its fallback, and a later poll can improve
     /// that — so a marker published live may sit a fraction of a second from
     /// where the same marker lands in the database at finalize, which resolves
-    /// every marker against the final alignment. The live value is for drawing
+    /// every marker with what the whole game proved. The live value is for drawing
     /// a timeline while the game runs; the row is what the library reads.
     fn ingest(&mut self, snapshot: &AllGameData, elapsed_s: f64) -> Vec<SessionMarker> {
         // Before the early-exit-free alignment work below, because it has no
@@ -500,10 +502,9 @@ impl RecordingSession {
                 .into_iter()
                 .map(|marker| PendingMarker { marker, alignment }),
         );
-        let fallback = self.align.fallback();
         let added: Vec<SessionMarker> = self.markers[first_new..]
             .iter()
-            .map(|m| m.resolve(fallback))
+            .map(|m| m.resolve(&self.align))
             .collect();
 
         // Advantage-curve sample. Skipped unless game time actually moved:
@@ -555,14 +556,18 @@ impl RecordingSession {
     /// Markers with their video positions resolved. Called at finalize, and
     /// by the dev portal's live readout.
     fn resolved_markers(&self) -> Vec<SessionMarker> {
-        let fallback = self.align.fallback();
-        self.markers.iter().map(|m| m.resolve(fallback)).collect()
+        self.markers
+            .iter()
+            .map(|m| m.resolve(&self.align))
+            .collect()
     }
 
     /// Samples with their video positions resolved. See `resolved_markers`.
     fn resolved_samples(&self) -> Vec<SessionSample> {
-        let fallback = self.align.fallback();
-        self.samples.iter().map(|s| s.resolve(fallback)).collect()
+        self.samples
+            .iter()
+            .map(|s| s.resolve(&self.align))
+            .collect()
     }
 
     /// What the polls have established so far, shaped for the row.
@@ -610,8 +615,9 @@ impl RecordingSession {
     /// count taken before it is what says whether it did, rather than a
     /// changed return type.
     fn sample_added_since(&self, count_before: usize) -> Option<SessionSample> {
-        let fallback = self.align.fallback();
-        self.samples.get(count_before).map(|s| s.resolve(fallback))
+        self.samples
+            .get(count_before)
+            .map(|s| s.resolve(&self.align))
     }
 }
 
@@ -2135,6 +2141,19 @@ impl Supervisor {
         if let Some(doc) = store.live_document.as_deref() {
             self.archive_live_document(id, doc);
         }
+        // From the rows just written, so it needs no read under the recorder
+        // lock. They are all live samples: the gold curve comes later.
+        let points: Vec<(f64, f64)> = store
+            .write
+            .samples
+            .iter()
+            .map(|s| (s.game_time_s, s.video_time_s))
+            .collect();
+        info!(
+            "state_machine",
+            "recording {id}: {}",
+            game_start::words(game_start::measure(&points), points.len())
+        );
         Some(id)
     }
 
@@ -2948,6 +2967,157 @@ mod tests {
         );
         assert_eq!(samples[2].game_time_s, 2.0);
         assert_eq!(samples[2].video_time_s, 11.0);
+    }
+
+    // --- From polls to the trim point ------------------------------------
+
+    /// What a sequence of polls comes to once it is stored.
+    struct Measured {
+        start: Option<f64>,
+        /// Where the trim would cut the front.
+        cut: Option<f64>,
+        /// The stored samples' video positions, by game time.
+        rows: Vec<f64>,
+        markers: Vec<f64>,
+    }
+
+    /// Feeds `(game_time_s, elapsed_s)` polls through `ingest`, stores the
+    /// resolved samples, and reads the start back as the trim does. Where the
+    /// tracker proved a start, the stored rows must measure to it.
+    fn measured(polls: &[(f64, f64)]) -> Measured {
+        let mut session = empty_session();
+        for &(game, elapsed) in polls {
+            session.ingest(&snapshot(game, &[3]), elapsed);
+        }
+        let db = Db::open_temporary().unwrap();
+        let id = db
+            .insert_recording(&db::NewRecording {
+                path: "game.mp4".to_string(),
+                started_at: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        let rows: Vec<db::NewSample> = session.resolved_samples().iter().map(sample_row).collect();
+        db.insert_samples(id, &rows).unwrap();
+        let start = db.sample_alignment_offset(id).unwrap();
+        if let Some(proven) = session.align.start_offset_s() {
+            let stored = start.expect("the tracker proved a start, so the rows show one");
+            assert!((stored - proven).abs() < 1e-6, "{stored} != {proven}");
+        }
+        Measured {
+            start,
+            cut: start.and_then(crate::trim::trim_point_s),
+            rows: rows.iter().map(|r| r.video_time_s).collect(),
+            markers: session
+                .resolved_markers()
+                .iter()
+                .map(|m| m.video_time_s)
+                .collect(),
+        }
+    }
+
+    fn assert_near(got: impl IntoIterator<Item = f64>, want: &[f64]) {
+        let got: Vec<f64> = got.into_iter().collect();
+        assert!(
+            got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6),
+            "{got:?} != {want:?}"
+        );
+    }
+
+    /// One poll a second with the clock stuck at `game`.
+    fn frozen(game: f64, from: u32, to: u32) -> impl Iterator<Item = (f64, f64)> {
+        (from..=to).map(move |elapsed| (game, f64::from(elapsed)))
+    }
+
+    #[test]
+    fn a_tick_while_loading_is_not_the_start() {
+        let mut polls = vec![(0.0, 0.0)];
+        polls.extend(frozen(0.1, 1, 20));
+        polls.extend([(1.1, 21.0), (2.1, 22.0), (3.1, 23.0)]);
+
+        let m = measured(&polls);
+
+        assert_near(m.start, &[19.9]);
+        assert_near(m.cut, &[18.9]);
+        // The tick's own sample goes through the measured start too.
+        assert_near(m.rows, &[19.9, 20.0, 21.0, 22.0, 23.0]);
+    }
+
+    #[test]
+    fn a_clock_starting_between_polls_is_measured_at_the_median() {
+        let mut polls = vec![(0.0, 0.0)];
+        polls.extend(frozen(0.1, 1, 20));
+        polls.extend([(0.7, 21.0), (1.7, 22.0), (2.7, 23.0)]);
+
+        let m = measured(&polls);
+
+        assert_near(m.start, &[20.3]);
+        assert_near(m.cut, &[19.3]);
+    }
+
+    #[test]
+    fn a_tick_eight_seconds_in_is_not_the_start() {
+        let mut polls: Vec<_> = frozen(0.0, 0, 7).collect();
+        polls.extend(frozen(0.1, 8, 20));
+        polls.extend([(1.1, 21.0), (2.1, 22.0), (3.1, 23.0)]);
+
+        let m = measured(&polls);
+
+        assert_near(m.start, &[19.9]);
+        assert_near(m.cut, &[18.9]);
+    }
+
+    #[test]
+    fn a_tick_then_a_clock_that_stays_frozen_is_not_measured() {
+        let mut polls: Vec<_> = frozen(0.0, 0, 7).collect();
+        polls.extend(frozen(0.1, 8, 30));
+
+        let m = measured(&polls);
+
+        assert_eq!((m.start, m.cut), (None, None));
+        assert_near(m.rows, &[7.9, 8.0]);
+    }
+
+    #[test]
+    fn creeping_ticks_are_not_a_running_clock_and_nothing_is_dropped() {
+        let mut polls = vec![(0.0, 0.0), (0.1, 1.0), (0.2, 2.0)];
+        polls.extend(frozen(0.3, 3, 20));
+
+        let m = measured(&polls);
+
+        assert_eq!((m.start, m.cut), (None, None));
+        assert_near(m.rows, &[0.9, 1.0, 2.0, 3.0]);
+        // Seen at the first poll, so placed through the first advance.
+        assert_near(m.markers, &[211.4]);
+    }
+
+    #[test]
+    fn a_clock_frozen_at_zero_measures_as_it_did() {
+        let mut polls: Vec<_> = frozen(0.0, 0, 11).collect();
+        polls.extend([(1.0, 12.0), (2.0, 13.0), (3.0, 14.0)]);
+
+        let m = measured(&polls);
+
+        assert_near(m.start, &[11.0]);
+        assert_near(m.cut, &[10.0]);
+    }
+
+    #[test]
+    fn a_reconnect_has_a_negative_offset_and_nothing_to_cut() {
+        let m = measured(&[(600.0, 0.2), (601.0, 1.2), (602.0, 2.2)]);
+        assert_near(m.start, &[-599.8]);
+        assert_eq!(m.cut, None);
+
+        // The first row lands before the video and clamps to 0.
+        let clamped = measured(&[(600.0, 0.2), (601.3, 1.2), (602.3, 2.2)]);
+        assert_near(clamped.start, &[-600.1]);
+        assert_near(clamped.rows, &[0.0, 1.2, 2.2]);
+    }
+
+    #[test]
+    fn fewer_than_three_samples_cut_nothing() {
+        let m = measured(&[(0.0, 0.0), (1.0, 12.0)]);
+        assert_eq!((m.start, m.cut), (None, None));
     }
 
     #[test]

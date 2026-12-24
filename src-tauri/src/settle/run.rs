@@ -233,11 +233,10 @@ impl Settler {
                 // `-0.0s loading screen` reads as a fault in a log that is
                 // scanned for faults, so the two cases are said differently
                 // (trim.rs's header has the reasoning).
-                let head = if report.head_removed_s > 0.05 {
-                    format!("{:.1}s loading screen", report.head_removed_s)
-                } else {
-                    "no loading screen".to_string()
-                };
+                let head = trim::loading_screen_words(
+                    report.game_starts_at_s,
+                    (report.head_removed_s > 0.05).then_some(report.head_removed_s),
+                );
                 info!(
                     "trim",
                     "cut {:.1}s off recording {id} ({head}, {:.1}s post-game)",

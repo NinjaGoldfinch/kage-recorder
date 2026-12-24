@@ -19,8 +19,8 @@
 //!   returns `None`, and nothing is touched. There is no loading screen in
 //!   the file, so there is nothing to get wrong.
 //!
-//! A recording with no samples has no alignment at all and is likewise left
-//! alone.
+//! A recording whose game start was not measured (`game_start`: no samples, or
+//! no clock seen running) is likewise left alone, at both ends.
 //!
 //! ## What it does not guarantee
 //!
@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::db::Db;
+use crate::game_start;
 use crate::{info, warn};
 
 /// Kept in front of the game, matching the player's own lead-in so a
@@ -130,6 +131,21 @@ pub struct TrimReport {
 pub fn trim_point_s(game_starts_at_s: f64) -> Option<f64> {
     let point = game_starts_at_s - LEAD_IN_S;
     (point >= MIN_TRIM_S).then_some(point)
+}
+
+/// What happened to the loading screen, for the log. `head_cut_s` is what came
+/// off the front, where a front cut was made.
+///
+/// "No loading screen" is said only when there was none; one too short to cut
+/// is said with its length.
+pub(crate) fn loading_screen_words(game_starts_at_s: f64, head_cut_s: Option<f64>) -> String {
+    match head_cut_s {
+        Some(cut) => format!("{cut:.1}s loading screen"),
+        None if game_starts_at_s > 0.05 => {
+            format!("a {game_starts_at_s:.1}s loading screen, too short to cut")
+        }
+        None => "no loading screen".to_string(),
+    }
 }
 
 /// What the Live Client polls saw between a recording's last sample and the
@@ -309,8 +325,8 @@ fn cut(
 pub enum Trimmed {
     Cut(TrimReport),
     /// Nothing was cut because there was nothing to cut, or nothing to cut it
-    /// by: the recording is gone, has no samples, or has no loading screen
-    /// worth the rewrite. The file is as it was, and the reason says which.
+    /// by: the recording is gone, its game start was not measured, or it has
+    /// no loading screen or tail worth the rewrite. The file is as it was, and the reason says which.
     NothingToCut(String),
 }
 
@@ -390,23 +406,13 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
     // post-game tail is cut only when it is `Clean` (#305).
     let evidence = TailEvidence::from_diagnostics(row.diagnostics_json.as_deref());
 
-    // The same number the player uses, from the same place: a sample carries
-    // both a game clock and a video clock, and the gap between them is the
-    // loading screen.
-    let Some(game_starts_at) = db
-        .sample_alignment_offset(recording_id)
-        .map_err(|e| e.to_string())?
-    else {
-        return Ok(Trimmed::NothingToCut(
-            "this recording has no samples, so nothing knows where its game started".to_string(),
-        ));
-    };
-
     let video = PathBuf::from(&row.path);
     // An original still aside means an earlier cut never committed its
     // rebase, so the file at the path may already be cut. Cutting it again
     // would take the same length off the game itself, and the swap below
-    // would then replace the only copy of the original.
+    // would then replace the only copy of the original. Refused before
+    // anything is measured: "nothing to cut" would leave the original aside
+    // for good.
     let backup = untrimmed_path(&video);
     if backup.exists() {
         return Err(format!(
@@ -414,6 +420,14 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
             backup.display()
         ));
     }
+
+    // The same number the player uses, by the same rule: the gap between a
+    // running game clock and the video clock is the loading screen.
+    let points = db.live_points(recording_id).map_err(|e| e.to_string())?;
+    let Some(game_starts_at) = game_start::measure(&points) else {
+        return Ok(Trimmed::NothingToCut(game_start::words(None, points.len())));
+    };
+
     let before = crate::probe::duration_s(ffmpeg, &video)
         .ok_or_else(|| "could not read the recording's duration".to_string())?;
 
@@ -436,8 +450,8 @@ pub fn trim_recording(db: &Db, ffmpeg: &Path, recording_id: i64) -> Result<Trimm
 
     if head.is_none() && tail.is_none() {
         return Ok(Trimmed::NothingToCut(format!(
-            "nothing worth cutting — the game starts {game_starts_at:.1}s in \
-             and runs to the end of the file"
+            "nothing worth cutting: {}, and no tail to cut",
+            loading_screen_words(game_starts_at, None)
         )));
     }
 
@@ -685,6 +699,41 @@ mod tests {
         );
         let gone = trim_recording(&db, ffmpeg, id + 100).unwrap();
         assert!(matches!(gone, Trimmed::NothingToCut(_)), "{gone:?}");
+    }
+
+    #[test]
+    fn an_unmeasured_start_cuts_neither_end() {
+        let db = Db::open_temporary().unwrap();
+        let id = row_at(&db, Path::new("/nowhere/game.mp4"), StepState::Pending);
+        let samples =
+            [(0.0, 7.9), (0.1, 8.0)].map(|(game_time_s, video_time_s)| crate::db::NewSample {
+                game_time_s,
+                video_time_s,
+                ..Default::default()
+            });
+        db.insert_samples(id, &samples).unwrap();
+
+        // No ffmpeg and no file: nothing may be probed, however clean the end.
+        let outcome = trim_recording(&db, Path::new("/no/ffmpeg"), id).unwrap();
+
+        assert!(
+            matches!(&outcome, Trimmed::NothingToCut(why) if why.contains("2 samples")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_loading_screen_too_short_to_cut_is_not_called_none() {
+        assert_eq!(
+            loading_screen_words(20.0, Some(19.0)),
+            "19.0s loading screen"
+        );
+        assert_eq!(
+            loading_screen_words(0.9, None),
+            "a 0.9s loading screen, too short to cut"
+        );
+        assert_eq!(loading_screen_words(0.0, None), "no loading screen");
+        assert_eq!(loading_screen_words(-599.8, None), "no loading screen");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! without a live poller — see the tests module and
 //! `fixtures/live-client/sample-allgamedata.json`.
 
-use crate::{debug, warn};
+use crate::{debug, game_start, warn};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -1500,6 +1500,10 @@ impl MarkerTracker {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeAlignment {
     offset_s: f64,
+    /// Measured when the clock had already been seen to run at real speed
+    /// (`game_start`). Anything stamped before that is placed through the
+    /// measured start instead.
+    proven: bool,
 }
 
 impl TimeAlignment {
@@ -1510,6 +1514,7 @@ impl TimeAlignment {
     pub fn new(game_time_s: f64, elapsed_since_record_start_s: f64) -> Self {
         Self {
             offset_s: elapsed_since_record_start_s - game_time_s,
+            proven: false,
         }
     }
 
@@ -1535,7 +1540,7 @@ impl TimeAlignment {
 }
 
 /// Follows the game-time-to-video-time offset across a whole recording,
-/// re-deriving it on every poll that proves the game clock is running.
+/// re-deriving it on every poll where the game clock has advanced.
 ///
 /// Two problems rule out measuring the offset once, on the first poll:
 ///
@@ -1549,15 +1554,25 @@ impl TimeAlignment {
 ///    a 40-minute game. An offset measured once at minute 0 is wrong by
 ///    minute 40.
 ///
-/// So the tracker waits for `gameTime` to *advance* — proving it is a clock
-/// and not the loading screen's frozen 0 — and from then on re-measures on
-/// every advancing poll. Markers are stamped with the alignment in force
-/// when they were observed, which is at most one poll (~1 s) old.
+/// So the tracker re-measures on every advancing poll, and markers are stamped
+/// with the alignment in force when they were observed, which is at most one
+/// poll (~1 s) old.
+///
+/// A single rise is not proof of a running clock: the likely cause of starts
+/// measured too early is a tick while the game loads, seen in no log. The
+/// start is proven only when three polls in a row satisfy
+/// `game_start::run_start`, and everything stamped before then is placed
+/// through it (`settle`). Until a start is proven, and if none ever is, the
+/// stamps stand.
 #[derive(Debug, Clone, Default)]
 pub struct AlignmentTracker {
     last_game_time_s: Option<f64>,
     current: Option<TimeAlignment>,
     first: Option<TimeAlignment>,
+    /// The last polls as `(game_time_s, elapsed_s)`, frozen ones included.
+    recent: Vec<(f64, f64)>,
+    /// The measured start, set once.
+    start: Option<TimeAlignment>,
 }
 
 impl AlignmentTracker {
@@ -1567,14 +1582,28 @@ impl AlignmentTracker {
 
     /// Feeds one poll: the `gameTime` it reported and how long capture had
     /// been running when it landed. Returns the alignment to stamp on
-    /// anything observed at this poll, or `None` while the clock is still
-    /// frozen and no offset has ever been proven.
+    /// anything observed at this poll, or `None` while the clock has never
+    /// advanced.
     pub fn observe(&mut self, game_time_s: f64, elapsed_s: f64) -> Option<TimeAlignment> {
         // Strictly greater: a run of identical timestamps is the loading
         // screen (or a pause), and re-deriving across it would fold the
         // frozen interval into the offset.
-        if self.last_game_time_s.is_some_and(|last| game_time_s > last) {
-            let alignment = TimeAlignment::new(game_time_s, elapsed_s);
+        let advanced = self.last_game_time_s.is_some_and(|last| game_time_s > last);
+        self.recent.push((game_time_s, elapsed_s));
+        if self.recent.len() > game_start::RUN_LEN {
+            self.recent.remove(0);
+        }
+        if self.start.is_none()
+            && let Ok(run) = <[(f64, f64); game_start::RUN_LEN]>::try_from(self.recent.as_slice())
+        {
+            self.start = game_start::run_start(run).map(|offset_s| TimeAlignment {
+                offset_s,
+                proven: true,
+            });
+        }
+        if advanced {
+            let mut alignment = TimeAlignment::new(game_time_s, elapsed_s);
+            alignment.proven = self.start.is_some();
             self.current = Some(alignment);
             self.first.get_or_insert(alignment);
         }
@@ -1587,20 +1616,39 @@ impl AlignmentTracker {
         self.current
     }
 
-    /// The alignment for anything observed *before* the clock was ever seen
-    /// to advance: the first one proven, or — if it never advanced, because
-    /// the game ended during loading — a 1:1 mapping. Both beat dropping the
-    /// markers.
+    /// The alignment for anything observed with no stamp of its own, before
+    /// the clock was ever seen to advance: the measured start, else the first
+    /// advance's alignment, or, if the clock never advanced, a 1:1 mapping.
+    /// All beat dropping the markers.
     pub fn fallback(&self) -> TimeAlignment {
-        self.first.unwrap_or(TimeAlignment { offset_s: 0.0 })
+        self.start.or(self.first).unwrap_or(TimeAlignment {
+            offset_s: 0.0,
+            proven: false,
+        })
+    }
+
+    /// The alignment to place something through, given the one it was stamped
+    /// with when it was seen. Once a start is proven, anything stamped before
+    /// the proof goes through the start, a tick's own sample included.
+    pub fn settle(&self, seen: Option<TimeAlignment>) -> TimeAlignment {
+        match self.start {
+            Some(start) => seen.filter(|a| a.proven).unwrap_or(start),
+            None => seen.unwrap_or_else(|| self.fallback()),
+        }
+    }
+
+    /// The proven start, for the tests that hold the stored rows to it.
+    #[cfg(test)]
+    pub(crate) fn start_offset_s(&self) -> Option<f64> {
+        self.start.map(|a| a.offset_s)
     }
 
     /// The offset currently in force: the dev portal's live readout, and
     /// the value the finalize records in `RecordingDiagnostics`.
     ///
     /// `None` means the clock was never seen to advance, which is a
-    /// different thing from an offset of zero — markers then fall back to
-    /// the first alignment the recording proved, or to 1:1.
+    /// different thing from an offset of zero. A value here is not yet a
+    /// measured start: a single tick gives one.
     pub fn current_offset_s(&self) -> Option<f64> {
         self.current.map(|a| a.offset_s)
     }
@@ -2638,6 +2686,30 @@ mod tests {
 
         assert_eq!(tracker.fallback().offset_s(), 0.0);
         assert_eq!(tracker.fallback().video_time_s(0.0), 0.0);
+    }
+
+    #[test]
+    fn the_start_is_proven_on_the_third_running_poll_and_a_tick_settles_to_it() {
+        let mut tracker = AlignmentTracker::new();
+        tracker.observe(0.0, 0.0);
+        let tick = tracker.observe(0.1, 1.0);
+        for i in 2..=20 {
+            tracker.observe(0.1, i as f64);
+        }
+        let first = tracker.observe(1.1, 21.0);
+        assert_eq!(
+            tracker.settle(tick).offset_s(),
+            0.9,
+            "two running readings do not prove it"
+        );
+
+        let third = tracker.observe(2.1, 22.0);
+
+        for seen in [None, tick, first] {
+            assert!((tracker.settle(seen).offset_s() - 19.9).abs() < 1e-9);
+        }
+        assert_eq!(tracker.settle(third), third.unwrap());
+        assert!((tracker.fallback().offset_s() - 19.9).abs() < 1e-9);
     }
 
     // --- team_diff -------------------------------------------------------

@@ -476,7 +476,7 @@ something watching *during* the game could have seen.
 | Queue, role, patch | fills | Same document. `role` is Riot's own `lane`/`role` inference, not the live position; see the table above |
 | CS | fills, with the scoreboard | Written only when there was no scoreboard at all |
 | Items, spells, runes, the ten champions | fills | The scoreboard is rebuilt from the same document, so it arrives as champion *ids* rather than display names |
-| The gold curve | fills **only if the recording already has samples** | The curve has to be placed in the video, and the offset for that is read off an existing sample (`sample_alignment_offset`). A recording that never had a live poller has no offset, and a guessed one would draw the right curve at the wrong times |
+| The gold curve | fills **only if the recording's start was measured** | The curve has to be placed in the video, and the offset for that is the measured start of the existing samples (`sample_alignment_offset`). A recording that never had a live poller, or never saw its clock run, has none, and a guessed one would draw the right curve at the wrong times |
 | Kill diff, CS diff curves | **never** | The advantage curve's other two metrics are the live poller's own arithmetic. Match history has no per-second series but gold |
 | The marker timeline | **never** | Live Client Data is gone the moment the game ends, and it was the only thing that saw the events. See [league-client.md](league-client.md#live-client-data) |
 
@@ -852,7 +852,11 @@ is clamped into it by a single `seekTo`.
 **The file is untouched.** Both numbers come from the samples the timeline
 already fetches: each carries a game clock and a video clock, so the offset
 between them is the loading screen, and the last sample is the last thing the
-game reported. No column, no migration, and it works on recordings made long
+game reported. The start is the offset of the first three samples, by game
+time, that show a clock running at about real speed (`measuredStart`, the
+window's copy of `game_start.rs`; see
+[recording-pipeline.md](recording-pipeline.md#timestamp-alignment)). Where
+there is no such run the player starts at 0. No column, no migration, and it works on recordings made long
 before this existed.
 
 **Four ways it declines to clip the tail**, each falling back to the end of

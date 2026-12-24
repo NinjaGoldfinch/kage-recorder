@@ -713,7 +713,7 @@ camelCase JSON, except `scoreboard`, which is the recorder's own.
 | Sent | Type | From | Used for |
 |---|---|---|---|
 | `schemaVersion` | Integer, 1 | A constant | So a reader knows what shape it holds |
-| `recordingOffsetMs` | Integer, may be negative, or `null` | Worked out when the document is built, from the `(game_time_s, video_time_s)` of the markers and samples it carries: the earliest game time's point. `null` when no row has two finite clocks | Turning any game-clock time into a video time |
+| `recordingOffsetMs` | Integer, may be negative, or `null` | Worked out when the document is built, from the `(game_time_s, video_time_s)` of the samples it carries, gold-only rows left out: the measured start ([recording-pipeline.md](recording-pipeline.md#timestamp-alignment)), negated. Markers do not decide it. `null` when the start was not measured | Turning any game-clock time into a video time |
 | `markers` | Array of objects | `markers`: `kind`, `gameTimeS`, `videoTimeS`, and `payload`, the parsed `payload_json` object (`null` if it does not parse) | The clickable timeline under the player |
 | `samples` | Array of objects | `samples`: `gameTimeS`, `videoTimeS`, `ourTeam`, `goldDiff`, `killDiff`, `csDiff`, `ourGold` and `ourLevel`. All but the two times may be `null`. `goldDiff` is the column `gold_diff`, which an early migration renamed from `gold_diff_est` | The advantage graph |
 | `scoreboard` | Object or `null` | `recordings.scoreboard_json`, parsed, in the recorder's own snake_case keys | The stats panel |

@@ -952,9 +952,9 @@ pub(crate) async fn write_gold_series(
 ) -> bool {
     let offset = match db.sample_alignment_offset(recording_id) {
         Ok(Some(offset)) => offset,
-        // No samples at all — the live poller never came up. There is no
-        // alignment to place frames through, and a guessed one would draw
-        // the right curve at the wrong times.
+        // The start was not measured: no samples, or no clock seen running.
+        // There is no alignment to place frames through, and a guessed one
+        // would draw the right curve at the wrong times.
         Ok(None) => return false,
         Err(e) => {
             warn!(
@@ -1052,9 +1052,8 @@ struct PlacedGold {
 /// Riot's last frame is the game's end, which the recording outlives.
 ///
 /// `points` is sorted by game time, which `lcu::timeline::gold_series`
-/// guarantees. The new point's `video_time_s - game_time_s` is `offset`
-/// exactly, which matters because `Db::sample_alignment_offset` recovers the
-/// offset from the earliest sample, and a rerun must find the same one.
+/// guarantees. `Db::sample_alignment_offset` ignores gold-only rows, so what is
+/// placed here cannot change what a rerun measures.
 fn place_gold_frames(points: &[GoldPoint], offset: f64) -> Vec<PlacedGold> {
     let first_inside = points.partition_point(|p| p.game_time_s + offset < 0.0);
     let mut placed = Vec::with_capacity(points.len() - first_inside + 1);

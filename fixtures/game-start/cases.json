@@ -1,0 +1,127 @@
+[
+  {
+    "name": "a tick while loading, then a run",
+    "rows": [
+      [0, 19.9, false],
+      [0.1, 20.0, false],
+      [1.1, 21, false],
+      [2.1, 22, false],
+      [3.1, 23, false]
+    ],
+    "start": 19.9
+  },
+  {
+    "name": "a tick while loading, its rows still at their live positions",
+    "rows": [
+      [0, 0.9, false],
+      [0.1, 1, false],
+      [1.1, 21, false],
+      [2.1, 22, false],
+      [3.1, 23, false]
+    ],
+    "start": 19.9
+  },
+  {
+    "name": "a tick 8 s in, then a run",
+    "rows": [
+      [0, 19.9, false],
+      [0.1, 20, false],
+      [1.1, 21, false],
+      [2.1, 22, false]
+    ],
+    "start": 19.9
+  },
+  {
+    "name": "a tick 8 s in, then frozen for good",
+    "rows": [
+      [0, 7.9, false],
+      [0.1, 8, false]
+    ],
+    "start": null
+  },
+  {
+    "name": "creeping ticks, then frozen",
+    "rows": [
+      [0, 0.9, false],
+      [0.1, 1, false],
+      [0.2, 2, false],
+      [0.3, 3, false]
+    ],
+    "start": null
+  },
+  {
+    "name": "creeping with offsets within 1 s",
+    "rows": [
+      [0, 1, false],
+      [0.1, 1.5, false],
+      [0.2, 2, false]
+    ],
+    "start": null
+  },
+  {
+    "name": "frozen at 0, then running",
+    "rows": [
+      [0, 11, false],
+      [1, 12, false],
+      [2, 13, false],
+      [3, 14, false]
+    ],
+    "start": 11
+  },
+  {
+    "name": "a reconnect at 600",
+    "rows": [
+      [600, 0.2, false],
+      [601, 1.2, false],
+      [602, 2.2, false]
+    ],
+    "start": -599.8
+  },
+  { "name": "no rows", "rows": [], "start": null },
+  {
+    "name": "one row",
+    "rows": [
+      [0, 12, false]
+    ],
+    "start": null
+  },
+  {
+    "name": "two rows",
+    "rows": [
+      [0, 12, false],
+      [1, 13, false]
+    ],
+    "start": null
+  },
+  {
+    "name": "wrongly placed gold rows among right samples",
+    "rows": [
+      [0, 0.9, true],
+      [0, 19.9, false],
+      [0.5, 1.4, true],
+      [1.1, 21, false],
+      [1.5, 2.4, true],
+      [2.1, 22, false]
+    ],
+    "start": 19.9
+  },
+  {
+    "name": "gold rows alone are never a run",
+    "rows": [
+      [0, 5, true],
+      [1, 6, true],
+      [2, 7, true]
+    ],
+    "start": null
+  },
+  {
+    "name": "unsorted rows",
+    "rows": [
+      [3.1, 23, false],
+      [1.1, 21, false],
+      [0, 0.9, false],
+      [2.1, 22, false]
+    ],
+    "start": 19.9
+  }
+]

@@ -33,8 +33,8 @@ pub const MAX_BYTES: usize = 2_097_152;
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     pub schema_version: u32,
-    /// Worked out from the markers and samples below, `null` when none has two
-    /// finite clocks.
+    /// Worked out from the samples below that are not gold-only, `null` when
+    /// the game's start was not measured.
     pub recording_offset_ms: Option<i64>,
     pub markers: Vec<Marker>,
     pub samples: Vec<Sample>,
@@ -84,10 +84,10 @@ pub fn document(
     samples: &[SampleRow],
     scoreboard_json: Option<&str>,
 ) -> Document {
-    let points: Vec<(f64, f64)> = markers
+    let points: Vec<(f64, f64)> = samples
         .iter()
-        .map(|m| (m.game_time_s, m.video_time_s))
-        .chain(samples.iter().map(|s| (s.game_time_s, s.video_time_s)))
+        .filter(|s| !s.is_gold_only())
+        .map(|s| (s.game_time_s, s.video_time_s))
         .collect();
     Document {
         schema_version: SCHEMA_VERSION,

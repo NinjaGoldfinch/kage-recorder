@@ -941,6 +941,117 @@ Read: `src-tauri/src/daemon/notify.rs`, `src-tauri/src/core/mod.rs`
 - [x] When to raise each is decided by a pure function with tests, and each
       follows the notification settings.
 
+## R3-07 The game's start, measured from a clock that runs
+
+Found on the owner's PC: recording 68 has a loading screen of well over 4 s,
+but its start was measured at 0.9 s and nothing was cut, so its markers and gold
+curve sit early on kagerec.gg. Recordings 20, 21, 40, 41 and 46 look the same
+(stored offsets of -853 to -921 ms); that is likely, not checked.
+
+The likely cause, read from the code and not seen in a log: `gameTime` ticks once
+while the game loads (0, about 0.1, then frozen). `AlignmentTracker::observe`
+takes any rise as a running clock, so it fixes the first alignment at that tick,
+and the sample taken before it is placed through the same alignment. Every
+reader then takes the sample with the lowest game time:
+`Db::sample_alignment_offset` (the trim, the gold curve, the dev portal),
+`db::review::recording_offset_ms` (the review data and `games`) and
+`measureGameStart` (the player). A tick at 1 s gives 0.9 s, which fits what is
+stored. The samples from the third on are placed right, because the alignment is
+measured again once the clock runs.
+
+Read: `src-tauri/src/live_client/events.rs` (`AlignmentTracker`),
+`src-tauri/src/state_machine/supervisor.rs` (`RecordingSession::ingest` and the
+`resolve` functions), `src-tauri/src/db/markers_samples.rs`,
+`src-tauri/src/db/review.rs` (`recording_offset_ms`), `src-tauri/src/trim.rs`,
+`src-tauri/src/settle/run.rs` (`run_trim`), `src-tauri/src/match_summary.rs`
+(`write_gold_series`), `src-tauri/src/cloud/review.rs`,
+`src/lib/timeline/window.ts`, `docs/recording-pipeline.md` ("Timestamp
+alignment"), `docs/cloud.md` ("Sending the review data"), `docs/frontend.md`
+("The player clips both ends"). After: R5-02. Checked by: the gate, then the
+owner's PC.
+
+- [x] One pure function measures the start: the offset (video time minus game
+      time) of the first three samples in a row whose offsets lie within 1 s of
+      each other and whose game clock advances at about real speed from each to
+      the next. The speed is checked step by step: a clock that creeps 0.1 s a
+      poll keeps its offsets within 1 s and is not running. The plan proposes the
+      tolerance and says it is not measured. A row that carries only gold is
+      never one of the three, because it was placed through an earlier offset.
+      No such run is "not measured", which is not zero.
+- [x] The tracker proves its first alignment by the same rule, so everything seen
+      before the run, the tick's own sample included, is placed through the
+      measured start at finalize. After that it measures again on every advance,
+      as now. If no run is ever seen, markers and samples are placed as they are
+      today and none is dropped.
+- [x] Every reader uses that value: the trim, the gold curve,
+      `recording_offset_ms` in the review data and in `games`, the dev portal,
+      and `measureGameStart`, which keeps its own copy of the rule tested on the
+      same cases. Markers no longer decide the offset. Not measured means the
+      trim cuts neither end, no gold curve is written, the offset is `null` and
+      the player starts at 0.
+- [x] The measured start is logged at info for each finished recording, or that
+      it was not measured. "No loading screen" is said only when there was none;
+      one too short to cut is said with its length.
+- [x] Tests, in Rust from polls to the trim point, and in TypeScript from the
+      rows: 0, 0.1, frozen 20 s, then running (about 19 s is cut); a tick 8 s in,
+      then frozen; three creeping ticks, then frozen; frozen at exactly 0
+      (unchanged); a reconnect at 600 (nothing cut, the offset still negative);
+      fewer than three samples (nothing cut); wrongly placed gold rows among
+      right samples.
+- [x] The documents above say how the start is measured.
+- [x] The pull request lists what the owner should try: a game with a long
+      loading screen, its log line, and its first marker and the start of its gold
+      curve in the player.
+
+## R3-08 Recordings already stored with a wrong start
+
+R3-07 measures new recordings right. A stored recording keeps its early rows and
+its gold curve in the wrong place, and an uploaded one keeps them on kagerec.gg.
+The samples from the running clock are right, so the start can be measured again
+from the library, with no client and no video file read.
+
+A change to an uploaded recording is sent again through
+`Handle::review_changed`, but what is due lives in memory: a restart or a failed
+call loses it, and the sync asks again only where the server's `review` is
+`null`. A repair runs once, so what it owes has to be stored.
+
+Read: `src-tauri/src/derive.rs`, `src-tauri/src/daemon/mod.rs` (the start-up
+pass), `src-tauri/src/db/markers_samples.rs`, `src-tauri/src/db/review.rs`
+(`fill_recording_offset`), `src-tauri/src/db/recordings.rs` (`apply_trim`),
+`src-tauri/src/cloud/queue/mod.rs` ("Review data", "The skin"),
+`src-tauri/src/cloud/review.rs`, `docs/cloud.md`, `docs/data-model.md`. After:
+R3-07. Checked by: the gate, then the owner's PC.
+
+- [ ] Once, at the daemon's first start with this version, off the start-up path,
+      each finished recording's start is measured with R3-07's function. Where
+      it is measured, the samples and markers from before the run, and the
+      gold-only rows, that sit more than 1 s from it are moved to it, never below
+      0. Nothing else moves. No measured start means no change.
+- [ ] Rows are updated in place, because a note refers to a marker by id. The
+      measuring and the writes are one transaction for each recording, so a trim
+      cannot land between them. A stored `games.recording_offset_ms` of a repaired
+      recording is written again; an empty one stays empty.
+- [ ] A second start changes nothing and does not read every sample again. The
+      plan proposes how that is remembered.
+- [ ] Each repaired recording whose upload is `done` owes one
+      `PUT /v1/vods/{id}/review`, stored in an appended migration and written in
+      the repair's own transaction. It is cleared when the send is delivered, by a
+      `404`, or by a `400`. A restart, a lost connection, a `5xx`, a `429` and an
+      unlinked or different account keep it owed. The plan proposes the retry,
+      which reuses the skin's schedule if it can. The queue's rules hold: never
+      during a game, nor while paused.
+- [ ] The video is not touched: no trim is owed again, and nothing is uploaded
+      again. A recording never linked makes no call.
+- [ ] The log has one line for each repaired recording with the old and the new
+      start, and one with the total.
+- [ ] Tests prove: recording 68's shape is repaired and a right one is untouched,
+      trimmed and reconnect recordings included; a note keeps its marker; the send
+      survives a restart and a failed call and happens once; another account's row
+      sends nothing.
+- [ ] `docs/cloud.md` and `docs/data-model.md` say so.
+- [ ] The pull request lists what the owner should try: the log lines at the first
+      start, then recordings 68, 20, 21, 40, 41 and 46 on kagerec.gg.
+
 ---
 
 # K2: the recorder's part of review

@@ -747,7 +747,9 @@ impl Db {
         // used since #209, so the two cannot disagree about which rows owe a
         // curve. It needs live samples, because `write_gold_series` places
         // the curve through their alignment and gives up before asking for
-        // anything when there are none. And it needs a mode with an enemy
+        // anything when there are none. It also gives up on samples with no
+        // measured start; such a row is still selected here, which is known and
+        // left. And it needs a mode with an enemy
         // team: a Practice Tool game has none, so `lcu::timeline::gold_series`
         // returns no points for it, and every Fill in spent a sides request
         // and a timeline request on each such row to write nothing. That row

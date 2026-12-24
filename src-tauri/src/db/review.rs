@@ -9,7 +9,9 @@
 //! the 2-hour rule is tested without a database. Nothing in this file reads
 //! the clock. Every method that stamps a time takes `now` from its caller.
 
+use super::markers_samples::live_points_in;
 use super::{Db, DbError};
+use crate::game_start;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -296,21 +298,15 @@ fn parse_stamp(line: &str) -> Option<(i64, String)> {
     Some(((minutes * 60 + seconds) * 1000, body.to_string()))
 }
 
-/// The game clock at the recording's first frame, in milliseconds, from
-/// anything that carries both clocks as `(game_time_s, video_time_s)`.
+/// The game clock at the recording's first frame, in milliseconds, from the
+/// live samples' `(game_time_s, video_time_s)`: the measured start
+/// (`game_start::measure`), negated. `None` when it was not measured.
 ///
-/// The earliest game time wins: the offset can drift across a game and a
-/// pause moves it outright, so the point nearest the start describes the
-/// start. The review player still maps each moment through the nearest
-/// point (`review/clock.ts`); this is the single number `games` keeps, which
-/// survives the recording and its markers being deleted. Pure.
+/// The review player still maps each moment through the nearest point
+/// (`review/clock.ts`); this is the single number `games` keeps, which
+/// survives the recording and its rows being deleted. Pure.
 pub fn recording_offset_ms(points: &[(f64, f64)]) -> Option<i64> {
-    let (game, video) = points
-        .iter()
-        .copied()
-        .filter(|(g, v)| g.is_finite() && v.is_finite())
-        .min_by(|a, b| a.0.total_cmp(&b.0))?;
-    Some(((game - video) * 1000.0).round() as i64)
+    game_start::measure(points).map(|start| (-start * 1000.0).round() as i64)
 }
 
 fn refuse(message: impl Into<String>) -> DbError {
@@ -597,9 +593,8 @@ pub(super) fn finish_game_in(
     Ok(())
 }
 
-/// Fills `games.recording_offset_ms` from the recording's markers and
-/// samples, if it is still empty. A game whose recording nothing ever
-/// clocked keeps `None`.
+/// Fills `games.recording_offset_ms` from the recording's live samples, if it
+/// is still empty. A game whose start was not measured keeps `None`.
 fn fill_recording_offset(tx: &Transaction, game_id: i64, recording_id: i64) -> Result<(), DbError> {
     let empty: bool = tx.query_row(
         "SELECT recording_offset_ms IS NULL FROM games WHERE id = ?1",
@@ -609,16 +604,7 @@ fn fill_recording_offset(tx: &Transaction, game_id: i64, recording_id: i64) -> R
     if !empty {
         return Ok(());
     }
-    let points = tx
-        .prepare(
-            "SELECT game_time_s, video_time_s FROM markers WHERE recording_id = ?1
-             UNION ALL
-             SELECT game_time_s, video_time_s FROM samples WHERE recording_id = ?1",
-        )?
-        .query_map([recording_id], |r| {
-            Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let points = live_points_in(tx, recording_id)?;
     if let Some(offset) = recording_offset_ms(&points) {
         tx.execute(
             "UPDATE games SET recording_offset_ms = ?2 WHERE id = ?1",
@@ -2258,14 +2244,17 @@ mod tests {
 
     #[test]
     fn the_recording_offset_comes_from_the_earliest_game_time() {
+        // Two readings are not a running clock.
+        assert_eq!(recording_offset_ms(&[(60.0, 68.0), (12.0, 20.25)]), None);
+        assert_eq!(recording_offset_ms(&[(12.0, 20.0), (600.0, 640.0)]), None);
         // Recording began 8 s before the game clock (the loading screen).
         assert_eq!(
-            recording_offset_ms(&[(60.0, 68.0), (12.0, 20.25)]),
+            recording_offset_ms(&[(14.0, 22.25), (12.0, 20.25), (13.0, 21.25)]),
             Some(-8_250)
         );
         // A pause later moves the offset; the start is what is kept.
         assert_eq!(
-            recording_offset_ms(&[(12.0, 20.0), (600.0, 640.0)]),
+            recording_offset_ms(&[(12.0, 20.0), (13.0, 21.0), (14.0, 22.0), (600.0, 640.0)]),
             Some(-8_000)
         );
         assert_eq!(recording_offset_ms(&[]), None);
@@ -2469,27 +2458,31 @@ mod tests {
             ),
         )
         .unwrap();
+        let offset = |game| {
+            db.get_game_review(game)
+                .unwrap()
+                .unwrap()
+                .game
+                .recording_offset_ms
+        };
+        // Markers do not decide it.
         let game = db.open_game_for_review(recording, 0).unwrap();
-        assert_eq!(
-            db.get_game_review(game)
-                .unwrap()
-                .unwrap()
-                .game
-                .recording_offset_ms,
-            Some(-8_500)
-        );
-
-        // Kept once set, even if the markers later say something else.
-        exec(&db, &format!("UPDATE markers SET video_time_s = video_time_s + 60 WHERE recording_id = {recording}")).unwrap();
+        assert_eq!(offset(game), None);
+        exec(
+            &db,
+            &format!(
+                "INSERT INTO samples (recording_id, game_time_s, video_time_s) VALUES
+                 ({recording}, 90.0, 98.5), ({recording}, 91.0, 99.5), ({recording}, 92.0, 100.5)"
+            ),
+        )
+        .unwrap();
         db.open_game_for_review(recording, 0).unwrap();
-        assert_eq!(
-            db.get_game_review(game)
-                .unwrap()
-                .unwrap()
-                .game
-                .recording_offset_ms,
-            Some(-8_500)
-        );
+        assert_eq!(offset(game), Some(-8_500));
+
+        // Kept once set, even if the samples later say something else.
+        exec(&db, &format!("UPDATE samples SET video_time_s = video_time_s + 60 WHERE recording_id = {recording}")).unwrap();
+        db.open_game_for_review(recording, 0).unwrap();
+        assert_eq!(offset(game), Some(-8_500));
     }
 
     #[test]
