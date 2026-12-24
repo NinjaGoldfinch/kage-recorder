@@ -220,6 +220,10 @@ export interface ScoreboardPlayer {
   role_item?: number | null;
   /** This player's keystone and trees. Absent on older boards. */
   runes?: ScoreboardRunes | null;
+  /** Gold earned and damage to champions, over the whole game. Match history
+   *  only: absent on a board captured live, and on older boards. */
+  gold?: number | null;
+  damage?: number | null;
 }
 
 export interface ScoreboardRunes {

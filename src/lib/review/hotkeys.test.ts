@@ -4,6 +4,7 @@ import {
   type HotkeyContext,
   hotkeyAction,
   hotkeyContext,
+  KEY_HELP,
   listenForHotkeys,
   ownsSpace,
   pressedByPointer,
@@ -15,6 +16,7 @@ const ctx = (over: Partial<HotkeyContext> = {}): HotkeyContext => ({
   onFormControl: false,
   onArrowControl: false,
   menuOpen: false,
+  helpOpen: false,
   inOptionList: false,
   ...over,
 });
@@ -146,6 +148,47 @@ describe("hotkeyAction in an open select list", () => {
   });
 });
 
+describe("the key help", () => {
+  it("opens on ? and closes on it, and every other key waits behind it", () => {
+    expect(hotkeyAction("?", ctx())).toBe("toggleHelp");
+    const open = ctx({ helpOpen: true });
+    expect(hotkeyAction("?", open)).toBe("toggleHelp");
+    for (const key of [" ", "ArrowLeft", "f", "m", "n", "t", "Escape"]) {
+      expect(hotkeyAction(key, open)).toBeNull();
+    }
+    expect(hotkeyAction(" ", open, true)).toBeNull();
+  });
+
+  it("types a question mark while a text box has focus", () => {
+    expect(hotkeyAction("?", ctx({ typing: true }))).toBeNull();
+  });
+
+  it("lists every key the player answers", () => {
+    const pressed: Record<string, string> = { Space: " ", "←": "ArrowLeft", "→": "ArrowRight" };
+    const listed = KEY_HELP.flatMap((row) => row.keys)
+      .filter((k) => k !== "Ctrl+Space" && k !== "Esc")
+      .map((k) => hotkeyAction(pressed[k] ?? k, ctx()));
+    expect(new Set([...listed, "leaveField", "closeMenu"])).toEqual(
+      new Set([
+        "togglePlay",
+        "seekForward",
+        "seekBack",
+        "toggleFullscreen",
+        "toggleMute",
+        "nextMarker",
+        "prevMarker",
+        "nextDeath",
+        "prevDeath",
+        "toggleRail",
+        "noteAtPlayhead",
+        "leaveField",
+        "closeMenu",
+        "toggleHelp",
+      ]),
+    );
+  });
+});
+
 describe("hotkeyContext", () => {
   const el = (html: string) => {
     const host = document.createElement("div");
@@ -160,6 +203,7 @@ describe("hotkeyContext", () => {
       onFormControl: false,
       onArrowControl: false,
       menuOpen: false,
+      helpOpen: false,
       inOptionList: false,
     });
   });
@@ -206,7 +250,8 @@ describe("listenForHotkeys", () => {
     for (const stop of stops.splice(0)) stop();
   });
 
-  function setup(state = { reviewOpen: true, menuOpen: false }) {
+  function setup(state = { reviewOpen: true, menuOpen: false, helpOpen: false }) {
+    const onAction = vi.fn<() => void>();
     const handlers = Object.fromEntries(
       [
         "togglePlay",
@@ -222,11 +267,12 @@ describe("listenForHotkeys", () => {
         "noteAtPlayhead",
         "leaveField",
         "closeMenu",
+        "toggleHelp",
       ].map((name) => [name, vi.fn<() => void>()]),
     ) as Record<HotkeyAction, Mock<() => void>>;
-    const stop = listenForHotkeys(document, () => state, handlers);
+    const stop = listenForHotkeys(document, () => state, handlers, onAction);
     stops.push(stop);
-    return { handlers, stop, state };
+    return { onAction, handlers, stop, state };
   }
 
   const press = (key: string, init: KeyboardEventInit = {}) => {
@@ -242,6 +288,14 @@ describe("listenForHotkeys", () => {
     expect(e.defaultPrevented).toBe(true);
   });
 
+  it("says that a key was acted on, and only then", () => {
+    const { onAction } = setup();
+    press("q");
+    expect(onAction).not.toHaveBeenCalled();
+    press("ArrowRight");
+    expect(onAction).toHaveBeenCalledOnce();
+  });
+
   it("leaves a key with no action alone", () => {
     const { handlers } = setup();
     const e = press("q");
@@ -250,7 +304,7 @@ describe("listenForHotkeys", () => {
   });
 
   it("reads the page's state at each keystroke", () => {
-    const { handlers, state } = setup({ reviewOpen: false, menuOpen: false });
+    const { handlers, state } = setup({ reviewOpen: false, menuOpen: false, helpOpen: false });
     expect(press("m").defaultPrevented).toBe(false);
     state.reviewOpen = true;
     expect(press("m").defaultPrevented).toBe(true);

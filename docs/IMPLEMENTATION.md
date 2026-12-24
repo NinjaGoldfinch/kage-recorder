@@ -1385,17 +1385,17 @@ Read: `src/lib/components/review/PlayerControls.svelte`,
 `src/lib/review/hotkeys.ts`, `docs/frontend.md`. After: R4-01.
 Checked by: the gate.
 
-- [ ] While the video plays, the controls and the pointer over the video hide
+- [x] While the video plays, the controls and the pointer over the video hide
       after a short time with no pointer movement over the player. The plan
       proposes the delay.
-- [ ] They show again on pointer movement over the player and on every player
+- [x] They show again on pointer movement over the player and on every player
       hotkey (the arrows, the marker and death keys, play, mute), and stay
       shown for the same delay after it.
-- [ ] They never hide while paused, while scrubbing, while the speed and track
+- [x] They never hide while paused, while scrubbing, while the speed and track
       menu is open, while the pointer is on the controls, or while focus is
       inside them, so a keyboard user can always reach them. Fullscreen
       follows the same rules.
-- [ ] Whether the controls show is a pure, tested function of those inputs and
+- [x] Whether the controls show is a pure, tested function of those inputs and
       the time since the last activity; the component only feeds it.
       `docs/frontend.md` says so.
 
@@ -1484,6 +1484,27 @@ CI (`session.rs`, `capture.rs`, `convert.rs`), the owner's PC.
       "the game sent fewer" from "the recorder dropped them" in the log, and
       how the pool grows and where it stops.
 - [ ] The owner has tried the checks in the pull request on their PC.
+
+## R4-09 The review page shares the web app's parts
+
+The web app draws its player with `kage-ui`; the recorder drew the same things
+with a copy of its own, and the two had started to differ.
+
+Read: `src/lib/components/review/`, `src/lib/timeline/`, `docs/frontend.md`,
+`kage-ui`'s README. After: R3-07, and `kage-ui` v0.4.0. Checked by: the gate.
+
+- [x] The timeline, the marker rules, the clusters and the window arithmetic are
+      `kage-ui`'s, installed by tag, and the recorder's copies are deleted.
+      Timed notes stay the recorder's.
+- [x] The rail has a Scoreboard tab with all ten players. Gold and damage are
+      read from the match history the recorder already keeps, and older
+      recordings gain them at the next start.
+- [x] The rail ends level with the timeline card at every window size, and its
+      tabs are Scoreboard, Review, Events, opening on the scoreboard when there
+      is one.
+- [x] The bar over the video has a dot for each event, and `?` lists the keys.
+- [x] The review images are rewritten, and `docs/frontend.md` and
+      `docs/data-model.md` match.
 
 ---
 

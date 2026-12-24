@@ -1,25 +1,30 @@
 <!--
-  The right-hand rail beside the player (WS9 P1): the review form and the
-  event list, one tab each.
+  The right-hand rail beside the player: the scoreboard, the review form and
+  the event list, one tab each, in the web app's order.
 
-  **Both panels stay mounted and are hidden, not destroyed**, and so does the
+  **Every panel stays mounted and is hidden, not destroyed**, and so does the
   rail itself in theatre mode. The form keeps half-typed text that does not
   parse yet, and the list keeps its scroll position; an `{#if}` would throw
   both away every time the tab changed or the rail was folded.
 -->
 
 <script lang="ts">
-import type { MarkerRow } from "../../../types";
+import type { Side } from "kage-ui";
+import { untrack } from "svelte";
+import { parseScoreboard } from "../../../icons";
+import type { MarkerRow, RecordingRow } from "../../../types";
 import type { Note } from "../../contract/types";
 import type { PlacedNote } from "../../review/notes";
 import { deleteNote, gameReview } from "../../stores/gameReview.svelte";
-import type { Side } from "../../timeline/graph";
 import ReviewForm from "../reviewform/ReviewForm.svelte";
 import MarkerList from "./MarkerList.svelte";
+import Scoreboard from "./Scoreboard.svelte";
 
 interface Props {
   /** False in theatre mode: the rail is folded away and the player widens. */
   open: boolean;
+  /** The open recording, for the scoreboard. */
+  recording: RecordingRow | null;
   markers: readonly MarkerRow[];
   beyond: readonly MarkerRow[];
   onseek: (videoTimeS: number) => void;
@@ -39,6 +44,7 @@ interface Props {
 
 const {
   open,
+  recording,
   markers,
   beyond,
   onseek,
@@ -50,12 +56,30 @@ const {
   side,
 }: Props = $props();
 
-type Tab = "review" | "events";
+type Tab = "scoreboard" | "review" | "events";
 let tab = $state<Tab>("review");
+/** The person has chosen a tab, which then stays from one recording to the next. */
+let picked = false;
+
+function pick(next: Tab) {
+  picked = true;
+  tab = next;
+}
+
+// Until then a recording opens on its scoreboard, or on the form when it has
+// none. Decided once as it opens: a board that arrives later must not take the
+// form away from somebody typing in it.
+const openId = $derived(recording?.id ?? null);
+$effect.pre(() => {
+  if (openId === null || picked) return;
+  tab = untrack(() => parseScoreboard(recording?.scoreboard_json ?? null))
+    ? "scoreboard"
+    : "review";
+});
 
 const STATUS_COPY = {
   saved: "Saved",
-  unsaved: "Unsaved changes",
+  unsaved: "Unsaved",
   saving: "Saving…",
   error: "Not saved",
 } as const;
@@ -72,13 +96,24 @@ const STATUS_COPY = {
     <button
       type="button"
       role="tab"
+      id="rail-tab-scoreboard"
+      class="btn -mb-px h-auto rounded-none border-b-2 px-3 py-2 text-sm font-normal {tab === 'scoreboard'
+        ? 'border-text text-text'
+        : 'border-transparent text-muted hover:text-text'}"
+      aria-controls="rail-panel-scoreboard"
+      aria-selected={tab === "scoreboard"}
+      onclick={() => pick("scoreboard")}>Scoreboard</button
+    >
+    <button
+      type="button"
+      role="tab"
       id="rail-tab-review"
       class="btn -mb-px h-auto rounded-none border-b-2 px-3 py-2 text-sm font-normal {tab === 'review'
         ? 'border-text text-text'
         : 'border-transparent text-muted hover:text-text'}"
       aria-controls="rail-panel-review"
       aria-selected={tab === "review"}
-      onclick={() => (tab = "review")}>Review</button
+      onclick={() => pick("review")}>Review</button
     >
     <button
       type="button"
@@ -89,7 +124,7 @@ const STATUS_COPY = {
         : 'border-transparent text-muted hover:text-text'}"
       aria-controls="rail-panel-events"
       aria-selected={tab === "events"}
-      onclick={() => (tab = "events")}
+      onclick={() => pick("events")}
       >Events <span class="rail-count text-muted tabular-nums">{markers.length}</span></button
     >
     {#if gameReview.current}
@@ -103,6 +138,18 @@ const STATUS_COPY = {
         role="status"
         aria-live="polite">{STATUS_COPY[gameReview.status]}</span
       >
+    {/if}
+  </div>
+
+  <div
+    class="rail-panel flex min-h-0 flex-1 flex-col overflow-y-auto p-0"
+    role="tabpanel"
+    id="rail-panel-scoreboard"
+    aria-labelledby="rail-tab-scoreboard"
+    hidden={tab !== "scoreboard"}
+  >
+    {#if recording}
+      <Scoreboard {recording} />
     {/if}
   </div>
 

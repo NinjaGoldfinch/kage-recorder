@@ -779,6 +779,15 @@ pub struct ScoreboardPlayer {
     pub deaths: i64,
     pub assists: i64,
     pub cs: i64,
+    /// Gold earned over the game, not the gold in hand.
+    ///
+    /// **Match history only.** The Live Client reports no other player's gold,
+    /// so a board captured live has none and the board the LCU rebuilds does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold: Option<i64>,
+    /// Damage dealt to champions. Match history only, as `gold` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damage: Option<i64>,
     /// `Top` / `Jungle` / `Middle` / `Bottom` / `Support`, in the same words
     /// the `role` column uses.
     ///
@@ -909,6 +918,9 @@ pub fn scoreboard(snapshot: &AllGameData) -> Option<Scoreboard> {
                     deaths: player.scores.deaths,
                     assists: player.scores.assists,
                     cs: player.scores.creep_score,
+                    // Neither is in this source: see the fields.
+                    gold: None,
+                    damage: None,
                     position: live_position(&player.position),
                     items: items.into_iter().map(|(_, id)| id).collect(),
                     spells: [

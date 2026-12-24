@@ -2,13 +2,14 @@
  * The Events tab's list: which markers a filter keeps, how a burst of the
  * same event collapses into one row, and which row the playhead is on.
  *
- * Pure, and separate from `markers.ts`, which says what one marker looks like;
- * this is about a list of them.
+ * Pure. What one marker looks like and says is `kage-ui`'s; this is about a
+ * list of them.
  */
 
+import { markerLabel } from "kage-ui";
 import type { MarkerRow } from "../../types";
 import type { PlacedNote } from "../review/notes";
-import { markerLabel } from "./markers";
+import { toMarker } from "./rows";
 
 export type EventFilter = "all" | "kills" | "deaths" | "objectives" | "notes";
 
@@ -62,7 +63,7 @@ export function eventRows(
   let last: MarkerRow | null = null;
   for (const marker of markers) {
     if (!matchesFilter(marker.kind, filter)) continue;
-    const label = markerLabel(marker);
+    const label = markerLabel(toMarker(marker));
     const beyond = beyondIds.has(marker.id);
     const open = rows[rows.length - 1];
     if (

@@ -399,7 +399,16 @@ export const STATES: State[] = [
     },
   },
   { name: "library-rows", enter: pause },
-  { name: "review-markers", enter: openReview, leave: closeReview, mask: reviewMask },
+  {
+    name: "review-markers",
+    enter: async () => {
+      await openReview();
+      $<HTMLElement>("#rail-tab-review")?.click();
+      await pause();
+    },
+    leave: closeReview,
+    mask: reviewMask,
+  },
   {
     // The fixture row whose file the daemon still owes a trim: the page waits.
     name: "review-finishing",
@@ -423,6 +432,32 @@ export const STATES: State[] = [
     },
     leave: closeReview,
     mask: reviewMask,
+  },
+  {
+    name: "review-scoreboard",
+    enter: async () => {
+      await openReview();
+      $<HTMLElement>("#rail-tab-scoreboard")?.click();
+      await pause();
+    },
+    leave: closeReview,
+    mask: reviewMask,
+  },
+  {
+    name: "review-key-help",
+    enter: async () => {
+      await openReview();
+      // Not masked: a mask is drawn over the dialog too.
+      const error = $<HTMLElement>(".video-error code");
+      if (error) error.style.visibility = "hidden";
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }));
+      await vi.waitFor(() => expect($("dialog.key-help[open]")).not.toBeNull());
+      await pause();
+    },
+    leave: async () => {
+      $<HTMLElement>("dialog.key-help button")?.click();
+      await closeReview();
+    },
   },
   {
     name: "uploads",

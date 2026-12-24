@@ -1,9 +1,9 @@
+import { viewingWindow } from "kage-ui";
 import { mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { MarkerRow } from "../../../types";
 import type { PlacedNote } from "../../review/notes";
-import { viewingWindow } from "../../timeline/window";
 import Timeline from "./Timeline.svelte";
 import "../../styles/main.css";
 
@@ -44,7 +44,7 @@ function render() {
     props: {
       markers: [marker],
       samples: [],
-      metric: "gold_diff",
+      metric: "gold",
       window: viewingWindow(0, 600, 600),
       currentTimeS: 0,
       onmetric: () => {},

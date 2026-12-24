@@ -17,17 +17,18 @@
  * Every method is an arrow function so it can be handed to markup as it is.
  */
 
+import { isDeath, nextMarker, parkedAtEnd, pastWindowEnd, pointerTime, seekTarget } from "kage-ui";
 import { assetUrl } from "../../bridge";
 import type { RecordingRow } from "../../types";
 import type { Note } from "../contract/types";
 import { gameReview } from "../stores/gameReview.svelte";
 import { review, setDuration } from "../stores/review.svelte";
-import { isDeath, nextMarker } from "../timeline/navigate";
-import { parkedAtEnd, pastWindowEnd, pointerTime, seekTarget } from "../timeline/window";
+import { toMarker } from "../timeline/rows";
 import { PlayerAudio } from "./audio.svelte";
 import { gameClockAt } from "./clock";
 import { NoteComposer } from "./composer.svelte";
 import { listenForHotkeys, SEEK_STEP_S } from "./hotkeys";
+import { controlsShow, HIDE_AFTER_MS } from "./idle";
 import { parseAudioLayout, playerRatio, videoErrorReport } from "./playback";
 import { railOpenSaved, saveRailOpen } from "./rail";
 
@@ -40,12 +41,16 @@ export class Player {
   video = $state<HTMLVideoElement>();
   wrap = $state<HTMLElement>();
   body = $state<HTMLElement>();
+  controls = $state<HTMLElement>();
 
   playhead = $state(0);
   paused = $state(true);
   rate = $state(1);
   fullscreen = $state(false);
   menuOpen = $state(false);
+  helpOpen = $state(false);
+  /** Whether the controls are drawn; `idle.ts` decides. */
+  controlsShown = $state(true);
   /** Whether the review rail is beside the player, or folded away so the
    *  player has the width (theatre mode). Remembered across VODs. */
   railOpen = $state(railOpenSaved());
@@ -61,6 +66,11 @@ export class Player {
    * Not `$state`: nothing renders from it. It exists so that dismissing the
    * menu by clicking the video does not also pause the video. */
   private menuWasOpenOnPointerDown = false;
+  private pointerOverControls = false;
+  private lastActivity = 0;
+  private hideTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Where the pointer last was on the screen. */
+  private pointerAt = "";
 
   // --- The window -------------------------------------------------------
 
@@ -107,12 +117,68 @@ export class Player {
     const track = this.scrubbing;
     if (!track) return;
     this.scrubbing = null;
+    this.active();
     track.classList.remove("open");
     try {
       track.releasePointerCapture(e.pointerId);
     } catch {
       // Never captured; nothing to release.
     }
+  };
+
+  // --- Hiding the controls ------------------------------------------------
+
+  /** Something happened that shows the controls, for `HIDE_AFTER_MS` more. */
+  active = () => {
+    this.lastActivity = performance.now();
+    this.controlsShown = true;
+    clearTimeout(this.hideTimer);
+    this.hideTimer = setTimeout(this.checkIdle, HIDE_AFTER_MS);
+  };
+
+  private checkIdle = () => {
+    // Focus is read here rather than kept from events: a focused control that
+    // stops being drawn loses focus without saying so.
+    const focused = this.controls?.contains(document.activeElement) ?? false;
+    const use = {
+      paused: this.paused,
+      scrubbing: this.scrubbing !== null,
+      menuOpen: this.menuOpen,
+      helpOpen: this.helpOpen,
+      pointerOver: this.pointerOverControls,
+      focusInside: focused,
+    };
+    this.controlsShown = controlsShow(use, performance.now() - this.lastActivity);
+    // Something is holding them up. A pause needs no clock, because playing
+    // again is activity; the rest is looked at again.
+    if (this.controlsShown && !this.paused) {
+      this.hideTimer = setTimeout(this.checkIdle, HIDE_AFTER_MS);
+    }
+  };
+
+  /** The pointer moved over the player. */
+  onPointerMove = (e: PointerEvent) => {
+    // Chromium also sends a move when the layout changes under a still pointer,
+    // which hiding the controls itself does.
+    const at = `${e.screenX},${e.screenY}`;
+    if (at === this.pointerAt) return;
+    this.pointerAt = at;
+    this.active();
+  };
+
+  onControlsPointer = (over: boolean) => {
+    this.pointerOverControls = over;
+    this.active();
+  };
+
+  toggleHelp = () => {
+    this.helpOpen = !this.helpOpen;
+    this.active();
+  };
+
+  closeHelp = () => {
+    this.helpOpen = false;
+    this.active();
   };
 
   // --- The loop ---------------------------------------------------------
@@ -201,8 +267,9 @@ export class Player {
 
   jump = (direction: 1 | -1, predicate?: (m: { kind: string }) => boolean) => {
     if (!this.video) return;
-    const target = nextMarker(review.shown, this.video.currentTime, direction, predicate);
-    if (target) this.seekTo(target.video_time_s);
+    const markers = review.shown.map(toMarker);
+    const target = nextMarker(markers, this.video.currentTime, direction, predicate);
+    if (target) this.seekTo(target.videoTimeS);
   };
 
   /** Pauses and opens a timed note at the playhead: the `n` key and the form's
@@ -232,12 +299,14 @@ export class Player {
 
   onPlay = () => {
     this.paused = false;
+    this.active();
     this.startLoop();
     void this.audio.resume(this.video);
   };
 
   onPause = () => {
     this.paused = true;
+    this.active();
     this.stopLoop();
     this.audio.pause();
     // One last update, so the bar lands where the video actually stopped.
@@ -313,6 +382,7 @@ export class Player {
   reset = () => {
     this.stopLoop();
     this.menuOpen = false;
+    this.helpOpen = false;
     this.composer.cancel();
     this.audio.reset(this.video);
     this.videoError = null;
@@ -342,7 +412,7 @@ export class Player {
   listen = (doc: Document): (() => void) => {
     const stopHotkeys = listenForHotkeys(
       doc,
-      () => ({ reviewOpen: review.isOpen, menuOpen: this.menuOpen }),
+      () => ({ reviewOpen: review.isOpen, menuOpen: this.menuOpen, helpOpen: this.helpOpen }),
       {
         togglePlay: this.togglePlay,
         seekForward: () => this.seekBy(SEEK_STEP_S),
@@ -359,7 +429,11 @@ export class Player {
         closeMenu: () => {
           this.menuOpen = false;
         },
+        toggleHelp: this.toggleHelp,
       },
+      // Every player key shows the controls, or a seek in fullscreen would land
+      // with nothing to say where.
+      this.active,
     );
 
     const onVisibility = () => {
@@ -403,6 +477,7 @@ export class Player {
       doc.removeEventListener("visibilitychange", onVisibility);
       doc.removeEventListener("fullscreenchange", onFullscreenChange);
       doc.removeEventListener("pointerdown", onPointerDown);
+      clearTimeout(this.hideTimer);
       this.stopLoop();
       this.audio.detach(this.video);
     };

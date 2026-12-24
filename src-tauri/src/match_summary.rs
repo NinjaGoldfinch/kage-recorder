@@ -418,6 +418,8 @@ pub(crate) fn board_player(
         deaths: participant.deaths,
         assists: participant.assists,
         cs: participant.cs.unwrap_or(0),
+        gold: participant.gold,
+        damage: participant.damage,
         position: participant.position.clone(),
         items: participant.items.clone(),
         // Match history has ids where the live path had names. Both find
@@ -1835,7 +1837,7 @@ mod tests {
         );
 
         let written = serde_json::to_string(&board).unwrap();
-        for key in ["trinket", "role_item", "runes"] {
+        for key in ["trinket", "role_item", "runes", "gold", "damage"] {
             assert!(
                 !written.contains(key),
                 "{key} written with no value: {written}"

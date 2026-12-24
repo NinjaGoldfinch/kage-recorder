@@ -677,3 +677,94 @@ describe("listening on the document", () => {
     expect(player.menuOpen).toBe(true);
   });
 });
+
+describe("hiding the controls", () => {
+  const moved = (screenX: number) => ({ screenX, screenY: 0 }) as PointerEvent;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    stops.push(player.listen(document), () => vi.useRealTimers());
+  });
+
+  function play() {
+    void video.play();
+    expect(player.controlsShown).toBe(true);
+  }
+
+  it("hides them two seconds after the last activity, and shows them on a pause", () => {
+    play();
+    vi.advanceTimersByTime(1900);
+    expect(player.controlsShown).toBe(true);
+    vi.advanceTimersByTime(200);
+    expect(player.controlsShown).toBe(false);
+    video.pause();
+    expect(player.controlsShown).toBe(true);
+    vi.advanceTimersByTime(60_000);
+    expect(player.controlsShown).toBe(true);
+  });
+
+  it("shows them for a pointer that moved, not for one the page moved under", () => {
+    play();
+    player.onPointerMove(moved(5));
+    vi.advanceTimersByTime(2100);
+    player.onPointerMove(moved(5));
+    expect(player.controlsShown).toBe(false);
+    player.onPointerMove(moved(6));
+    expect(player.controlsShown).toBe(true);
+  });
+
+  it.each(["ArrowRight", "ArrowLeft", "]", "[", "d", "D", "m"])(
+    "shows them on %s, for the same delay",
+    (key) => {
+      play();
+      vi.advanceTimersByTime(2100);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key }));
+      expect(player.controlsShown).toBe(true);
+      vi.advanceTimersByTime(2100);
+      expect(player.controlsShown).toBe(false);
+    },
+  );
+
+  it("leaves them up while they are in use, and hides them after", () => {
+    play();
+    player.onControlsPointer(true);
+    vi.advanceTimersByTime(10_000);
+    expect(player.controlsShown).toBe(true);
+    player.onControlsPointer(false);
+    vi.advanceTimersByTime(2100);
+    expect(player.controlsShown).toBe(false);
+
+    player.active();
+    player.menuOpen = true;
+    vi.advanceTimersByTime(10_000);
+    expect(player.controlsShown).toBe(true);
+    player.menuOpen = false;
+    vi.advanceTimersByTime(4100);
+    expect(player.controlsShown).toBe(false);
+
+    const bar = track();
+    player.active();
+    player.startScrub(bar, pointer(150));
+    vi.advanceTimersByTime(10_000);
+    expect(player.controlsShown).toBe(true);
+    player.endScrub(pointer(150));
+    vi.advanceTimersByTime(2100);
+    expect(player.controlsShown).toBe(false);
+  });
+
+  it("leaves them up while focus is on one of them", () => {
+    const controls = document.createElement("div");
+    const button = document.createElement("button");
+    controls.append(button);
+    document.body.append(controls);
+    stops.push(() => controls.remove());
+    player.controls = controls;
+    play();
+    button.focus();
+    vi.advanceTimersByTime(10_000);
+    expect(player.controlsShown).toBe(true);
+    button.blur();
+    vi.advanceTimersByTime(2100);
+    expect(player.controlsShown).toBe(false);
+  });
+});
