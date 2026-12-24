@@ -2,7 +2,8 @@
 //! goes in, an answer comes out. No socket, no clock and no task, so every
 //! route can be tested directly. The listener in `mod.rs` owns the I/O.
 //!
-//! Routes, codes and bodies are `docs/cloud.md`'s. Bytes are never kept: the
+//! Routes, codes and bodies are `docs/cloud.md`'s. The two device-code routes
+//! and the link page take no token. Bytes are never kept: the
 //! store records each part's ETag and size and forgets the rest.
 
 use std::collections::BTreeMap;
@@ -28,6 +29,8 @@ const MAX_CONCURRENT_PARTS: u64 = 4;
 const IDLE_EXPIRY_MS: i64 = 48 * 3600 * 1000;
 const URL_TTL_MS: i64 = 3600 * 1000;
 const MAX_SAFE_INT: i64 = (1 << 53) - 1;
+const CODE_LIFE_S: i64 = 600;
+const POLL_INTERVAL_S: u64 = 5;
 
 /// What a request is answered with.
 pub enum Answer {
@@ -115,8 +118,27 @@ struct Held {
     part: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeState {
+    Pending,
+    Approved,
+    /// The account is at its device limit: the next poll says so.
+    Refused,
+    /// Expired or used: the server says it knows no such code.
+    Gone,
+}
+
+struct LinkCode {
+    device_code: String,
+    user_code: String,
+    expires_at: i64,
+    state: CodeState,
+}
+
 pub struct FakeApi {
     port: u16,
+    codes: Vec<LinkCode>,
     revoked: bool,
     vods: Vec<Vod>,
     uploads: Vec<Upload>,
@@ -149,6 +171,12 @@ pub struct VodView {
 }
 
 #[derive(Debug, Serialize)]
+pub struct CodeView {
+    pub user_code: String,
+    pub state: CodeState,
+}
+
+#[derive(Debug, Serialize)]
 pub struct HeldView {
     pub upload_id: String,
     pub part: u32,
@@ -166,6 +194,7 @@ pub struct FakeApiStatus {
     pub uploads: Vec<UploadView>,
     pub vods: Vec<VodView>,
     pub held: Vec<HeldView>,
+    pub codes: Vec<CodeView>,
 }
 
 // ------------------------------------------------------------------- helpers
@@ -319,6 +348,7 @@ impl FakeApi {
     pub fn new(port: u16) -> Self {
         Self {
             port,
+            codes: Vec::new(),
             revoked: false,
             vods: Vec::new(),
             uploads: Vec::new(),
@@ -331,6 +361,24 @@ impl FakeApi {
     }
 
     // ---------------------------------------------------------------- knobs
+
+    /// `approve`, `refuse` or `expire` the newest code that is still waiting.
+    pub fn link_code(&mut self, action: &str) -> Result<(), String> {
+        let to = match action {
+            "approve" => CodeState::Approved,
+            "refuse" => CodeState::Refused,
+            "expire" => CodeState::Gone,
+            _ => return Err("the action is approve, refuse or expire".into()),
+        };
+        let code = self
+            .codes
+            .iter_mut()
+            .rev()
+            .find(|c| c.state == CodeState::Pending)
+            .ok_or("no code is waiting: press Link this PC first")?;
+        code.state = to;
+        Ok(())
+    }
 
     /// `Some(n)` holds every store `PUT` of part `n`, a re-sent one included,
     /// until `release`. `None` holds the next one to arrive, one only.
@@ -377,6 +425,14 @@ impl FakeApi {
 
     pub fn status(&self) -> FakeApiStatus {
         FakeApiStatus {
+            codes: self
+                .codes
+                .iter()
+                .map(|c| CodeView {
+                    user_code: c.user_code.clone(),
+                    state: c.state,
+                })
+                .collect(),
             quota_exceeded: self.quota_exceeded,
             token_revoked: self.revoked,
             stall_next: self.stall == Stall::Next,
@@ -464,7 +520,21 @@ impl FakeApi {
             return self.store(req, rest, now_ms);
         }
         self.expire_due(now_ms);
-        let reply = if self.authorised(req) {
+        let linking = match (req.method.as_str(), path) {
+            ("POST", "/v1/device/code") => Some(self.device_code(req, now_ms, &rid)),
+            ("POST", "/v1/device/token") => Some(self.device_token(req, now_ms, &rid)),
+            ("GET", "/link") => Some(
+                reply(
+                    200,
+                    "The fake server's link page. Approve the code in the dev portal.",
+                )
+                .header("Content-Type", "text/plain; charset=utf-8"),
+            ),
+            _ => None,
+        };
+        let reply = if let Some(reply) = linking {
+            reply
+        } else if self.authorised(req) {
             self.api(req, path, now_ms, &rid)
         } else {
             error(
@@ -507,6 +577,80 @@ impl FakeApi {
             ("GET", ["v1", "vods"]) => self.list(req, rid),
             ("DELETE", ["v1", "vods", id]) => self.delete_vod(id, rid),
             _ => error(404, "NOT_FOUND", "no such route", rid, Value::Null),
+        }
+    }
+
+    fn device_code(&mut self, req: &Req, now: i64, rid: &str) -> Reply {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let name_ok = body["deviceName"].as_str().is_some_and(|n| {
+            (1..=64).contains(&n.chars().count()) && !n.chars().any(char::is_control)
+        });
+        let version_ok = body
+            .get("appVersion")
+            .is_none_or(|v| v.as_str().is_some_and(|v| v.chars().count() <= 32));
+        if !name_ok || !version_ok {
+            return error(400, "VALIDATION", "a field is not usable", rid, Value::Null);
+        }
+        let device_code = mint_id();
+        let user_code = format!("FAKE-{}", &mint_id()[22..]);
+        let uri = format!("http://127.0.0.1:{}/link?code={user_code}", self.port);
+        self.codes.push(LinkCode {
+            device_code: device_code.clone(),
+            user_code: user_code.clone(),
+            expires_at: now + CODE_LIFE_S * 1000,
+            state: CodeState::Pending,
+        });
+        json_reply(
+            200,
+            &json!({
+                "deviceCode": device_code, "userCode": user_code, "verificationUri": uri,
+                "interval": POLL_INTERVAL_S, "expiresIn": CODE_LIFE_S,
+            }),
+        )
+    }
+
+    /// An approved or refused code is used up by the poll that says so. The
+    /// fake has one token, which approval makes good again.
+    fn device_token(&mut self, req: &Req, now: i64, rid: &str) -> Reply {
+        let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let Some(wanted) = body["deviceCode"].as_str() else {
+            return error(
+                400,
+                "VALIDATION",
+                "deviceCode is required",
+                rid,
+                Value::Null,
+            );
+        };
+        let code = self
+            .codes
+            .iter_mut()
+            .find(|c| c.device_code == wanted && now < c.expires_at);
+        match code.map(|c| (c.state, c)) {
+            Some((CodeState::Pending, _)) => error(
+                428,
+                "AUTHORIZATION_PENDING",
+                "not approved yet",
+                rid,
+                Value::Null,
+            ),
+            Some((CodeState::Approved, code)) => {
+                code.state = CodeState::Gone;
+                self.revoked = false;
+                json_reply(
+                    200,
+                    &json!({
+                        "deviceToken": FAKE_TOKEN, "deviceId": "fake-device",
+                        "user": { "id": "fake-user", "displayName": "Fake Kage",
+                                  "homeRegion": "euw" },
+                    }),
+                )
+            }
+            Some((CodeState::Refused, code)) => {
+                code.state = CodeState::Gone;
+                error(403, "FORBIDDEN", "too many devices", rid, Value::Null)
+            }
+            _ => error(404, "NOT_FOUND", "no such code", rid, Value::Null),
         }
     }
 

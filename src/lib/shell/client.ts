@@ -231,8 +231,8 @@ export interface KageAccountRow {
  * It only reads what the store already holds. Before the daemon has answered
  * (`null`) the card claims neither state and offers no button. A linked
  * account stays linked when the server could not be asked (`status.error`).
- * The button says "Link to Kage", not "Sign in", because linking is a pasted
- * device token. The display name comes from the server: the caller
+ * The button says "Link to Kage", not "Sign in", because it links this PC and
+ * signs nothing in. The display name comes from the server: the caller
  * interpolates it as text.
  */
 export function kageAccountRow(status: CloudStatus | null): KageAccountRow {

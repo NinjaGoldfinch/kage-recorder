@@ -28,6 +28,7 @@ struct Seen {
     path: String,
     authorization: Option<String>,
     client: Option<String>,
+    body: String,
 }
 
 struct Answer {
@@ -83,6 +84,21 @@ impl Fake {
                             Ok(n) => raw.extend_from_slice(&chunk[..n]),
                         }
                     }
+                    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                    let length = String::from_utf8_lossy(&raw[..head_end])
+                        .split("\r\n")
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    while raw.len() < head_end + length {
+                        match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                        }
+                    }
                     let text = String::from_utf8_lossy(&raw).to_string();
                     let mut lines = text.split("\r\n");
                     let mut first = lines.next().unwrap_or("").split(' ');
@@ -99,9 +115,17 @@ impl Fake {
                         path,
                         authorization: header("authorization"),
                         client: header("x-kage-client"),
+                        body: text[head_end.min(text.len())..].to_string(),
                     };
                     let reply = handler(&seen);
                     log.lock().unwrap().push(seen);
+                    // A slow answer, and one that never arrives.
+                    if let Some((_, ms)) = reply.headers.iter().find(|(k, _)| *k == "x-delay") {
+                        tokio::time::sleep(Duration::from_millis(ms.parse().unwrap())).await;
+                    }
+                    if reply.status == 0 {
+                        return;
+                    }
                     let mut head = format!(
                         "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
                         reply.status,
@@ -1136,4 +1160,466 @@ fn the_key_is_held_only_for_the_link_it_was_read_under() {
     assert_eq!(account.linked_key(), Some(key("https://a", "u3")));
     account.unlink_for_test();
     assert_eq!(account.linked_key(), None);
+}
+
+// ------------------------------------------------------------- linking by code
+
+use super::code::LinkState;
+
+const DEVICE_CODE: &str = "device-code-secret-value";
+
+/// What the two routes and `/v1/me` answer, changed while a test runs. Each
+/// queue is used up one answer at a time, and its last answer repeats.
+#[derive(Default)]
+struct Script {
+    polls: Mutex<Vec<(u16, String, u64)>>,
+    me: Mutex<Vec<u16>>,
+    delete: AtomicU16,
+}
+
+fn take<T: Clone>(queue: &Mutex<Vec<T>>) -> T {
+    let mut queue = queue.lock().unwrap();
+    if queue.len() > 1 {
+        queue.remove(0)
+    } else {
+        queue[0].clone()
+    }
+}
+
+fn pending() -> (u16, String, u64) {
+    (
+        428,
+        r#"{"error":{"code":"AUTHORIZATION_PENDING"}}"#.into(),
+        0,
+    )
+}
+
+fn minted() -> (u16, String, u64) {
+    (
+        200,
+        format!(r#"{{"deviceToken":"{TOKEN}","deviceId":"d"}}"#),
+        0,
+    )
+}
+
+fn failing(status: u16, code: &str) -> (u16, String, u64) {
+    (status, format!(r#"{{"error":{{"code":"{code}"}}}}"#), 0)
+}
+
+fn code_body(expires_in: u64) -> String {
+    format!(
+        r#"{{"deviceCode":"{DEVICE_CODE}","userCode":"ABCD-1234",
+            "verificationUri":"http://127.0.0.1:1/link?code=ABCD-1234",
+            "interval":1,"expiresIn":{expires_in}}}"#
+    )
+}
+
+struct Linking {
+    account: Arc<Account>,
+    db: Arc<Db>,
+    fake: Fake,
+    script: Arc<Script>,
+    states: Arc<Mutex<Vec<LinkState>>>,
+    told: Arc<AtomicUsize>,
+}
+
+async fn linking_with(polls: Vec<(u16, String, u64)>, expires_in: u64) -> Linking {
+    let script = Arc::new(Script {
+        polls: Mutex::new(polls),
+        me: Mutex::new(vec![200]),
+        delete: AtomicU16::new(204),
+    });
+    let served = Arc::clone(&script);
+    let fake = Fake::start(move |s| match (s.method.as_str(), s.path.as_str()) {
+        ("POST", "/v1/device/code") => answer(200, &code_body(expires_in)),
+        ("POST", "/v1/device/token") => {
+            let (status, body, delay) = take(&served.polls);
+            let mut reply = answer(status, &body);
+            reply.headers.push(("x-delay", delay.to_string()));
+            reply
+        }
+        ("GET", "/v1/me") => match take(&served.me) {
+            200 => answer(200, &me_body("Ada")),
+            status => answer(status, ""),
+        },
+        ("DELETE", "/v1/device") => answer(served.delete.load(Ordering::SeqCst), ""),
+        _ => answer(404, ""),
+    })
+    .await;
+    let db = Arc::new(db());
+    point_at(&db, &fake.base);
+    let states: Arc<Mutex<Vec<LinkState>>> = Arc::default();
+    let sink = Arc::clone(&states);
+    let mut account = Account::new();
+    account.set_on_link_changed(Box::new(move |state| sink.lock().unwrap().push(state)));
+    Linking {
+        account: Arc::new(account),
+        db,
+        fake,
+        script,
+        states,
+        told: Arc::default(),
+    }
+}
+
+impl Linking {
+    async fn start(&self) -> Result<LinkState, String> {
+        let told = Arc::clone(&self.told);
+        self.account
+            .link_start(
+                Arc::clone(&self.db),
+                "PC".to_string(),
+                Box::new(move |_| {
+                    told.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
+            .await
+    }
+
+    async fn until(&self, want: impl Fn() -> bool) {
+        within(async {
+            while !want() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+    }
+
+    async fn ending(&self) -> LinkState {
+        self.until(|| {
+            !matches!(
+                self.account.link_status(),
+                LinkState::Asking | LinkState::Waiting { .. } | LinkState::Finishing
+            )
+        })
+        .await;
+        self.account.link_status()
+    }
+
+    fn sent(&self, method: &str, path: &str) -> Vec<Seen> {
+        let mut seen = self.fake.seen();
+        seen.retain(|s| s.method == method && s.path == path);
+        seen
+    }
+
+    fn polls(&self) -> usize {
+        self.sent("POST", "/v1/device/token").len()
+    }
+
+    fn revokes(&self) -> usize {
+        self.sent("DELETE", "/v1/device").len()
+    }
+
+    /// Neither secret is in a state, an event or the database.
+    fn assert_nothing_leaked(&self) {
+        let mut text = format!(
+            "{:?}{:?}",
+            self.states.lock().unwrap(),
+            self.account.link_status()
+        );
+        text.push_str(&serde_json::to_string(&*self.states.lock().unwrap()).unwrap());
+        text.push_str(&all_stored_text(&self.db).join(" "));
+        for secret in [TOKEN, DEVICE_CODE] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(!all_stored_text(&self.db).join(" ").contains("ABCD-1234"));
+    }
+}
+
+#[tokio::test]
+async fn an_approved_code_links_and_neither_secret_shows() {
+    let l = linking_with(vec![pending(), minted()], 600).await;
+    let first = l.start().await.unwrap();
+    assert!(matches!(&first, LinkState::Waiting { user_code, .. } if user_code == "ABCD-1234"));
+    // A second start answers the running one and asks for no second code.
+    assert_eq!(l.start().await.unwrap(), first);
+    // A pasted token is refused meanwhile.
+    let pasted = l.account.link_with_token(&l.db, OTHER_TOKEN).await;
+    assert!(pasted.unwrap_err().contains("code is under way"));
+    assert_eq!(l.ending().await, LinkState::Linked);
+    l.until(|| l.told.load(Ordering::SeqCst) == 1).await;
+
+    assert_eq!(l.sent("POST", "/v1/device/code").len(), 1);
+    for request in l.fake.seen() {
+        assert!(request.client.is_some(), "{request:?}");
+        if request.path.starts_with("/v1/device/") {
+            assert_eq!(request.authorization, None, "{request:?}");
+        }
+    }
+    let asked = &l.sent("POST", "/v1/device/code")[0].body;
+    assert!(asked.contains(r#""deviceName":"PC""#), "{asked}");
+    assert!(
+        l.sent("POST", "/v1/device/token")[0]
+            .body
+            .contains(DEVICE_CODE)
+    );
+    assert_eq!(stored(&l.account).unwrap().token.expose(), TOKEN);
+    assert!(l.start().await.unwrap_err().contains("already linked"));
+    l.assert_nothing_leaked();
+
+    l.account.unlink(&l.db).await.unwrap();
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+}
+
+#[tokio::test]
+async fn an_unusable_address_is_refused_before_any_request() {
+    let l = linking_with(vec![pending()], 600).await;
+    point_at(&l.db, "http://example.com");
+    assert!(l.start().await.unwrap_err().contains("not usable"));
+    assert_eq!(l.fake.count(), 0);
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+}
+
+#[tokio::test]
+async fn each_answer_to_asking_for_a_code_has_its_own_ending() {
+    for (status, code, ending) in [
+        (503, "UPSTREAM_UNAVAILABLE", LinkState::NotAvailable),
+        (404, "NOT_FOUND", LinkState::NotAvailable),
+        (405, "", LinkState::NotAvailable),
+        (426, "CLIENT_TOO_OLD", LinkState::ClientTooOld),
+    ] {
+        let body = failing(status, code).1;
+        let fake = Fake::start(move |_| answer(status, &body)).await;
+        let db = Arc::new(db());
+        point_at(&db, &fake.base);
+        let account = Arc::new(Account::new());
+        let got = account
+            .link_start(db, "PC".into(), Box::new(|_| {}))
+            .await
+            .unwrap();
+        assert_eq!(got, ending, "{status}");
+    }
+    let db = Arc::new(db());
+    point_at(&db, &closed_base().await);
+    let account = Arc::new(Account::new());
+    let got = account.link_start(db, "PC".into(), Box::new(|_| {})).await;
+    assert_eq!(got.unwrap(), LinkState::Unreachable);
+}
+
+#[tokio::test]
+async fn a_dropped_connection_does_not_end_the_attempt() {
+    let l = linking_with(vec![(0, String::new(), 0), pending(), minted()], 600).await;
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Linked);
+    let states = l.states.lock().unwrap();
+    assert!(states.iter().any(|s| matches!(
+        s,
+        LinkState::Waiting {
+            unreachable: true,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn an_answer_lost_after_minting_ends_as_expired_early() {
+    let l = linking_with(vec![(0, String::new(), 0), failing(404, "NOT_FOUND")], 600).await;
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Expired { early: true });
+    assert!(stored(&l.account).is_none());
+}
+
+#[tokio::test]
+async fn a_code_nobody_approves_expires_and_is_no_longer_polled() {
+    let l = linking_with(vec![pending()], 10).await;
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Expired { early: false });
+    let polls = l.polls();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(l.polls(), polls);
+}
+
+#[tokio::test]
+async fn a_server_that_echoes_the_device_code_gets_it_nowhere() {
+    let echo = format!(
+        r#"{{"error":{{"code":"{DEVICE_CODE}","message":"{DEVICE_CODE}","requestId":"{DEVICE_CODE}"}}}}"#
+    );
+    for status in [400, 403, 500] {
+        let l = linking_with(vec![(status, echo.clone(), 0), failing(404, "")], 600).await;
+        l.start().await.unwrap();
+        l.ending().await;
+        l.assert_nothing_leaked();
+        let error = l
+            .account
+            .request(
+                Method::POST,
+                &l.fake.base,
+                "/v1/device/token",
+                None,
+                Some(&DeviceToken::new(DEVICE_CODE.into())),
+                None,
+            )
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            !format!("{error} {error:?}").contains(DEVICE_CODE),
+            "{error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancel_stops_the_polling() {
+    let l = linking_with(vec![pending()], 600).await;
+    l.start().await.unwrap();
+    l.until(|| l.polls() > 0).await;
+    assert_eq!(l.account.link_cancel(), LinkState::Idle);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let polls = l.polls();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(l.polls(), polls);
+}
+
+#[tokio::test]
+async fn a_token_that_arrives_after_a_cancel_is_revoked_not_stored() {
+    let (status, body, _) = minted();
+    let l = linking_with(vec![(status, body, 100), pending()], 600).await;
+    l.start().await.unwrap();
+    l.until(|| l.polls() == 1).await;
+    l.account.link_cancel();
+    // A new attempt at once: the old one's approval must not move it.
+    let second = l.start().await.unwrap();
+    assert!(matches!(second, LinkState::Waiting { .. }));
+    l.until(|| l.revokes() == 1).await;
+    assert!(matches!(l.account.link_status(), LinkState::Waiting { .. }));
+    assert!(stored(&l.account).is_none());
+    assert_eq!(
+        l.sent("DELETE", "/v1/device")[0].authorization,
+        Some(format!("Bearer {TOKEN}"))
+    );
+    assert_eq!(l.told.load(Ordering::SeqCst), 0);
+    l.account.link_cancel();
+}
+
+#[tokio::test]
+async fn a_revoke_that_never_gets_through_is_said_even_after_a_cancel() {
+    let (status, body, _) = minted();
+    let l = linking_with(vec![(status, body, 100)], 600).await;
+    l.script.delete.store(500, Ordering::SeqCst);
+    l.start().await.unwrap();
+    l.until(|| l.polls() == 1).await;
+    l.account.link_cancel();
+    l.until(|| l.account.link_status() == LinkState::LeftOnAccount)
+        .await;
+    assert_eq!(l.revokes(), 3);
+    assert!(stored(&l.account).is_none());
+}
+
+#[tokio::test]
+async fn me_failing_and_then_working_still_links() {
+    let l = linking_with(vec![minted()], 600).await;
+    *l.script.me.lock().unwrap() = vec![500, 429, 200];
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Linked);
+    assert_eq!(l.sent("GET", "/v1/me").len(), 3);
+    assert_eq!(l.revokes(), 0);
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_be_stored_is_revoked() {
+    // Refused at once, and never reachable until the code is over.
+    for (me, expires_in, asked_once) in [(403, 600, true), (500, 20, false)] {
+        let l = linking_with(vec![minted()], expires_in).await;
+        *l.script.me.lock().unwrap() = vec![me];
+        l.start().await.unwrap();
+        let ending = l.ending().await;
+        assert!(matches!(ending, LinkState::Failed { .. }), "{ending:?}");
+        assert_eq!(l.sent("GET", "/v1/me").len() == 1, asked_once, "{me}");
+        assert_eq!(l.revokes(), 1);
+        assert!(stored(&l.account).is_none());
+        l.assert_nothing_leaked();
+    }
+}
+
+#[tokio::test]
+async fn cancel_while_me_is_being_retried_revokes() {
+    let l = linking_with(vec![minted()], 600).await;
+    *l.script.me.lock().unwrap() = vec![500];
+    l.start().await.unwrap();
+    l.until(|| !l.sent("GET", "/v1/me").is_empty()).await;
+    // Unlink is not held up by the wait between tries.
+    within(l.account.unlink(&l.db)).await.unwrap();
+    l.account.link_cancel();
+    l.until(|| l.revokes() == 1).await;
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+    assert!(stored(&l.account).is_none());
+}
+
+#[tokio::test]
+async fn a_changed_address_ends_the_attempt() {
+    let l = linking_with(vec![pending()], 600).await;
+    l.start().await.unwrap();
+    point_at(&l.db, "https://api.example.com");
+    let ending = l.ending().await;
+    assert!(matches!(ending, LinkState::Failed { message } if message.contains("address changed")));
+}
+
+#[tokio::test]
+async fn a_redirected_poll_ends_the_attempt() {
+    let l = linking_with(vec![failing(302, "")], 600).await;
+    l.start().await.unwrap();
+    assert!(matches!(l.ending().await, LinkState::Failed { .. }));
+    assert_eq!(l.polls(), 1);
+}
+
+/// A fake whose code and `/v1/me` answers are slow, to cancel in the middle of.
+async fn slow(code_ms: u64, me_ms: u64) -> Linking {
+    let mut l = linking_with(vec![pending()], 600).await;
+    l.fake = Fake::start(move |s| {
+        let (mut reply, delay) = match s.path.as_str() {
+            "/v1/device/code" => (answer(200, &code_body(600)), code_ms),
+            "/v1/device/token" => {
+                let (status, body, _) = minted();
+                (answer(status, &body), 0)
+            }
+            "/v1/me" => (answer(200, &me_body("Ada")), me_ms),
+            _ => (answer(204, ""), 0),
+        };
+        reply.headers.push(("x-delay", delay.to_string()));
+        reply
+    })
+    .await;
+    point_at(&l.db, &l.fake.base);
+    l
+}
+
+#[tokio::test]
+async fn cancel_while_asking_drops_the_code_that_then_arrives() {
+    let l = slow(100, 0).await;
+    let (started, ()) = tokio::join!(l.start(), async {
+        l.until(|| l.fake.count() == 1).await;
+        l.account.link_cancel();
+    });
+    assert_eq!(started.unwrap(), LinkState::Idle);
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(l.polls(), 0);
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+}
+
+#[tokio::test]
+async fn cancel_while_me_is_being_asked_stores_nothing_and_revokes() {
+    let l = slow(0, 100).await;
+    l.start().await.unwrap();
+    l.until(|| !l.sent("GET", "/v1/me").is_empty()).await;
+    l.account.link_cancel();
+    l.until(|| l.revokes() == 1).await;
+    assert!(stored(&l.account).is_none());
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+    assert_eq!(l.told.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_token_removed_outside_kage_leaves_no_linked_state_behind() {
+    let l = linking_with(vec![minted()], 600).await;
+    l.start().await.unwrap();
+    assert_eq!(l.ending().await, LinkState::Linked);
+    l.account.unlink_for_test();
+    assert_eq!(l.account.link_status(), LinkState::Idle);
+    assert_eq!(l.states.lock().unwrap().last(), Some(&LinkState::Idle));
+    assert!(matches!(
+        l.start().await.unwrap(),
+        LinkState::Waiting { .. }
+    ));
+    assert_eq!(l.ending().await, LinkState::Linked);
 }

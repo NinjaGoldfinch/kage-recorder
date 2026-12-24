@@ -246,6 +246,27 @@ fn open_recordings_folder(state: tauri::State<AppState>) -> Result<(), String> {
     tauri_plugin_opener::open_path(&state.recordings_dir, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Opens the link page of the attempt the daemon holds, in the browser. Takes
+/// no argument, so the page cannot have anything else opened.
+#[tauri::command]
+async fn open_link_page(link: tauri::State<'_, ui::link::DaemonLink>) -> Result<(), String> {
+    use cloud::account::code::{LinkState, openable};
+    let state = link
+        .call("cloud_link_status", serde_json::json!({}))
+        .await?;
+    let state: LinkState = serde_json::from_value(state).map_err(|e| e.to_string())?;
+    let LinkState::Waiting {
+        address: Some(address),
+        ..
+    } = state
+    else {
+        return Err("no code is waiting with an address to open".to_string());
+    };
+    let url = openable(&address, cfg!(feature = "devtools"))
+        .ok_or("that address is not one that can be opened")?;
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|e| e.to_string())
+}
+
 // **No `Autostart` here since #151.** `PluginAutostart` lived at this point
 // and wrapped `tauri-plugin-autostart`, which needs an `AppHandle`. It was
 // setting the seam on *this* process's `Ctx`, and WS3.4 moved the commands
@@ -836,6 +857,7 @@ pub fn run() {
         ui::link::rpc_subscribe,
         ui::link::rpc_health,
         open_recordings_folder,
+        open_link_page,
         exit_ui
     ]);
 
@@ -860,6 +882,7 @@ pub fn run() {
                     ui::link::rpc_subscribe,
                     ui::link::rpc_health,
                     open_recordings_folder,
+                    open_link_page,
                     exit_ui,
                     $( dev::$name, )*
                 ]
@@ -945,4 +968,23 @@ pub fn run() {
                 api.prevent_exit();
             }
         });
+}
+
+#[cfg(test)]
+mod capability_tests {
+    /// An `opener:` grant would let the page open any address itself, which
+    /// `open_link_page` and `open_recordings_folder` exist to prevent. Rust
+    /// calls to the plugin need no permission.
+    #[test]
+    fn the_main_window_has_no_opener_permission() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        for permission in capability["permissions"].as_array().unwrap() {
+            let name = permission
+                .as_str()
+                .or_else(|| permission["identifier"].as_str())
+                .unwrap();
+            assert!(!name.starts_with("opener:"), "{name}");
+        }
+    }
 }

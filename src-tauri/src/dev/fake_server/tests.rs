@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::api::{Answer, FAKE_TOKEN, FakeApi};
 use super::*;
 use crate::cloud::account::API_BASE_KEY;
+use crate::cloud::account::code::LinkState;
 use crate::cloud::fake_wire::{Reply, Req};
 use crate::cloud::queue::{self, OwnReader, Timing};
 use crate::cloud::report::Report;
@@ -1332,4 +1333,87 @@ async fn a_held_put_whose_client_went_away_is_forgotten() {
         .await
         .expect("the hold was never forgotten");
     running.shut_down();
+}
+
+// ------------------------------------------------------------ linking by code
+
+async fn until_link(env: &Env, want: fn(&LinkState) -> bool) -> LinkState {
+    let wait = async {
+        loop {
+            let state = env.ctx.cloud.link_status();
+            if want(&state) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("the link stayed {:?}", env.ctx.cloud.link_status()))
+}
+
+fn act(env: &Env, action: &str) {
+    slot_lock(&env.slot)
+        .as_ref()
+        .unwrap()
+        .shared
+        .api()
+        .link_code(action)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_code_links_from_start_to_finish_and_the_queue_is_told() {
+    let env = env();
+    let before = env.prefs();
+    start(&env.ctx, &env.slot).await.unwrap();
+    crate::core::cloud_unlink(&env.ctx).await.unwrap();
+
+    let waiting = crate::core::cloud_link_start(&env.ctx).await.unwrap();
+    let LinkState::Waiting {
+        user_code, address, ..
+    } = waiting
+    else {
+        panic!("{waiting:?}");
+    };
+    // The fake's address passes the rule only where loopback may be opened.
+    let address = address.expect("a devtools build opens the fake's page");
+    assert!(address.ends_with(&format!("/link?code={user_code}")));
+    let page = reqwest::get(&address).await.unwrap();
+    assert_eq!(page.status(), 200);
+
+    act(&env, "approve");
+    until_link(&env, |s| *s == LinkState::Linked).await;
+    assert!(env.ctx.cloud.link().unwrap().is_some());
+    let uploads = env.ctx.uploads.get().unwrap();
+    let told = async {
+        while uploads.cached_account().await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), told)
+        .await
+        .expect("the queue was not told of the link");
+
+    let stopped = stop(&env.ctx, &env.slot).await.unwrap();
+    assert!(!stopped.linked && stopped.note.is_none());
+    assert_eq!(env.prefs(), before);
+}
+
+#[tokio::test]
+async fn a_refused_and_an_expired_code_link_nothing() {
+    let env = env();
+    start(&env.ctx, &env.slot).await.unwrap();
+    crate::core::cloud_unlink(&env.ctx).await.unwrap();
+    for (action, ending) in [
+        ("refuse", LinkState::TooManyDevices),
+        ("expire", LinkState::Expired { early: true }),
+    ] {
+        crate::core::cloud_link_start(&env.ctx).await.unwrap();
+        act(&env, action);
+        until_link(&env, |s| !matches!(s, LinkState::Waiting { .. })).await;
+        assert_eq!(env.ctx.cloud.link_status(), ending, "{action}");
+        assert!(env.ctx.cloud.link().unwrap().is_none());
+    }
+    stop(&env.ctx, &env.slot).await.unwrap();
 }

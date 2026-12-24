@@ -32,8 +32,8 @@ handed in at startup.
 the dev portal's many `state.db` / `state.supervisor` field reads compiling
 unchanged.
 
-**Two commands deliberately did not move**: `open_recordings_folder` and
-`dev_open_portal`. Both drive the desktop shell, one an opener call and one a
+**Some commands deliberately did not move**: `open_recordings_folder`,
+`open_link_page` and `dev_open_portal`. They drive the desktop shell, one an opener call and one a
 window, and an Explorer window launched from a background daemon can open
 behind the foreground app. They stay in the UI process, which only needs
 `recordings_dir` to do its job.
@@ -48,8 +48,8 @@ same macro invocation that generates the `match` arms, so the Rust half of the
 drift check cannot go stale. Adding a command is two edits (a table row and
 `src/dev/registry.ts`) rather than four.
 
-Three commands stay directly registered: `open_recordings_folder` and
-`dev_open_portal` drive the desktop shell, and `dev_registered_commands` has to,
+A few commands stay directly registered: `open_recordings_folder`,
+`open_link_page` and `dev_open_portal` drive the desktop shell, and `dev_registered_commands` has to,
 because `devportal.ts` detects whether the portal exists by watching that call
 reject in a shipped build. Routing it through `rpc` would make it reject in
 *every* build and permanently hide the button.
@@ -523,8 +523,11 @@ server's side are in [cloud.md](cloud.md#routes).
   redirect is followed. An unusable address falls back to the default for
   every call but linking, which refuses: a token pasted for one server is not
   sent to another.
-- **Link, status, unlink.** `cloud_link_with_token` stores a token only after
-  `GET /v1/me` accepts it as a device token. `cloud_unlink` sends
+- **Link, status, unlink.** `cloud_link_start` asks the server for a code and
+  runs one attempt as its own task, in memory, which polls for the token
+  ([cloud.md](cloud.md#linking-with-a-code)); closing the window does not stop
+  it. A devtools build can also paste a token (`cloud_link_with_token`). Both
+  store a token only after `GET /v1/me` accepts it as a device token. `cloud_unlink` sends
   `DELETE /v1/device`, then deletes the token locally whatever the server
   answered, including no answer. `cloud_status` sends nothing when not linked,
   and reads the plan and usage from the upload queue's cache when it holds

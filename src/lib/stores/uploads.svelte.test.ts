@@ -3,14 +3,16 @@ import type { CloudStatus, UploadEntry } from "../contract/types";
 
 /**
  * The window's copy of the upload queue and the account: what it reads, how
- * each of the three `cloud` events changes it, and that a device token is
- * handed on and never kept.
+ * each of the four `cloud` events changes it, and that the link page is opened
+ * once, for the press that started the attempt.
  */
 
 const client = vi.hoisted(() => ({
   upload_list: vi.fn(),
   cloud_status: vi.fn(),
-  cloud_link_with_token: vi.fn(),
+  cloud_link_start: vi.fn(),
+  cloud_link_cancel: vi.fn(),
+  cloud_link_status: vi.fn(),
   cloud_unlink: vi.fn(),
   upload_enqueue: vi.fn(),
   upload_cancel: vi.fn(),
@@ -19,7 +21,8 @@ const client = vi.hoisted(() => ({
   upload_resume_all: vi.fn(),
   cloud_delete_vod: vi.fn(),
 }));
-vi.mock("../../bridge", () => ({ client }));
+const call = vi.hoisted(() => vi.fn());
+vi.mock("../../bridge", () => ({ client, call }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("./toast.svelte", () => ({ toast }));
 const daemon = vi.hoisted(() => ({ health: undefined as { state: string } | undefined }));
@@ -294,25 +297,56 @@ describe("the actions", () => {
 });
 
 describe("linking", () => {
-  it("hands the token on, takes the status from the answer, and keeps nothing of it", async () => {
-    client.cloud_link_with_token.mockResolvedValue(linked);
-    client.upload_list.mockResolvedValue([]);
-    expect(await store.linkCloud("kgd_secret_value")).toBe(true);
-    expect(client.cloud_link_with_token).toHaveBeenCalledWith("kgd_secret_value");
-    expect(store.uploads.status).toEqual(linked);
-    expect(store.uploads.linkError).toBeNull();
-    expect(JSON.stringify([store.uploads.status, store.uploads.linkError])).not.toContain(
-      "kgd_secret_value",
-    );
+  const waiting = {
+    kind: "waiting",
+    userCode: "ABCD-1234",
+    address: "https://kagerec.gg/link?code=ABCD-1234",
+    shown: "kagerec.gg/link",
+    expiresAt: 0,
+    deviceName: "PC",
+    unreachable: false,
+  } as const;
+
+  it("opens the page once for the press that started it", async () => {
+    client.cloud_link_start.mockResolvedValue(waiting);
+    await store.startLink();
+    expect(store.uploads.link).toEqual(waiting);
+    store.applyCloudEvent({ type: "cloudLinkChanged", link: { ...waiting, unreachable: true } });
+    expect(call.mock.calls).toEqual([["open_link_page", {}]]);
   });
 
-  it("puts the daemon's refusal in linkError, and returns false", async () => {
-    client.cloud_link_with_token.mockRejectedValue(new Error("the server refused the token"));
-    expect(await store.linkCloud("kgd_x")).toBe(false);
-    expect(store.uploads.linkError).toBe("the server refused the token");
-    expect(store.uploads.linking).toBe(false);
-    store.clearLinkError();
-    expect(store.uploads.linkError).toBeNull();
+  it("opens nothing for a code it only found waiting, or with a refused address", async () => {
+    client.cloud_link_status.mockResolvedValue(waiting);
+    await store.refreshLink();
+    store.applyCloudEvent({ type: "cloudLinkChanged", link: waiting });
+    client.cloud_link_start.mockResolvedValue({ ...waiting, address: null, shown: null });
+    await store.startLink();
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("keeps the code and says so when the page does not open", async () => {
+    client.cloud_link_start.mockResolvedValue(waiting);
+    call.mockRejectedValueOnce(new Error("no browser"));
+    await store.startLink();
+    expect(store.uploads.link).toEqual(waiting);
+    expect(store.uploads.openError).toBe("no browser");
+  });
+
+  it("keeps the daemon's refusal to start", async () => {
+    client.cloud_link_start.mockRejectedValue(new Error("unlink it first"));
+    await store.startLink();
+    expect(store.uploads.linkError).toBe("unlink it first");
+    expect(store.uploads.startingLink).toBe(false);
+  });
+
+  it("reads the account again once linked, and after a lag reads the link", async () => {
+    client.cloud_status.mockResolvedValue(linked);
+    client.cloud_link_status.mockResolvedValue({ kind: "idle" });
+    client.upload_list.mockResolvedValue([]);
+    store.applyCloudEvent({ type: "cloudLinkChanged", link: { kind: "linked" } });
+    expect(client.cloud_status).toHaveBeenCalledTimes(1);
+    store.applyCloudEvent({ type: "lagged" } as never);
+    expect(client.cloud_link_status).toHaveBeenCalledTimes(1);
   });
 
   it("unlinks, and says what failed", async () => {

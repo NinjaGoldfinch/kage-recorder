@@ -125,6 +125,17 @@ describe("the cloud over the mock transport", () => {
     await expect(client.cloud_link_with_token("kgd_other")).rejects.toThrow();
   });
 
+  it("waits with a code until it is cancelled", async () => {
+    await client.cloud_unlink();
+    expect(await client.cloud_link_status()).toEqual({ kind: "idle" });
+    const waiting = await client.cloud_link_start();
+    expect(waiting.kind).toBe("waiting");
+    expect(await client.cloud_link_status()).toEqual(waiting);
+    expect(await client.cloud_link_cancel()).toEqual({ kind: "idle" });
+    // Linked again for the tests that follow, which share this state.
+    await client.cloud_link_with_token("kgd_example_token");
+  });
+
   it("lists the fixture rows and enqueues a new one", async () => {
     const before = await client.upload_list();
     const states = before.map((u) => u.state);

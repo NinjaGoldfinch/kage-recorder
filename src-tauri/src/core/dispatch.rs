@@ -471,7 +471,13 @@ dispatch_table! {
     ctx_result  cloud_set_policy(policy: crate::cloud::auto::CloudPolicy) -> crate::cloud::auto::CloudPolicy;
     /// Whether this PC is linked to a Kage account, and if so who to, the plan and the usage, and whether uploads are paused (`uploads_paused`, kept across a restart), linked or not. The plan and usage come from what the upload queue last read (a sync, or the link itself) and are asked of the server only when it holds none, so a revoked token or new usage shows once the queue next asks. Sends nothing when not linked. A 401 unlinks the account. The token is never returned.
     ctx_async   cloud_status() -> crate::cloud::account::CloudStatus;
-    /// Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
+    /// Starts linking this PC with a code: asks the server for one and answers where the attempt stands, with the code to approve. The daemon then polls until it is approved, refused, expired or cancelled, and `cloudLinkChanged` says so. While an attempt is under way this answers it and asks for no second code. Refuses while linked, and when `cloud.api_base` is unusable. Neither the device code nor the token is returned.
+    ctx_async   cloud_link_start() -> crate::cloud::account::code::LinkState;
+    /// Stops the link attempt, or clears how the last one ended. A token that arrives afterwards is revoked, not stored.
+    ctx_result  cloud_link_cancel() -> crate::cloud::account::code::LinkState;
+    /// Where the link attempt stands, from the daemon's memory: no request is sent.
+    ctx_result  cloud_link_status() -> crate::cloud::account::code::LinkState;
+    /// Works only in a devtools build; a release build links with a code. Links this PC with a pasted device token (kgd_…), after the server accepts it. Refuses while linked. The token is stored in Windows Credential Manager and never returned, logged or saved to the database.
     ctx_async   cloud_link_with_token(token: String) -> crate::cloud::account::CloudStatus;
     /// Revokes this PC's token on the server, then deletes it locally, and deletes it locally even if the server cannot be reached. Revokes at the address the token was issued by.
     ctx_async   cloud_unlink() -> crate::cloud::account::CloudStatus;

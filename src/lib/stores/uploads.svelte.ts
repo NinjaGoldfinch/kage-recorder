@@ -2,10 +2,10 @@
  * The upload queue and the cloud account, as the window holds them.
  *
  * The daemon owns both; this is a cache of what it last said, kept current by
- * the three `cloud` events and re-read when they cannot carry the answer. It
- * reads two commands, `upload_list` and `cloud_status`, and nothing here ever
- * holds a device token: `linkCloud` hands the one it is given straight to the
- * daemon and keeps nothing of it.
+ * the four `cloud` events and re-read when they cannot carry the answer. It
+ * reads three commands, `upload_list`, `cloud_status` and `cloud_link_status`,
+ * and nothing here ever holds a device token or a device code: the daemon
+ * mints, checks and stores the token itself.
  *
  * ## Before the first answer, and when the daemon is gone
  *
@@ -15,9 +15,9 @@
  * health is known and is not `connected`.
  */
 
-import { client } from "../../bridge";
+import { call, client } from "../../bridge";
 import type { Progress } from "../cloud/words";
-import type { CloudPolicy, CloudStatus, Event, UploadEntry } from "../contract/types";
+import type { CloudPolicy, CloudStatus, Event, LinkState, UploadEntry } from "../contract/types";
 import { IN_TAURI } from "../transport/invoke";
 import { subscribe } from "../transport/pipe";
 import { daemon } from "./daemon.svelte";
@@ -30,8 +30,12 @@ let listError = $state<string | null>(null);
 let statusError = $state<string | null>(null);
 /** The automatic upload policy as the daemon stores it. Null until read. */
 let policy = $state<CloudPolicy | null>(null);
+/** Where linking with a code stands, as the daemon last said. */
+let link = $state<LinkState>({ kind: "idle" });
+/** Why the daemon would not start or cancel a link, and why the page did not open. */
 let linkError = $state<string | null>(null);
-let linking = $state(false);
+let openError = $state<string | null>(null);
+let startingLink = $state(false);
 /** Rows whose cloud copy the daemon has been told to delete and that are still shown. */
 let deleting = $state<Record<number, true>>({});
 
@@ -73,11 +77,17 @@ export const uploads = {
   get statusError() {
     return statusError;
   },
+  get link() {
+    return link;
+  },
   get linkError() {
     return linkError;
   },
-  get linking() {
-    return linking;
+  get openError() {
+    return openError;
+  },
+  get startingLink() {
+    return startingLink;
   },
   get deleting() {
     return deleting;
@@ -152,6 +162,22 @@ export async function refreshCloudStatus(): Promise<void> {
   }
 }
 
+/** Takes the daemon's word on the link attempt. */
+function applyLink(next: LinkState) {
+  const linked = next.kind === "linked" && link.kind !== "linked";
+  link = next;
+  if (next.kind !== "waiting") openError = null;
+  if (linked) void refreshCloudStatus();
+}
+
+export async function refreshLink(): Promise<void> {
+  try {
+    applyLink(await client.cloud_link_status());
+  } catch {
+    // What is shown stays; the next event or reconnect reads again.
+  }
+}
+
 export async function refreshCloudPolicy(): Promise<void> {
   try {
     policy = await client.cloud_get_policy();
@@ -181,6 +207,7 @@ export function loadCloud() {
   void refreshUploads();
   void refreshCloudStatus();
   void refreshCloudPolicy();
+  void refreshLink();
 }
 
 /** Applies one `cloud` event. Anything else is ignored. */
@@ -226,9 +253,13 @@ export function applyCloudEvent(event: Event) {
       // `vodUrl` follows the stored link, which this event may have changed.
       void refreshUploads();
       return;
+    case "cloudLinkChanged":
+      applyLink(event.link);
+      return;
     case "lagged":
       void refreshUploads();
       void refreshCloudStatus();
+      void refreshLink();
       return;
   }
 }
@@ -307,26 +338,41 @@ export async function unlinkCloud(): Promise<void> {
   await refreshUploads();
 }
 
-export function clearLinkError() {
-  linkError = null;
+/** Opens the waiting code's page in the browser. The window process picks the address. */
+export async function openLinkPage(): Promise<void> {
+  openError = null;
+  try {
+    await call("open_link_page", {});
+  } catch (err) {
+    openError = message(err);
+  }
 }
 
 /**
- * Hands a device token to the daemon, once. It is not stored, logged or
- * returned here; the daemon's refusal, in its own words, goes to `linkError`.
+ * Asks for a code, and opens its page once: only here, for the press that
+ * started the attempt. A window that finds a code already waiting opens nothing.
  */
-export async function linkCloud(token: string): Promise<boolean> {
-  linking = true;
+export async function startLink(): Promise<void> {
+  if (startingLink) return;
+  startingLink = true;
   linkError = null;
+  openError = null;
   try {
-    status = await client.cloud_link_with_token(token);
-    statusError = null;
-    void refreshUploads();
-    return true;
+    const next = await client.cloud_link_start();
+    applyLink(next);
+    if (next.kind === "waiting" && next.address !== null) await openLinkPage();
   } catch (err) {
     linkError = message(err);
-    return false;
   } finally {
-    linking = false;
+    startingLink = false;
+  }
+}
+
+export async function cancelLink(): Promise<void> {
+  linkError = null;
+  try {
+    applyLink(await client.cloud_link_cancel());
+  } catch (err) {
+    linkError = message(err);
   }
 }

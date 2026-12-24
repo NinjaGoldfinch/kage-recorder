@@ -6,10 +6,8 @@ import { mockTransport } from "../../transport/mock";
 import Cloud from "./Cloud.svelte";
 
 /**
- * Settings → Cloud: linking by a pasted token, unlinking, and the plan. The
- * token is the one secret the window ever handles, so most of this is about
- * where it does not go: the field is empty after every press of Link, whether
- * it linked, was refused, or was never sent.
+ * Settings → Cloud: the card that links this PC, unlinking, and the plan. What
+ * each state of a link says is `LinkPc.test.ts`.
  */
 
 const UNLINKED: CloudStatus = {
@@ -76,20 +74,6 @@ async function render(status: CloudStatus | null) {
   return host;
 }
 
-const field = () => host.querySelector<HTMLInputElement>("#cloud-token") as HTMLInputElement;
-const linkButton = () =>
-  [...host.querySelectorAll("button")].find(
-    (b) => b.textContent?.trim() === "Link",
-  ) as HTMLButtonElement;
-
-async function typeAndLink(value: string) {
-  field().value = value;
-  field().dispatchEvent(new Event("input", { bubbles: true }));
-  await settle();
-  linkButton().click();
-  await settle();
-}
-
 // First: the store holds the last answer for the rest of the file.
 describe("before the first answer", () => {
   it("says it is reading", async () => {
@@ -114,75 +98,13 @@ describe("when the account cannot be read", () => {
 });
 
 describe("not linked", () => {
-  it("has the link card with the owner's words, and a plan card that waits", async () => {
+  it("has the link card, no token field, and a plan card that waits", async () => {
     await render(UNLINKED);
     expect(host.textContent).toContain("Link this PC");
-    expect(host.textContent?.replace(/\s+/g, " ")).toContain(
-      "Uploading needs this PC linked to your Kage account. Make a device token on kagerec.gg under Account → Devices, and paste it here. Recording works the same whether or not this PC is linked.",
-    );
-    expect(field().placeholder).toBe("kgd_…");
-    expect(field().type).toBe("password");
-    expect(field().autocomplete).toBe("off");
+    expect(host.textContent).not.toContain("Account → Devices");
+    expect(host.textContent).not.toContain("token");
+    expect(host.querySelector("input, form")).toBeNull();
     expect(host.textContent).toContain("Shows once this PC is linked.");
-  });
-
-  it("refuses a value that is not a device token without asking the daemon, and clears the field", async () => {
-    await render(UNLINKED);
-    await typeAndLink("not-a-token");
-    expect(calls("cloud_link_with_token")).toHaveLength(0);
-    expect(host.querySelector(".cloud-token-error")?.textContent).toBe(
-      "That is not a device token. A device token starts with kgd_.",
-    );
-    expect(field().getAttribute("aria-describedby")).toBe("cloud-token-error");
-    expect(field().value).toBe("");
-  });
-
-  it("takes the shape error away once the person types again", async () => {
-    await render(UNLINKED);
-    await typeAndLink("nope");
-    expect(host.querySelector(".cloud-token-error")).not.toBeNull();
-    field().value = "k";
-    field().dispatchEvent(new Event("input", { bubbles: true }));
-    await settle();
-    expect(host.querySelector(".cloud-token-error")).toBeNull();
-  });
-
-  it("clears the field after a link, and sends the token once", async () => {
-    overrides.set("cloud_link_with_token", () => LINKED);
-    await render(UNLINKED);
-    await typeAndLink("  kgd_a_real_looking_token ");
-    expect(calls("cloud_link_with_token")).toEqual([
-      { command: "cloud_link_with_token", args: { token: "kgd_a_real_looking_token" } },
-    ]);
-    expect(host.textContent).toContain("Linked as Ada");
-    expect(host.textContent).not.toContain("kgd_a_real_looking_token");
-    expect(host.querySelector("#cloud-token")).toBeNull();
-  });
-
-  it("clears the field after the daemon refuses, and says its words", async () => {
-    overrides.set("cloud_link_with_token", () => {
-      throw new Error("the server did not accept that token");
-    });
-    await render(UNLINKED);
-    await typeAndLink("kgd_refused");
-    expect(field().value).toBe("");
-    expect(host.querySelector(".cloud-token-error")?.textContent).toBe(
-      "the server did not accept that token",
-    );
-    expect(host.textContent).not.toContain("kgd_refused");
-  });
-
-  it("takes the daemon's refusal away once the person types again", async () => {
-    overrides.set("cloud_link_with_token", () => {
-      throw new Error("the server did not accept that token");
-    });
-    await render(UNLINKED);
-    await typeAndLink("kgd_refused");
-    expect(host.querySelector(".cloud-token-error")).not.toBeNull();
-    field().value = "k";
-    field().dispatchEvent(new Event("input", { bubbles: true }));
-    await settle();
-    expect(host.querySelector(".cloud-token-error")).toBeNull();
   });
 });
 

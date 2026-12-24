@@ -36,6 +36,7 @@ import type {
   CloudUsage,
   Enqueued,
   GameReview,
+  LinkState,
   Note,
   NoteKind,
   Objective,
@@ -650,12 +651,13 @@ async function mock<T>(command: string, args?: Record<string, unknown>): Promise
 // ------------------------------------------------------------------- cloud
 
 /**
- * The device account and the upload queue, from fixtures. All ten K1 commands
- * (the three account commands and the seven upload ones) and the two that read
+ * The device account and the upload queue, from fixtures. The account commands,
+ * linking with a code among them, the upload ones and the two that read
  * and set the automatic upload policy. State is held here and mutates, so a
  * view sees what the real daemon would.
  *
- * The token a link is given is only checked for its shape and is never kept or
+ * A code waits until it is cancelled: nothing here approves it. The token a
+ * pasted link is given is only checked for its shape and is never kept or
  * returned, as in the daemon.
  */
 const GB = 1024 ** 3;
@@ -675,6 +677,18 @@ const CLOUD_USAGE: CloudUsage = {
   reserved_bytes: Math.round(1.9 * GB),
   vod_count: 4,
 };
+
+export const LINK_WAITING: Extract<LinkState, { kind: "waiting" }> = {
+  kind: "waiting",
+  userCode: "KAGE-7Q2M",
+  address: "https://kagerec.gg/link?code=KAGE-7Q2M",
+  shown: "kagerec.gg/link",
+  // Ten minutes after the screenshot suite's clock.
+  expiresAt: Date.UTC(2025, 7, 20, 12, 10),
+  deviceName: "DESKTOP-ADA",
+  unreachable: false,
+};
+let cloudLink: LinkState = { kind: "idle" };
 
 export const CLOUD_LINKED: CloudStatus = {
   linked: true,
@@ -854,6 +868,17 @@ function cloudMock(
       cloudAccount = { ...CLOUD_LINKED, uploads_paused: cloudAccount.uploads_paused };
       return { value: { ...cloudAccount } };
     }
+    case "cloud_link_start":
+      if (cloudAccount.linked) throw new Error("this PC is already linked; unlink it first");
+      cloudLink = { ...LINK_WAITING };
+      return { value: { ...cloudLink } };
+    case "cloud_link_cancel":
+      cloudLink = { kind: "idle" };
+      return { value: { ...cloudLink } };
+    case "cloud_link_status":
+      return { value: { ...cloudLink } };
+    case "open_link_page":
+      return { value: null };
     case "cloud_unlink":
       cloudAccount = { ...CLOUD_UNLINKED, uploads_paused: cloudAccount.uploads_paused };
       return { value: { ...cloudAccount } };

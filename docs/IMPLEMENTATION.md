@@ -1645,3 +1645,54 @@ owner's PC.
 - [x] The pull request lists what the owner should try: unlink, link to
       another account or server, sync, link back, sync; every recording keeps
       its badge, and none is uploaded twice.
+
+---
+
+# K4: the recorder's part of linking by code
+
+## K4-02 Link this PC with a code
+
+Settings → Cloud asks for a pasted device token and says to make one on
+kagerec.gg under Account → Devices. That page has never made tokens. `kage-api`
+now has the flow that replaces it, on the server and on the web (in v0.12.0),
+and the account page already tells people to choose "Link this PC" here. The
+recorder's half is missing: `docs/cloud.md` lists the two routes and
+`cloud_link_start` and `cloud_link_cancel` as *later*.
+
+Read: `docs/cloud.md` ("Routes", "Contract additions", the error codes),
+`src-tauri/src/cloud/account/`, `src-tauri/src/core/cloud.rs`,
+`src-tauri/src/dev/fake_server/`, `src/lib/components/settings/Cloud.svelte`,
+`src/lib/stores/uploads.svelte.ts`. After: R5-02. Checked by: the gate, then the
+owner's PC.
+
+- [x] "Link this PC" asks the server for a code, shows it, and opens the address
+      the server gave in the browser. The code stays on screen with
+      kagerec.gg/link written out, for a browser that did not open or another
+      device. An address that is not `https` is never opened, except a loopback
+      one in the devtools build. The plan proposes whether the host is checked
+      too.
+- [x] The daemon asks for the token at the interval the server gave until it is
+      approved, refused, expired or cancelled, so closing the window does not
+      stop it. It obeys `retryAfter`, and a dropped connection does not end it
+      before the code expires. One link attempt runs at a time.
+- [x] What each answer to the poll means is a pure function with tests: not
+      approved yet, approved, expired or unknown, refused because the account
+      has too many devices, too many requests, and a recorder that is too old.
+- [x] The token is stored as a pasted one is today, with the same checks. The
+      token and the device code are never logged, stored in the database or sent
+      to the window, and the tests that pin this cover both.
+- [x] The window shows each state in plain words: waiting with the code, linked,
+      expired with a way to ask again, refused, and offline. Cancel stops it.
+      The sentence about Account → Devices goes.
+- [x] The device name sent is this PC's name, cut to what the server takes, and
+      the window says that it is sent.
+- [x] A release build has no way to paste a token. The devtools build keeps
+      `cloud_link_with_token`. The plan proposes how the generated contract
+      stays the same in both.
+- [x] The dev portal's fake server answers both routes, with a way to approve,
+      refuse and expire a code. Tests cover a link from start to finish.
+- [x] `docs/cloud.md` describes the two routes and commands as built, and the
+      screenshot suite has the new states.
+- [x] The pull request lists what the owner should try: unlink and link again,
+      let a code expire, cancel one, close the window while it waits, and
+      approve from a phone.

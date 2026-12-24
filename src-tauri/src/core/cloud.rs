@@ -1,9 +1,11 @@
 //! The device account's and the upload queue's commands. Thin: the logic is
 //! `cloud::account` and `cloud::queue`.
 //!
-//! None of these returns the token, and none logs its arguments.
+//! None of these returns the token or the device code, and none logs its
+//! arguments.
 
 use super::Ctx;
+use crate::cloud::account::code::{self, LinkState};
 use crate::cloud::account::{self, CloudStatus, Owner};
 use crate::cloud::queue::{Handle, UploadEntry};
 use crate::db::{Enqueued, UploadState};
@@ -49,7 +51,16 @@ pub fn cloud_set_policy(ctx: &Ctx, policy: CloudPolicy) -> Result<CloudPolicy, S
     ctx.db.get_cloud_policy().map_err(|e| e.to_string())
 }
 
+/// Refused in a release build before the argument is read. The command stays
+/// in the table so the generated contract is the same in both builds.
 pub async fn cloud_link_with_token(ctx: &Ctx, token: String) -> Result<CloudStatus, String> {
+    if !cfg!(feature = "devtools") {
+        return Err("this build links with a code: use \"Link this PC\"".to_string());
+    }
+    link_pasted(ctx, token).await
+}
+
+async fn link_pasted(ctx: &Ctx, token: String) -> Result<CloudStatus, String> {
     let status = ctx.cloud.link_with_token(&ctx.db, &token).await;
     // A refused link changed nothing, so the queue is told nothing: it would
     // clear what it holds and publish an account with no plan.
@@ -57,6 +68,32 @@ pub async fn cloud_link_with_token(ctx: &Ctx, token: String) -> Result<CloudStat
         uploads.account_changed(status.plan.clone().zip(status.usage.clone()));
     }
     status
+}
+
+pub async fn cloud_link_start(ctx: &Ctx) -> Result<LinkState, String> {
+    // The queue first: a link it would not hear of is not started.
+    let uploads = queue(ctx)?.clone();
+    let name = std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok());
+    ctx.cloud
+        .link_start(
+            std::sync::Arc::clone(&ctx.db),
+            code::device_name(name.as_deref()),
+            Box::new(move |status: CloudStatus| {
+                uploads.account_changed(status.plan.zip(status.usage));
+            }),
+        )
+        .await
+}
+
+pub fn cloud_link_cancel(ctx: &Ctx) -> Result<LinkState, String> {
+    Ok(ctx.cloud.link_cancel())
+}
+
+pub fn cloud_link_status(ctx: &Ctx) -> Result<LinkState, String> {
+    Ok(ctx.cloud.link_status())
 }
 
 pub async fn cloud_unlink(ctx: &Ctx) -> Result<CloudStatus, String> {
@@ -277,6 +314,35 @@ mod tests {
             dir,
             id,
         }
+    }
+
+    /// A release build refuses even a well-formed token, with no request and
+    /// nothing stored.
+    #[cfg(not(feature = "devtools"))]
+    #[tokio::test]
+    async fn a_release_build_refuses_a_pasted_token() {
+        within(async {
+            let s = setup(Duration::from_secs(3600)).await;
+            s.ctx.cloud.unlink_for_test();
+            let sent = s.fake.requests().len();
+            let refused = cloud_link_with_token(&s.ctx, TOKEN.to_string()).await;
+            assert!(refused.unwrap_err().contains("links with a code"));
+            assert_eq!(s.fake.requests().len(), sent);
+            assert!(s.ctx.cloud.linked_api_base().is_none());
+        })
+        .await;
+    }
+
+    #[cfg(feature = "devtools")]
+    #[tokio::test]
+    async fn a_devtools_build_still_links_a_pasted_token() {
+        within(async {
+            let s = setup(Duration::from_secs(3600)).await;
+            s.ctx.cloud.unlink_for_test();
+            let linked = cloud_link_with_token(&s.ctx, TOKEN.to_string()).await;
+            assert!(linked.unwrap().linked);
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -504,9 +570,11 @@ mod tests {
             upload_resume_all(&ctx).await,
             upload_list(&ctx).await.map(|_| ()),
             cloud_delete_vod(&ctx, 1).await,
+            cloud_link_start(&ctx).await.map(|_| ()),
         ] {
             assert_eq!(result.unwrap_err(), NO_QUEUE);
         }
+        assert_eq!(ctx.cloud.link_status(), LinkState::Idle);
     }
 
     #[tokio::test]
@@ -569,9 +637,7 @@ mod tests {
             assert_eq!(accounts(&s).len(), 1);
             assert!(!accounts(&s)[0].linked);
 
-            let linked = cloud_link_with_token(&s.ctx, TOKEN.to_string())
-                .await
-                .unwrap();
+            let linked = link_pasted(&s.ctx, TOKEN.to_string()).await.unwrap();
             s.ctx.uploads.get().unwrap().list().await.unwrap();
             assert_eq!(accounts(&s).len(), 2);
             assert_eq!(accounts(&s)[1].plan, linked.plan);
@@ -583,13 +649,9 @@ mod tests {
             assert_eq!(calls(&s, "GET", "/v1/me"), me_calls);
 
             // Already linked: refused, nothing published, the cache stays.
+            assert!(link_pasted(&s.ctx, TOKEN.to_string()).await.is_err());
             assert!(
-                cloud_link_with_token(&s.ctx, TOKEN.to_string())
-                    .await
-                    .is_err()
-            );
-            assert!(
-                cloud_link_with_token(&s.ctx, "not-a-token".to_string())
+                link_pasted(&s.ctx, "not-a-token".to_string())
                     .await
                     .is_err()
             );

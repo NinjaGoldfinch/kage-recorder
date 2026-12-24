@@ -3,7 +3,7 @@ import { userEvent } from "vitest/browser";
 import { call } from "./bridge";
 import { useLayoutFonts } from "./layout-fonts";
 import App from "./lib/App.svelte";
-import type { UploadEntry } from "./lib/contract/types";
+import type { LinkState, UploadEntry } from "./lib/contract/types";
 import { client, setClientGame, setClientLcu } from "./lib/stores/client.svelte";
 import { initDaemonStatus, whenDaemonReachable } from "./lib/stores/daemon.svelte";
 import { addNote } from "./lib/stores/gameReview.svelte";
@@ -23,6 +23,7 @@ import {
   loadCloud,
   refreshCloudPolicy,
   refreshCloudStatus,
+  refreshLink,
   refreshUploads,
 } from "./lib/stores/uploads.svelte";
 import {
@@ -31,6 +32,7 @@ import {
   CLOUD_NO_PLAN,
   CLOUD_UNLIMITED,
   CLOUD_UNLINKED,
+  LINK_WAITING,
   mockTransport,
 } from "./lib/transport/mock";
 import { forgetThemeCache, loadPrefs } from "./prefs";
@@ -723,31 +725,32 @@ export const STATES: State[] = [
     },
     leave: restoreCloudStatus,
   },
-  {
-    // The same, after a value that is not a device token has been pressed Link.
+  ...(
+    [
+      ["waiting", LINK_WAITING],
+      ["waiting-offline", { ...LINK_WAITING, unreachable: true }],
+      ["expired", { kind: "expired", early: false }],
+      ["too-many-devices", { kind: "tooManyDevices" }],
+      ["offline", { kind: "unreachable" }],
+    ] satisfies [string, LinkState][]
+  ).map(([name, link]) => ({
     ...settings("Cloud"),
-    name: "settings-cloud-token-error",
+    name: `settings-cloud-link-${name}`,
     enter: async () => {
       overrides.set("cloud_status", () => CLOUD_UNLINKED);
+      overrides.set("cloud_link_status", () => link);
       await refreshCloudStatus();
+      await refreshLink();
       showView("settings");
       await pause();
     },
-    perSize: async () => {
-      await settingsCloudPerSize();
-      const field = $<HTMLInputElement>("#cloud-token");
-      const link = [
-        ...document.querySelectorAll<HTMLButtonElement>("#settings-view form button"),
-      ].find((b) => b.textContent?.trim() === "Link");
-      if (!field || !link) throw new Error("no link form");
-      field.value = "not-a-token";
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      await frame();
-      link.click();
-      await pause();
+    leave: async () => {
+      overrides.set("cloud_link_status", () => ({ kind: "idle" }));
+      await refreshLink();
+      overrides.delete("cloud_link_status");
+      await restoreCloudStatus();
     },
-    leave: restoreCloudStatus,
-  },
+  })),
   {
     // The mock's daemon records with the stub, which no user sees. This is the
     // line a Windows build with a graphics card encoder reports.

@@ -3,6 +3,14 @@
 use super::account::usable_vod_id;
 use reqwest::Url;
 
+/// The site's host for an API host `api.<host>`, when `<host>` is a name with a
+/// dot in it. The link page's rule takes the same step, so the two cannot drift
+/// apart. `api_host` is lower case.
+pub(crate) fn site_host(api_host: &str) -> Option<&str> {
+    let rest = api_host.strip_prefix("api.")?;
+    (rest.contains('.') && !rest.starts_with('.') && !rest.ends_with('.')).then_some(rest)
+}
+
 /// `https://<host>/vod/<vod_id>` for a server at `https://api.<host>`, and
 /// `None` for any other address.
 ///
@@ -26,10 +34,7 @@ pub fn vod_address(api_base: &str, vod_id: &str) -> Option<String> {
         return None;
     }
     let host = url.domain()?.to_ascii_lowercase();
-    let rest = host.strip_prefix("api.")?;
-    if !rest.contains('.') || rest.starts_with('.') || rest.ends_with('.') {
-        return None;
-    }
+    let rest = site_host(&host)?;
     Some(format!("https://{rest}/vod/{vod_id}"))
 }
 

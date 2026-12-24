@@ -72,6 +72,7 @@ macro_rules! all_boundary_types {
             crate::cloud::account::CloudPlan,
             crate::cloud::account::CloudStatus,
             crate::cloud::account::CloudUsage,
+            crate::cloud::account::code::LinkState,
             crate::cloud::auto::CloudPolicy,
             crate::cloud::auto::MeteredChoice,
             crate::cloud::auto::AudioChoice,
@@ -209,7 +210,7 @@ mod tests {
         }
         let n = all_boundary_types!(check);
         assert_eq!(
-            n, 77,
+            n, 78,
             "the boundary type list changed; update the count deliberately"
         );
     }

@@ -811,6 +811,12 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                 }
             }));
         }
+        {
+            let events = events.clone();
+            account.set_on_link_changed(Box::new(move |link| {
+                events.publish(Event::CloudLinkChanged { link });
+            }));
+        }
         ctx.cloud = Arc::new(account);
         // Start-on-login. `None` here is what the settings row renders as
         // "not available in this build", which is what it said on every build

@@ -1,36 +1,21 @@
 <!--
-  The cloud account: link this PC with a device token, unlink it, and the plan
-  and storage the server reports.
-
-  **The token goes in once and never comes back.** It is copied from the field
-  into a constant, the field is cleared at once, and only then is the daemon
-  asked. Nothing else holds it, nothing logs it, and the store never sees it.
-  The field is a password field so the value is not drawn on screen; the daemon
-  trims it and refuses one with spaces or one that is too long, and its words
-  show where the shape error does.
+  The cloud account: link this PC with a code (`LinkPc`), unlink it, and the
+  plan and storage the server reports. The window never handles a device token.
 -->
 
 <script lang="ts">
 import { formatBytes } from "../../../format";
 import { planName, rateText, storageWords } from "../../cloud/words";
 import type { AudioChoice, MeteredChoice, UploadTrigger } from "../../contract/types";
-import {
-  clearLinkError,
-  linkCloud,
-  setCloudPolicy,
-  unlinkCloud,
-  uploads,
-} from "../../stores/uploads.svelte";
+import { setCloudPolicy, unlinkCloud, uploads } from "../../stores/uploads.svelte";
 import UsageBar from "../cloud/UsageBar.svelte";
+import LinkPc from "./LinkPc.svelte";
 import SettingRow from "./SettingRow.svelte";
 import SettingsSection from "./SettingsSection.svelte";
 
 const status = $derived(uploads.status);
 const plan = $derived(status?.plan ?? null);
 const usage = $derived(status?.usage ?? null);
-
-// An earlier refusal is not this visit's.
-clearLinkError();
 
 const TRIGGERS: { value: UploadTrigger; label: string }[] = [
   { value: "off", label: "Off" },
@@ -112,25 +97,6 @@ function commitMinutes(e: Event) {
   }
   if (value === minutes) return;
   void setCloudPolicy({ ...policy, min_duration_s: value * 60 });
-}
-
-let token = $state("");
-let shapeError = $state<string | null>(null);
-const error = $derived(shapeError ?? uploads.linkError);
-const errorId = "cloud-token-error";
-
-async function link(e: Event) {
-  e.preventDefault();
-  if (uploads.linking) return;
-  const value = token.trim();
-  token = "";
-  clearLinkError();
-  shapeError = null;
-  if (!value.startsWith("kgd_")) {
-    shapeError = "That is not a device token. A device token starts with kgd_.";
-    return;
-  }
-  await linkCloud(value);
 }
 
 let armed = $state(false);
@@ -326,37 +292,7 @@ $effect(() => () => clearTimeout(armTimer));
       </SettingRow>
     </SettingsSection>
 {:else}
-    <SettingsSection title="Link this PC">
-      <form class="py-3" onsubmit={link}>
-        <p class="m-0 text-13 text-muted">
-          Uploading needs this PC linked to your Kage account. Make a device token on kagerec.gg
-          under Account → Devices, and paste it here. Recording works the same whether or not this
-          PC is linked.
-        </p>
-        <div class="mt-3 flex items-center gap-2">
-          <label class="sr-only" for="cloud-token">Device token</label>
-          <input
-            id="cloud-token"
-            type="password"
-            class="control h-9 w-full max-w-sm px-3 text-sm"
-            placeholder="kgd_…"
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={error ? "true" : undefined}
-            aria-describedby={error ? errorId : undefined}
-            bind:value={token}
-            oninput={() => {
-              shapeError = null;
-              clearLinkError();
-            }}
-          />
-          <button type="submit" class="btn btn-primary" disabled={uploads.linking || uploads.offline}>Link</button>
-        </div>
-        {#if error}
-          <p id={errorId} class="cloud-token-error mt-2 mb-0 text-13 text-loss" role="alert">{error}</p>
-        {/if}
-      </form>
-    </SettingsSection>
+    <LinkPc />
 
     <SettingsSection title="Plan and storage">
       <p class="m-0 py-3 text-sm text-muted">Shows once this PC is linked.</p>

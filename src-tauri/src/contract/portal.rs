@@ -573,6 +573,15 @@ macro_rules! dev_rpc_command_table {
         call: ctx_result() -> $crate::dev::fake_server::FakeServerStatus,
         args: [],
     }
+    /// Approves, refuses or expires the newest code the fake server gave out, as a person or the clock would.
+    dev_fake_server_link_code {
+        group: "Dev · Cloud",
+        danger: false,
+        call: ctx_result(action: String) -> $crate::dev::fake_server::FakeServerStatus,
+        args: [
+            { name: "action", kind: "string", default: "approve", help: "approve, refuse or expire the newest code the fake gave out", optional: false },
+        ],
+    }
     /// While on, creating an upload answers 409 QUOTA_EXCEEDED and the plan has no room left.
     dev_fake_server_quota {
         group: "Dev · Cloud",
@@ -760,11 +769,26 @@ macro_rules! production_form_table {
             { name: "policy", kind: "json", default: "{'trigger': 'off', 'min_duration_s': 300, 'include_custom': False, 'max_upload_kbps': None, 'metered': 'pause'}", help: "", optional: false },
         ],
     }
+    cloud_link_cancel {
+        group: "Cloud",
+        danger: false,
+        args: [],
+    }
+    cloud_link_start {
+        group: "Cloud",
+        danger: true,
+        args: [],
+    }
+    cloud_link_status {
+        group: "Cloud",
+        danger: false,
+        args: [],
+    }
     cloud_link_with_token {
         group: "Cloud",
         danger: true,
         args: [
-            { name: "token", kind: "string", default: "", help: "a device token from the site, starting kgd_; the portal's log shows it redacted", optional: false },
+            { name: "token", kind: "string", default: "", help: "devtools builds only: a device token, starting kgd_; the portal's log shows it redacted", optional: false },
         ],
     }
     cloud_status {

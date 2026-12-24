@@ -357,6 +357,12 @@ contract_events! {
         status: crate::cloud::account::CloudStatus,
     } => Cloud,
 
+    /// The attempt to link with a code moved on. Carries the user code while
+    /// one waits, and never the device code or the token.
+    CloudLinkChanged {
+        link: crate::cloud::account::code::LinkState,
+    } => Cloud,
+
     /// An upload row changed: its state, or why it waits. `state` is `None`
     /// when the row is gone. The reason it waits is not in the event; a client
     /// reads `upload_list`.
@@ -428,7 +434,7 @@ mod tests {
     /// variant appearing or disappearing should be a deliberate diff, not a
     /// silent one.
     ///
-    /// **Eighteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
+    /// **Nineteen, where the plan's Appendix B drafts twelve.** `ShowUi` is one
     /// addition, and it is one WS3.3 forced rather than one anybody wanted: the
     /// tray moved into the daemon, so Open and Settings have to reach a window
     /// in another process, and the pipe is the only channel between them.
@@ -436,12 +442,13 @@ mod tests {
     /// window as well as a toast, and no existing event carries one.
     /// `RecordingSettled` is the third: a recording owing nothing more is not
     /// any other event's meaning. Appendix B calls itself a draft; this is
-    /// what it looks like to depart from it on purpose. The three cloud events
-    /// (the account, a row's state, an upload's progress) are the last.
+    /// what it looks like to depart from it on purpose. The four cloud events
+    /// (the account, the link attempt, a row's state, an upload's progress)
+    /// are the last.
     #[test]
-    fn the_event_surface_is_eighteen_variants() {
-        assert_eq!(event_names().len(), 18);
-        assert_eq!(event_manifest().len(), 18);
+    fn the_event_surface_is_nineteen_variants() {
+        assert_eq!(event_names().len(), 19);
+        assert_eq!(event_manifest().len(), 19);
     }
 
     /// Two lists generated from one table cannot disagree — but they can both
@@ -784,6 +791,57 @@ mod tests {
         exact(&account, &["type", "status"]);
         assert_eq!(account["type"], "cloudAccountChanged");
         exact(&account["status"], &STATUS);
+
+        use crate::cloud::account::code::LinkState;
+        let waiting = LinkState::Waiting {
+            user_code: "ABCD-1234".into(),
+            address: Some("https://kagerec.gg/link?code=ABCD-1234".into()),
+            shown: Some("kagerec.gg/link".into()),
+            expires_at: 1,
+            device_name: "PC".into(),
+            unreachable: false,
+        };
+        let links: [(LinkState, &[&str]); 12] = [
+            (LinkState::Idle, &["kind"]),
+            (LinkState::Asking, &["kind"]),
+            (
+                waiting,
+                &[
+                    "kind",
+                    "userCode",
+                    "address",
+                    "shown",
+                    "expiresAt",
+                    "deviceName",
+                    "unreachable",
+                ],
+            ),
+            (LinkState::Finishing, &["kind"]),
+            (LinkState::Linked, &["kind"]),
+            (LinkState::Expired { early: true }, &["kind", "early"]),
+            (LinkState::TooManyDevices, &["kind"]),
+            (LinkState::ClientTooOld, &["kind"]),
+            (LinkState::NotAvailable, &["kind"]),
+            (LinkState::Unreachable, &["kind"]),
+            (LinkState::LeftOnAccount, &["kind"]),
+            (
+                LinkState::Failed {
+                    message: "no".into(),
+                },
+                &["kind", "message"],
+            ),
+        ];
+        for (link, fields) in links {
+            let event = serde_json::to_value(Event::CloudLinkChanged { link }).unwrap();
+            exact(&event, &["type", "link"]);
+            assert_eq!(event["type"], "cloudLinkChanged");
+            exact(&event["link"], fields);
+            let text = event.to_string();
+            assert!(
+                !text.contains("deviceCode") && !text.contains("\"token"),
+                "{text}"
+            );
+        }
 
         let changed = serde_json::to_value(Event::UploadStateChanged {
             recording_id: 1,

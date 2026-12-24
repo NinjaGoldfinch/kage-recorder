@@ -1,8 +1,9 @@
 //! The device account: which Kage account this PC uploads to.
 //!
 //! The daemon owns it, because an upload outlives the window. What it holds is
-//! one thing, the device token, which a person pastes from the site. The token
-//! lives in a [`TokenStore`] (Windows Credential Manager in a shipped build,
+//! one thing, the device token, which the server mints for a code a person
+//! approves on the site ([`code`]; a devtools build may also paste one). The
+//! token lives in a [`TokenStore`] (Windows Credential Manager in a shipped build,
 //! memory in a test) and nowhere else: not in SQLite, not in a log, not in an
 //! event or a command result, and not in an error message.
 //!
@@ -16,8 +17,9 @@
 //!
 //! ## Three operations and one rule
 //!
-//! - [`Account::link_with_token`] checks a candidate against `GET /v1/me` and
-//!   stores it only if the server accepts it as a device token.
+//! - [`Account::link_with_token`] and a code link ([`Account::link_start`])
+//!   both check a candidate against `GET /v1/me` and store it only if the
+//!   server accepts it as a device token.
 //! - [`Account::unlink`] revokes the token with `DELETE /v1/device`, then
 //!   deletes it locally whatever the server said.
 //! - [`Account::status`] says whether this PC is linked, and who to.
@@ -31,7 +33,9 @@
 //! cannot interleave) and use `send_raw`, because the `401` rule takes
 //! `store_lock`, and a function that took a lock its caller already held would
 //! never return. `store_lock` is the only lock around the store's
-//! compare-and-delete; `gate` is never taken by `send`.
+//! compare-and-delete; `gate` is never taken by `send`. The code attempt's
+//! lock is taken after `store_lock`, never before it, and neither is held
+//! across an `await`.
 //!
 //! ## The server address
 //!
@@ -39,6 +43,7 @@
 //! it was issued by and is sent nowhere else: if the setting has changed since,
 //! every call but unlink refuses, and unlink revokes at the stored address.
 
+pub mod code;
 pub mod store;
 
 #[cfg(target_os = "windows")]
@@ -396,11 +401,20 @@ pub(crate) enum ApiError {
 /// A server's own text, made safe to log, return or store: the token blanked
 /// in case the server echoes what it was sent, then shortened. Blanked before
 /// it is cut, so a cut cannot leave the start of a token behind.
-fn scrub(text: &str, token: &DeviceToken, max_chars: usize) -> String {
-    text.replace(token.expose(), "<redacted>")
-        .chars()
-        .take(max_chars)
-        .collect()
+fn scrub(text: &str, secret: &DeviceToken, max_chars: usize) -> String {
+    scrub_opt(text, Some(secret), max_chars)
+}
+
+/// `scrub` for a call that may hold no secret. `None` blanks nothing: an empty
+/// string to look for would put the marker between every character.
+fn scrub_opt(text: &str, secret: Option<&DeviceToken>, max_chars: usize) -> String {
+    match secret.map(DeviceToken::expose).filter(|s| !s.is_empty()) {
+        Some(secret) => text.replace(secret, "<redacted>"),
+        None => text.to_string(),
+    }
+    .chars()
+    .take(max_chars)
+    .collect()
 }
 
 fn with_request(request_id: &Option<String>) -> String {
@@ -483,23 +497,23 @@ fn error_from_answer(
     header_request_id: Option<String>,
     header_retry_after: Option<u64>,
     body: &[u8],
-    token: &DeviceToken,
+    secret: Option<&DeviceToken>,
 ) -> ApiError {
     let envelope: Envelope = serde_json::from_slice(body).unwrap_or_default();
     let request_id = envelope
         .error
         .request_id
         .or(header_request_id)
-        .map(|id| scrub(&id, token, 64));
+        .map(|id| scrub_opt(&id, secret, 64));
     match status {
         401 => ApiError::Unauthorized { request_id },
         403 => ApiError::Forbidden {
-            code: scrub(&envelope.error.code, token, 64),
+            code: scrub_opt(&envelope.error.code, secret, 64),
             request_id,
         },
         _ => {
-            let message = scrub(&envelope.error.message, token, 200);
-            let code = scrub(&envelope.error.code, token, 64);
+            let message = scrub_opt(&envelope.error.message, secret, 200);
+            let code = scrub_opt(&envelope.error.code, secret, 64);
             let retry_after_s = envelope
                 .error
                 .retry_after
@@ -557,6 +571,9 @@ pub struct Account {
     /// only while the stored link equals the one it was read under. Never held
     /// across `store_lock` or an `await`.
     known: Mutex<Option<(StoredLink, String)>>,
+    /// The code link under way, or how the last one ended. Memory only.
+    attempt: Mutex<code::Attempt>,
+    on_link_changed: Option<code::LinkHook>,
 }
 
 /// The account a row was uploaded to or a listing was read from: the address
@@ -617,6 +634,8 @@ impl Account {
             store_error_logged: AtomicBool::new(false),
             on_unlinked: None,
             known: Mutex::new(None),
+            attempt: Mutex::new(code::Attempt::default()),
+            on_link_changed: None,
         }
     }
 
@@ -767,8 +786,8 @@ impl Account {
         })
     }
 
-    /// Builds and sends one request, and does nothing else: no store access, no
-    /// setting, no hook. The one place the token becomes a header.
+    /// One request for the linked token: `request` with it as both the header
+    /// and the text to scrub.
     async fn send_raw(
         &self,
         method: Method,
@@ -777,17 +796,36 @@ impl Account {
         token: &DeviceToken,
         body: Option<&[u8]>,
     ) -> Result<Reply, ApiError> {
+        self.request(method, api_base, path, Some(token), Some(token), body)
+            .await
+    }
+
+    /// Builds and sends one request, and does nothing else: no store access, no
+    /// setting, no hook. The one place the token becomes a header. With no
+    /// `token` there is no `Authorization`; `secret` is what an error answer is
+    /// scrubbed of.
+    async fn request(
+        &self,
+        method: Method,
+        api_base: &str,
+        path: &str,
+        token: Option<&DeviceToken>,
+        secret: Option<&DeviceToken>,
+        body: Option<&[u8]>,
+    ) -> Result<Reply, ApiError> {
         let client = self.client()?;
-        let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
-            .map_err(|_| ApiError::Local("the stored token cannot be sent"))?;
-        auth.set_sensitive(true);
         let version = HeaderValue::from_str(env!("CARGO_PKG_VERSION"))
             .map_err(|_| ApiError::Local("the app version cannot be sent"))?;
 
         let mut request = client
             .request(method, format!("{api_base}{path}"))
-            .header(AUTHORIZATION, auth)
             .header("x-kage-client", version);
+        if let Some(token) = token {
+            let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
+                .map_err(|_| ApiError::Local("the stored token cannot be sent"))?;
+            auth.set_sensitive(true);
+            request = request.header(AUTHORIZATION, auth);
+        }
         if let Some(body) = body {
             request = request
                 .header(CONTENT_TYPE, "application/json")
@@ -823,7 +861,7 @@ impl Account {
                 header_request_id,
                 header_retry_after,
                 &body,
-                token,
+                secret,
             ))
         }
     }
@@ -899,6 +937,7 @@ impl Account {
         }
         self.clear_known();
         clear_cached_name(db);
+        self.forget_linked_attempt();
         true
     }
 
@@ -1032,47 +1071,92 @@ impl Account {
 
     pub async fn link_with_token(&self, db: &Db, token: &str) -> Result<CloudStatus, String> {
         let token = parse_token(token).map_err(str::to_string)?;
+        self.check_and_store(db, token, None, |save| save())
+            .await
+            .map_err(LinkError::into_text)
+    }
+
+    /// Checks a candidate against `GET /v1/me` and stores it, for a pasted
+    /// link and a code link alike. `expected_base` is the address a code
+    /// attempt began with; a pasted link has none, and is refused while such an
+    /// attempt runs. `commit` is called with `store_lock` held and decides
+    /// whether to call `save`, so a cancelled attempt stores nothing.
+    async fn check_and_store(
+        &self,
+        db: &Db,
+        token: DeviceToken,
+        expected_base: Option<&str>,
+        commit: impl FnOnce(&dyn Fn() -> Result<(), LinkError>) -> Result<(), LinkError>,
+    ) -> Result<CloudStatus, LinkError> {
         let _gate = self.gate.lock().await;
 
+        if expected_base.is_none() && self.link_attempt_active() {
+            return Err(LinkError::fatal(
+                "a link with a code is under way; cancel it first",
+            ));
+        }
         match self.store.load() {
             Ok(None) => {}
-            Ok(Some(_)) => return Err("this PC is already linked; unlink it first".to_string()),
-            Err(e) => return Err(format!("could not read the stored token: {e}")),
+            Ok(Some(_)) => return Err(LinkError::fatal(ALREADY_LINKED)),
+            Err(e) => {
+                return Err(LinkError::Final(format!(
+                    "could not read the stored token: {e}"
+                )));
+            }
         }
 
-        let api_base = api_base_for_link(db)?;
+        let api_base = api_base_for_link(db).map_err(LinkError::Final)?;
+        if expected_base.is_some_and(|expected| expected != api_base) {
+            return Err(LinkError::fatal(ADDRESS_CHANGED_WHILE_LINKING));
+        }
         let reply = match self
             .send_raw(Method::GET, &api_base, "/v1/me", &token, None)
             .await
         {
             Ok(reply) => reply,
             Err(ApiError::Unauthorized { .. }) => {
-                return Err("the server did not accept this token".to_string());
+                return Err(LinkError::fatal("the server did not accept this token"));
             }
-            Err(ApiError::Forbidden { .. }) => return Err("this is not a device token".to_string()),
+            Err(ApiError::Forbidden { .. }) => {
+                return Err(LinkError::fatal("this is not a device token"));
+            }
             Err(e) => {
                 warn!("cloud", "linking: {e}");
-                return Err(e.to_string());
+                return Err(match &e {
+                    ApiError::Network(_) => LinkError::Retry {
+                        why: e.to_string(),
+                        after_s: None,
+                    },
+                    ApiError::Status {
+                        status,
+                        retry_after_s,
+                        ..
+                    } if *status == 429 || *status >= 500 => LinkError::Retry {
+                        why: e.to_string(),
+                        after_s: *retry_after_s,
+                    },
+                    _ => LinkError::Final(e.to_string()),
+                });
             }
         };
         let me: MeWire = serde_json::from_slice(&reply.body)
-            .map_err(|_| "the server's answer was not understood".to_string())?;
+            .map_err(|_| LinkError::fatal("the server's answer was not understood"))?;
         let user = me.user.id.clone().and_then(|id| user_id_of(id, &token));
         let status = status_from_me(api_base.clone(), me, &token, stored_pause(db));
 
         {
             let _guard = self.store_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let link = StoredLink {
-                api_base: api_base.clone(),
-                token,
-            };
-            self.store
-                .save(&link)
-                .map_err(|e| format!("could not store the token: {e}"))?;
-            match user {
-                Some(user) => self.set_known(&link, user),
-                None => self.clear_known(),
-            }
+            let link = StoredLink { api_base, token };
+            commit(&|| {
+                self.store
+                    .save(&link)
+                    .map_err(|e| LinkError::Final(format!("could not store the token: {e}")))?;
+                match &user {
+                    Some(user) => self.set_known(&link, user.clone()),
+                    None => self.clear_known(),
+                }
+                Ok(())
+            })?;
         }
         cache_name(db, status.display_name.as_deref().unwrap_or_default());
         info!("cloud", "linked");
@@ -1121,6 +1205,7 @@ impl Account {
                 .delete()
                 .map_err(|e| format!("could not delete the stored token: {e}"))?;
             self.clear_known();
+            self.forget_linked_attempt();
         }
         clear_cached_name(db);
         info!("cloud", "unlinked");
@@ -1132,6 +1217,31 @@ impl Account {
 }
 
 const NOT_LINKED: &str = "this PC is not linked";
+const ALREADY_LINKED: &str = "this PC is already linked; unlink it first";
+const ADDRESS_CHANGED_WHILE_LINKING: &str = "the server address changed while linking; try again";
+
+/// Why a candidate token was not stored.
+enum LinkError {
+    /// No answer, a `5xx` or a `429` from `/v1/me`: asking again may work.
+    Retry { why: String, after_s: Option<u64> },
+    /// Asking again will not help.
+    Final(String),
+    /// The attempt the token belongs to was cancelled or replaced.
+    Gone,
+}
+
+impl LinkError {
+    fn fatal(why: &str) -> Self {
+        LinkError::Final(why.to_string())
+    }
+
+    fn into_text(self) -> String {
+        match self {
+            LinkError::Retry { why, .. } | LinkError::Final(why) => why,
+            LinkError::Gone => "the link was cancelled".to_string(),
+        }
+    }
+}
 
 /// A VOD id fit for a path: the same characters as an upload id.
 pub(crate) fn usable_vod_id(vod_id: &str) -> bool {
