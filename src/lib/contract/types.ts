@@ -549,6 +549,17 @@ team: string,
  */
 is_us?: boolean, level: number, kills: number, deaths: number, assists: number, cs: number, 
 /**
+ * Gold earned over the game, not the gold in hand.
+ *
+ * **Match history only.** The Live Client reports no other player's gold,
+ * so a board captured live has none and the board the LCU rebuilds does.
+ */
+gold?: number | null, 
+/**
+ * Damage dealt to champions. Match history only, as `gold` is.
+ */
+damage?: number | null, 
+/**
  * `Top` / `Jungle` / `Middle` / `Bottom` / `Support`, in the same words
  * the `role` column uses.
  *

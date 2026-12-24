@@ -39,7 +39,9 @@ use std::collections::{HashMap, HashSet};
 ///
 /// 3: positions come from the end-of-game block's `detectedTeamPosition`
 /// where it is joined, before the lane/role guess.
-pub const SCOREBOARD_VERSION: i64 = 3;
+///
+/// 4: every player's gold and damage to champions, from match history.
+pub const SCOREBOARD_VERSION: i64 = 4;
 
 /// The documents a scoreboard is derived from, as the text they were archived as.
 #[derive(Debug, Default, Clone)]
@@ -421,6 +423,39 @@ mod tests {
         match derived {
             Derived::Board(b) => b,
             other => panic!("expected a board, got {other:?}"),
+        }
+    }
+
+    /// The captured game's document was trimmed before it had either field, so
+    /// they are put into a copy of it here.
+    #[test]
+    fn gold_and_damage_come_from_the_match_document() {
+        let without = board(derive_scoreboard(&all_sources(), None, &names()));
+        assert!(
+            without
+                .players
+                .iter()
+                .all(|p| p.gold.is_none() && p.damage.is_none())
+        );
+
+        let mut game: serde_json::Value = serde_json::from_str(MATCH).unwrap();
+        for (i, p) in game["participants"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            p["stats"]["goldEarned"] = (10_000 + i).into();
+            p["stats"]["totalDamageDealtToChampions"] = (20_000 + i).into();
+        }
+        let sources = Sources {
+            match_doc: Some(game.to_string()),
+            ..all_sources()
+        };
+        let with = board(derive_scoreboard(&sources, None, &names()));
+        for (i, p) in with.players.iter().enumerate() {
+            let i = i as i64;
+            assert_eq!((p.gold, p.damage), (Some(10_000 + i), Some(20_000 + i)));
         }
     }
 

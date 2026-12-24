@@ -360,6 +360,8 @@ fn seeded_scoreboard(plan: &RecordingPlan) -> crate::live_client::Scoreboard {
                 deaths: if is_us { d } else { (i as i64 + 1) % 7 },
                 assists: if is_us { a } else { (i as i64 * 3) % 11 },
                 cs: 120 + (i as i64 * 17),
+                gold: Some(9_800 + (i as i64 * 730)),
+                damage: Some(8_400 + (i as i64 * 2_350)),
                 // Five positions per side, in the cast's order, so a seeded
                 // library draws a real matchup rather than an empty one —
                 // the block is meant to be exercised without playing a game.

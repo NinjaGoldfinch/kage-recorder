@@ -192,6 +192,12 @@ struct ParticipantStats {
     /// almost no farm.
     #[serde(rename = "neutralMinionsKilled", default)]
     neutral_minions: Option<i64>,
+    /// Gold earned over the whole game, starting gold included.
+    #[serde(rename = "goldEarned", default)]
+    gold_earned: Option<i64>,
+    /// Damage dealt to champions, which is what a scoreboard means by damage.
+    #[serde(rename = "totalDamageDealtToChampions", default)]
+    damage_to_champions: Option<i64>,
     /// The keystone.
     #[serde(default)]
     perk0: Option<i64>,
@@ -891,6 +897,10 @@ pub struct ParticipantSummary {
     /// `None` when the response said nothing about minions at all, which
     /// is different from a game where nobody farmed.
     pub cs: Option<i64>,
+    /// Gold earned over the game. See `ScoreboardPlayer::gold`.
+    pub gold: Option<i64>,
+    /// Damage to champions. See `ScoreboardPlayer::damage`.
+    pub damage: Option<i64>,
     /// Where this player played, in the same words `role` uses. The only
     /// thing that can name a lane opponent — see `ScoreboardPlayer::position`.
     pub position: Option<String>,
@@ -1024,6 +1034,8 @@ fn participants(
             deaths: p.stats.deaths,
             assists: p.stats.assists,
             cs: p.stats.cs(),
+            gold: p.stats.gold_earned,
+            damage: p.stats.damage_to_champions,
             items: p.stats.items(),
             trinket: p.stats.trinket(),
             role_item: p.stats.role_item(),
