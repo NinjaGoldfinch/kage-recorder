@@ -865,9 +865,12 @@ whatever that answer said. Asking for them directly kept every Practice
 Tool, ARAM and Arena row in the sweep, because none of those ever has a
 `role`, and each was re-fetched and re-written at every client connection for
 two days. The curve is only owed when there are live samples to align it
-through, which is the condition `write_gold_series` itself needs, and when
-the game has an enemy team to subtract: a Practice Tool timeline has none,
-so `gold_series` returns nothing and the row is excluded by its `game_mode`.
+through, and when the game has an enemy team to subtract: a Practice Tool
+timeline has none, so `gold_series` returns nothing and the row is excluded by
+its `game_mode`.
+`write_gold_series` also needs a measured start, which this rule does not ask
+for: a recording with samples and no measured start is asked about on each
+connect until it is 48 hours old, and gets no curve.
 What the curve signal is for is a timeline that lagged the summary: `patch`
 logs that failure and writes the metadata anyway, leaving a row with its
 `patch` and no curve. An open row

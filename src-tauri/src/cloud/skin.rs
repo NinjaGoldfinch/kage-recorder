@@ -222,6 +222,7 @@ mod tests {
             settle: States::SETTLED,
             skin_num: Some(6),
             skin_sent_for: None,
+            review_owed_for: None,
             custom: false,
         }
     }

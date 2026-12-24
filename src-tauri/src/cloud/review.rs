@@ -10,12 +10,13 @@
 //! archived match documents and the review tables are never read here, so
 //! they cannot be sent.
 //!
-//! Nothing is written to the database. A failed call is not retried: the row
-//! stays `done`.
+//! [`send`] writes nothing to the database, and the upload's row stays `done`.
+//! The queue decides what an answer means: a failed call is dropped, unless
+//! the row owes a re-send ([`owed`]), which is kept and tried again.
 
 use super::account::ApiError;
 use super::transfer::Ctx;
-use crate::db::{MarkerRow, SampleRow, UploadState};
+use crate::db::{MarkerRow, QueueRow, SampleRow, UploadState};
 use crate::{debug, info, warn};
 use reqwest::Method;
 use serde::Serialize;
@@ -151,13 +152,31 @@ pub enum Sent {
     ClientTooOld,
     /// `429` with a wait, in seconds.
     RateLimited(u64),
-    /// Anything else: not retried.
+    /// `404`: not this account's VOD, or gone.
+    Gone,
+    /// `400`: the body was refused.
+    Refused(String),
+    /// Anything else.
     Failed(String),
 }
 
 /// A VOD id fit for a path: the same characters as an upload id.
 pub(crate) fn usable(vod_id: &str) -> bool {
     super::account::usable_vod_id(vod_id)
+}
+
+/// The rows a re-send of the review data is owed for: `(recording id, vod
+/// id)`. A `done` row whose usable `vodId` is the one the debt was written
+/// for. Pure.
+pub fn owed(rows: &[QueueRow]) -> Vec<(i64, String)> {
+    rows.iter()
+        .filter(|r| r.upload.state == UploadState::Done)
+        .filter_map(|r| {
+            let vod_id = r.upload.vod_id.as_deref().filter(|v| usable(v))?;
+            (r.review_owed_for.as_deref() == Some(vod_id))
+                .then(|| (r.upload.recording_id, vod_id.to_string()))
+        })
+        .collect()
 }
 
 /// Sends the review data of one recording whose upload is `done`. Reads only;
@@ -245,6 +264,13 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
             retry_after_s: Some(s),
             ..
         }) if s > 0 => Sent::RateLimited(s),
+        Err(ApiError::Status { status: 404, .. }) => Sent::Gone,
+        Err(ApiError::Status {
+            status: 400,
+            code,
+            message,
+            ..
+        }) => Sent::Refused(format!("{code}: {message}")),
         Err(e) => Sent::Failed(e.to_string()),
     }
 }

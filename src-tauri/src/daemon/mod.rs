@@ -911,20 +911,26 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // coming up; rows update in the open library through the event, like
         // any other edit. After the queue exists, so a rewritten scoreboard
         // can be sent again for an upload that is done.
+        //
+        // Recordings stored with a wrong start are repaired first
+        // (`db::start_repair`), so one that both change normally makes one
+        // send.
         {
             let db = db.clone();
             let events = events.clone();
             let queue = handle.clone();
             tokio::task::spawn_blocking(move || {
+                let repaired = crate::db::start_repair::repair_starts(&db);
                 let rederived = crate::derive::rederive_outdated(&db);
-                if rederived.changed > 0 {
+                if repaired > 0 || rederived.changed > 0 {
                     events.publish(Event::LibraryChanged {
                         reason: LibraryChangeReason::Edited,
                     });
                 }
-                // Always plans a pass, which is also what sends the skin
-                // the pass above read for a VOD uploaded before it was kept.
                 queue.review_changed(rederived.scoreboards);
+                // Always plans a pass, which sends an owed review and the skin
+                // the pass above read for a VOD uploaded before it was kept.
+                queue.review_owed();
             });
         }
         if ctx.uploads.set(handle).is_err() {

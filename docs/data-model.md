@@ -28,6 +28,7 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
 | `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
 | `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal; and the queries the upload queue makes, including a pre-flight refusal and the file stamp it keeps (`upload_preflight_refused`, `upload_refused_stamp`) |
+| `start_repair.rs` | The once-only repair of recordings stored with a wrong start ("The start repair") |
 | `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
 | `tests.rs` | The tests written before the split, kept whole |
 
@@ -135,6 +136,7 @@ erDiagram
     recordings {
         INTEGER id PK
         TEXT    client_vod_id UK "nullable, the recording's one clientVodId"
+        INTEGER start_checked "0 only until the start repair has checked a row stored before it"
         TEXT    path UK "absolute path to the MP4"
         INTEGER started_at "unix millis"
         REAL    duration_s "nullable"
@@ -206,6 +208,7 @@ erDiagram
         TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
         TEXT account_api_base "nullable, the link's address the row was uploaded under"
         TEXT account_user_id "nullable, the user.id read under that link"
+        TEXT review_owed_for "nullable, the vod_id a review re-send is owed for"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "and FK to cloud_uploads, ON DELETE CASCADE"
@@ -379,6 +382,40 @@ user's own account of their sessions.
 | 24 | `cloud_uploads.visibility` (nullable) | Who can open the row's VOD, as the last sync read it from the server: a `CHECK` over `private`, `unlisted`, `shared`, `public` and `unknown` (the recorder's own spelling for a value it does not know; `db/cloud.rs` keeps the Rust spellings equal to it). NULL means no sync has read it, and is what a new VOD, a start over and a cancelled row queued again hold. Written only for a `done` row ([cloud.md](cloud.md#keeping-the-two-libraries-in-step)) |
 | 25 | `recordings.skin_num` (nullable), `cloud_uploads.skin_sent_for` (nullable) | The recording player's skin number within the champion, a `CHECK` between 0 and 999, as the Live Client Data reported it (a chroma reports its own number). NULL means never read, which is not the base skin. The polls write the last value read through `update_live_summary` with `COALESCE`, so a poll that cannot read it never clears it; the finalize does not touch it. Older rows are filled at the daemon's start from the archive (below). `skin_sent_for` is the `vod_id` the skin call was settled for, NULL when nothing was sent ([cloud.md](cloud.md#sending-the-skin)) |
 | 26 | `recordings.client_vod_id` (nullable, unique where set), `cloud_uploads.account_api_base`, `cloud_uploads.account_user_id` (nullable) | The recording's one `clientVodId`, minted the first time it is queued and kept when its upload row is removed; the migration copies every existing row's id to its recording, and `cloud_uploads.client_vod_id` (still `UNIQUE`) always equals it. The two account columns record the account a row was uploaded to: the stored link's address and the `user.id` of a `/v1/me` answer read under it. Both set, or both NULL, which is what every row from before the migration holds until a sync claims it ([cloud.md](cloud.md#tables)) |
+| 27 | `recordings.start_checked`, `cloud_uploads.review_owed_for` (nullable) | `start_checked` is 1 for every new row and set to 0 by the migration for every row that exists, so those are checked once ("The start repair"). `review_owed_for` is the `vod_id` a re-send of the review data is owed for, NULL when nothing is ([cloud.md](cloud.md#sending-the-review-data)) |
+
+### The start repair
+
+A recording stored before the start was measured from a running clock can hold
+its early rows and its gold curve in the wrong place. At its first start after
+migration 27 the daemon checks each finished recording once
+(`db::start_repair`), off the start-up path, with no client and no video read.
+
+- The start is measured with the live samples' first run
+  (`game_start::find_run`). Where there is none, nothing changes.
+- What can move: the samples and markers from before the run, and the gold-only
+  rows at any time. A row moves to its game time plus the measured start, never
+  below 0, and only when it sits more than 1 s from there. The 1 s is the
+  task's and is not measured. A position is worked out from the game time, so a
+  row a trim clamped to 0 is placed again and not lost.
+- Rows are updated in place, because `notes.marker_id` is `ON DELETE SET NULL`.
+  Each recording is one transaction, which also sets `start_checked`, writes a
+  stored `games.recording_offset_ms` again (an empty one stays empty), and owes
+  the review data of a `done` upload.
+- The video is not cut again, so it keeps its loading screen; the player skips
+  to the measured start. Nothing is uploaded again.
+- A recording that is unfinished, or whose repair failed, stays due for a later
+  start.
+- The log has one line for each repaired recording, with the old and the new
+  start, and one with the total.
+
+What is not repaired:
+
+- A recording a killed daemon left open, recovered by this version or a later
+  one, is stored as checked, so the rows written live before the run stay where
+  they were written.
+- A VOD whose local recording is gone: its samples went with it.
+- A timed note is stored in game time and is not moved.
 
 ### Derived data is re-derived from the archive
 

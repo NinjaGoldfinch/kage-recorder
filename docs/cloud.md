@@ -73,8 +73,9 @@ takes as inputs and nothing else decides: what the server said about a row
 (finished, expired), which rows were started over once, that the server refused
 this build's version, the game phase, the recordings whose review data is due,
 and the time before which the server asked for no review data, and the
-backoff of each skin call that did not settle. A restart forgets the
-started-over flag, the due reviews, those waits and those backoffs. Pause all is kept
+backoff of each skin call and owed review send that did not settle. A restart
+forgets the started-over flag, the due reviews, those waits and those
+backoffs; an owed review is stored and is not forgotten. Pause all is kept
 in `settings_kv` (`cloud.paused`): the queue loads it when it starts and writes
 it on each change, so a restart keeps it. A `403 ACCOUNT_READ_ONLY` on a create, or a `cloud.api_base` that is no
 longer where the token was issued, leaves the row untouched with no attempt
@@ -247,7 +248,7 @@ decisions of K2-07.
 
 ## Tables
 
-One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`, and a fourth adds `skin_sent_for`. A fifth adds `recordings.client_vod_id` and two columns that record the account of a row (`account_api_base`, `account_user_id`); nothing else existing changes shape.
+One appended migration adds two tables. A second, appended by the pre-flight, adds two nullable columns to `cloud_uploads` (`refused_bytes`, `refused_mtime`). A third adds one more, `visibility`, and a fourth adds `skin_sent_for`. A fifth adds `recordings.client_vod_id` and two columns that record the account of a row (`account_api_base`, `account_user_id`). A sixth adds `recordings.start_checked` ([data-model.md](data-model.md#the-start-repair)) and `review_owed_for`; nothing else existing changes shape.
 
 ```mermaid
 erDiagram
@@ -260,6 +261,7 @@ erDiagram
         INTEGER size_bytes
         INTEGER pinned
         TEXT client_vod_id UK "nullable, minted at the first queue and kept"
+        INTEGER start_checked "0 only for a row the start repair has yet to check"
     }
     cloud_uploads {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -283,6 +285,7 @@ erDiagram
         TEXT skin_sent_for "nullable, the vod_id the skin call was settled for"
         TEXT account_api_base "nullable, the address of the link the row was uploaded under"
         TEXT account_user_id "nullable, the user.id of /v1/me read under that link"
+        TEXT review_owed_for "nullable, the vod_id a review re-send is owed for"
     }
     cloud_upload_parts {
         INTEGER recording_id PK "FK, ON DELETE CASCADE"
@@ -300,6 +303,11 @@ erDiagram
   new attempt always sends again, even if the server ever returned the same id.
   NULL has sent nothing, which is also what every row from before the column
   holds.
+- **`review_owed_for` is the `vod_id` a re-send of the review data is owed
+  for**, written by the start repair for a `done` row, in the repair's own
+  transaction. It counts only while it equals `vod_id`, so nothing else has to
+  clear it: a new VOD owes nothing, and a row that returns to the same VOD
+  still does. "Sending the review data" says what clears it.
 - **`recordings.client_vod_id` is the recording's one `clientVodId`.** It is
   minted (a UUID) the first time the recording is queued, in the same
   transaction that writes the row, and it is kept when the row is removed. Every
@@ -739,9 +747,11 @@ camelCase JSON, except `scoreboard`, which is the recorder's own.
   unlinked or too old. A `401`, `426` or a changed address keeps it due. A
   `429` with a `retryAfter` of at least one second waits that long, six hours
   at most, and is sent after. A `retryAfter` of zero, or none, is a failure
-  like any other, and any other failure is logged and dropped.
-- A failed call does not keep the row from `done`, and is not retried. K1-26's
-  sync sends the document for a `ready` VOD whose `review` is `null`.
+  like any other, and any other failure is logged and dropped, unless the send
+  is owed (below).
+- A failed call does not keep the row from `done`. It is not retried unless it
+  is owed. K1-26's sync sends the document for a `ready` VOD whose `review` is
+  `null`.
 
 **Never sent:** `diagnostics_json` and `audio_tracks_json` (both hold device
 names), the archived match documents, and everything in the review tables
@@ -750,9 +760,11 @@ names), the archived match documents, and everything in the review tables
 The call is repeatable, and the server replaces the document. **Markers are
 never re-derived**: `finalize_recording` writes them and the samples, and
 `apply_trim` rebases their `video_time_s` once. Both happen before a recording
-settles, so before any upload. What can change after `done` is the scoreboard
-and the gold curve, and the document is sent again when one of these writes
-them for a recording whose upload is `done`:
+settles, so before any upload. The one later write of them is the start repair
+([data-model.md](data-model.md#the-start-repair)), which moves misplaced rows
+once and owes the send itself. Otherwise what can change after `done` is the
+scoreboard and the gold curve, and the document is sent again when one of these
+writes them for a recording whose upload is `done`:
 
 - `derive::rederive_outdated` rewrote its **scoreboard**, at daemon start and
   after a catch-up. A platform-only fill changes nothing that is sent and does
@@ -765,9 +777,32 @@ A recording whose upload is not yet `done` sends the current data when it
 completes. `MatchSummaryPatched` is not a trigger: it is published only inside
 a settle pass while the summary is still pending, so the row is never `done`.
 
-**The limit, stated plainly.** Which recordings are due is held in memory. A
-re-send that is due when the daemon stops, or that fails, is lost, and sync does
-not send it, because the VOD's `review` is no longer `null`.
+**The limit, stated plainly.** Which of those recordings are due is held in
+memory. Such a re-send that is due when the daemon stops, or that fails, is
+lost, and sync does not send it, because the VOD's `review` is no longer
+`null`.
+
+**An owed send is not lost.** The start repair stores it in
+`cloud_uploads.review_owed_for`, and the queue reads it from the rows on every
+pass. It is sent under the same rules as any other, for the linked account's
+rows only:
+
+- A delivery, a `404` or a `400` clears it. So does a document over 2 MiB,
+  with a warning: it can never be sent as it is.
+- A lost connection, a `5xx`, a `429` without a wait and any other answer keep
+  it, and it is tried again after 30 seconds, 2 minutes, 10 minutes, 1 hour,
+  then every 6 hours: the skin's schedule, held in memory, so a restart tries
+  once at once.
+- A `401`, a `426`, a changed address, a `429` with a wait, a game and a pause
+  keep it through the holds and waits above.
+- Another account's row sends nothing and stays owed. So does a row that
+  records no account (every row from before migration 26): the send waits
+  until a sync has claimed it.
+- One send pays a recording that is due twice. A send already in flight when
+  the debt is written does not clear it, and the owed one follows.
+- Should the connection drop, or the daemon stop, after the server stored the
+  document and before the debt is cleared, it is sent again. The server
+  replaces the document.
 
 ## Sending the skin
 

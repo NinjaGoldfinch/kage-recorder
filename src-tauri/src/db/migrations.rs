@@ -590,6 +590,19 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         ALTER TABLE cloud_uploads ADD COLUMN account_api_base TEXT;
         ALTER TABLE cloud_uploads ADD COLUMN account_user_id TEXT;
         ",
+    ),
+    M::up(
+        "
+        -- Whether this recording's stored timeline has been checked against
+        -- the start measured from a running clock (`start_repair`). Rows that
+        -- exist before this migration are due once; a new row is never due.
+        ALTER TABLE recordings ADD COLUMN start_checked INTEGER NOT NULL DEFAULT 1
+            CHECK (start_checked IN (0, 1));
+        UPDATE recordings SET start_checked = 0;
+        -- The `vod_id` a re-send of the review data is owed for. NULL when
+        -- nothing is owed. It counts only while it equals the row's `vod_id`.
+        ALTER TABLE cloud_uploads ADD COLUMN review_owed_for TEXT;
+        ",
     )];
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)

@@ -7,7 +7,8 @@ use serde::Serialize;
 
 /// The shape `replace_gold_samples` writes, and no live sample has: gold and
 /// neither of the live diffs. `SampleRow::is_gold_only` is the same test.
-const GOLD_ONLY: &str = "gold_diff IS NOT NULL AND kill_diff IS NULL AND cs_diff IS NULL";
+pub(super) const GOLD_ONLY: &str =
+    "gold_diff IS NOT NULL AND kill_diff IS NULL AND cs_diff IS NULL";
 
 #[derive(Debug, Clone)]
 pub struct NewMarker {
