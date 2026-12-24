@@ -345,6 +345,7 @@ export interface FakeApiStatus {
   uploads: FakeUpload[];
   vods: FakeVod[];
   held: { upload_id: string; part: number }[];
+  codes: { user_code: string; state: "pending" | "approved" | "refused" | "gone" }[];
 }
 
 /** What every `dev_fake_server_*` command answers with. */

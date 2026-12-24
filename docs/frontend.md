@@ -1115,8 +1115,8 @@ Callers are unaffected: `call()` takes the same name and the same args object,
 and forwards the args untouched.
 
 The exceptions are in `DIRECT_COMMANDS` in `bridge.ts`:
-`open_recordings_folder` and `dev_open_portal` drive the desktop shell, so they
-stay in the UI process; `dev_registered_commands` must stay direct because
+`open_recordings_folder`, `open_link_page` and `dev_open_portal` drive the desktop
+shell, so they stay in the UI process; `dev_registered_commands` must stay direct because
 `devportal.ts` detects the portal's existence by watching that call *reject* in
 a shipped build.
 
@@ -1188,7 +1188,10 @@ a shipped build.
 | `lcu_status` | `LcuStatus` | the title bar's client pill and card |
 | `game_state_status` | `SupervisorStatus` | the client pill and card |
 | `cloud_get_policy` / `cloud_set_policy` | `CloudPolicy` | Settings → Cloud's "Automatic upload", "Audio" and "Network" cards, over `stores/uploads.svelte.ts` (`policy`, read on connect; the window sends the whole struct back with each change and puts the stored value back on a refusal) |
-| `cloud_status` / `cloud_link_with_token` / `cloud_unlink` | `CloudStatus` | Settings → Cloud (`Cloud.svelte`, over `stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. None returns the device token, and the window sends one only through `cloud_link_with_token`, from a field it clears at once. `cloud_status` is read in one place, `main.ts`'s `whenDaemonReachable` block, and `cloudAccountChanged` keeps it current; it reads the plan and usage from the upload queue's cache and asks the server only when there is none |
+| `cloud_status` / `cloud_unlink` | `CloudStatus` | Settings → Cloud (`Cloud.svelte`, over `stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. None returns the device token. `cloud_status` is read in `main.ts`'s `whenDaemonReachable` block, and `cloudAccountChanged` keeps it current; it reads the plan and usage from the upload queue's cache and asks the server only when there is none |
+| `cloud_link_start` / `cloud_link_cancel` / `cloud_link_status` | `LinkState` | `LinkPc.svelte`; `cloudLinkChanged` keeps it current |
+| `open_link_page` | nothing | `LinkPc.svelte`: a command of the window process, with no argument, that opens the waiting code's address |
+| `cloud_link_with_token` | `CloudStatus` | devtools builds only, from the dev portal's Commands panel; the window never sends a token |
 | `upload_enqueue` / `upload_cancel` / `upload_retry` / `upload_pause_all` / `upload_resume_all` / `upload_list` / `cloud_delete_vod` | `Enqueued` / nothing / whether a row changed / nothing / nothing / `Vec<UploadEntry>` / nothing | the Uploads view, the library row's Upload button and its menu item (`stores/uploads.svelte.ts`); the dev portal's Commands panel drives them too. Every one is an RPC to the daemon, `upload_cancel` is also the view's Remove for a failed or over-quota row, and `cloud_delete_vod` writes no row and deletes no file |
 | `dev_open_portal` | nothing | the header's dev button, and the 🔎 on each library row (which passes a `recordingId` so the portal opens on it) |
 | `get_update_status` | `UpdateStatus` | settings → About (version + changelog), and the badge on the gear |
@@ -1305,9 +1308,9 @@ Three details are load-bearing:
   the Windows build and a list of tagged `CaptureProblem`s whose `reason` is a
   Windows call's own message: untrusted text. A source the preset names that
   was simply not there is not a failure and is never in it ([decision 0011](decisions/0011-failure-shown-absence-not.md)). It is the fourteenth event; the other additions past Appendix B's
-  twelve are `ShowUi` and `RecordingSettled`, the fifteenth. The three cloud
-  events (`CloudAccountChanged`, `UploadStateChanged`, `UploadProgress`) make
-  eighteen, on a sixth topic, `cloud`: `UploadProgress` comes up to twice a
+  twelve are `ShowUi` and `RecordingSettled`, the fifteenth. The four cloud
+  events (`CloudAccountChanged`, `CloudLinkChanged`, `UploadStateChanged`,
+  `UploadProgress`) make nineteen, on a sixth topic, `cloud`: `UploadProgress` comes up to twice a
   second during an upload, and on `library` it would wake every library
   listener that often. Their payloads and every place they are published from
   are in [cloud.md](cloud.md#contract-additions).
@@ -1720,7 +1723,7 @@ the component.
 
 ## Uploads
 
-`stores/uploads.svelte.ts` holds the queue (`upload_list`) and the account (`cloud_status`) as the daemon last said them: both are null before the first answer, and the views say "Reading the queue…" and "Reading the account…". `uploadProgress` sets the row in flight's figures; `uploadStateChanged` with a state of null removes the row, and any other state patches the row and reads the queue again, because the wait is not in the event (reads that pile up are folded into one more); `cloudAccountChanged` replaces the account; `lagged` re-reads both. When the daemon goes away the last answer stays on screen and the actions are disabled while its health is known and is not `connected`. The words are in `lib/cloud/words.ts`, pure and tested: the wait is read before the state, so a row backing off is Retrying whatever its state, and the row in flight is the one with no wait. The window never holds a device token beyond the Link press.
+`stores/uploads.svelte.ts` holds the queue (`upload_list`) and the account (`cloud_status`) as the daemon last said them: both are null before the first answer, and the views say "Reading the queue…" and "Reading the account…". `uploadProgress` sets the row in flight's figures; `uploadStateChanged` with a state of null removes the row, and any other state patches the row and reads the queue again, because the wait is not in the event (reads that pile up are folded into one more); `cloudAccountChanged` replaces the account; `cloudLinkChanged` replaces the link attempt; `lagged` re-reads the queue, the account and the attempt. When the daemon goes away the last answer stays on screen and the actions are disabled while its health is known and is not `connected`. The words are in `lib/cloud/words.ts`, pure and tested: the wait is read before the state, so a row backing off is Retrying whatever its state, and the row in flight is the one with no wait. The window never holds a device token or a device code.
 
 ## Screenshots of every view
 
@@ -1731,9 +1734,9 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (98 images, 49 states): the library
+**What is captured**, each at 960×640 and 1920×1080 (106 images, 53 states): the library
 empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
-section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card, the Audio card and the Network card in view, not linked and after a value that is not a device token; each image shows one section,
+section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card, the Audio card and the Network card in view, not linked, and with a code waiting, waiting while the server cannot be reached, expired, refused for too many devices and offline at the start; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open,, the Close button's list open (`settings-close-button-open`), and an info and an error toast. Every other image shows the bar too, on its own view. The
 smallest size is the window's `min_inner_size`. The wide one is the most common

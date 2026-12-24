@@ -30,9 +30,9 @@ pub use dispatch::{command_names, dispatch, dispatch_blocking, is_async_command}
 
 mod cloud;
 pub use cloud::{
-    cloud_delete_vod, cloud_get_policy, cloud_link_with_token, cloud_set_policy, cloud_status,
-    cloud_unlink, upload_cancel, upload_enqueue, upload_list, upload_pause_all, upload_resume_all,
-    upload_retry,
+    cloud_delete_vod, cloud_get_policy, cloud_link_cancel, cloud_link_start, cloud_link_status,
+    cloud_link_with_token, cloud_set_policy, cloud_status, cloud_unlink, upload_cancel,
+    upload_enqueue, upload_list, upload_pause_all, upload_resume_all, upload_retry,
 };
 
 mod review;

@@ -44,6 +44,7 @@ export const IN_TAURI = "__TAURI_INTERNALS__" in window;
  */
 const DIRECT_COMMANDS = new Set([
   "open_recordings_folder",
+  "open_link_page",
   "dev_open_portal",
   "dev_registered_commands",
 ]);

@@ -110,6 +110,25 @@ uploads_paused: boolean, };
 
 export type CloudUsage = { used_bytes: number, reserved_bytes: number, vod_count: number, };
 
+export type LinkState = { "kind": "idle" } | { "kind": "asking" } | { "kind": "waiting", userCode: string, 
+/**
+ * What is opened in the browser. `None` when the server's address
+ * failed the rule; it is then neither opened nor shown.
+ */
+address: string | null, 
+/**
+ * The same address as written on screen: host and path only.
+ */
+shown: string | null, 
+/**
+ * Unix milliseconds.
+ */
+expiresAt: number, deviceName: string, 
+/**
+ * The last poll got no usable answer.
+ */
+unreachable: boolean, } | { "kind": "finishing" } | { "kind": "linked" } | { "kind": "expired", early: boolean, } | { "kind": "tooManyDevices" } | { "kind": "clientTooOld" } | { "kind": "notAvailable" } | { "kind": "unreachable" } | { "kind": "leftOnAccount" } | { "kind": "failed", message: string, };
+
 export type CloudPolicy = { trigger: UploadTrigger, 
 /**
  * Recordings shorter than this are not uploaded automatically. 0 turns
@@ -190,7 +209,7 @@ fileStem: string, startedAtMs: number, } | { "type": "recordingStopped", recordi
  * The Windows build it happened on, for the report the strip asks
  * for. `None` off Windows, or if it could not be read.
  */
-windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "recordingSettled", recordingId: number, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "cloudAccountChanged", status: CloudStatus, } | { "type": "uploadStateChanged", recordingId: number, state: UploadState | null, bytesSent: number, sourceBytes: number, } | { "type": "uploadProgress", recordingId: number, bytesSent: number, sourceBytes: number, bytesPerSecond: number | null, secondsRemaining: number | null, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
+windowsBuild: number | null, problems: Array<CaptureProblem>, } | { "type": "recordingSettled", recordingId: number, } | { "type": "matchSummaryPatched", recordingId: number, } | { "type": "libraryChanged", reason: LibraryChangeReason, } | { "type": "retentionRan", deleted: Array<number>, freedBytes: number, } | { "type": "updateStatus", status: UpdateStatus, } | { "type": "cloudAccountChanged", status: CloudStatus, } | { "type": "cloudLinkChanged", link: LinkState, } | { "type": "uploadStateChanged", recordingId: number, state: UploadState | null, bytesSent: number, sourceBytes: number, } | { "type": "uploadProgress", recordingId: number, bytesSent: number, sourceBytes: number, bytesPerSecond: number | null, secondsRemaining: number | null, } | { "type": "daemonShuttingDown", reason: ShutdownReason, } | { "type": "lagged", dropped: number, } | { "type": "showUi", 
 /**
  * The view to land on, in `router.ts`'s vocabulary, or `None` for
  * wherever the window was. `Some("settings")` is the Settings item.

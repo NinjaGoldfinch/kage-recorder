@@ -302,6 +302,7 @@ mod tests {
             // stopped by the table's own `start` and `stop` rows.
             "dev_fake_server_stall" => json!({ "partNumber": 0 }),
             "dev_fake_server_quota" => json!({ "exceeded": true }),
+            "dev_fake_server_link_code" => json!({ "action": "approve" }),
             _ => json!({}),
         }
     }

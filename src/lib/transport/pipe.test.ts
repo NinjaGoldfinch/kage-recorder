@@ -67,6 +67,11 @@ describe("the pipe transport", () => {
    * unknown command, leaving a window that will not close, or worse, reach
    * something that acted on it.
    */
+  it("opens the link page from the window process", async () => {
+    await pipeTransport.invoke("open_link_page", {});
+    expect(invoke).toHaveBeenCalledWith("open_link_page", {});
+  });
+
   it("keeps exit_ui in the process it is supposed to exit", async () => {
     await pipeTransport.invoke("exit_ui", {});
 

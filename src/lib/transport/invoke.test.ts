@@ -48,14 +48,16 @@ describe("routing", () => {
     });
   });
 
-  it.each(["open_recordings_folder", "dev_open_portal", "dev_registered_commands"])(
-    "invokes %s directly",
-    async (command) => {
-      await transport.invokeTransport.invoke(command, {});
-      expect(invoke).toHaveBeenCalledWith(command, {});
-      expect(invoke).not.toHaveBeenCalledWith("rpc", expect.anything());
-    },
-  );
+  it.each([
+    "open_recordings_folder",
+    "open_link_page",
+    "dev_open_portal",
+    "dev_registered_commands",
+  ])("invokes %s directly", async (command) => {
+    await transport.invokeTransport.invoke(command, {});
+    expect(invoke).toHaveBeenCalledWith(command, {});
+    expect(invoke).not.toHaveBeenCalledWith("rpc", expect.anything());
+  });
 
   it("keeps the direct list to the three that need it", async () => {
     // A fourth name added here is a command the daemon then never sees.

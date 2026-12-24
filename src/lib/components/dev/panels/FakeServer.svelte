@@ -180,6 +180,28 @@ const stallText = $derived.by(() => {
   </div>
 </Card>
 
+<Card title="Link codes">
+  <p class="hint">
+    Unlink in Settings while the fake runs, press Link this PC, then act on the newest code here.
+  </p>
+  <div class="row" style="margin-top:.5rem">
+    {#each ["approve", "refuse", "expire"] as action (action)}
+      <button
+        type="button"
+        disabled={busy || !status?.running}
+        onclick={() => void run("dev_fake_server_link_code", { action })}
+      >
+        {action[0].toUpperCase() + action.slice(1)}
+      </button>
+    {/each}
+  </div>
+  {#each fake?.codes ?? [] as code (code.user_code)}
+    <div class="row" style="margin-top:.5rem">
+      <Pill label={code.user_code} value={code.state} tone={code.state === "approved" ? "ok" : ""} />
+    </div>
+  {/each}
+</Card>
+
 <Card title="Controls">
   <div class="row">
     <label class="field field-inline">

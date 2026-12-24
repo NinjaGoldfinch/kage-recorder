@@ -515,6 +515,8 @@ milliseconds; identifiers are 26-character ULIDs. Every answer carries
 
 | Method and path | Does | Answers | Phase |
 |---|---|---|---|
+| `POST /v1/device/code` | Ask for a code to link this PC with ([below](#linking-with-a-code)) | `200` | K4 |
+| `POST /v1/device/token` | Poll for the token of an approved code | `200` | K4 |
 | `GET /v1/me` | Who this device belongs to, its plan, usage and the server's limits | `200` | K1 |
 | `DELETE /v1/device` | Unlink: revoke this device's own token | `204` | K1 |
 | `POST /v1/uploads` | Create a VOD and its multipart upload, and reserve its bytes | `201`, or `200` for a repeat | K1 |
@@ -526,7 +528,6 @@ milliseconds; identifiers are 26-character ULIDs. Every answer carries
 | `PUT /v1/vods/{id}/skin` | The champion skin for the VOD's cover, `{"skinId": 0 to 999}` | `204` | R5-01 |
 | `GET /v1/vods` | This user's VODs, paged | `200` | K1 |
 | `DELETE /v1/vods/{id}` | Delete the cloud copy | `204` | K1 |
-| `POST /v1/device/code`, `POST /v1/device/token` | Link by a short code, in place of a pasted token | | *later* |
 | `POST /v1/vods/{id}/poster` | A signed PUT URL for a poster frame | | *later* |
 | `PATCH /v1/vods/{id}` | Change `pinned` or visibility from the recorder | | *later* |
 
@@ -540,7 +541,8 @@ visibility decides who it opens for ("What the window shows").
 
 ### Every call
 
-- **`Authorization: Bearer kgd_…`**, exactly one header with one token. Anything
+- **`Authorization: Bearer kgd_…`**, exactly one header with one token, on every
+  route but the two under `/v1/device/`, which take none. Anything
   else, or a token that is unknown or revoked, is `401`. A valid token that is
   not a device token is `403 FORBIDDEN`.
 - **`X-Kage-Client: <app version>`**, exactly one, 1 to 64 characters. The
@@ -556,6 +558,99 @@ visibility decides who it opens for ("What the window shows").
   not need to know the limit: it waits `retryAfter`.
 - **`Cache-Control: no-store`** is on `/v1/me`, the parts answer and
   `GET /v1/vods`.
+
+### Linking with a code
+
+The server mints the device token for a code that a person approves on the site.
+Neither route takes `Authorization`; `X-Kage-Client` is sent as on every call.
+
+**`POST /v1/device/code`**, body `{"deviceName": …, "appVersion": …}`:
+`deviceName` is 1 to 64 characters with no control characters, `appVersion` at
+most 32 and may be left out. It answers `deviceCode`, `userCode`,
+`verificationUri` (the site's address followed by `/link?code=<userCode>`; the
+site's address may carry a path), `interval` in seconds (5 today) and
+`expiresIn` in seconds (600 today). `503 UPSTREAM_UNAVAILABLE`, with
+`retryAfter`, means linking is not set up on that server. 10 a minute for each
+address.
+
+**`POST /v1/device/token`**, body `{"deviceCode": …}`. It answers
+`428 AUTHORIZATION_PENDING` until the code is approved, then **once**
+`{"deviceToken", "deviceId", "user": {"id", "displayName", "homeRegion"}}`.
+`404` is a code that is unknown, expired or already used. `403 FORBIDDEN` is an
+account at its device limit, and uses the code up. 30 a minute for each
+address. The site has no way to refuse a code: an unapproved one only expires,
+and an approved one that is not collected in time expires as well.
+
+Both routes can answer `400`, `426 CLIENT_TOO_OLD` and `429` (with `retryAfter`
+and a `Retry-After` header), as elsewhere.
+
+**What the recorder does** (`cloud::account::code`):
+
+- One attempt runs at a time, in the daemon's memory, so closing the window does
+  not stop it and a daemon that stops forgets it. A second start answers the
+  running one. Start is refused while linked and when `cloud.api_base` is
+  unusable; every request of the attempt, a revoke included, goes to the address
+  it started with, and the attempt fails if the setting changes. No redirect is
+  followed.
+- The name sent is `COMPUTERNAME`, else `HOSTNAME`, without control characters,
+  trimmed and cut to 64 characters; `Windows PC` when there is none.
+  `COMPUTERNAME` is the short name: at most 15 characters, usually upper case.
+- The answer is checked before use: `deviceCode` at most 128 printable ASCII
+  characters, `userCode` 4 to 16 ASCII letters, digits and hyphens, `interval`
+  clamped to 1 to 60 seconds, `expiresIn` to at most an hour. A missing field or
+  a zero fails the start.
+- The code's life is counted from when it was asked for, on the monotonic and
+  the wall clock, and ends when either says so.
+- Polling carries on during a game and on a metered connection: they are small
+  requests the person asked for, for ten minutes at most.
+
+| Poll answer | Result |
+|---|---|
+| `428` | Wait `interval` |
+| `200` with a token shaped `kgd_…` | Check it with `GET /v1/me` and store it |
+| `200` that cannot be read, or another shape of token | Failed; this PC may be listed on the account |
+| `404` before the code's deadline | Expired early: the code was used up, so this PC may be listed on the account |
+| `404` at or after it | Expired |
+| `403 FORBIDDEN` | The account has too many devices |
+| `429` | Wait the longer of `retryAfter` and `interval` |
+| `426` | This recorder is too old |
+| `5xx`, or no answer | Keep waiting (longer for a `retryAfter`), and say the server cannot be reached |
+| Anything else, a `403` with another code included | Failed |
+
+A wait that would run past the deadline ends the attempt as expired. When asking
+for the code, `503 UPSTREAM_UNAVAILABLE`, `404` and `405` mean the server does
+not offer linking by code; `426`, `429` and no answer each have their own words.
+
+**A lost answer.** If the server mints the token and the answer is lost, the
+code is used up and nothing can fetch the token again. The next poll gets
+`404`, and **the device stays on the account, counting towards its limit, until
+it is unlinked there**. The same is true of a daemon that stops between the
+token and the save, and of a revoke that never gets through.
+
+**Storing.** The token is stored by the checks a pasted one passes
+(`GET /v1/me`, then the store), and `user` and `deviceId` of the poll answer are
+not used. If `/v1/me` cannot be asked (no answer, `5xx`, `429`) it is asked
+again until the code's deadline; a `401`, a `403` or an unreadable answer ends
+at once. A token that will not be stored is revoked with `DELETE /v1/device`,
+tried up to three times. If none gets through, the window says that this PC may
+be listed on the account.
+
+**Cancel** stops the polling at once. A poll already sent is left to finish, and
+a token it brings is revoked, not stored. If that revoke fails after a newer
+attempt has started, only the log says so.
+
+**The address opened.** For an API at `https://api.<host>`, the `https` address
+must be on exactly `<host>`; for any other API address, on the API's own host.
+Credentials in it are refused, as is one over 512 characters. A devtools build
+whose API is a loopback address also accepts any loopback host and port, over
+`http` too. An address that fails is neither opened nor shown; the code still
+is. The window process opens it, through `open_link_page`, which takes no
+argument, and the main window holds no `opener` permission.
+
+**Secrets.** The device code and the token are never logged, stored in SQLite or
+sent to the window, and every error of the poll is scrubbed of the device code.
+The user code reaches the window and the dev portal and is neither logged nor
+stored.
 
 ### `GET /v1/me`
 
@@ -690,6 +785,9 @@ proposed here, from the server's advice to clients.
 | Code | Status | Where | What the recorder does |
 |---|---|---|---|
 | `UNAUTHORIZED` | 401 | Any call | Mark the account unlinked, once; pause the queue; one notification |
+| `AUTHORIZATION_PENDING` | 428 | Polling for a token | Not approved yet: wait `interval` |
+| `FORBIDDEN` | 403 | Polling for a token | The account has too many devices ([Linking with a code](#linking-with-a-code)) |
+| `UPSTREAM_UNAVAILABLE` | 503 | Asking for a code | Linking is not offered by this server |
 | `FORBIDDEN` | 403 | Linking | A token that is not a device token: refused, nothing stored. Any other call treats a `403` as a failure to retry, except as the rows below say |
 | `FORBIDDEN` | 403 | Parts, cancel | The upload has already finished. `GET` it; on `ready` the row becomes `done` |
 | `FORBIDDEN` | 403 | Deleting a VOD | It is still uploading: cancel the upload instead |
@@ -1134,28 +1232,34 @@ event is. The mock transport answers every K1 command from fixtures.
 | Command | Does | Phase |
 |---|---|---|
 | `cloud_status` | Linked or not, display name, plan, quota and usage, and whether uploads are paused (`uploads_paused`) | K1 |
-| `cloud_link_with_token` | Accept a pasted device token | K1 only |
+| `cloud_link_start` | Ask for a code and start polling; answers the `LinkState`. While an attempt runs, answers it | K4 |
+| `cloud_link_cancel` | Stop the attempt, or clear how it ended | K4 |
+| `cloud_link_status` | Where the attempt stands, from memory, for a window opened again | K4 |
+| `cloud_link_with_token` | Accept a pasted device token. Works only in a devtools build; a release build refuses before reading the argument. The row stays in both so the generated contract is the same | K1 |
 | `cloud_unlink` | Revoke the token on the server, then delete it locally. Deletes it locally even if the server cannot be reached | K1 |
 | `upload_enqueue` | Queue one recording by id | K1 |
 | `upload_cancel`, `upload_retry` | One upload | K1 |
 | `upload_pause_all`, `upload_resume_all` | The whole queue. The pause is kept across a restart, and a change arrives as `cloudAccountChanged` | K1 |
 | `upload_list` | The queue, for the Uploads view | K1 |
 | `cloud_delete_vod` | Delete the cloud copy of a recording | K1 |
-| `cloud_link_start`, `cloud_link_cancel` | Link by a short code | *later* |
 | `cloud_get_policy` | The automatic upload policy as stored: trigger, shortest game in seconds, custom games | K2 |
 | `cloud_set_policy` | Store the whole policy and answer what is stored. Refuses a shortest game over 3600 seconds and an upload limit outside 1000 to 1000000 kbps. Trigger, filters, the upload limit, the metered choice and the audio choice (`mix`, `game` or `all`), all one struct that the window sends back whole. The limit and the metered choice apply to every upload at once; the trigger and filters apply to recordings from now on | K2 |
 
 | Event | When | Phase |
 |---|---|---|
 | `cloudAccountChanged` | Linked, unlinked, the plan or quota changed, or Pause all or Resume all changed `uploads_paused` | K1 |
+| `cloudLinkChanged` | The attempt to link with a code moved on; carries the `LinkState` | K4 |
 | `uploadStateChanged` | Any transition in the state machine | K1 |
 | `uploadProgress` | At most twice a second: bytes sent, rate, time remaining | K1 |
 
-The token goes in through `cloud_link_with_token` and never comes back out: no
-command or event carries it, and no command logs its arguments. A test pins
+No command or event carries the device token or the device code, and no command
+logs its arguments. `LinkState` is `idle`, `asking`, `waiting` (`userCode`,
+`address`, `shown`, `expiresAt`, `deviceName`, `unreachable`), `finishing`,
+`linked`, `expired` (`early`), `tooManyDevices`, `clientTooOld`, `notAvailable`,
+`unreachable`, `leftOnAccount` or `failed` (`message`). A test pins
 every field of every type that crosses (`CloudStatus`, `CloudPlan`,
 `CloudUsage`, `UploadEntry`, `UploadWait`, `Enqueued`, `UploadState`,
-`VodVisibility`, `UploadReason`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice`, `AudioChoice` and the payload of each event) and fails when one is added.
+`VodVisibility`, `UploadReason`, `LinkState`, `CloudPolicy`, `UploadTrigger`, `MeteredChoice`, `AudioChoice` and the payload of each event) and fails when one is added.
 
 All of these are RPCs to the daemon. The window never links the queue or the
 capture backend.
@@ -1402,7 +1506,7 @@ server could not be asked is still linked. Not linked, it shows a "Link to
 Kage" button. Both open Settings → Cloud and close a pinned card. Before the
 daemon has answered, the row says "Not known yet" and has no button, so the
 card never claims linked or not linked early. The button says "Link to Kage",
-not "Sign in", because linking is a pasted device token. A long name is
+not "Sign in", because it links this PC and signs nothing in. A long name is
 truncated, with the whole name as its title.
 
 **Settings → Cloud** has a Network card below Automatic upload, while linked,
@@ -1464,11 +1568,13 @@ games". The filters are disabled while the policy is Off, and every control
 while the daemon is away or the policy is not read yet; a refusal from the
 daemon puts the stored value back and is toasted. When the server could not be asked there is no plan
 and no usage, and the rows say "Not known yet" in place of the bar. Not linked:
-a card "Link this PC" with a password field, so the pasted token is not drawn
-on screen, and a Link button; a value that does not start with `kgd_` is
-refused in the window with an inline error and no call, and the daemon's own
-refusal shows in the same place. The field is cleared on every press of Link,
-whatever the outcome, and the token is held nowhere else. The usage bar and
+a card "Link this PC", which says that this PC's name is sent and has one button
+of that name. Pressing it shows the code, the server's address as host and path
+(`kagerec.gg/link`), when the code expires, "Open the page again" and Cancel,
+and opens the address in the browser once; a window that later finds a code
+waiting opens nothing. The card also shows asking, finishing, a server that
+cannot be reached, and each ending in plain words with a way to ask again.
+There is no token field. The usage bar and
 the progress bar are the window's own: DESIGN.md's Bars draw a share of a
 maximum, and these are proposed extensions of it (a `text-2` fill, a two-part
 usage bar, `warn` when full).
@@ -1530,7 +1636,10 @@ codes and bodies, in the error envelope with an `X-Request-Id`:
 
 | Route | Answers |
 |---|---|
-| any `/v1` route with no, a repeated, a wrong or a revoked token | `401 UNAUTHORIZED` |
+| `POST /v1/device/code` | No token. `400` for a bad `deviceName` or `appVersion`; otherwise a code, whose `verificationUri` is the fake's own `/link?code=…`, with interval 5 and 600 seconds |
+| `POST /v1/device/token` | No token. `428` while pending; once approved, the fake's token (made valid again) once; `403 FORBIDDEN` once refused; `404` when expired, used or unknown |
+| `GET /link` | A plain page, so the opened address is not an error |
+| any other `/v1` route with no, a repeated, a wrong or a revoked token | `401 UNAUTHORIZED` |
 | `GET /v1/me` | The plan below, usage worked out from the VODs |
 | `DELETE /v1/device` | `204`, and the token is revoked |
 | `POST /v1/uploads` | `400 VALIDATION` for a body that breaks the limits table; `200` for a repeat; `413 VOD_TOO_LARGE` over the plan's `maxVodBytes` or 10,000 parts; `409 QUOTA_EXCEEDED` with its four figures when the knob is on or the plan is full; otherwise `201` |
@@ -1570,8 +1679,11 @@ anywhere else is left alone, and the answer says so. The devtools build has its
 own data folder, pipe and Credential Manager target, so none of this touches
 the release build's token.
 
-**The four controls.**
+**The controls.** To try linking by code, start the fake, unlink in Settings,
+press Link this PC, then use the panel's buttons.
 
+- *Approve*, *Refuse* and *Expire* (`dev_fake_server_link_code`) act on the
+  newest code still waiting. Refuse stands for the device limit.
 - *Stall* holds every store `PUT` of one part number until *Release*, a re-sent
   one included. With no number it holds the next `PUT` to arrive, one only.
   *Release* lets every held `PUT` go and clears the stall; *Stop* does too. A

@@ -482,6 +482,14 @@ pub fn dev_fake_server_expire(ctx: &Ctx) -> Result<FakeServerStatus, String> {
     })
 }
 
+pub fn dev_fake_server_link_code(ctx: &Ctx, action: String) -> Result<FakeServerStatus, String> {
+    let mut outcome = Ok(());
+    let status = with_fake(ctx, &super::dev_state().fake_server, |s| {
+        outcome = s.api().link_code(&action);
+    })?;
+    outcome.map(|()| status)
+}
+
 pub fn dev_fake_server_quota(ctx: &Ctx, exceeded: bool) -> Result<FakeServerStatus, String> {
     with_fake(ctx, &super::dev_state().fake_server, |s| {
         s.api().set_quota_exceeded(exceeded)

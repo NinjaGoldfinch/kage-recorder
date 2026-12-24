@@ -8,7 +8,7 @@
 //   events    src-tauri/src/contract/events.rs (contract_events!)
 //   types     src-tauri/src/contract/types.rs  (the boundary list)
 
-import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureCheckOutcome, CaptureCheckReport, CaptureStatus, CloudPolicy, CloudStatus, DiskUsage, EnforcementReport, Enqueued, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus, UploadEntry } from "./types";
+import type { AudioInputDevice, AudioPreset, AutostartStatus, BackfillReport, CaptureCheckOutcome, CaptureCheckReport, CaptureStatus, CloudPolicy, CloudStatus, DiskUsage, EnforcementReport, Enqueued, GameReview, IconRequest, IconSet, ImportReport, ImportRow, LcuStatus, LinkState, MarkerRow, Note, NoteKind, Objective, ObjectiveCategory, ObjectiveStatus, QuitOutcome, ReconcileReport, RecordingRow, RetentionPolicy, ReviewInput, SampleRow, SupervisorStatus, Takeaway, TakeawayOwner, UpdateStatus, UploadEntry } from "./types";
 
 /**
  * How a command reaches the backend. Supplied by the caller rather
@@ -128,6 +128,12 @@ export function createClient(invoke: Invoke) {
       invoke("cloud_set_policy", { policy }) as Promise<CloudPolicy>,
     cloud_status: (): Promise<CloudStatus> =>
       invoke("cloud_status", {}) as Promise<CloudStatus>,
+    cloud_link_start: (): Promise<LinkState> =>
+      invoke("cloud_link_start", {}) as Promise<LinkState>,
+    cloud_link_cancel: (): Promise<LinkState> =>
+      invoke("cloud_link_cancel", {}) as Promise<LinkState>,
+    cloud_link_status: (): Promise<LinkState> =>
+      invoke("cloud_link_status", {}) as Promise<LinkState>,
     cloud_link_with_token: (token: string): Promise<CloudStatus> =>
       invoke("cloud_link_with_token", { token }) as Promise<CloudStatus>,
     cloud_unlink: (): Promise<CloudStatus> =>
