@@ -1240,6 +1240,12 @@ async fn linking_with(polls: Vec<(u16, String, u64)>, expires_in: u64) -> Linkin
         }
         ("GET", "/v1/me") => match take(&served.me) {
             200 => answer(200, &me_body("Ada")),
+            // Asks for a wait longer than any code here lives.
+            503 => {
+                let mut reply = answer(503, "");
+                reply.headers.push(("retry-after", "3600".into()));
+                reply
+            }
             status => answer(status, ""),
         },
         ("DELETE", "/v1/device") => answer(served.delete.load(Ordering::SeqCst), ""),
@@ -1518,14 +1524,14 @@ async fn me_failing_and_then_working_still_links() {
 
 #[tokio::test]
 async fn a_token_that_cannot_be_stored_is_revoked() {
-    // Refused at once, and never reachable until the code is over.
-    for (me, expires_in, asked_once) in [(403, 600, true), (500, 20, false)] {
-        let l = linking_with(vec![minted()], expires_in).await;
+    // Refused at once, and told to wait past the end of the code.
+    for me in [403, 503] {
+        let l = linking_with(vec![minted()], 600).await;
         *l.script.me.lock().unwrap() = vec![me];
         l.start().await.unwrap();
         let ending = l.ending().await;
         assert!(matches!(ending, LinkState::Failed { .. }), "{ending:?}");
-        assert_eq!(l.sent("GET", "/v1/me").len() == 1, asked_once, "{me}");
+        assert_eq!(l.sent("GET", "/v1/me").len(), 1, "{me}");
         assert_eq!(l.revokes(), 1);
         assert!(stored(&l.account).is_none());
         l.assert_nothing_leaked();

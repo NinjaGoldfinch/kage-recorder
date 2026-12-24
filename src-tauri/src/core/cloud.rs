@@ -415,17 +415,18 @@ mod tests {
     async fn a_204_asks_for_a_sync_and_writes_nothing_until_the_sync_lists_it_deleting() {
         within(async {
             let s = setup(Duration::from_millis(20)).await;
-            // The start-up sync.
-            until(|| calls(&s, "GET", "/v1/me") == 1).await;
-            s.ctx.uploads.get().unwrap().list().await.unwrap();
-            let before = s.ctx.db.upload_row(s.id).unwrap().unwrap();
+            // The start-up sync, which writes the visibility it was listed with.
+            let row = || s.ctx.db.upload_row(s.id).unwrap();
+            until(|| row().unwrap().visibility.is_some()).await;
+            let before = row().unwrap();
 
             cloud_delete_vod(&s.ctx, s.id).await.unwrap();
             assert_eq!(calls(&s, "DELETE", "/v1/vods/VOD1"), 1);
-            until(|| calls(&s, "GET", "/v1/me") == 2).await;
+            // Its listing is answered before the cloud's word changes below.
+            until(|| s.fake.calls("GET", "/v1/vods").len() == 2).await;
             s.ctx.uploads.get().unwrap().list().await.unwrap();
             // The cloud still lists it ready: the row is unchanged.
-            assert_eq!(s.ctx.db.upload_row(s.id).unwrap().unwrap(), before);
+            assert_eq!(row().unwrap(), before);
 
             // Listed `deleting`, the next sync drops the row and only the row.
             s.knobs.deleting.store(true, Ordering::SeqCst);
