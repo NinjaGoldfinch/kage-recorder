@@ -1,9 +1,8 @@
+import { type MetricKey, viewingWindow } from "kage-ui";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resizeTo } from "../../../test-setup";
 import type { MarkerRow, SampleRow } from "../../../types";
-import type { MetricKey } from "../../timeline/graph";
-import { viewingWindow } from "../../timeline/window";
 import Timeline from "./Timeline.svelte";
 
 /**
@@ -11,7 +10,7 @@ import Timeline from "./Timeline.svelte";
  *
  * Clustering is measured in pixels and jsdom reports every element as zero
  * wide, so glyph *placement* is not testable here and is covered directly in
- * `clusters.test.ts`. What this covers is everything the width does not gate:
+ * `kage-ui`. What this covers is everything the width does not gate:
  * which of the graph's five states shows, what the picker does in each, the
  * ruler, and the playhead.
  */
@@ -53,7 +52,7 @@ function render(over: Record<string, unknown> = {}) {
     props: {
       markers: [] as MarkerRow[],
       samples: [] as SampleRow[],
-      metric: "gold_diff" as MetricKey,
+      metric: "gold" as MetricKey,
       window: viewingWindow(0, 600, 600),
       currentTimeS: 0,
       onmetric: () => {},
@@ -115,7 +114,7 @@ describe("the graph's states", () => {
 
   it("gives gold its own message", () => {
     const samples = [sample({ video_time_s: 1 }), sample({ video_time_s: 2 })];
-    expect(render({ samples, metric: "gold_diff" }).textContent).toContain(
+    expect(render({ samples, metric: "gold" }).textContent).toContain(
       "No gold data for this recording",
     );
   });
@@ -149,7 +148,7 @@ describe("the graph's states", () => {
     items(el)
       .find((b) => b.textContent === "CS")
       ?.click();
-    expect(onmetric).toHaveBeenCalledWith("cs_diff");
+    expect(onmetric).toHaveBeenCalledWith("cs");
   });
 
   const twoSamples = (our_team: string | null) => [
@@ -157,15 +156,17 @@ describe("the graph's states", () => {
     sample({ our_team, gold_diff: 2000, video_time_s: 600 }),
   ];
   const aheadOf = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-ahead");
+    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-ours");
   const behindOf = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-behind");
+    el.querySelector<HTMLElement>(".vod-timeline")?.style.getPropertyValue("--tl-theirs");
 
   it("fills the half above the baseline team-blue and below it team-red when we are ORDER", () => {
     const el = render({ samples: twoSamples("ORDER") });
     expect(aheadOf(el)).toBe("var(--color-team-blue)");
     expect(behindOf(el)).toBe("var(--color-team-red)");
-    expect(el.querySelector(".tl-area-ahead")?.getAttribute("fill")).toBe("url(#tl-fill-ahead)");
+    expect(el.querySelector(".tl-area-ahead")?.getAttribute("fill")).toMatch(
+      /^url\(#.+-fill-ahead\)$/,
+    );
   });
 
   it("fills them the same when we are CHAOS, whichever side of the map we played", () => {
@@ -256,11 +257,33 @@ describe("the playhead", () => {
 });
 
 describe("markers", () => {
-  it("draws no glyphs when the body has no measured width", () => {
-    // jsdom reports zero, and `clusterMarkers` correctly returns nothing at
-    // zero width rather than piling every marker at the left edge.
+  it("draws them at an assumed width until the track is measured", () => {
     const el = render({ markers: [marker({ video_time_s: 10 })] });
-    expect(el.querySelectorAll(".marker-glyph")).toHaveLength(0);
+    expect(el.querySelectorAll(".marker-glyph")).toHaveLength(1);
+  });
+
+  it("shows both clocks in the tooltip", () => {
+    const el = render({ markers: [marker({ game_time_s: 60, video_time_s: 80 })] });
+    el.querySelector(".marker-glyph")?.dispatchEvent(new MouseEvent("mouseenter"));
+    flushSync();
+    const tooltip = el.querySelector(".timeline-tooltip");
+    expect(tooltip?.querySelector(".marker-game-time")?.textContent).toBe("1:00");
+    expect(tooltip?.textContent).toContain("1:20");
+  });
+
+  it("offers our own gold and level once samples hold them", () => {
+    const samples = [
+      sample({ our_gold: 500, our_level: 1, video_time_s: 0 }),
+      sample({ our_gold: 900, our_level: 2, video_time_s: 60 }),
+    ];
+    expect(items(render({ samples })).map((b) => b.textContent)).toEqual([
+      "Gold",
+      "Kills",
+      "CS",
+      "Your gold",
+      "Your level",
+      "Off",
+    ]);
   });
 });
 

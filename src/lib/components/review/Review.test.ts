@@ -846,6 +846,21 @@ describe("closing", () => {
   });
 });
 
+/** jsdom lays nothing out, so a track has to be told how wide it is. */
+function sized(track: HTMLElement, width = 200, left = 0) {
+  track.getBoundingClientRect = () =>
+    ({
+      left,
+      width,
+      right: left + width,
+      top: 0,
+      bottom: 10,
+      height: 10,
+      x: left,
+      y: 0,
+    }) as DOMRect;
+}
+
 /**
  * The element's own `duration`, which is not the store's.
  *
@@ -857,21 +872,6 @@ function stampDuration(v: HTMLVideoElement, seconds: number) {
 }
 
 describe("scrubbing", () => {
-  /** jsdom lays nothing out, so the track has to be told how wide it is. */
-  function sized(track: HTMLElement, width = 200, left = 0) {
-    track.getBoundingClientRect = () =>
-      ({
-        left,
-        width,
-        right: left + width,
-        top: 0,
-        bottom: 10,
-        height: 10,
-        x: left,
-        y: 0,
-      }) as DOMRect;
-  }
-
   /** jsdom has no `PointerEvent`, so a MouseEvent carries the two fields the
    *  handler reads. Dispatching a real event rather than calling the handler
    *  keeps Svelte's delegation in the path being tested. */
@@ -1114,5 +1114,208 @@ describe("a recording whose file is still being finished", () => {
     key("n");
     await Promise.resolve();
     expect(el.querySelector(".note-composer")).toBeNull();
+  });
+});
+
+describe("the events on the bar", () => {
+  const dots = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>(".event-dot")];
+
+  async function withDots() {
+    const el = render();
+    await open([marker(60), marker(300, "death"), marker(301)]);
+    await Promise.resolve();
+    svelte.flushSync();
+    stampDuration(video(el), 600);
+    return el;
+  }
+
+  function pointer(el: Element, type: string, clientX: number) {
+    const event = new MouseEvent(type, { bubbles: true, clientX, detail: 1 });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    el.dispatchEvent(event);
+  }
+
+  it("draws one dot for events too close to tell apart, and names them all", async () => {
+    const el = await withDots();
+    expect(dots(el)).toHaveLength(2);
+    const { start } = store.review.window;
+    expect(start).toBeLessThan(60);
+    expect(dots(el)[1].getAttribute("aria-label")).toMatch(/; /);
+  });
+
+  it("seeks to the event on a click, and lets the dot go", async () => {
+    const el = await withDots();
+    dots(el)[0].focus();
+    pointer(dots(el)[0], "pointerdown", 50);
+    pointer(dots(el)[0], "click", 50);
+    expect(video(el).currentTime).toBe(60);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("scrubs when a press on a dot moves, and does not jump back to the event", async () => {
+    const el = await withDots();
+    const track = el.querySelector<HTMLElement>(".player-scrub") as HTMLElement;
+    sized(track);
+    pointer(dots(el)[0], "pointerdown", 50);
+    pointer(dots(el)[0], "pointermove", 52);
+    expect(video(el).currentTime).not.toBeGreaterThan(60);
+    pointer(dots(el)[0], "pointermove", 100);
+    const { start, span } = store.review.window;
+    expect(video(el).currentTime).toBeCloseTo(start + span / 2, 3);
+    dots(el)[0].focus();
+    pointer(track, "click", 100);
+    pointer(dots(el)[0], "click", 100);
+    expect(video(el).currentTime).toBeCloseTo(start + span / 2, 3);
+    // Left focused, it would hold the controls up for the rest of the game.
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("says what a dot is while the pointer is on it", async () => {
+    const el = await withDots();
+    dots(el)[1].dispatchEvent(new MouseEvent("pointerenter"));
+    svelte.flushSync();
+    expect(el.querySelectorAll(".event-dot-label p")).toHaveLength(2);
+    dots(el)[1].dispatchEvent(new MouseEvent("pointerleave"));
+    svelte.flushSync();
+    expect(el.querySelector(".event-dot-label")).toBeNull();
+  });
+});
+
+describe("the key help", () => {
+  it("opens on ?, keeps the player's keys quiet, and closes on Close", async () => {
+    const el = render();
+    await open();
+    await Promise.resolve();
+    svelte.flushSync();
+    const dialog = el.querySelector<HTMLDialogElement>(".key-help") as HTMLDialogElement;
+    expect(dialog.open).toBe(false);
+    key("?");
+    svelte.flushSync();
+    expect(dialog.open).toBe(true);
+    video(el).currentTime = 100;
+    key("ArrowRight");
+    expect(video(el).currentTime).toBe(100);
+    dialog.querySelector("button")?.click();
+    svelte.flushSync();
+    expect(dialog.open).toBe(false);
+    key("ArrowRight");
+    expect(video(el).currentTime).toBe(105);
+  });
+});
+
+describe("which tab the rail opens on", () => {
+  const board = JSON.stringify({
+    our_team: "ORDER",
+    players: [
+      {
+        champion: "Garen",
+        team: "ORDER",
+        level: 1,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        cs: 0,
+        items: [],
+        spells: [],
+      },
+    ],
+  });
+  async function openRow(over: object) {
+    call.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await store.openRecording({ ...row, ...over } as never);
+    svelte.flushSync();
+  }
+  const current = (el: HTMLElement) =>
+    el.querySelector('.rail-tabs [aria-selected="true"]')?.id.replace("rail-tab-", "");
+
+  it("lists the scoreboard, then the review, then the events", () => {
+    const tabs = [...render().querySelectorAll(".rail-tabs [role=tab]")].map((t) => t.id);
+    expect(tabs).toEqual(["rail-tab-scoreboard", "rail-tab-review", "rail-tab-events"]);
+  });
+
+  it("is the scoreboard when there is one, and the review when there is not", async () => {
+    const el = render();
+    await openRow({ id: 1, scoreboard_json: board });
+    expect(current(el)).toBe("scoreboard");
+    await openRow({ id: 2, scoreboard_json: null });
+    expect(current(el)).toBe("review");
+  });
+
+  it("does not move when a board arrives for the recording already open", async () => {
+    const el = render();
+    await openRow({ id: 1, scoreboard_json: null });
+    await openRow({ id: 1, scoreboard_json: board });
+    expect(current(el)).toBe("review");
+  });
+
+  it("stays on a tab the person chose", async () => {
+    const el = render();
+    await openRow({ id: 1, scoreboard_json: null });
+    el.querySelector<HTMLButtonElement>("#rail-tab-events")?.click();
+    await openRow({ id: 2, scoreboard_json: board });
+    expect(current(el)).toBe("events");
+  });
+});
+
+describe("the scoreboard tab", () => {
+  const someone = (over: object) => ({
+    champion: "Garen",
+    team: "ORDER",
+    level: 12,
+    kills: 1,
+    deaths: 2,
+    assists: 3,
+    cs: 150,
+    items: [],
+    spells: [],
+    ...over,
+  });
+
+  async function openBoard(scoreboard_json: string | null) {
+    const el = render();
+    call.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await store.openRecording({ ...row, win: true, scoreboard_json } as never);
+    await Promise.resolve();
+    el.querySelector<HTMLButtonElement>("#rail-tab-scoreboard")?.click();
+    svelte.flushSync();
+    const panel = el.querySelector<HTMLElement>("#rail-panel-scoreboard") as HTMLElement;
+    expect(panel.hidden).toBe(false);
+    return panel;
+  }
+
+  it("draws both sides, who we are and how it went", async () => {
+    const panel = await openBoard(
+      JSON.stringify({
+        our_team: "CHAOS",
+        players: [
+          someone({ gold: 12_350, damage: 940 }),
+          someone({ champion: "Ahri", team: "CHAOS", is_us: true, position: "Middle" }),
+        ],
+      }),
+    );
+    const text = (n: number) =>
+      panel.querySelectorAll(".board-side")[n].textContent?.replace(/\s+/g, " ") ?? "";
+    expect(text(0)).toContain("Blue side · Defeat · 1 kill · 12.4k gold");
+    expect(
+      [...panel.querySelectorAll(".board-row")[0].querySelectorAll("td")].map((c) => c.textContent),
+    ).toEqual(["1/2/3", "150", "12.4k", "940"]);
+    expect(text(1)).toContain("Red side · Victory · 1 kill");
+    expect(text(1)).toMatch(/Ahri\s*Middle · you/);
+    // A live board knows nobody's gold: said, not guessed.
+    expect(
+      [...panel.querySelectorAll(".board-row")[1].querySelectorAll("td")].map((c) => c.textContent),
+    ).toEqual(["1/2/3", "150", "–", "–"]);
+  });
+
+  it("says so when a recording has none", async () => {
+    const panel = await openBoard(null);
+    expect(panel.textContent).toContain("No scoreboard was saved");
+    expect(panel.querySelector("table")).toBeNull();
+  });
+
+  it("draws a champion's name as text", async () => {
+    const panel = await openBoard(JSON.stringify({ players: [someone({ champion: "<b>x</b>" })] }));
+    expect(panel.querySelector("b")).toBeNull();
+    expect(panel.querySelector(".board-name")?.textContent).toBe("<b>x</b>");
   });
 });

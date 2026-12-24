@@ -8,9 +8,9 @@
  * (`review/clock.ts`), and everything that draws notes reads the placed form.
  */
 
+import type { IconKey, TintKey } from "kage-ui";
 import type { MarkerRow, SampleRow } from "../../types";
 import type { Note, NoteKind } from "../contract/types";
-import type { IconKey, TintKey } from "../timeline/markers";
 import { noteTimeAt, videoAt } from "./clock";
 
 export interface NoteStyle {

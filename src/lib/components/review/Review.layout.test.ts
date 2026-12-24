@@ -106,6 +106,15 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
 
   if (box(host, ".timeline-ruler").bottom > bottom) out.push("the ruler is below the window");
   if (keys.bottom > bottom) out.push("the key hint is below the window");
+  // The time labels sit in the middle of their strip, give or take where a digit
+  // sits in its own line.
+  const strip = box(host, ".timeline-ruler");
+  const label = box(host, ".ruler-label");
+  const above = label.top - strip.top;
+  const below = strip.bottom - label.bottom;
+  if (Math.abs(above - below) > 2.5) {
+    out.push(`the ruler's labels have ${above.toFixed(1)}px above and ${below.toFixed(1)}px below`);
+  }
 
   if (Math.abs(player.width / player.height - 16 / 9) > 0.01) {
     out.push(`the player is ${player.width.toFixed(0)}×${player.height.toFixed(0)}, not 16/9`);
@@ -129,14 +138,17 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
     );
   }
 
-  const end = theatre ? box(host, ".review-body").bottom : box(host, ".review-rail").bottom;
-  if (end > bottom) out.push(`the ${theatre ? "column" : "rail"} ends below the window`);
+  const end = box(host, ".review-body").bottom;
+  if (end > bottom) out.push("the review ends below the window");
   if (end - keys.bottom > SLACK && timeline.height < TIMELINE_MAX - 0.5) {
     out.push(`${(end - keys.bottom).toFixed(0)}px is left under the key hint`);
   }
 
   if (!theatre) {
     const rail = box(host, ".review-rail");
+    if (Math.abs(rail.bottom - card.bottom) > 0.5) {
+      out.push(`the rail ends ${(rail.bottom - card.bottom).toFixed(1)}px below the timeline card`);
+    }
     if (rail.width < 22 * REM - 0.5) out.push(`the rail is ${rail.width.toFixed(0)}px wide`);
     if (area.width - player.width > 1.5 && rail.width < 30 * REM - 0.5) {
       out.push("space is left beside the player while the rail could still widen");
@@ -153,7 +165,8 @@ describe("the review page at every window shape", () => {
   beforeAll(async () => {
     await useLayoutFonts();
     // Samples with a side, so the timeline draws its curve: its heading has
-    // the figures, which is the state the layout's estimate is measured in.
+    // the figures, which is the state the layout's estimate is measured in, and
+    // our own gold and level, so the metric picker has every button it can.
     const samples = Array.from({ length: 40 }, (_, i) => ({
       id: i + 1,
       recording_id: row.id,
@@ -163,8 +176,8 @@ describe("the review page at every window shape", () => {
       gold_diff: Math.round(Math.sin(i / 5) * 3000),
       kill_diff: null,
       cs_diff: null,
-      our_gold: null,
-      our_level: null,
+      our_gold: 300 + (i % 9) * 250,
+      our_level: Math.min(18, 1 + Math.floor(i / 2)),
     }));
     call.mockImplementation(async (cmd: string) =>
       cmd === "get_recording_samples" ? samples : [],

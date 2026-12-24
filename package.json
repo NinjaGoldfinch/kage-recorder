@@ -26,7 +26,8 @@
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@fontsource/ibm-plex-sans": "5.3.1",
     "@lucide/svelte": "1.89.0",
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "^2",
+    "kage-ui": "github:NinjaGoldfinch/kage-ui#v0.4.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",

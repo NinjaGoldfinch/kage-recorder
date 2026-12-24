@@ -35,16 +35,16 @@ flowchart TB
     LIBV["lib/components/library/<br/><small>Library, Row, Toolbar, StatsBar,<br/>Perks, Build, StatLine, Matchup,<br/>Slot, RoleIcon, RowActions</small>"]
     LIBS["lib/stores/library.svelte.ts<br/><small>owns: the row set + every control</small>"]
     ICONS["lib/stores/icons.svelte.ts<br/><small>owns: when art has arrived</small>"]
-    REVV["lib/components/review/<br/><small>Review (imperative island), Timeline,<br/>PlayerControls, ReviewRail, MarkerList,<br/>MarkerTimes, NoteEditor</small>"]
+    REVV["lib/components/review/<br/><small>Review (imperative island), Timeline,<br/>PlayerControls, KeyHelp, ReviewRail,<br/>MarkerList, Scoreboard, NoteEditor</small>"]
     REVS["lib/stores/review.svelte.ts<br/><small>owns: which recording, its markers,<br/>samples and window</small>"]
     SETV["lib/components/settings/<br/><small>Settings, Appearance, BackgroundTray,<br/>Notifications, AudioSettings, Capture, CaptureCheck, Storage,<br/>Advanced, About, Update, UpdateNotes, SettingRow,<br/>SettingsSection, Callout, controls/Select</small>"]
     SETS["lib/stores/settings.svelte.ts<br/><small>owns: autostart, audio, capture status,<br/>retention, the folder, mirrored prefs</small>"]
     UPD["lib/stores/update.svelte.ts<br/><small>owns: the update status</small>"]
     UPLS["lib/stores/uploads.svelte.ts<br/><small>owns: the upload queue and the cloud account,<br/>as the window holds them</small>"]
-    TL["lib/timeline/<br/><small>window, clusters, graph, stem,<br/>markers, events, navigate · pure, tested</small>"]
+    TL["lib/timeline/<br/><small>window, rows, events, stem · pure, tested<br/>the rest is the kage-ui package</small>"]
     LIBP["lib/library/<br/><small>filters, sort, stats, scoreboard,<br/>build, problems · pure, tested</small>"]
     SETP["lib/settings/<br/><small>notes, backfill, retention, audio,<br/>capture, video, update, about · pure, tested</small>"]
-    REVP["lib/review/<br/><small>hotkeys, playback, rail,<br/>clock, facts, notes · pure, tested</small>"]
+    REVP["lib/review/<br/><small>hotkeys, idle, playback, rail, clock,<br/>facts, notes, board · pure, tested</small>"]
     REVR["lib/review/*.svelte.ts<br/><small>Player, PlayerAudio, NoteComposer<br/>owns: the player's elements and state,<br/>one per page</small>"]
     RFV["lib/components/reviewform/<br/><small>ReviewForm, RatingControl</small>"]
     RFS["lib/stores/gameReview.svelte.ts<br/><small>owns: the open game, its draft review,<br/>the autosave queue</small>"]
@@ -336,7 +336,7 @@ order:
 - **Our build**, 34px slots (below).
 - **The opponent**, as text: "vs" and the champion's name, then their K/D/A.
   Their portrait, spells, runes, CS and build are not on the row; the review
-  page still shows their build.
+  page's Scoreboard tab has them, for all ten players.
 - **The capture note** (#10). A recording whose `diagnostics_json` lists
   capture problems says "Recorded without game audio", right-aligned,
   ellipsized, with every reason in its tooltip.
@@ -583,7 +583,7 @@ flowchart LR
     ROW["library row<br/>click"] --> OPEN["review.openRecording<br/>+ showView('review')"]
     OPEN --> PLAYER["Review.svelte<br/>loads the file"]
     PLAYER -->|same effect, untracked| LOAD["gameReview.openReviewForRecording<br/>flush · open_game_for_recording · get_game_review"]
-    LOAD --> RAIL["ReviewRail<br/>Review tab: ReviewForm<br/>Events tab: MarkerList"]
+    LOAD --> RAIL["ReviewRail<br/>Scoreboard tab: Scoreboard<br/>Review tab: ReviewForm<br/>Events tab: MarkerList"]
     BACK["← Back"] --> CLOSE["closeRecording + closeReview<br/>(flushes, then drops the game)"]
     LEAVE["app bar: Objectives / Settings<br/>(onViewChange)"] --> CLOSE
 ```
@@ -596,10 +596,19 @@ flowchart LR
   just zeroed was never re-published and the player could neither play nor
   place a marker.
 
-- **The rail has two tabs, and both stay mounted.** Review holds the form and
-  Events holds the marker list. A hidden tab keeps its half-typed text and its
+- **The rail has three tabs, and all stay mounted.** Review holds the form,
+  Events the marker list and Scoreboard all ten players. A hidden tab keeps its half-typed text and its
   scroll position, which an `{#if}` would throw away. The save status sits in
-  the tab bar, where it is visible from either tab.
+  the tab bar, where it is visible from every tab.
+- **The rail's tabs are Scoreboard, Review, Events.** A recording opens on its
+  scoreboard, or on the form when it has none, until the person picks a tab;
+  that one then stays from recording to recording.
+- **The Scoreboard tab draws the board as it was saved** (`review/board.ts`,
+  `Scoreboard.svelte`): a table a side, blue first, in lane order, our own row
+  marked. It is laid out as the web app's is, two lines a player, with the lane
+  where that has the Riot ID, because the recorder stores no names. Gold and
+  damage come from match history alone, so a board that has only the live
+  capture shows a dash for them until the match document is read.
 - **The player's hotkeys stand down while a field has focus**, as they always
   have (`review/hotkeys.ts`, `typing`), so the form can sit beside a player
   that answers Space and the arrows. Two keys still work from inside a field:
@@ -672,7 +681,7 @@ flowchart LR
   holds all three decisions.
 - **The announcer's markers are recorded and never drawn.** A multikill,
   first blood and an ace are each the same moment as a kill already on
-  screen, so `timeline/markers.ts`'s `HIDDEN_KINDS` keeps them out of the
+  screen, so `kage-ui`'s `HIDDEN_KINDS` keeps them out of the
   timeline, the Events tab and `[`/`]`, through the store's `review.shown`.
   `review.markers` stays whole, because the game clock and note placement
   read every marker's two times.
@@ -684,7 +693,7 @@ flowchart LR
 - **The whole review is saved at once.** The form edits a draft, and
   `reviewform/autosave.ts` writes all of it 600 ms after the last change. It
   never runs two saves at once, and the last value typed is always the last
-  value written. The rail's tab bar shows Saved, Unsaved changes, Saving… or
+  value written. The rail's tab bar shows Saved, Unsaved, Saving… or
   Not saved. Closing the player, or opening another game, flushes first.
 - **Ticks and takeaways save as they happen.** A tick is optimistic and
   reverts if the save fails. A takeaway is edited in place, in the add box's
@@ -739,7 +748,7 @@ flowchart TB
     GRID --> RAIL[".review-rail<br/><small>stretched to the row; panels scroll inside</small>"]
     MAIN --> AREA[".player-area<br/><small>size container, ≤ the video's height at full width</small>"]
     MAIN --> TL[".vod-timeline<br/><small>a card; its track 5.5rem, + up to 5.5rem of spare height</small>"]
-    MAIN --> KEYS[".review-keys<br/><small>one line</small>"]
+    GRID --> KEYS[".review-keys<br/><small>one line, under both columns</small>"]
     AREA --> PLAYER[".player-wrap<br/><small>min(100cqw, 100cqh × ratio)</small>"]
 ```
 
@@ -756,6 +765,10 @@ instead of leaving it as a gap:
   timeline grows by the height left over, up to twice its usual size. Anything
   beyond that goes under the key hint, never between the player and the
   timeline.
+
+The rail and the timeline card end level at every shape. The key hint is a row
+of its own under both columns, and `.review-layout` is no taller than the player
+and the largest timeline need, so neither column has a strip the other lacks.
 
 **The cap is still a width, never a height.** `.player-wrap` is
 `min(100cqw, 100cqh × --player-ratio)` inside `.player-area`, the largest box
@@ -785,11 +798,12 @@ Details that are load-bearing rather than tidy:
   is 12.875rem, measured: with the graph drawn (its figures) and the track at
   5.5rem, the gap, card and hint came to 206px at 960×640. The heading keeps
   one line's height (`min-h-7`, the metric picker's) in every state, so a
-  recording with no graph is the same height. The figures can wrap at the
-  narrowest two-column shape for an extreme pair of values (a recording past
-  100 minutes at ±10k gold measured 265px against 236px free at 960px, where
-  an ordinary one is 213px), and the card is then one line taller than this
-  value says. `Review.layout.test.ts` loads samples so the figures are
+  recording with no graph is the same height. The picker can have six buttons,
+  which do not fit beside the figures in a small window as `kage-ui` draws
+  them, so under 42rem of column `layout.css` tightens the buttons and leaves
+  the metric's name to the pressed one. The figures can still wrap for an
+  extreme pair of values, and the card is then one line taller than this value
+  says. `Review.layout.test.ts` loads samples so the figures are
   there. Measure it again when the card's heading or padding changes, with a throwaway test that
   prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
   flex item), so an estimate a little off costs a sliver of width, never the
@@ -798,7 +812,7 @@ Details that are load-bearing rather than tidy:
   silently whenever anything above the player did.
 - **The key hint never wraps.** A second line would be a line the estimate does
   not know about. It is `text-xs` at every size, one line, and cut with an
-  ellipsis when the column is narrower than its text.
+  ellipsis when the page is narrower than its text.
 - **The fitted layout's rules are in `review/layout.css`,** which `Review.svelte`
   imports, so the app, the screenshot suite and the layout harness all get it.
   It is plain CSS in `rem` (the `@property`, `:has()` and container query rules
@@ -954,6 +968,27 @@ not move.
 The team block fills the other way, across each row, for the same reason: a
 team is a line of five, so the line has to be what the eye picks up. Filling by
 column there would interleave the two sides.
+
+### The timeline is `kage-ui`'s
+
+The graph, the glyphs, the clusters, the ruler, the metric picker and the
+marker rules are the `kage-ui` package, which the web app draws its player with
+too, so the two cannot drift apart. It is installed by git tag from
+`package.json`, and a change to any of them is made there. What is left here:
+
+- `timeline/rows.ts` turns a `MarkerRow` and a `SampleRow` into the package's
+  types. It is the only place that knows both.
+- `timeline/window.ts` finds where the game starts and ends from the samples and
+  the diagnostics, and re-exports the package's window arithmetic.
+- `components/review/Timeline.svelte` is the package's component with the timed
+  notes added, through its `layer` and `layerTip` snippets. The package knows
+  nothing of notes.
+- `styles/main.css` imports the package's utilities and names its `dist` as a
+  source, because Tailwind does not scan `node_modules` by itself.
+
+Beside the three team metrics the picker offers "Your gold" and "Your level".
+Your gold is what was in hand at the time, not what had been earned. The
+samples hold no CS of our own, so that one is never offered.
 
 ### The cluster tooltip stays inside the timeline
 
@@ -1734,8 +1769,8 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (106 images, 53 states): the library
-empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers and with notes, each settings
+**What is captured**, each at 960×640 and 1920×1080 (110 images, 55 states): the library
+empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers, with notes, with the scoreboard and with the key help open, each settings
 section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card, the Audio card and the Network card in view, not linked, and with a code waiting, waiting while the server cannot be reached, expired, refused for too many devices and offline at the start; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open,, the Close button's list open (`settings-close-button-open`), and an info and an error toast. Every other image shows the bar too, on its own view. The
@@ -1747,7 +1782,7 @@ size. There is one theme, so each state is recorded once.
 **Two states the task names do not exist as such.** "A library row with a missing
 file": `db::reconcile` removes a row whose file is gone and no row field marks
 one, so the window shows an unreachable file only as the review page's "couldn't
-be played" panel, which is in both review images. "The setup state": the window
+be played" panel, which is in every image of an open review. "The setup state": the window
 has no setup view. The empty library with League closed is the first launch.
 
 **Linux, x86_64 only.** Fonts and rasterisation differ between systems, so the
@@ -1958,7 +1993,7 @@ for the owner to record in ninja-design:
 - The heading's two figures are coloured by sign: `team-blue` above zero,
   `team-red` below, `text-2` at zero (`figureTint`). The sign stays in the text,
   so colour is never the only signal.
-- The marker tints and icons (`timeline/markers.ts`). Every marker except a death
+- The marker tints and icons (`kage-ui`'s `MARKER_STYLE` and `markerTint`). Every marker except a death
   is ours and is `team-blue`; a death is theirs and `team-red`, whichever side of
   the map we played. With no side known every known kind is `text-2` and the icon
   alone tells them apart. An unknown kind is `circle-dot` in `muted`.
@@ -1971,7 +2006,7 @@ for the owner to record in ninja-design:
   letterbox, both above.
 
 A colour is named by its token and mapped to its full `var(--color-…)` in
-`review/tints.ts`, never built from the name: Tailwind emits a theme variable
+`kage-ui`'s `TINT`, never built from the name: Tailwind emits a theme variable
 only when a source file writes it out, so `var(--color-${tint})` would leave the
 team colours out of the build.
 
@@ -2019,11 +2054,27 @@ and migration 23 deleted the `theme` row from `settings_kv`.
 - **Two seek surfaces, one implementation.** The plain progress bar inside the
   player and the rich `#vod-timeline` below it both go through
   `Player.startScrub` and `Player.seekFromPointer` (over `pointerTime`),
-  which take the element to measure against. The in-player bar carries no
-  marker ticks; the timeline keeps the metric graph, marker glyphs and ruler.
+  which take the element to measure against. The in-player bar has a dot for
+  each event, or for each cluster of them, with its name on hover and on
+  keyboard focus. A click seeks to it; a press that moves more than 4px is a
+  scrub. The timeline has the metric graph, the marker glyphs and the ruler.
   The timeline is *outside* `.player-wrap`, so it is unavailable in
-  fullscreen. There, marker navigation is the `[` / `]` / `d` / `D` hotkeys,
-  which are bound at the document level and keep working.
+  fullscreen. There, marker navigation is the dots and the `[` / `]` / `d` /
+  `D` hotkeys, which are bound at the document level and keep working.
+- **The controls hide while the video plays**, and the pointer over the player
+  with them, two seconds after the last pointer movement over the player or the
+  last player key. `review/idle.ts` is the decision, a pure function of what is
+  going on and the time since that activity; `Player` feeds it and holds the
+  timer. They never hide while paused, while scrubbing, while the menu or the
+  key help is open, while the pointer is on them, or while focus is inside
+  them. A pointer press lets go of the control it focused (all but a select),
+  or one click would hold them up for good. Hidden, they are transparent rather
+  than gone, so Tab still reaches them and shows them again. Fullscreen follows
+  the same rules.
+- **`?` lists every key** (`KeyHelp.svelte`, from `hotkeys.ts`'s `KEY_HELP`). It is
+  a modal `<dialog>` inside `.player-wrap`, so it opens in fullscreen too, and
+  the player's keys do nothing while it is up. The one-line hint under the
+  timeline starts with it, because the hint is cut short in a small window.
 - **Speed and audio-track pickers sit behind the gear button**, in a popover
   that closes on outside pointerdown, on Escape, on `fullscreenchange` and in
   `closeReview`. Escape is guarded on the menu actually being open, so it

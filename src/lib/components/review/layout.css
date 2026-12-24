@@ -69,6 +69,31 @@
   min-width: 0;
 }
 
+/* The timeline's heading stays on one line, because `--below-player` counts one.
+ * `kage-ui` moves the metric picker under the figures when 16rem of figures
+ * would not fit beside it; here it moves only when the figures themselves do
+ * not. In the player column of a small window the picker's six buttons and the
+ * figures are together wider than the card, so there the buttons are tighter
+ * and the metric's name is left to the pressed one. */
+.review-main .timeline-head > :first-child {
+  flex-basis: auto;
+}
+
+@container (max-width: 42rem) {
+  .review-main .timeline-figures > :first-child {
+    display: none;
+  }
+
+  .review-main .timeline-figures {
+    column-gap: 0.5rem;
+  }
+
+  .review-main .timeline-metric > .btn {
+    padding-inline: 0.375rem;
+    font-size: 0.75rem;
+  }
+}
+
 /* Registered so it is worked out once, where it is declared, against
  * `.review-body`. Unregistered, it would be substituted as text into
  * `.timeline-body` and its `cqw` resolved against `.review-main`, the
@@ -138,7 +163,19 @@
       var(--player-ratio, 1.7778)
     );
 
-    height: 100%;
+    /* No taller than the player at its column's width with the timeline at
+     * twice its height, so the two columns end together at every shape and
+     * what is left over is under the key hint. */
+    height: min(
+      100%,
+      (100cqw - var(--rail-reserve)) /
+      var(--player-ratio, 1.7778) +
+      var(--below-player) +
+      5.5rem
+    );
+    /* The two columns, then the key hint under both. */
+    grid-template-rows: minmax(0, 1fr) auto;
+    row-gap: 0;
     align-items: stretch;
     /* The player's column starts at the player's fitted width; the rail
      * grows to its max before a `fr` gets anything, so extra width goes to
@@ -161,10 +198,9 @@
   }
 
   /* The player's box, measured by layout: whatever height the column has
-   * left after the timeline and the hint, but no taller than the video at
-   * the column's full width (`cqw` here is `.review-main`'s), so height the
-   * player cannot use goes to the timeline and then under the hint, never
-   * between the two. The player is the largest box of its own shape that
+   * left after the timeline, but no taller than the video at the column's
+   * full width (`cqw` here is `.review-main`'s), so height the player cannot
+   * use goes to the timeline and then under the hint, never between the two. The player is the largest box of its own shape that
    * fits, so it is never letterboxed. */
   .player-area {
     flex: 0 1 calc(100cqw / var(--player-ratio, 1.7778));
@@ -188,9 +224,20 @@
     height: calc(5.5rem + clamp(0rem, var(--spare-height), 5.5rem));
   }
 
+  /* The card reaches the bottom of its column, which is where the rail ends:
+   * the estimate above can be a pixel out. */
+  .review-main > .vod-timeline {
+    flex: 1 0 auto;
+  }
+
   .review-rail {
+    grid-area: 1 / 2;
     height: auto;
     min-height: 0;
+  }
+
+  .review-keys {
+    grid-area: 2 / 1 / auto / -1;
   }
 }
 

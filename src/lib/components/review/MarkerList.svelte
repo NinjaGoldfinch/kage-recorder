@@ -13,11 +13,11 @@
 
 <script lang="ts">
 import Plus from "@lucide/svelte/icons/plus";
+import { markerStyle, markerTint, ReviewIcon, type Side, TINT } from "kage-ui";
 import { formatTime } from "../../../format";
 import type { MarkerRow } from "../../../types";
 import type { Note } from "../../contract/types";
 import { noteStyle, type PlacedNote } from "../../review/notes";
-import { TINT } from "../../review/tints";
 import {
   currentItem,
   type EventFilter,
@@ -25,9 +25,7 @@ import {
   listItems,
   matchesFilter,
 } from "../../timeline/events";
-import type { Side } from "../../timeline/graph";
-import { markerStyle, markerTint } from "../../timeline/markers";
-import ReviewIcon from "./ReviewIcon.svelte";
+import { toMarker } from "../../timeline/rows";
 
 interface Props {
   markers: readonly MarkerRow[];
@@ -168,7 +166,7 @@ $effect(() => {
         -->
         {@const row = item.row}
         {@const marker = row.marker}
-        {@const style = markerStyle(marker)}
+        {@const style = markerStyle(toMarker(marker))}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li

@@ -9,10 +9,10 @@
  * `review/player.svelte.ts`, which is the imperative island this feeds.
  */
 
+import { HIDDEN_KINDS, type MetricKey, splitByFootage } from "kage-ui";
 import { call } from "../../bridge";
 import type { MarkerRow, RecordingRow, SampleRow } from "../../types";
-import type { MetricKey } from "../timeline/graph";
-import { isShown, splitByFootage } from "../timeline/markers";
+import { toMarker } from "../timeline/rows";
 import {
   measureGameEnd,
   measureGameStart,
@@ -23,7 +23,7 @@ import {
 let recording = $state<RecordingRow | null>(null);
 let markers = $state<MarkerRow[]>([]);
 let samples = $state<SampleRow[]>([]);
-let metric = $state<MetricKey>("gold_diff");
+let metric = $state<MetricKey>("gold");
 
 /**
  * The file's duration, published by the component once `loadedmetadata`
@@ -57,7 +57,7 @@ export const review = {
    * good a reading as any.
    */
   get shown() {
-    return markers.filter(isShown);
+    return markers.filter((m) => !HIDDEN_KINDS.has(m.kind));
   },
   get samples() {
     return samples;
@@ -92,7 +92,8 @@ export const review = {
    * recording rather than about either widget.
    */
   get footage() {
-    return splitByFootage(this.shown, duration);
+    const { inside, beyond } = splitByFootage(this.shown.map(toMarker), duration);
+    return { inside: inside.map((m) => m.row), beyond: beyond.map((m) => m.row) };
   },
   get isOpen() {
     return recording !== null;

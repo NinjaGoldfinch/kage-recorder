@@ -16,6 +16,7 @@
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
 import PanelRightOpen from "@lucide/svelte/icons/panel-right-open";
+import type { MetricKey } from "kage-ui";
 import { untrack } from "svelte";
 import { formatTime, vodHeading } from "../../../format";
 import { onViewChange, showView } from "../../../router";
@@ -28,7 +29,8 @@ import { fileReady, settledRow } from "../../review/settling";
 import { closeReview, gameReview, openReviewForRecording } from "../../stores/gameReview.svelte";
 import { library } from "../../stores/library.svelte";
 import { closeRecording, openRecording, review } from "../../stores/review.svelte";
-import { type MetricKey, ourSide } from "../../timeline/graph";
+import { ourSide } from "../../timeline/rows";
+import KeyHelp from "./KeyHelp.svelte";
 import NoteEditor from "./NoteEditor.svelte";
 import PlayerControls from "./PlayerControls.svelte";
 import ReviewRail from "./ReviewRail.svelte";
@@ -196,8 +198,13 @@ $effect(() => player.listen(document));
     <div class="review-main">
       <div class="player-area">
         <div
-          class="player-wrap relative overflow-hidden rounded-lg bg-bg ring-1 ring-border"
+          class="player-wrap relative overflow-hidden rounded-lg bg-bg ring-1 ring-border {player.controlsShown
+            ? ''
+            : 'cursor-none'}"
           bind:this={player.wrap}
+          onpointermove={player.onPointerMove}
+          role="group"
+          aria-label="Player"
         >
           <!-- svelte-ignore a11y_media_has_caption -->
           <video
@@ -253,7 +260,14 @@ $effect(() => player.listen(document));
             {/key}
           {/if}
 
+          <KeyHelp open={player.helpOpen} onclose={player.closeHelp} />
+
           <PlayerControls
+            bind:element={player.controls}
+            shown={player.controlsShown}
+            markers={review.footage.inside}
+            {side}
+            window={review.window}
             atS={Math.max(0, player.playhead - review.window.start)}
             totalS={review.window.span}
             paused={player.paused}
@@ -273,6 +287,9 @@ $effect(() => player.listen(document));
             onmenu={(open) => (player.menuOpen = open)}
             onscrub={player.moveScrub}
             onscrubstart={player.startScrub}
+            onseek={player.seekTo}
+            onpointer={player.onControlsPointer}
+            onactive={player.active}
           />
         </div>
       </div>
@@ -295,15 +312,17 @@ $effect(() => player.listen(document));
         onscrubstart={player.startScrub}
         notes={placedNotes}
       />
-
-      <p class="review-keys mt-2 mb-0 truncate text-xs text-muted">
-        Space play &middot; &larr; &rarr; 5s &middot; [ ] markers &middot; d / D deaths &middot; n note
-        &middot; Esc back to video &middot; t theatre &middot; f fullscreen &middot; m mute
-      </p>
     </div>
+
+    <!-- Under both columns, so the rail ends level with the timeline card. -->
+    <p class="review-keys mt-2 mb-0 truncate text-xs text-muted">
+      ? all keys &middot; Space play &middot; &larr; &rarr; 5s &middot; [ ] markers &middot; d / D deaths &middot; n note
+      &middot; Esc back to video &middot; t theatre &middot; f fullscreen &middot; m mute
+    </p>
 
     <ReviewRail
       open={player.railOpen}
+      recording={review.recording}
       markers={review.shown}
       beyond={review.footage.beyond}
       onseek={player.seekTo}

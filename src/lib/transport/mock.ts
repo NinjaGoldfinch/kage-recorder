@@ -169,6 +169,8 @@ function fixtureScoreboard(champion: string | null) {
       deaths: i === 0 ? 3 : (i + 1) % 7,
       assists: i === 0 ? 5 : (i * 3) % 11,
       cs: 120 + i * 17,
+      gold: 8_900 + ((i * 1_730) % 6_400),
+      damage: 7_200 + ((i * 5_310) % 23_000),
       // Five positions a side, in cast order, so a browser-only session
       // draws a real matchup — the block exists to be looked at, and a mock
       // that never populates it is the one nobody checks.
@@ -228,6 +230,13 @@ const FIXTURE_ROWS: RecordingRow[] = [
  */
 const LOADING_SCREEN_S = 20;
 
+/**
+ * How long the sample game runs, just past its last marker. Both densities of
+ * samples reach it, as a real recording's do: the last frame of a match
+ * timeline is the game's end.
+ */
+const GAME_LENGTH_S = 1620;
+
 const FIXTURE_MARKERS: MarkerRow[] = [
   ["first_blood", 132],
   ["kill", 240],
@@ -263,10 +272,10 @@ const curve = (t: number) => Math.sin(t / 200) * 4200 + t * 2.4 - 900;
  * match timeline at one frame a minute and lands as rows of its own with
  * every other metric NULL (`lcu::timeline`). A mock that put all three on
  * every row would hide exactly the case the renderer has to handle — and
- * hide the "no gold data" state entirely.
+ * hide the "no gold data" state entirely. In time order, as the query answers.
  */
 const FIXTURE_SAMPLES: SampleRow[] = [
-  ...Array.from({ length: 300 }, (_, i) => {
+  ...Array.from({ length: GAME_LENGTH_S / 5 + 1 }, (_, i) => {
     const t = i * 5;
     return {
       id: i + 1,
@@ -281,7 +290,7 @@ const FIXTURE_SAMPLES: SampleRow[] = [
       our_level: Math.min(18, 1 + Math.floor(i / 17)),
     };
   }),
-  ...Array.from({ length: 25 }, (_, i) => {
+  ...Array.from({ length: GAME_LENGTH_S / 60 + 1 }, (_, i) => {
     const t = i * 60;
     return {
       id: 1000 + i,
@@ -296,7 +305,7 @@ const FIXTURE_SAMPLES: SampleRow[] = [
       our_level: null,
     };
   }),
-];
+].sort((a, b) => a.video_time_s - b.video_time_s);
 
 /**
  * A capture check with one problem: the encoder fell back to software. The
