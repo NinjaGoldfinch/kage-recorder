@@ -161,7 +161,7 @@ pub async fn send(ctx: &Ctx<'_>, recording_id: i64) -> Sent {
                 "cloud",
                 "skin of recording {recording_id} for VOD {vod_id}: the server has no such VOD (404); not sent again for it"
             );
-            remember("refused");
+            remember("given up");
         }
         Sent::Refused(why) => {
             warn!(

@@ -1591,7 +1591,7 @@ the gate, then the owner's PC once `kage-api` with C-09 is deployed.
 - [x] `docs/cloud.md` (the route, the table, the rules row, what is sent) and
       `docs/data-model.md` say so. No command, event or setting changes, and
       the window is unchanged.
-- [ ] The pull request lists what the owner should try once `kage-api` with
+- [x] The pull request lists what the owner should try once `kage-api` with
       C-09 is deployed: a game with a skin and one with a chroma, the log line
       for each send, and each VOD's cover on kagerec.gg.
 

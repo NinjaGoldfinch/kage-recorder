@@ -137,8 +137,8 @@ fn name_by_line(board: &Scoreboard, p: &crate::lcu::ParticipantSummary) -> Optio
 /// platform of every finished recording with a match document and none
 /// (`fill_platform`, which never replaces one), and the skin of every one with
 /// a `live` document and none (`fill_skin`, likewise; no view shows a skin, so
-/// it is not counted as a change, and the queue plans a pass after this runs,
-/// which is what sends the skin of a VOD uploaded before it). Returns how many distinct rows
+/// it is not counted as a change; the queue's next pass sends the skin of a
+/// VOD uploaded before it was kept). Returns how many distinct rows
 /// changed by either, so a caller that tests `> 0` knows the library moved, and
 /// apart from that the ones whose scoreboard was rewritten: a platform changes
 /// nothing the cloud's review data carries.

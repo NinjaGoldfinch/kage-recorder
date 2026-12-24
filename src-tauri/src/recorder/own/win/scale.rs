@@ -342,8 +342,10 @@ impl Processor {
         }
         .map_err(|e| format!("CreateVideoProcessorOutputView failed: {e}"))?;
         let view = view.ok_or("CreateVideoProcessorOutputView returned nothing")?;
-        // The slots are a fixed set, so this stays as small as they are; the
-        // bound is for a caller that keeps handing over new textures.
+        // The slots, and the NV12 texture beside each, number at most
+        // `slots::CEILING`, which is this bound, so a pool at its ceiling
+        // still fits; the bound is for a caller that keeps handing over new
+        // textures.
         if self.output_views.len() >= 32 {
             self.output_views.clear();
         }

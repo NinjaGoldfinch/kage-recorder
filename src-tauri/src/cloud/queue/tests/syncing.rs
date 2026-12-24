@@ -1107,10 +1107,15 @@ async fn a_run_that_ends_after_the_link_changed_leaves_the_account_to_a_sync() {
             k.create_delay = Some(Duration::from_secs(2));
         });
         env.enqueue().await;
+        let listed = env.listings();
         env.phase(Lobby);
         until(|| env.fake.calls("POST", "/v1/uploads").len() == 1).await;
-        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
+        // The sync that Lobby starts has read the user "a" before the link
+        // changes: the link keeps its token, so a `/v1/me` answered for "a"
+        // after the change would be remembered under it.
+        until(|| env.listings() > listed).await;
         env.serve_as("b", vec![]);
+        env.account.link_for_test_as(&env.fake.base, TOKEN, "b");
         env.until_state(env.id, UploadState::Done).await;
         assert_eq!(env.row_account(), None);
     })

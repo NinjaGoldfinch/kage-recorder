@@ -1747,8 +1747,8 @@ mod tests {
         for i in 100..103i64 {
             a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);
         }
-        // The audio stands 600 + 1440 ahead of 103 packets' stamps; the hold
-        // moves it on, and the next packet on the line is no step back.
+        // The audio stands 600 short of the next packet's stamp; the hold
+        // fills those 600, and the next packet on the line is no step back.
         a.hold(hns_of(103 * 480 + 600));
         for i in 103..300i64 {
             a.place(PACKET, hns_of(i * 480 + 600), Mark::Plain);

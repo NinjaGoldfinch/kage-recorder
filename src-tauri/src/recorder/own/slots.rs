@@ -18,7 +18,9 @@ pub const START: usize = 8;
 /// Slots added each time a frame finds none free.
 pub const STEP: usize = 4;
 
-/// The most slots a pool ever has, whatever the card.
+/// The most slots a pool ever has, whatever the card. The video processors
+/// keep at most 32 views each (`win/scale.rs`), one per slot or NV12 texture:
+/// above that they would be cleared and made again as frames came.
 pub const CEILING: usize = 32;
 
 /// The pool may use at most `1 / VRAM_SHARE` of the adapter's dedicated video

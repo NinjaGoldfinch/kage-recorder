@@ -184,6 +184,33 @@ fn a_recording_that_is_right_or_unmeasured_is_left_as_it_was() {
 }
 
 #[test]
+fn live_rows_and_markers_after_a_pause_stay() {
+    let db = Db::open_temporary().unwrap();
+    // The game is paused for 30s at 3s: what follows sits 30s further into the
+    // video, and that is right.
+    let id = due(
+        &db,
+        "a.mp4",
+        &[
+            (0.0, 0.9),
+            (0.1, 1.0),
+            (1.0, 20.9),
+            (2.0, 21.9),
+            (3.0, 22.9),
+            (4.0, 53.9),
+        ],
+        &[],
+        &[(0.5, 1.4), (4.0, 53.9)],
+    );
+    assert_eq!(repair_starts(&db), 1);
+    close(
+        &videos(&db, "samples", id),
+        &[19.9, 20.0, 20.9, 21.9, 22.9, 53.9],
+    );
+    close(&videos(&db, "markers", id), &[20.4, 53.9]);
+}
+
+#[test]
 fn an_unfinished_recording_stays_due() {
     let db = Db::open_temporary().unwrap();
     let id = stored_on_a_tick(&db, "a.mp4");

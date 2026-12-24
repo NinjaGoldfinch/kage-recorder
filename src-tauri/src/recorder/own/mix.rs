@@ -344,14 +344,14 @@ impl TrackMix {
     }
 
     /// Source `source` has been restarted on a new capture: a reconnected
-    /// game's new process (#302). Its stamps start from wherever the new
-    /// stream does, which is not where the old one left off, so its first
-    /// packet with a real stamp is marked a re-anchor (not WASAPI's flag,
-    /// which the aligner does not place by) and every track's aligner
-    /// re-anchors there, placing it exactly as a source that joins late is
-    /// placed, rather than slipping towards it and counting the step as
-    /// drift (#313). A packet stamped from its arrival
-    /// before that is placed by the usual rules; it is no anchor.
+    /// game's new process. Its stamps start from wherever the new stream
+    /// does, which is not where the old one left off, so its first packet
+    /// with a real stamp is marked a re-anchor (not WASAPI's flag, which the
+    /// aligner does not place by) and every track's aligner re-anchors there,
+    /// placing it exactly as a source that joins late is placed, rather than
+    /// slipping towards it and counting the step as drift. A packet stamped
+    /// from its arrival before that is placed by the usual rules; it is no
+    /// anchor.
     pub fn restart(&mut self, source: usize) {
         if let Some(restarted) = self.restarted.get_mut(source) {
             *restarted = true;
