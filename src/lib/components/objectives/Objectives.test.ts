@@ -66,6 +66,18 @@ const bodies = (el: HTMLElement) =>
   [...el.querySelectorAll(".objective-body")].map((n) => n.textContent);
 
 describe("the objectives view", () => {
+  it("has the page heading, two section headings and no Back button", async () => {
+    const el = await render();
+    expect([...el.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Objectives"]);
+    expect([...el.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "New objective",
+      "Import from the spreadsheet",
+    ]);
+    expect([...el.querySelectorAll("button")].map((b) => b.textContent?.trim())).not.toContain(
+      "Back",
+    );
+  });
+
   it("lists every status once and shows the active ones first", async () => {
     const el = await render();
     expect(client.list_objectives).toHaveBeenCalledWith(null);

@@ -19,6 +19,8 @@ export interface ControlsUse {
   pointerOver: boolean;
   /** Focus is on one of the controls. */
   focusInside: boolean;
+  /** The player shows a video error. */
+  failed: boolean;
 }
 
 /** Any one of these keeps the controls up for as long as it lasts. */
@@ -33,6 +35,11 @@ export function inUse(use: ControlsUse): boolean {
   );
 }
 
+/**
+ * A video error outranks every reason to show them: there is nothing to
+ * control, and they would be drawn over the message a person has to read.
+ */
 export function controlsShow(use: ControlsUse, sinceActivityMs: number): boolean {
+  if (use.failed) return false;
   return inUse(use) || sinceActivityMs < HIDE_AFTER_MS;
 }

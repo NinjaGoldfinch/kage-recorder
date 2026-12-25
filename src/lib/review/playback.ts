@@ -35,65 +35,48 @@ export function hasStems(layout: AudioLayout | null): boolean {
   return (layout?.tracks.length ?? 0) >= 2;
 }
 
-/**
- * `MediaError` codes in words.
- *
- * Surfaces the actual code rather than a canned guess: a decode error and an
- * unreachable file are different problems with different fixes, and the
- * wording of 3 and 4 says which half of "it didn't play" actually failed.
- */
-const MEDIA_ERROR_LABELS: Record<number, string> = {
-  1: "Aborted",
-  2: "Network error",
-  3: "Decode error \u2014 the container loaded but the codec inside it isn't supported",
-  4: "Source not supported \u2014 wrong format, or the file couldn't be reached at all",
-};
-
 export interface VideoErrorReport {
   message: string;
   /** The technical half, for someone reporting it. */
   detail: string;
 }
 
+const TO_H264 = "Convert it to H.264: ffmpeg -i in.mp4 -c:v libx264 -c:a aac out.mp4";
+
 /**
- * Why a recording would not play, in the most specific terms available.
+ * What to say for each `MediaError` code. A decode error and an unreachable
+ * file are different problems with different fixes, and the wording of 3 and 4
+ * says which half of "it didn't play" failed.
  *
- * Two special cases earn their length, because both are common and neither is
- * guessable from a generic message.
+ * Both name H.265/HEVC: an unsupported codec inside an otherwise valid mp4 is
+ * the common cause, many capture tools (ShadowPlay, some phones) default to
+ * it, and WebView2 cannot be relied on to decode it.
  */
+const MEDIA_ERROR_MESSAGES: Record<number, string> = {
+  1: "Loading the video was stopped before it finished. Open the recording again.",
+  2: "The video file couldn't be read. It may have been moved or changed, or its drive disconnected. Check the drive, then open the recording again.",
+  3: `The video couldn't be played: the file opened, but its video couldn't be decoded. It is probably H.265/HEVC. ${TO_H264}`,
+  4: `The video couldn't be played: the file is missing or its format isn't supported. If the file is there, it is probably H.265/HEVC. ${TO_H264}`,
+};
+
+const UNKNOWN_ERROR =
+  "The video couldn't be played, and the player gave no reason. Open the recording again.";
+
+/** Why a recording would not play, in the most specific terms available. */
 export function videoErrorReport(
   code: number | null,
   errorMessage: string | null,
   src: string,
   path: string | null,
 ): VideoErrorReport {
-  const isMkv = path?.toLowerCase().endsWith(".mkv") ?? false;
-  // Codes 3 (decode) and 4 (source not supported) on an mp4 that is not
-  // actually malformed are, in practice, almost always an unsupported codec
-  // inside an otherwise-valid container.
-  const likelyCodecIssue = !isMkv && (code === 3 || code === 4);
-
-  let message: string;
-  if (isMkv) {
-    // High-confidence special case: WebView2's `<video>` has no Matroska
-    // demuxer at all, so an .mkv fails regardless of how valid its contents
-    // are. Most likely to bite anyone testing with an OBS recording, since
-    // .mkv is OBS's crash-safe default output.
-    message =
-      "This is an .mkv file — browsers (including WebView2) can't play Matroska containers natively, no matter what's encoded inside. Remux it to .mp4 (e.g. \"ffmpeg -i in.mkv -c copy out.mp4\", no re-encode needed) and try again.";
-  } else if (likelyCodecIssue) {
-    // H.265/HEVC-in-mp4 is the single most common real-world cause: many
-    // capture tools (ShadowPlay, some phones) default to it, and WebView2
-    // cannot decode it without a Windows codec pack that is not installed by
-    // default.
-    message = `This recording's video couldn't be played (${MEDIA_ERROR_LABELS[code as number]}). The most common cause for an otherwise-valid mp4 is H.265/HEVC video — WebView2 needs the "HEVC Video Extensions" from the Microsoft Store to decode it at all, and playback can still be unreliable even then. Re-encoding to H.264 is the more reliable fix: "ffmpeg -i in.mp4 -c:v libx264 -c:a aac out.mp4".`;
-  } else if (code !== null) {
-    message = `This recording's video couldn't be played (${MEDIA_ERROR_LABELS[code] ?? `error code ${code}`}).`;
-  } else {
-    message = "This recording's video couldn't be played.";
-  }
+  // WebView2's `<video>` has no Matroska demuxer, so an .mkv fails however
+  // valid its contents are, whatever the code. .mkv is OBS's default output.
+  const message = path?.toLowerCase().endsWith(".mkv")
+    ? "This is an .mkv file. The player can't open Matroska video. Convert it without losing quality: ffmpeg -i in.mkv -c copy out.mp4"
+    : ((code === null ? undefined : MEDIA_ERROR_MESSAGES[code]) ?? UNKNOWN_ERROR);
 
   const parts: string[] = [];
+  if (code !== null) parts.push(`code ${code}`);
   if (errorMessage) parts.push(errorMessage);
   parts.push(`src: ${src}`);
 

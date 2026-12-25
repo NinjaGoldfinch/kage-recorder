@@ -178,7 +178,8 @@ function letGo(e: MouseEvent) {
   onpointercancel={() => (dotPress = null)}
 />
 
-<!-- Hidden is unseen, not gone: Tab and a screen reader still reach it. -->
+<!-- Hidden is unseen, not gone: Tab and a screen reader still reach it. The one
+     exception is a video error, where the page does not mount this at all. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (they watch for the controls being used) -->
 <div
   class="player-overlay absolute inset-x-0 bottom-0 flex flex-col gap-2 bg-linear-to-t from-bg/75 to-transparent px-3 pt-5 pb-2 text-text transition-opacity motion-reduce:transition-none {shown

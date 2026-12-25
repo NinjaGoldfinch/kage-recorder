@@ -14,6 +14,7 @@
 
 <script lang="ts">
 import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
 import PanelRightOpen from "@lucide/svelte/icons/panel-right-open";
 import type { MetricKey } from "kage-ui";
@@ -198,7 +199,8 @@ $effect(() => player.listen(document));
     <div class="review-main">
       <div class="player-area">
         <div
-          class="player-wrap relative overflow-hidden rounded-lg bg-bg ring-1 ring-border {player.controlsShown
+          class="player-wrap relative overflow-hidden rounded-lg bg-bg ring-1 ring-border {player.controlsShown ||
+          player.videoError
             ? ''
             : 'cursor-none'}"
           bind:this={player.wrap}
@@ -232,7 +234,7 @@ $effect(() => player.listen(document));
 
           {#if player.videoError}
             <div
-              class="video-error absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-bg/95 p-6 text-center text-text"
+              class="video-error absolute inset-0 flex flex-col items-center justify-center-safe gap-2 overflow-y-auto bg-bg/95 p-6 text-center text-text"
             >
               <p class="m-0">{player.videoError.message}</p>
               <code
@@ -262,35 +264,39 @@ $effect(() => player.listen(document));
 
           <KeyHelp open={player.helpOpen} onclose={player.closeHelp} />
 
-          <PlayerControls
-            bind:element={player.controls}
-            shown={player.controlsShown}
-            markers={review.footage.inside}
-            {side}
-            window={review.window}
-            atS={Math.max(0, player.playhead - review.window.start)}
-            totalS={review.window.span}
-            paused={player.paused}
-            muted={player.audio.muted}
-            volume={player.audio.volume}
-            rate={player.rate}
-            fullscreen={player.fullscreen}
-            layout={player.audio.layout}
-            selectedTrack={player.audio.selectedTrack}
-            menuOpen={player.menuOpen}
-            ontoggleplay={player.togglePlay}
-            ontogglemute={player.toggleMute}
-            onvolume={player.setVolume}
-            onrate={player.setRate}
-            ontrack={player.selectTrack}
-            ontogglefullscreen={player.toggleFullscreen}
-            onmenu={(open) => (player.menuOpen = open)}
-            onscrub={player.moveScrub}
-            onscrubstart={player.startScrub}
-            onseek={player.seekTo}
-            onpointer={player.onControlsPointer}
-            onactive={player.active}
-          />
+          <!-- Not drawn over a video error, rather than hidden: hidden controls
+               still take Tab. -->
+          {#if !player.videoError}
+            <PlayerControls
+              bind:element={player.controls}
+              shown={player.controlsShown}
+              markers={review.footage.inside}
+              {side}
+              window={review.window}
+              atS={Math.max(0, player.playhead - review.window.start)}
+              totalS={review.window.span}
+              paused={player.paused}
+              muted={player.audio.muted}
+              volume={player.audio.volume}
+              rate={player.rate}
+              fullscreen={player.fullscreen}
+              layout={player.audio.layout}
+              selectedTrack={player.audio.selectedTrack}
+              menuOpen={player.menuOpen}
+              ontoggleplay={player.togglePlay}
+              ontogglemute={player.toggleMute}
+              onvolume={player.setVolume}
+              onrate={player.setRate}
+              ontrack={player.selectTrack}
+              ontogglefullscreen={player.toggleFullscreen}
+              onmenu={(open) => (player.menuOpen = open)}
+              onscrub={player.moveScrub}
+              onscrubstart={player.startScrub}
+              onseek={player.seekTo}
+              onpointer={player.onControlsPointer}
+              onactive={player.active}
+            />
+          {/if}
         </div>
       </div>
 
@@ -316,7 +322,11 @@ $effect(() => player.listen(document));
 
     <!-- Under both columns, so the rail ends level with the timeline card. -->
     <p class="review-keys mt-2 mb-0 truncate text-xs text-muted">
-      ? all keys &middot; Space play &middot; &larr; &rarr; 5s &middot; [ ] markers &middot; d / D deaths &middot; n note
+      ? all keys &middot; Space play &middot;
+      <!-- The bundled fonts have no arrows. -->
+      <ArrowLeft size={14} strokeWidth={1.5} class="inline align-middle" aria-label="Left arrow" />
+      <ArrowRight size={14} strokeWidth={1.5} class="inline align-middle" aria-label="Right arrow" />
+      5s &middot; [ ] markers &middot; d / D deaths &middot; n note
       &middot; Esc back to video &middot; t theatre &middot; f fullscreen &middot; m mute
     </p>
 

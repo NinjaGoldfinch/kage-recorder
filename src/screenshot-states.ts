@@ -422,6 +422,44 @@ export const STATES: State[] = [
     leave: closeReview,
   },
   {
+    // The finishing row loads no file, so no error takes the controls away:
+    // the bar over the video, with a dot for each event, and the timeline.
+    name: "review-controls",
+    enter: async () => {
+      showView("library");
+      await vi.waitFor(() => expect($('#library-view article[data-id="12"]')).not.toBeNull());
+      $<HTMLElement>('#library-view article[data-id="12"]')?.click();
+      await vi.waitFor(() => expect($(".video-finishing")).not.toBeNull());
+      setDuration(1700);
+      await vi.waitFor(() => expect(review.shown.length).toBeGreaterThan(0));
+      await pause();
+    },
+    leave: closeReview,
+  },
+  {
+    // The error panel with a path like a real one. The address has no test
+    // server's port in it, so the technical line is not masked.
+    name: "review-video-error",
+    enter: async () => {
+      const rows = await call<{ id: number; path: string }[]>("list_recordings");
+      const file =
+        "C:/Users/FixtureSummoner/AppData/Roaming/gg.kagerec/recordings/2025-08-20_11-02-33_Viego.mp4";
+      const windows = file.split("/").join(String.fromCharCode(92));
+      const path = `http://asset.localhost/${encodeURIComponent(windows)}`;
+      overrides.set("list_recordings", () =>
+        rows.map((row) => (row.id === 14 ? { ...row, path } : row)),
+      );
+      await refreshLibrary();
+      await openReview();
+    },
+    leave: async () => {
+      await closeReview();
+      overrides.delete("list_recordings");
+      await refreshLibrary();
+      await pause();
+    },
+  },
+  {
     name: "review-notes",
     enter: async () => {
       await openReview();
