@@ -119,7 +119,7 @@
 
 @container (max-width: 34rem) {
   .review-main .timeline-head {
-    column-gap: 0.5rem;
+    column-gap: 0.25rem;
   }
 
   .review-main .timeline-metric > .btn {

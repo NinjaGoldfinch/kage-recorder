@@ -818,9 +818,9 @@ Details that are load-bearing rather than tidy:
   as `kage-ui` draws them, and a second line would come out of the player. So
   under 46rem of column `layout.css` tightens the buttons and leaves the
   metric's name to the pressed one; under 34rem it tightens them again and
-  halves the gap beside the figures; and under 31rem it leaves out the value at
-  the end, which the curve's last point still shows and which comes back in a
-  wider column. With those two steps no
+  cuts the gap beside the figures to a quarter; and under 31rem it leaves out
+  the value at the end, which the curve's last point still shows and which
+  comes back in a wider column. With those two steps no
   wrap was found with values of ±12.3k and the playhead at 20:00; a wider pair
   can still wrap, and the card is then one line taller than this value says.
   Text is a little wider on Windows than on Linux, so the first step starts
