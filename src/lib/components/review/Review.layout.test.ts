@@ -386,6 +386,25 @@ describe("the review page at every window shape", () => {
       seekTo(MID_GAME_S);
     });
 
+    // Text is wider on Windows than on Linux, where a step that only just
+    // fits passes. Wider letters stand in for that, at every column width.
+    it("keeps the buttons on the figures' line with wider text", async () => {
+      await page.viewport(2560, 1440);
+      const main = host.querySelector(".review-main") as HTMLElement;
+      const head = host.querySelector(".timeline-head") as HTMLElement;
+      head.style.letterSpacing = "0.02em";
+      const wrapped: number[] = [];
+      for (let width = 28 * REM; width <= 56 * REM; width++) {
+        main.style.width = `${width}px`;
+        const figures = box(host, ".timeline-figures");
+        const picker = box(host, ".timeline-metric");
+        if (picker.top >= figures.bottom || picker.bottom <= figures.top) wrapped.push(width);
+      }
+      main.style.width = "";
+      head.style.letterSpacing = "";
+      expect(wrapped).toEqual([]);
+    });
+
     it("fits the window with the rail open", async () => {
       const failures = await sweep(false, NARROW_WIDTHS, NARROW_HEIGHTS);
       expect(failures, failures.slice(0, 40).join("\n")).toEqual([]);

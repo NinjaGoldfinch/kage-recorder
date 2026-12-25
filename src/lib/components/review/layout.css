@@ -92,15 +92,17 @@
  * not. In the player column of a small window the picker's six buttons and the
  * figures are together wider than the card, and a second line would come out
  * of the player. So as the column narrows: the metric's name is left to the
- * pressed button and the buttons are tighter (under 42rem), then tighter still
- * (under 34rem, for figures as wide as a lead some way into a game), and then
- * the value at the end is left out (under 31rem), which the curve's last point
- * still shows. A pair of figures wider than "±12.3k at 20:00" can still wrap. */
+ * pressed button and the buttons are tighter (under 46rem), then tighter still
+ * (under 34rem, with less room between figures and buttons, for figures as wide
+ * as a lead some way into a game), and then the value at the end is left out
+ * (under 31rem), which the curve's last point still shows. A pair of figures wider than "±12.3k at 20:00" can still wrap.
+ * The first step starts well above the width where the full buttons stop
+ * fitting, because text is a little wider on Windows than on Linux. */
 .review-main .timeline-head > :first-child {
   flex-basis: auto;
 }
 
-@container (max-width: 42rem) {
+@container (max-width: 46rem) {
   .review-main .timeline-figures > :first-child {
     display: none;
   }
@@ -116,6 +118,10 @@
 }
 
 @container (max-width: 34rem) {
+  .review-main .timeline-head {
+    column-gap: 0.5rem;
+  }
+
   .review-main .timeline-metric > .btn {
     padding-inline: 0.25rem;
   }
