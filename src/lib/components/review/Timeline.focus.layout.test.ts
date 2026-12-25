@@ -34,7 +34,7 @@ let host: HTMLElement;
 let instance: Record<string, unknown>;
 const seeks: number[] = [];
 
-function render() {
+function render(noteAtS = note.videoTimeS) {
   seeks.length = 0;
   host = document.createElement("div");
   host.style.width = "800px";
@@ -51,7 +51,7 @@ function render() {
       onseek: (t: number) => seeks.push(t),
       onscrub: () => {},
       onscrubstart: () => {},
-      notes: [note],
+      notes: [{ ...note, videoTimeS: noteAtS }],
     },
   });
 }
@@ -101,4 +101,21 @@ describe.each([
     expect(seeks).toEqual([at]);
     expect(document.activeElement).toBe(button);
   });
+});
+
+// Both seek to the same moment, so which button took each click is recorded.
+it("gives a note and a marker at the same moment a click each", async () => {
+  render(marker.video_time_s);
+  const glyph = await find(".marker-glyph");
+  const pin = await find(".note-pin");
+  expect(pin.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    glyph.getBoundingClientRect().bottom - 0.5,
+  );
+  const clicked: string[] = [];
+  glyph.addEventListener("click", () => clicked.push("marker"));
+  pin.addEventListener("click", () => clicked.push("note"));
+  await userEvent.click(glyph);
+  await userEvent.click(pin);
+  expect(clicked).toEqual(["marker", "note"]);
+  expect(seeks).toEqual([90, 90]);
 });

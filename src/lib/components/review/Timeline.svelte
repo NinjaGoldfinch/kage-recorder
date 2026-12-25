@@ -8,8 +8,10 @@
 
   Everything about how it looks is the package's: the curve, the glyphs, the
   ruler and the colours. The notes are this application's own. They are pins
-  along the top edge, apart from the game's markers, because a note is the
-  user's and should not be clustered into a burst of kills. They open the
+  along the graph's top edge, apart from the game's markers, because a note is
+  the user's and should not be clustered into a burst of kills. The top of the
+  track is the markers' lane, so the pins start below it: over it they would
+  cover the markers and take their clicks. They open the
   markers' tooltip rather than a `title`, which drew the operating system's
   tooltip, in its font and its colours, beside this one.
 -->
@@ -85,7 +87,7 @@ function seekFrom(e: MouseEvent, videoTimeS: number) {
 >
   {#snippet layer({ fraction, showTip, hideTip })}
     {#if visibleNotes.length > 0}
-      <div class="timeline-notes pointer-events-none absolute inset-x-0 top-0 h-4">
+      <div class="timeline-notes pointer-events-none absolute inset-x-0 top-6 h-4">
         {#each visibleNotes as placed (placed.note.id)}
           {@const style = noteStyle(placed.note.kind)}
           <button

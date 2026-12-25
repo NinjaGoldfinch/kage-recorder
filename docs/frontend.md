@@ -658,8 +658,9 @@ flowchart LR
   time. `review/notes.ts` places every note once, and the timeline and the
   Events tab both draw the placed list.
 - **Notes are pins on the timeline and rows in the Events tab.** On the
-  timeline they are pins along the top edge, apart from the game's markers, so
-  a note is never clustered into a burst of kills. Hovering one opens the
+  timeline they are pins along the graph's top edge, under the markers' lane
+  and apart from the game's markers, so a pin covers none of them and a note is
+  never clustered into a burst of kills. Hovering one opens the
   markers' own tooltip, not the system's, with the note cut to four lines, and
   a click seeks there. In the Events tab they are rows interleaved
   with the events in playback order, with a Notes chip of their own and the same
@@ -757,8 +758,8 @@ flowchart TB
     GRID --> MAIN[".review-main<br/><small>inline-size container</small>"]
     GRID --> RAIL[".review-rail<br/><small>stretched to the row; panels scroll inside</small>"]
     MAIN --> AREA[".player-area<br/><small>size container, ≤ the video's height at full width</small>"]
-    MAIN --> TL[".vod-timeline<br/><small>a card; its track 5.5rem, + up to 5.5rem of spare height</small>"]
-    GRID --> KEYS[".review-keys<br/><small>one line, under both columns</small>"]
+    MAIN --> TL[".vod-timeline<br/><small>a card; its track 7rem, + up to 5.5rem of spare height</small>"]
+    GRID --> KEYS[".review-keys<br/><small>one line, under both columns, from 672px of window height</small>"]
     AREA --> PLAYER[".player-wrap<br/><small>min(100cqw, 100cqh × ratio)</small>"]
 ```
 
@@ -772,13 +773,17 @@ instead of leaving it as a gap:
   ordering: the column is `minmax(<fitted width>, 1fr)`, and a `fr` gets
   nothing until the rail has reached its maximum.
 - **Taller than that shape:** the player is as wide as its column, and the
-  timeline grows by the height left over, up to twice its usual size. Anything
-  beyond that goes under the key hint, never between the player and the
-  timeline.
+  timeline's track grows by the height left over, by up to 5.5rem. Anything
+  beyond that goes under the layout (under the key hint, where it is drawn),
+  never between the player and the timeline.
 
 The rail and the timeline card end level at every shape. The key hint is a row
 of its own under both columns, and `.review-layout` is no taller than the player
 and the largest timeline need, so neither column has a strip the other lacks.
+
+**A window under 672px tall has no key hint.** The markers' lane took 24px of
+track, and at 960×640 the hint is what pays for it, so the player stays 501px
+wide. The row is then empty and leaves no gap, and `?` lists every key.
 
 **The cap is still a width, never a height.** `.player-wrap` is
 `min(100cqw, 100cqh × --player-ratio)` inside `.player-area`, the largest box
@@ -803,17 +808,21 @@ Details that are load-bearing rather than tidy:
   the gate. Alpha.174 shipped with the harness leaving it out.
 - **`--below-player` is the only estimate, and it is small.** It is the 1rem
   gap, the timeline card at its smallest (its padding, a one-line heading and
-  a 5.5rem track) plus the one-line key hint, all fixed sizes inside this
+  a 7rem track) plus the one-line key hint, all fixed sizes inside this
   component, and it feeds only the column's width and the timeline's growth. It
-  is 12.875rem, measured: with the graph drawn (its figures) and the track at
-  5.5rem, the gap, card and hint came to 206px at 960×640. The heading keeps
-  one line's height (`min-h-7`, the metric picker's) in every state, so a
-  recording with no graph is the same height. The picker can have six buttons,
-  which do not fit beside the figures in a small window as `kage-ui` draws
-  them, so under 42rem of column `layout.css` tightens the buttons and leaves
-  the metric's name to the pressed one. The figures can still wrap for an
-  extreme pair of values, and the card is then one line taller than this value
-  says. `Review.layout.test.ts` loads samples so the figures are
+  is 14.375rem, and 12.875rem in a window under 672px tall, where there is no
+  hint; both measured, with the graph drawn: 230px at 960×672 and 206px at
+  960×640. The heading keeps one line's height (`min-h-7`, the metric picker's)
+  in every state, so a recording with no graph is the same height. The picker
+  can have six buttons, which do not fit beside the figures in a small window
+  as `kage-ui` draws them, and a second line would come out of the player. So
+  under 42rem of column `layout.css` tightens the buttons and leaves the
+  metric's name to the pressed one; under 34rem it tightens them again; and
+  under 31rem it leaves out the value at the end, which the curve's last point
+  still shows and which comes back in a wider column. With those two steps no
+  wrap was found with values of ±12.3k and the playhead at 20:00; a wider pair
+  can still wrap, and the card is then one line taller than this value says.
+  `Review.layout.test.ts` loads samples so the figures are
   there. Measure it again when the card's heading or padding changes, with a throwaway test that
   prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
   flex item), so an estimate a little off costs a sliver of width, never the
@@ -842,16 +851,21 @@ Details that are load-bearing rather than tidy:
 
 Below 900px wide or 480px tall the rail drops under the player, the page
 scrolls, and the player keeps the `--player-chrome` cap, which is the player's
-top edge, the card and hint under it and the page's bottom padding (20.625rem,
-measured at 800×700, 800×900 and 700×600, where the sum was 330px). No app window
+top edge and the card and hint under it (22.125rem, measured at 800×672,
+800×700 and 800×900, where the sum was 354px; 19.625rem under 672px of height,
+with no hint, measured at 800×671 and 700×600, where it was 314px). No app window
 gets there; a browser pointed at the dev server can.
 
 `Review.layout.test.ts` holds all of this in place: the real `Review` under the
 real stylesheet, at every combination of eleven widths from 960 to 3440 and
-nine heights from 640 to 1440, with the rail open and in theatre mode. It
+eleven heights from 640 to 1440, with the rail open and in theatre mode. It
 fails if the page scrolls, the ruler, hint or rail ends below the window, the
-player is not the recording's shape or is under 28rem, or space is left over
-that something should have taken.
+hint is drawn under 672px or missing from there up, the player is not the
+recording's shape or is under 28rem, the graph is under 60px, the metric
+buttons leave the figures' line, or space is left over that something should
+have taken. The sizes with narrow player columns run again twenty minutes into
+a game with a lead of 12.3k, with and without a one-line "Recorded without …"
+warning.
 
 **Theatre mode folds the rail away** (the panel button at the right of the review header, or
 `t`), and the player column takes the width. The player's height cap still
@@ -985,7 +999,9 @@ column there would interleave the two sides.
 The graph, the glyphs, the clusters, the ruler, the metric picker and the
 marker rules are the `kage-ui` package, which the web app draws its player with
 too, so the two cannot drift apart. It is installed by git tag from
-`package.json`, and a change to any of them is made there. What is left here:
+`package.json`, and a change to any of them is made there. The glyphs are in a
+24px lane along the top of the track, above the graph, with a cluster's count
+beside its icon. What is left here:
 
 - `timeline/rows.ts` turns a `MarkerRow` and a `SampleRow` into the package's
   types. It is the only place that knows both.
@@ -2095,7 +2111,8 @@ and migration 23 deleted the `theme` row from `settings_kv`.
   and the address) are taller than it.
 - **`?` lists every key** (`KeyHelp.svelte`, from `hotkeys.ts`'s `KEY_HELP`). It is
   a modal `<dialog>` inside `.player-wrap`, so it opens in fullscreen too, and
-  the player's keys do nothing while it is up. The one-line hint under the
+  the player's keys do nothing while it is up. In a window under 672px tall it
+  is the only place the keys are listed. From there up the one-line hint under the
   timeline starts with it, because the hint is cut short in a small window.
 - **Speed and audio-track pickers sit behind the gear button**, in a popover
   that closes on outside pointerdown, on Escape, on `fullscreenchange` and in

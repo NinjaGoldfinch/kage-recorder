@@ -16,14 +16,21 @@ import "../../styles/main.css";
  * stylesheet, below a stand-in app bar, and fails if at any size:
  *
  * 1. the page scrolls, or the ruler, the key hint or the rail's bottom edge
- *    is below the window;
+ *    is below the window, or the key hint is drawn in a window under 672px
+ *    tall or missing from a taller one;
  * 2. the player is not the recording's shape (it would be letterboxed), or
  *    is narrower than the 28rem floor;
  * 3. space is left over that something should have taken: between the
- *    player card and the timeline card beyond their 1rem gap, under the key hint while the timeline
- *    could still grow, or beside the player while the rail could still widen.
+ *    player card and the timeline card beyond their 1rem gap, under the key
+ *    hint (or the timeline card, where there is no hint) while the timeline
+ *    could still grow, or beside the player while the rail could still widen;
+ * 4. the graph is under 60px tall, or the metric buttons are not on the
+ *    figures' line.
  *
- * Both with the rail open and in theatre mode.
+ * Both with the rail open and in theatre mode. The sweeps run again, over the
+ * narrow player columns, part-way through a game and with a one-line warning
+ * above the player, which between them make the heading's line widest and the
+ * player shortest.
  */
 
 const call = vi.hoisted(() => vi.fn());
@@ -50,11 +57,15 @@ vi.mock("../../../router", () => ({
 }));
 
 const WIDTHS = [960, 1024, 1100, 1280, 1340, 1366, 1440, 1600, 1920, 2560, 3440];
-const HEIGHTS = [640, 720, 768, 850, 900, 1000, 1080, 1200, 1440];
+const HEIGHTS = [640, 671, 672, 720, 768, 850, 900, 1000, 1080, 1200, 1440];
 
 const REM = 16;
-/** The timeline at its tallest: 5.5rem, plus the 5.5rem it may grow by. */
-const TIMELINE_MAX = 11 * REM;
+/** The track at its tallest: 7rem, plus the 5.5rem it may grow by. */
+const TIMELINE_MAX = 12.5 * REM;
+/** Under this window height the key hint is not drawn. */
+const KEYS_FROM = 672;
+/** The graph's height under the marker lane in the smallest track. */
+const GRAPH_MIN = 60;
 /** Under the key hint: the container's bottom padding, and a little for
  *  rounding and a hint that wrapped onto a second line. */
 const SLACK = 2 * REM;
@@ -105,9 +116,22 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
   const keys = box(host, ".review-keys");
 
   if (box(host, ".timeline-ruler").bottom > bottom) out.push("the ruler is below the window");
+  const hinted = window.innerHeight >= KEYS_FROM;
   if (keys.bottom > bottom) out.push("the key hint is below the window");
   // One line of `text-xs`, the arrow icons included: `--below-player` counts it.
-  if (Math.abs(keys.height - REM) > 0.5) out.push(`the key hint is ${keys.height}px tall`);
+  if (hinted && Math.abs(keys.height - REM) > 0.5) {
+    out.push(`the key hint is ${keys.height}px tall`);
+  }
+  if (!hinted && keys.height > 0) out.push("the key hint is drawn in a short window");
+
+  const graph = box(host, ".timeline-graph").height;
+  if (graph < GRAPH_MIN - 0.5) out.push(`the graph is ${graph.toFixed(0)}px tall`);
+  // On the figures' line: a picker that wrapped starts below them.
+  const figures = box(host, ".timeline-figures");
+  const picker = box(host, ".timeline-metric");
+  if (picker.top >= figures.bottom || picker.bottom <= figures.top) {
+    out.push("the metric buttons are not on the figures' line");
+  }
   // The time labels sit in the middle of their strip, give or take where a digit
   // sits in its own line.
   const strip = box(host, ".timeline-ruler");
@@ -142,8 +166,14 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
 
   const end = box(host, ".review-body").bottom;
   if (end > bottom) out.push("the review ends below the window");
-  if (end - keys.bottom > SLACK && timeline.height < TIMELINE_MAX - 0.5) {
-    out.push(`${(end - keys.bottom).toFixed(0)}px is left under the key hint`);
+  const last = hinted ? keys.bottom : card.bottom;
+  if (end - last > SLACK && timeline.height < TIMELINE_MAX - 0.5) {
+    out.push(`${(end - last).toFixed(0)}px is left under the review`);
+  }
+  // With no hint the second row takes nothing: no gap is left where it was.
+  const layout = box(host, ".review-layout");
+  if (!hinted && Math.abs(layout.bottom - card.bottom) > 0.5) {
+    out.push(`${(layout.bottom - card.bottom).toFixed(1)}px is left under the timeline card`);
   }
 
   if (!theatre) {
@@ -163,24 +193,46 @@ describe("the review page at every window shape", () => {
   let appRoot: HTMLElement;
   let host: HTMLElement;
   let instance: Record<string, unknown>;
+  /** The timeline's samples, which a test may swap for wider figures. */
+  let samples: ReturnType<typeof samplesOf>;
+
+  function samplesOf(goldDiff: (i: number) => number) {
+    return Array.from({ length: 40 }, (_, i) => ({
+      id: i + 1,
+      recording_id: row.id,
+      game_time_s: i * 60,
+      video_time_s: i * 60 + 20,
+      our_team: "ORDER",
+      gold_diff: goldDiff(i),
+      kill_diff: null,
+      cs_diff: null,
+      our_gold: 300 + (i % 9) * 250,
+      our_level: Math.min(18, 1 + Math.floor(i / 2)),
+    }));
+  }
+
+  /** Opens a recording and draws it, with the samples as they are now. */
+  async function open(recording: object) {
+    const store = await import("../../stores/review.svelte");
+    await store.openRecording(recording as never);
+    store.setDuration(row.duration_s);
+    flushSync();
+  }
+
+  /** Moves the playhead, as the player does after a seek. */
+  function seekTo(videoTimeS: number) {
+    const video = host.querySelector("#review-video") as HTMLVideoElement;
+    Object.defineProperty(video, "currentTime", { configurable: true, value: videoTimeS });
+    video.dispatchEvent(new Event("seeked"));
+    flushSync();
+  }
 
   beforeAll(async () => {
     await useLayoutFonts();
     // Samples with a side, so the timeline draws its curve: its heading has
     // the figures, which is the state the layout's estimate is measured in, and
     // our own gold and level, so the metric picker has every button it can.
-    const samples = Array.from({ length: 40 }, (_, i) => ({
-      id: i + 1,
-      recording_id: row.id,
-      game_time_s: i * 60,
-      video_time_s: i * 60 + 20,
-      our_team: "ORDER",
-      gold_diff: Math.round(Math.sin(i / 5) * 3000),
-      kill_diff: null,
-      cs_diff: null,
-      our_gold: 300 + (i % 9) * 250,
-      our_level: Math.min(18, 1 + Math.floor(i / 2)),
-    }));
+    samples = samplesOf((i) => Math.round(Math.sin(i / 5) * 3000));
     call.mockImplementation(async (cmd: string) =>
       cmd === "get_recording_samples" ? samples : [],
     );
@@ -240,10 +292,14 @@ describe("the review page at every window shape", () => {
     appRoot.remove();
   });
 
-  async function sweep(theatre: boolean): Promise<string[]> {
+  async function sweep(
+    theatre: boolean,
+    widths: readonly number[] = WIDTHS,
+    heights: readonly number[] = HEIGHTS,
+  ): Promise<string[]> {
     const failures: string[] = [];
-    for (const width of WIDTHS) {
-      for (const height of HEIGHTS) {
+    for (const width of widths) {
+      for (const height of heights) {
         await page.viewport(width, height);
         await new Promise((r) => requestAnimationFrame(() => r(null)));
         for (const problem of problemsAt(host, theatre)) {
@@ -268,6 +324,81 @@ describe("the review page at every window shape", () => {
     (host.querySelector(".rail-toggle") as HTMLButtonElement).click();
     flushSync();
     expect(failures, failures.slice(0, 40).join("\n")).toEqual([]);
+  });
+
+  // The smallest window's player, which the marker lane must not narrow.
+  it("keeps the player 501px wide at 960×640", async () => {
+    await page.viewport(960, 640);
+    expect(Math.abs(box(host, ".player-wrap").width - 501)).toBeLessThanOrEqual(1);
+  });
+
+  // The narrow player columns, where the heading's line is nearly full, and a
+  // few large windows.
+  const NARROW_WIDTHS = [960, 1024, 1100, 1920];
+  const NARROW_HEIGHTS = [640, 660, 671, 672, 680, 690, 720, 768, 1080];
+  /** Twenty minutes into the recording, as the heading counts it. */
+  const MID_GAME_S = 20 * 60;
+
+  describe.each([
+    { name: "with no warning", warned: false },
+    { name: "with a one-line warning", warned: true },
+  ])("part-way through a game, $name", ({ warned }) => {
+    let usual: typeof samples;
+
+    beforeAll(async () => {
+      usual = samples;
+      // 12.3k either way: ours at the playhead, theirs at the end.
+      samples = samplesOf((i) => (i < 30 ? 12_300 : -12_300));
+      const diagnostics_json = warned
+        ? JSON.stringify({
+            capture_problems: [{ kind: "sourceFailed", source: "game", reason: "gone" }],
+          })
+        : null;
+      await open({ ...row, id: warned ? 3 : 2, diagnostics_json });
+      await vi.waitFor(() =>
+        expect(host.querySelector(".timeline-figure-now")?.textContent).toBeDefined(),
+      );
+      seekTo(MID_GAME_S);
+      await vi.waitFor(() =>
+        expect(host.querySelector(".timeline-figure-now")?.textContent).toContain(
+          "+12.3k at 20:00",
+        ),
+      );
+    });
+
+    afterAll(async () => {
+      samples = usual;
+      await open({ ...row, id: 4 });
+    });
+
+    it("has the warning only when there is one, on one line", async () => {
+      await page.viewport(960, 640);
+      const warning = host.querySelector(".review-without");
+      expect(warning !== null).toBe(warned);
+      if (warning) expect(warning.getBoundingClientRect().height).toBeLessThan(1.5 * REM);
+    });
+
+    it("fits the smallest window at the start of the recording", async () => {
+      await page.viewport(960, 640);
+      seekTo(0);
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      expect(problemsAt(host, false)).toEqual([]);
+      seekTo(MID_GAME_S);
+    });
+
+    it("fits the window with the rail open", async () => {
+      const failures = await sweep(false, NARROW_WIDTHS, NARROW_HEIGHTS);
+      expect(failures, failures.slice(0, 40).join("\n")).toEqual([]);
+    });
+
+    it("fits the window in theatre mode", async () => {
+      (host.querySelector(".rail-toggle") as HTMLButtonElement).click();
+      flushSync();
+      const failures = await sweep(true, NARROW_WIDTHS, NARROW_HEIGHTS);
+      (host.querySelector(".rail-toggle") as HTMLButtonElement).click();
+      flushSync();
+      expect(failures, failures.slice(0, 40).join("\n")).toEqual([]);
+    });
   });
 
   // The video error at the smallest window: its panel is the player, which is
