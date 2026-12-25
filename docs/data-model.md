@@ -28,7 +28,7 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
 | `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
 | `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal; and the queries the upload queue makes, including a pre-flight refusal and the file stamp it keeps (`upload_preflight_refused`, `upload_refused_stamp`) |
-| `start_repair.rs` | The once-only repair of recordings stored with a wrong start ("The start repair") |
+| `start_repair.rs` | The repair, once for each recording, of rows stored with a wrong start ("The start repair") |
 | `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
 | `tests.rs` | The tests written before the split, kept whole |
 
@@ -136,7 +136,7 @@ erDiagram
     recordings {
         INTEGER id PK
         TEXT    client_vod_id UK "nullable, the recording's one clientVodId"
-        INTEGER start_checked "0 only until the start repair has checked a row stored before it"
+        INTEGER start_checked "0 while the start repair still has to check the row: one stored before it, or one recovered"
         TEXT    path UK "absolute path to the MP4"
         INTEGER started_at "unix millis"
         REAL    duration_s "nullable"
@@ -382,14 +382,18 @@ user's own account of their sessions.
 | 24 | `cloud_uploads.visibility` (nullable) | Who can open the row's VOD, as the last sync read it from the server: a `CHECK` over `private`, `unlisted`, `shared`, `public` and `unknown` (the recorder's own spelling for a value it does not know; `db/cloud.rs` keeps the Rust spellings equal to it). NULL means no sync has read it, and is what a new VOD, a start over and a cancelled row queued again hold. Written only for a `done` row ([cloud.md](cloud.md#keeping-the-two-libraries-in-step)) |
 | 25 | `recordings.skin_num` (nullable), `cloud_uploads.skin_sent_for` (nullable) | The recording player's skin number within the champion, a `CHECK` between 0 and 999, as the Live Client Data reported it (a chroma reports its own number). NULL means never read, which is not the base skin. The polls write the last value read through `update_live_summary` with `COALESCE`, so a poll that cannot read it never clears it; the finalize does not touch it. Older rows are filled at the daemon's start from the archive (below). `skin_sent_for` is the `vod_id` the skin call was settled for, NULL when nothing was sent ([cloud.md](cloud.md#sending-the-skin)) |
 | 26 | `recordings.client_vod_id` (nullable, unique where set), `cloud_uploads.account_api_base`, `cloud_uploads.account_user_id` (nullable) | The recording's one `clientVodId`, minted the first time it is queued and kept when its upload row is removed; the migration copies every existing row's id to its recording, and `cloud_uploads.client_vod_id` (still `UNIQUE`) always equals it. The two account columns record the account a row was uploaded to: the stored link's address and the `user.id` of a `/v1/me` answer read under it. Both set, or both NULL, which is what every row from before the migration holds until a sync claims it ([cloud.md](cloud.md#tables)) |
-| 27 | `recordings.start_checked`, `cloud_uploads.review_owed_for` (nullable) | `start_checked` is 1 for every new row and set to 0 by the migration for every row that exists, so those are checked once ("The start repair"). `review_owed_for` is the `vod_id` a re-send of the review data is owed for, NULL when nothing is ([cloud.md](cloud.md#sending-the-review-data)) |
+| 27 | `recordings.start_checked`, `cloud_uploads.review_owed_for` (nullable) | `start_checked` is 1 for every new row and set to 0 by the migration for every row that exists, and by startup recovery for each row it finishes, so those are checked once ("The start repair"). `review_owed_for` is the `vod_id` a re-send of the review data is owed for, NULL when nothing is ([cloud.md](cloud.md#sending-the-review-data)) |
 
 ### The start repair
 
 A recording stored before the start was measured from a running clock can hold
-its early rows and its gold curve in the wrong place. At its first start after
-migration 27 the daemon checks each finished recording once
-(`db::start_repair`), off the start-up path, with no client and no video read.
+its early rows and its gold curve in the wrong place. A recording recovered
+after its daemon was killed holds its early rows where the polls wrote them,
+because no finalize placed them. At every start the daemon checks each finished
+recording that is due, once (`db::start_repair`), off the start-up path, with no
+client and no video read. Due are every recording stored before migration 27,
+and from then on each recording that startup recovery finishes: it is marked in
+the transaction that finishes it, and repaired later in the same start.
 
 - The start is measured with the live samples' first run
   (`game_start::find_run`). Where there is none, nothing changes.
@@ -411,9 +415,9 @@ migration 27 the daemon checks each finished recording once
 
 What is not repaired:
 
-- A recording a killed daemon left open, recovered by this version or a later
-  one, is stored as checked, so the rows written live before the run stay where
-  they were written.
+- A recovered recording whose stored samples hold no run (the daemon was killed
+  within about three polls of the clock starting to run, or of capture starting
+  mid-game) is checked once and keeps its rows where the polls wrote them.
 - A VOD whose local recording is gone: its samples went with it.
 - A timed note is stored in game time and is not moved.
 
@@ -855,7 +859,7 @@ leaves it alone.
 | Supervisor, per poll | `update_live_summary` | untouched: the row stays hidden while it fills in, summary columns, scoreboard and game identity alike |
 | Supervisor, at finalize | `finalize_recording` | set, and matched **by id**; in one transaction with the markers, samples and game |
 | `reconcile`, importing | `insert_recording` | set from the file's mtime |
-| `recover_unfinished` | `recover_recording` | set from the file's mtime. Fills a NULL audio layout from the file's track count, and writes the three step states in the same transaction |
+| `recover_unfinished` | `recover_recording` | set from the file's mtime. Fills a NULL audio layout from the file's track count, writes the three step states and marks the start check as due, in the same transaction |
 
 **What a finished recording still owes** is written with it, and read by
 `settle`. The finalize writes the remux outcome it was handed (`done`,
@@ -863,8 +867,9 @@ leaves it alone.
 `not_needed` otherwise, and the summary as `pending` when the game has an id.
 Recovery writes the remux outcome of its own repair (`done` when it remuxed or
 the file was already faststart, `failed` when the remux failed, there was no
-ffmpeg or the file could not be read), the trim as `not_needed` (a recovered
-file is never trimmed, because its samples carry provisional live positions)
+ffmpeg or the file could not be read), the trim as `not_needed` (the start
+repair does not cut the video either, so a recovered recording keeps its loading
+screen and the player skips to the measured start)
 and the summary as `pending` when the row has a game id. Either way the
 `recordingSettled` comes from the pass that follows, and a finalize or a
 recovery that leaves nothing pending sends none.
@@ -1031,7 +1036,7 @@ flowchart TB
     LAYOUT -->|"yes: begin_recording<br/>stored it"| FIN
     LAYOUT -->|"no: an older build<br/>began it"| GUESS["recovered_layout<br/><small>from the moov's audio track count:<br/>the preset's labels if the count matches,<br/>else Everything, Track 2 …; none if no audio<br/>or no whole moov</small>"]
     GUESS --> FIN
-    FIN["recover_recording<br/><small>duration_s, size_bytes, finished_at from mtime;<br/>audio layout only where it was NULL.<br/>Markers untouched; champion and KDA stay NULL</small>"]
+    FIN["recover_recording<br/><small>duration_s, size_bytes, finished_at from mtime,<br/>audio layout only where it was NULL,<br/>marks the start check as due.<br/>Markers untouched, champion and KDA stay NULL</small>"]
     DROP0 --> REP0["RecoveryReport<br/><small>recovered, abandoned_removed,<br/>still_writing</small>"]
     FIN --> REP0
     LATER --> REP0

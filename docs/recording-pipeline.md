@@ -551,8 +551,11 @@ event ID is deduped). Nothing is dropped.
 Twice, because a marker is written to the database as soon as the poll that
 found it returns, against whatever alignment is known then, and rewritten at
 finalize (#150). The first write is what survives a killed daemon; the second
-is what makes the position right. A recovered recording keeps the live
-positions, and its log line gives the start its samples measure.
+is what makes the position right. Recovery keeps the live positions, and its log
+line gives the start its samples measure. The start-up pass of the same start
+then moves the rows from before the run to that start, never below 0
+([The start repair](data-model.md#the-start-repair)). Where no start was
+measured they stay where the polls wrote them.
 
 The finalize deletes and re-inserts rather than trying to work out which rows
 changed: only those seen before the proof move.
@@ -635,7 +638,10 @@ depends on how the row was written:
   and samples written during the game. At the next start `recover_unfinished`
   finishes it from the file, looking at the path the row was opened with, which
   is the final path for the shipped backend. What it gets back is the markers
-  and samples at their live positions, not the final alignment's; the live
+  and samples at their live positions, which the start-up pass of the same start
+  then corrects for the rows from before the run: each moves to the measured
+  start, never below 0, and where no start was measured they stay
+  ([The start repair](data-model.md#the-start-repair)). It also gets the live
   summary and the audio layout from the start; a duration from ffmpeg's probe
   of the file and `finished_at` from its mtime. What it does not get is
   `diagnostics_json`, so no capture problems on the row and no tail evidence

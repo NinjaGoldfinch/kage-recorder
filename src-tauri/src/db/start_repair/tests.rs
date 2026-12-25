@@ -1,11 +1,38 @@
 use super::*;
-use crate::db::{MIGRATIONS, NewMarker, NewRecording, NewSample, UploadReason, UploadState};
+use crate::db::finalize::Finalize;
+use crate::db::review::GameFacts;
+use crate::db::{
+    MIGRATIONS, NewMarker, NewRecording, NewSample, UploadReason, UploadState, reconcile,
+};
+use crate::settle::{States, StepState};
+use std::path::{Path, PathBuf};
 
 /// The schema version just before the start repair's migration.
 const BEFORE_THE_REPAIR: usize = 26;
 
 /// `(game_time_s, video_time_s)`.
 type Point = (f64, f64);
+
+fn sample(&(game_time_s, video_time_s): &Point, gold_diff: Option<f64>) -> NewSample {
+    NewSample {
+        game_time_s,
+        video_time_s,
+        gold_diff,
+        ..Default::default()
+    }
+}
+
+fn markers_at(points: &[Point]) -> Vec<NewMarker> {
+    points
+        .iter()
+        .map(|&(game_time_s, video_time_s)| NewMarker {
+            game_time_s,
+            video_time_s,
+            kind: "kill".into(),
+            payload_json: "{}".into(),
+        })
+        .collect()
+}
 
 /// A finished recording as one stored before the repair: due a check.
 fn due(db: &Db, path: &str, live: &[Point], gold: &[Point], markers: &[Point]) -> i64 {
@@ -19,28 +46,13 @@ fn due(db: &Db, path: &str, live: &[Point], gold: &[Point], markers: &[Point]) -
             ..Default::default()
         })
         .unwrap();
-    let sample = |&(game_time_s, video_time_s): &Point, gold_diff: Option<f64>| NewSample {
-        game_time_s,
-        video_time_s,
-        gold_diff,
-        ..Default::default()
-    };
     let samples: Vec<NewSample> = live
         .iter()
         .map(|p| sample(p, None))
         .chain(gold.iter().map(|p| sample(p, Some(100.0))))
         .collect();
     db.insert_samples(id, &samples).unwrap();
-    let markers: Vec<NewMarker> = markers
-        .iter()
-        .map(|&(game_time_s, video_time_s)| NewMarker {
-            game_time_s,
-            video_time_s,
-            kind: "kill".into(),
-            payload_json: "{}".into(),
-        })
-        .collect();
-    db.insert_markers(id, &markers).unwrap();
+    db.insert_markers(id, &markers_at(markers)).unwrap();
     sql(
         db,
         &format!("UPDATE recordings SET start_checked = 0 WHERE id = {id}"),
@@ -404,4 +416,177 @@ fn the_migration_marks_only_the_rows_already_there() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(checked, vec![0, 1]);
+}
+
+/// A directory of its own for one test, under the system's.
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "kage-start-repair-test-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn start_checked(db: &Db, id: i64) -> Option<i64> {
+    number(
+        db,
+        &format!("SELECT start_checked FROM recordings WHERE id = {id}"),
+    )
+}
+
+/// The ids and times of every sample and every marker of a recording.
+type Rows = Vec<(i64, f64, f64)>;
+
+fn all_rows(db: &Db, id: i64) -> (Rows, Rows) {
+    (rows(db, "samples", id), rows(db, "markers", id))
+}
+
+/// A recording whose daemon was killed: opened, written by the polls, and
+/// finished by startup recovery.
+fn recovered(db: &Db, dir: &Path, name: &str, live: &[Point], markers: &[Point]) -> i64 {
+    let file = dir.join(name);
+    std::fs::write(&file, b"partial").unwrap();
+    let id = db
+        .begin_recording(&file.to_string_lossy(), 1_000, None)
+        .unwrap();
+    let samples: Vec<NewSample> = live.iter().map(|p| sample(p, None)).collect();
+    db.insert_samples(id, &samples).unwrap();
+    db.insert_markers(id, &markers_at(markers)).unwrap();
+    assert_eq!(start_checked(db, id), Some(1));
+    let before = all_rows(db, id);
+
+    reconcile::recover_unfinished(db, None).unwrap();
+
+    assert_eq!(start_checked(db, id), Some(0));
+    assert!(db.recordings_due_a_start_check().unwrap().contains(&id));
+    assert_eq!(all_rows(db, id), before);
+    id
+}
+
+#[test]
+fn a_recovered_recordings_loading_screen_rows_move_to_the_measured_start() {
+    let db = Db::open_temporary().unwrap();
+    let dir = temp_dir("loading");
+    let id = recovered(
+        &db,
+        &dir,
+        "a.mp4",
+        &[
+            (0.0, 0.0),
+            (0.1, 1.0),
+            (1.0, 21.0),
+            (2.0, 22.0),
+            (3.0, 23.0),
+        ],
+        &[(30.0, 50.0)],
+    );
+    let (samples, markers) = all_rows(&db, id);
+
+    assert_eq!(repair_starts(&db), 1);
+
+    close(&videos(&db, "samples", id), &[20.0, 20.1, 21.0, 22.0, 23.0]);
+    assert_eq!(rows(&db, "markers", id), markers);
+    let ids = |rows: &Rows| rows.iter().map(|r| r.0).collect::<Vec<_>>();
+    assert_eq!(ids(&rows(&db, "samples", id)), ids(&samples));
+    assert_eq!(start_checked(&db, id), Some(1));
+    assert_eq!(repair_starts(&db), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_recovered_mid_game_recordings_first_rows_move_and_not_below_zero() {
+    let db = Db::open_temporary().unwrap();
+    let dir = temp_dir("mid-game");
+    let id = recovered(
+        &db,
+        &dir,
+        "a.mp4",
+        &[(595.0, 595.0), (596.0, 6.0), (597.0, 7.0), (598.0, 8.0)],
+        &[(592.0, 592.0), (589.0, 589.0)],
+    );
+
+    assert_eq!(repair_starts(&db), 1);
+
+    close(&videos(&db, "samples", id), &[5.0, 6.0, 7.0, 8.0]);
+    close(&videos(&db, "markers", id), &[2.0, 0.0]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_recovered_recording_that_is_right_or_unmeasured_is_checked_once_and_left() {
+    let db = Db::open_temporary().unwrap();
+    let dir = temp_dir("left");
+    // The first row is half a second off, inside the tolerance.
+    let right = recovered(
+        &db,
+        &dir,
+        "right.mp4",
+        &[(0.0, 20.5), (1.0, 21.0), (2.0, 22.0), (3.0, 23.0)],
+        &[(30.0, 50.0)],
+    );
+    // Killed before the samples held a run.
+    let unmeasured = recovered(&db, &dir, "unmeasured.mp4", &[(0.0, 0.0), (0.1, 1.0)], &[]);
+    let before = [right, unmeasured].map(|id| all_rows(&db, id));
+
+    assert_eq!(repair_starts(&db), 0);
+
+    for (id, before) in [right, unmeasured].into_iter().zip(before) {
+        assert_eq!(all_rows(&db, id), before, "recording {id}");
+        assert_eq!(start_checked(&db, id), Some(1));
+    }
+    assert!(db.recordings_due_a_start_check().unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_recording_that_finalizes_is_never_due() {
+    let db = Db::open_temporary().unwrap();
+    let live: Vec<NewSample> = [
+        (0.0, 0.0),
+        (0.1, 1.0),
+        (1.0, 21.0),
+        (2.0, 22.0),
+        (3.0, 23.0),
+    ]
+    .iter()
+    .map(|p| sample(p, None))
+    .collect();
+    let markers = markers_at(&[(0.5, 1.4)]);
+    let finalize = |path: &str, opened: Option<i64>| {
+        db.finalize_recording(&Finalize {
+            opened,
+            game_id: None,
+            row: NewRecording {
+                path: path.into(),
+                started_at: 1,
+                finished_at: Some(2),
+                ..Default::default()
+            },
+            markers: markers.clone(),
+            samples: live.clone(),
+            facts: GameFacts::default(),
+            settle: States {
+                remux: StepState::Done,
+                trim: StepState::NotNeeded,
+                summary: StepState::NotNeeded,
+            },
+        })
+        .unwrap()
+    };
+    let opened = db.begin_recording("opened.mp4", 1, None).unwrap();
+    db.insert_samples(opened, &live).unwrap();
+    db.insert_markers(opened, &markers).unwrap();
+    let ids = [
+        finalize("opened.mp4", Some(opened)),
+        finalize("by-path.mp4", None),
+    ];
+    let before = ids.map(|id| all_rows(&db, id));
+
+    for id in ids {
+        assert_eq!(start_checked(&db, id), Some(1));
+    }
+    assert!(db.recordings_due_a_start_check().unwrap().is_empty());
+    assert_eq!(repair_starts(&db), 0);
+    assert_eq!(ids.map(|id| all_rows(&db, id)), before);
 }

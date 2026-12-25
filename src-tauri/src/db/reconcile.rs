@@ -83,10 +83,12 @@ pub struct RecoveryReport {
 /// retention delete it. The daemon calls this before it can start recording,
 /// which is what makes the question safe to not ask.
 ///
-/// Only the columns a file can answer for are written. The champion, the
-/// KDA and the outcome died with the daemon that was polling for them, and
-/// a default is a confident wrong answer where NULL is a true one. The
-/// markers stay untouched: they are what this whole path exists to keep.
+/// Of what describes the recording, only the columns a file can answer for
+/// are written. The champion, the KDA and the outcome died with the daemon
+/// that was polling for them, and a default is a confident wrong answer where
+/// NULL is a true one. The markers stay untouched: they are what this whole
+/// path exists to keep. The rows from before the clock ran are placed by the
+/// start repair (`start_repair`) later in the same start.
 pub fn recover_unfinished(db: &Db, ffmpeg: Option<&Path>) -> Result<RecoveryReport, DbError> {
     recover_unfinished_with(db, ffmpeg, &mut super::in_use::wait_for_writer)
 }
@@ -165,9 +167,10 @@ fn recover_unfinished_with(
         // Re-read: the remux and the tail cut both change it.
         let size_bytes = path.metadata().map_or(metadata.len(), |m| m.len());
         // What the recovered recording still owes. The remux ran above, so
-        // its outcome is recorded here. A recovered file is never trimmed: its
-        // samples carry provisional live positions. The summary is owed when
-        // the game is known.
+        // its outcome is recorded here. The trim is stored as not needed, and
+        // the start repair does not cut the video, so a recovered recording
+        // keeps its loading screen. The summary is owed when the game is
+        // known.
         let settle = States {
             remux,
             trim: StepState::NotNeeded,
@@ -1202,8 +1205,8 @@ mod tests {
         db.settle_row(id).unwrap().unwrap().states
     }
 
-    /// What a recovered row owes: the remux outcome, no trim (its samples
-    /// carry provisional live positions), and the summary only with a game.
+    /// What a recovered row owes: the remux outcome, no trim, and the summary
+    /// only with a game.
     #[test]
     fn a_recovered_row_records_its_remux_and_owes_a_summary_only_with_a_game() {
         let db = Db::open_temporary().unwrap();

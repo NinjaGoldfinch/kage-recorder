@@ -1097,6 +1097,45 @@ R3-07. Checked by: the gate, then the owner's PC.
 - [x] The pull request lists what the owner should try: the log lines at the first
       start, then recordings 68, 20, 21, 40, 41 and 46 on kagerec.gg.
 
+## R3-09 A recovered recording's early rows
+
+R3-07 places what was seen before the clock ran through the measured start, at
+the finalize. A recording whose daemon was killed has no finalize: recovery
+finishes its row and keeps the markers and samples as the polls wrote them, each
+placed through what was known at its own poll. In the usual case those are the
+two samples from the loading screen, stored at 0 s and 1 s into the video. In a
+recording begun mid-game they are the first sample and any marker of the first
+poll, stored at their game time. The measured start and the gold curve are right
+all the same, because every reader measures from the run.
+
+R3-08's repair moves exactly these rows, but it checks only the recordings
+stored before it: a new row starts as checked. So a recording recovered from now
+on is never repaired.
+
+Read: `src-tauri/src/db/reconcile.rs` (`recover_unfinished`),
+`src-tauri/src/db/recordings.rs` (`recover_recording`),
+`src-tauri/src/db/start_repair.rs`, `src-tauri/src/daemon/mod.rs` (recovery,
+then the start-up pass), `docs/data-model.md` (the start repair),
+`docs/recording-pipeline.md` ("A recovered recording keeps the live
+positions"). After: R3-08. Checked by: the gate.
+
+- [x] `recover_recording` marks the row as due for the start check, in the
+      transaction that finishes it. No migration, and no other write to the
+      flag.
+- [x] The start-up pass of the same start repairs it by R3-08's rule, unchanged:
+      the same function, the same tolerance, rows updated in place. A recovered
+      recording with no measured start is checked once and left.
+- [x] Nothing else about recovery changes: the file repair, the remux, the settle
+      states (a recovered recording is still not trimmed) and what it logs.
+- [x] Tests, through recovery and the pass: rows at game 0 and 0.1 written at 0 s
+      and 1 s, with the clock running from 20 s, end at the measured start; in a
+      recording begun mid-game, a first sample and a marker written at their
+      game time end at their place and not below 0; a recovered recording whose
+      rows are right is untouched; a recording that finalizes is never due.
+- [x] `docs/data-model.md` no longer lists a recovered recording among what the
+      repair leaves, and `docs/recording-pipeline.md` says where a recovered
+      recording's early rows end up.
+
 ---
 
 # K2: the recorder's part of review

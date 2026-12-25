@@ -919,8 +919,8 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
         // can be sent again for an upload that is done.
         //
         // Recordings stored with a wrong start are repaired first
-        // (`db::start_repair`), so one that both change normally makes one
-        // send.
+        // (`db::start_repair`), those recovered above among them, so one that
+        // both change normally makes one send.
         {
             let db = db.clone();
             let events = events.clone();

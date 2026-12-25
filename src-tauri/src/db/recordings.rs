@@ -343,11 +343,17 @@ impl Db {
     /// Finishes an abandoned row from what the file on disk can be made to
     /// say, which is all that is left once the session is gone.
     ///
-    /// Touches only the columns a file can answer for. Everything the
-    /// Live Client Data polls had established died with the daemon, and
-    /// writing defaults over those columns would replace "not known" with a
-    /// confident wrong answer. The markers written during the game stay
-    /// exactly as they are; they are the thing this whole path exists to keep.
+    /// Of what describes the recording, touches only the columns a file can
+    /// answer for. Everything the Live Client Data polls had established died
+    /// with the daemon, and writing defaults over those columns would replace
+    /// "not known" with a confident wrong answer. The markers written during
+    /// the game stay exactly as they are; they are the thing this whole path
+    /// exists to keep.
+    ///
+    /// The polls wrote the rows seen before the clock ran at live positions,
+    /// and no finalize places them. So the row is also marked due for the
+    /// start repair (`start_repair`), in the same transaction, and that places
+    /// them.
     ///
     /// `audio_tracks_json` only fills a NULL. The layout `begin_recording`
     /// stored came from the backend and names the stems; the one recovery
@@ -366,7 +372,7 @@ impl Db {
         let tx = conn.transaction()?;
         tx.execute(
             "UPDATE recordings SET duration_s = ?2, size_bytes = ?3, finished_at = ?4,
-                audio_tracks_json = COALESCE(audio_tracks_json, ?5)
+                audio_tracks_json = COALESCE(audio_tracks_json, ?5), start_checked = 0
              WHERE id = ?1",
             params![id, duration_s, size_bytes, finished_at, audio_tracks_json],
         )?;
