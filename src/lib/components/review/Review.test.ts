@@ -1318,6 +1318,26 @@ describe("the scoreboard tab", () => {
     expect(panel.querySelector("b")).toBeNull();
     expect(panel.querySelector(".board-name")?.textContent).toBe("<b>x</b>");
   });
+
+  it("marks our own row with raised surface and a text-2 bar, never accent", async () => {
+    const panel = await openBoard(
+      JSON.stringify({
+        our_team: "ORDER",
+        players: [
+          someone({ champion: "Garen", team: "ORDER", is_us: false }),
+          someone({ champion: "Ahri", team: "ORDER", is_us: true }),
+        ],
+      }),
+    );
+    const rows = panel.querySelectorAll<HTMLElement>(".board-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].className).not.toContain("bg-raised");
+    expect(rows[0].className).not.toContain("shadow-[inset_3px_0_0_var(--color-text-2)]");
+    expect(rows[0].className).not.toContain("accent");
+    expect(rows[1].className).toContain("bg-raised");
+    expect(rows[1].className).toContain("shadow-[inset_3px_0_0_var(--color-text-2)]");
+    expect(rows[1].className).not.toContain("accent");
+  });
 });
 
 describe("a video that will not play", () => {

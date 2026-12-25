@@ -24,8 +24,8 @@ import "../../styles/main.css";
  *    player card and the timeline card beyond their 1rem gap, under the key
  *    hint (or the timeline card, where there is no hint) while the timeline
  *    could still grow, or beside the player while the rail could still widen;
- * 4. the graph is under 60px tall, or the metric buttons are not on the
- *    figures' line.
+ * 4. the graph is under 60px tall, the metric buttons are not on the
+ *    figures' line, or the metric picker is a `Select`.
  *
  * Both with the rail open and in theatre mode. The sweeps run again, over the
  * narrow player columns, part-way through a game and with a one-line warning
@@ -128,6 +128,10 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
   if (graph < GRAPH_MIN - 0.5) out.push(`the graph is ${graph.toFixed(0)}px tall`);
   // On the figures' line: a picker that wrapped starts below them.
   const figures = box(host, ".timeline-figures");
+  const pickerEl = host.querySelector(".timeline-metric");
+  if (pickerEl?.getAttribute("role") !== "radiogroup" || pickerEl?.querySelector("select")) {
+    out.push("the metric picker is a Select");
+  }
   const picker = box(host, ".timeline-metric");
   if (picker.top >= figures.bottom || picker.bottom <= figures.top) {
     out.push("the metric buttons are not on the figures' line");
@@ -292,6 +296,11 @@ describe("the review page at every window shape", () => {
     appRoot.remove();
   });
 
+  /** The package swaps between buttons and `Select` from a ResizeObserver,
+   *  which runs after a frame's callbacks, so two frames settle it. */
+  const twoFrames = () =>
+    new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))));
+
   async function sweep(
     theatre: boolean,
     widths: readonly number[] = WIDTHS,
@@ -301,7 +310,7 @@ describe("the review page at every window shape", () => {
     for (const width of widths) {
       for (const height of heights) {
         await page.viewport(width, height);
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        await twoFrames();
         for (const problem of problemsAt(host, theatre)) {
           failures.push(`${width}×${height}: ${problem}`);
         }
@@ -330,6 +339,46 @@ describe("the review page at every window shape", () => {
   it("keeps the player 501px wide at 960×640", async () => {
     await page.viewport(960, 640);
     expect(Math.abs(box(host, ".player-wrap").width - 501)).toBeLessThanOrEqual(1);
+  });
+
+  // Non-16:9 recordings can pull the player column narrower (382 px heading at
+  // 4:3 and narrower); the six buttons still fit without becoming a `Select`.
+  it("keeps the metric buttons at 960×640 for a 4:3 recording", async () => {
+    await page.viewport(960, 640);
+    const body = host.querySelector(".review-body") as HTMLElement;
+    const before = body.style.getPropertyValue("--player-ratio");
+    body.style.setProperty("--player-ratio", String(4 / 3));
+    try {
+      await twoFrames();
+      const picker = host.querySelector(".timeline-metric");
+      expect(picker?.getAttribute("role")).toBe("radiogroup");
+      expect(picker?.querySelector("select")).toBeNull();
+    } finally {
+      if (before) body.style.setProperty("--player-ratio", before);
+      else body.style.removeProperty("--player-ratio");
+      await twoFrames();
+    }
+  });
+
+  // Control: proves the `Select` check fires when the heading falls under 370 px.
+  it("reports when a column is narrow enough for the metric picker to become a Select", async () => {
+    await page.viewport(960, 640);
+    const main = host.querySelector(".review-main") as HTMLElement;
+    const before = main.style.width;
+    main.style.width = "380px";
+    try {
+      await vi.waitFor(() => {
+        expect(host.querySelector(".timeline-metric select")).not.toBeNull();
+      });
+      expect(problemsAt(host, false)).toContain("the metric picker is a Select");
+    } finally {
+      main.style.width = before;
+      await vi.waitFor(() => {
+        const picker = host.querySelector(".timeline-metric");
+        expect(picker?.getAttribute("role")).toBe("radiogroup");
+        expect(picker?.querySelector("select")).toBeNull();
+      });
+    }
   });
 
   // The narrow player columns, where the heading's line is nearly full, and a
@@ -381,7 +430,7 @@ describe("the review page at every window shape", () => {
     it("fits the smallest window at the start of the recording", async () => {
       await page.viewport(960, 640);
       seekTo(0);
-      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      await twoFrames();
       expect(problemsAt(host, false)).toEqual([]);
       seekTo(MID_GAME_S);
     });
