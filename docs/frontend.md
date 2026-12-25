@@ -615,7 +615,7 @@ flowchart LR
   that one then stays from recording to recording.
 - **The Scoreboard tab draws the board as it was saved** (`review/board.ts`,
   `Scoreboard.svelte`): a table a side, blue first, in lane order, our own row
-  marked. It is laid out as the web app's is, two lines a player, with the lane
+  marked with `raised` and a `text-2` bar. It is laid out as the web app's is, two lines a player, with the lane
   where that has the Riot ID, because the recorder stores no names. Gold and
   damage come from match history alone, so a board that has only the live
   capture shows a dash for them until the match document is read.
@@ -826,6 +826,10 @@ Details that are load-bearing rather than tidy:
   Text is a little wider on Windows than on Linux, so the first step starts
   some way above the width where the full buttons stop fitting, and a layout
   test widens the heading's letters and tries every column width.
+  The package draws the picker as a `Select` when the buttons at its own size
+  do not fit the heading, and no app window is that narrow (418 px at its
+  narrowest for a 16:9 recording, 382 px for any shape); `Review.layout.test.ts`
+  holds this.
   `Review.layout.test.ts` loads samples so the figures are
   there. Measure it again when the card's heading or padding changes, with a throwaway test that
   prints `.review-keys` bottom minus `.player-wrap` bottom. The player's own height is measured by layout (`.player-area` is a
@@ -1020,6 +1024,11 @@ beside its icon. What is left here:
 Beside the three team metrics the picker offers "Your gold" and "Your level".
 Your gold is what was in hand at the time, not what had been earned. The
 samples hold no CS of our own, so that one is never offered.
+
+`src/lib/player-features.ts` marks each player feature the package names
+(`PLAYER_FEATURES`) as `"on"`, `"not built"`, or `{ off: reason }`. Nothing
+reads it at run time: the type checks fail on a missing or unknown mark, and a
+change that adds or removes a feature on the page changes its mark.
 
 ### The cluster tooltip stays inside the timeline
 

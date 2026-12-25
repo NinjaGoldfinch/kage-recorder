@@ -43,7 +43,7 @@ const SMALL = `${FIGURE} text-xs text-text-2`;
   {@const under = [player.position, player.is_us ? "you" : null].filter(Boolean).join(" · ")}
   <tr
     class="board-row h-12 border-t border-border {player.is_us
-      ? 'bg-raised shadow-[inset_3px_0_0_var(--color-accent)]'
+      ? 'bg-raised shadow-[inset_3px_0_0_var(--color-text-2)]'
       : ''}"
   >
     <th scope="row" class="relative pt-1.5 pr-1 pl-3 text-left align-top font-normal">

@@ -1644,6 +1644,51 @@ of `Timeline.svelte`. After: R4-10. Checked by: the gate, and the layout gate
 - [x] The review images are rewritten, and `docs/frontend.md` and the comments
       in `layout.css` give the new sizes.
 
+## R4-12 `kage-ui` v0.7.0, and the player's features marked
+
+`kage-ui` v0.6.0 draws the metric picker as a `Select` when the metrics do not
+fit one row, v0.7.0 wraps long tooltips, and v0.7.0 names 17 features of the
+player page for each app to mark, so that a feature one app gains is a question
+the other must answer. Measured on R4-11's branch (d664943) with v0.7.0 in place:
+
+- The version needs no other change: the unit, layout and screenshot suites and
+  both type checks pass as they are.
+- The `Select` never appears in the app. It is drawn when the six buttons at the
+  package's own size, 370 px, do not fit the card's heading, and the narrowest
+  heading in the layout gate's sizes is 418 px. It can appear only in the
+  stacked layout under 900 px, which no app window reaches.
+- R4-11's narrow-column rules in `layout.css` are still needed. The package
+  compares the buttons with the whole heading and not with the room beside the
+  figures, and with the rules taken out the buttons wrap again and the player at
+  960 x 640 is 423 px wide.
+
+Decided by the owner (2026-12-25): `loading-sign` is
+`{ off: "the file is local" }`, a sign left out on purpose, and not
+`"not built"`; and the bar on the player's own scoreboard row is `text-2`, as
+`DESIGN.md` says ("States", "The viewer's own row"). It has been `accent` since
+R4-09.
+
+Read: `kage-ui`'s `README.md` ("Mark the player's features") and
+`src/lib/features.ts`, `src/lib/components/review/`, `docs/frontend.md`,
+`node_modules/ninja-design/DESIGN.md` ("States"). After: R4-11. Checked by: the
+gate, and the layout gate (`npm run test:layout`), which `just check` does not
+run.
+
+- [x] `kage-ui` is v0.7.0 in `package.json`, `package-lock.json` and
+      `THIRD_PARTY_NOTICES.txt`, and no other package moves.
+- [x] `src/lib/player-features.ts` marks every feature in one object literal
+      ending in `satisfies PlayerFeatureMarks`, with nothing spread into it.
+      `volume-memory` and `link-to-moment` are `"not built"`, `loading-sign` is
+      off with its reason, and the other fourteen are `"on"`. With one mark
+      taken out, `npm run typecheck` and `npm run check:svelte` both fail.
+- [x] The layout test fails if the metric picker is a `Select` at any size the
+      app's window can have. The narrow-column rules in `layout.css` stay.
+- [x] The bar on the player's own scoreboard row is `text-2`, with a unit test.
+      The review images that show it are rewritten: the comparison lets a bar
+      this thin through, so it passes with the old ones.
+- [x] `docs/frontend.md` says what `player-features.ts` is, that nothing reads
+      it at run time, and that a new feature on the page changes its mark.
+
 ---
 
 # R5: what `kage-api` asks of the recorder
