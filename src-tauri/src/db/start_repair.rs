@@ -1,11 +1,14 @@
-//! The once-only repair of recordings stored with a wrong start:
+//! The repair, once for each recording, of rows stored with a wrong start:
 //! docs/data-model.md ("The start repair").
 //!
 //! Rows written before the start was read from a running clock were placed
 //! through a single tick while the game loaded, or through no alignment at all.
-//! At the first start after the migration, each finished recording is checked
-//! once (`recordings.start_checked`) and those rows are moved to the measured
-//! start ([`game_start::find_run`]).
+//! Each finished recording that is due (`recordings.start_checked`) is checked
+//! once and those rows are moved to the measured start
+//! ([`game_start::find_run`]). Due are the recordings stored before the
+//! migration, and each one startup recovery has just finished, whose live rows
+//! no finalize placed. The pass runs at every daemon start over whatever is
+//! due.
 //!
 //! [`placed`] and [`moves`] are pure and decide what moves;
 //! [`Db::repair_start`] does one recording in one transaction. Rows are updated
