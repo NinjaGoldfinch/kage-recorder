@@ -1594,6 +1594,56 @@ Read: `node_modules/ninja-design/DESIGN.md`,
 - [x] The screenshot suite has the video error at 960 x 640, and
       `docs/frontend.md` says what changed.
 
+## R4-11 The markers in a lane of their own (`kage-ui` v0.5.0)
+
+`kage-ui` v0.5.0 draws the event markers in a 24 px lane above the graph, with a
+cluster's count beside its icon, so they no longer hide the curve. The track
+has to be 24 px taller to keep the graph's height, and this window sets the
+track's height itself. Measured in Chromium with the layout gate's page (`main`
+223aa84):
+
+- With only the version moved, every existing test passes, but the graph is
+  36 px tall instead of 60 in a small window, and the note pins, along the
+  track's top edge, lie over the markers and take their clicks.
+- With the track 24 px taller, 960 x 640 is the one size of the gate's 99 that
+  fails. The player's column narrows to 459 px, the metric buttons no longer
+  fit beside the figures and wrap to a second line, and that line takes 44 px
+  more from the player, which ends at 380 px wide, under its 28rem floor.
+- The same wrap is on `main` today when a one-line "Recorded without …" warning
+  is above the player: at 960 x 640 the player is then 373 px wide. No test has
+  that warning.
+
+Decided by the owner (2026-12-25): in a window under 672 px tall the line of keys under
+the player is not drawn, which gives the lane its 24 px. `?` still lists every
+key.
+
+Read: `src/lib/components/review/Timeline.svelte`,
+`src/lib/components/review/layout.css`,
+`src/lib/components/review/Review.layout.test.ts`, `docs/frontend.md`,
+`node_modules/ninja-design/DESIGN.md`, and in `kage-ui` the comment at the top
+of `Timeline.svelte`. After: R4-10. Checked by: the gate, and the layout gate
+(`npm run test:layout`), which `just check` does not run.
+
+- [x] `kage-ui` is v0.5.0 in `package.json`, `package-lock.json` and
+      `THIRD_PARTY_NOTICES.txt`, and no other package moves.
+- [x] The note pins are below the marker lane, along the graph's top edge. A
+      layout test has a note and a marker at the same moment, and a real click
+      on each reaches its own button.
+- [x] The track is 7rem at its smallest and still grows by up to 5.5rem, so the
+      graph is never shorter than it was. `--below-player`, `--player-chrome`
+      and the layout test's tallest track follow, measured and not only added
+      up. A layout test holds the graph to at least 60 px at every size.
+- [x] Under 672 px of window height the key line is not drawn and leaves no gap,
+      and at 960 x 640 the player is as wide as before, 501 px. From 672 px up
+      the line is there. The layout gate covers both sides of that height.
+- [x] The metric buttons stay on the figures' line at 960 x 640, with and
+      without a one-line "Recorded without …" warning, and a layout test covers
+      the page with it. The plan proposes how; 0.25rem of padding in a column
+      under 30rem was enough when tried. With the warning the player is no
+      narrower than it is on `main`.
+- [x] The review images are rewritten, and `docs/frontend.md` and the comments
+      in `layout.css` give the new sizes.
+
 ---
 
 # R5: what `kage-api` asks of the recorder
