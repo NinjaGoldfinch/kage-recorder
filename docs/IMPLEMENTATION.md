@@ -1545,6 +1545,55 @@ Read: `src/lib/components/review/`, `src/lib/timeline/`, `docs/frontend.md`,
 - [x] The review images are rewritten, and `docs/frontend.md` and
       `docs/data-model.md` match.
 
+## R4-10 What the visual review found
+
+The window was looked over at 960 x 640, its smallest size (2026-12-24, `main`
+46318b4). Measured in Chromium with the bundled fonts:
+
+- When a video will not play, the seek bar runs through the technical line under
+  the message. The box is 282 px tall and the text ends 226 px down it, where
+  the controls start at 189 px; a long path wraps and goes further under them.
+  With a short path the two do not meet from 1280 x 720 up.
+- The Objectives page has a 24 px heading and a Back button where Library,
+  Uploads and Settings have a 32 px heading and none, and two labels in tracked
+  capitals, which `DESIGN.md` rules out ("Labels").
+- With a library of ranked, draft and ARAM games the library's filters need
+  95 px more than a 960 px window has, so the sort menu wraps to a row of its
+  own up to a width between 1050 and 1100 px. Narrowing the search box alone
+  leaves it 81 px, too little for its own placeholder.
+- When one upload gave up and another is too large for the plan, the status bar
+  is rightly red but names whichever was queued first, so it can give the amber
+  row's reason under a red count.
+
+Read: `node_modules/ninja-design/DESIGN.md`,
+`src/lib/components/review/Review.svelte`, `src/lib/review/idle.ts`,
+`src/lib/review/playback.ts`, `src/lib/components/objectives/Objectives.svelte`,
+`src/lib/components/library/Toolbar.svelte`, `src/lib/cloud/line.ts`,
+`docs/frontend.md`. After: R4-09. Checked by: the gate.
+
+- [x] While the player shows a video error its controls are not drawn and Tab
+      does not reach them, whatever else would keep them up. They come back
+      when a recording that plays is opened. This is an input to the pure
+      function in `idle.ts`, with tests.
+- [x] Each message in `videoErrorReport` is shorter and still says what failed,
+      the likely cause and the fix. The plan proposes the words. At 960 x 640
+      the message and a technical line with a long path can be read from the
+      first line to the last, by scrolling if they must, and a layout test
+      proves it.
+- [x] The Objectives page has the heading of Uploads and Settings and no Back
+      button, and its two labels are section headings in sentence case.
+- [x] The library's filters are one row at 960 px with ranked, draft and ARAM
+      games in the library, and the search box shows its whole placeholder. The
+      plan proposes which control gives way below the width where they fit. A
+      control that becomes an icon keeps its name for a screen reader and a
+      tooltip. A layout test covers 960 to 1150 px.
+- [x] When any upload gave up, the status bar names the first that did. Which
+      rows it counts and its colours do not change.
+- [x] The key line under the player draws its two arrows as the key help does,
+      because the bundled fonts have no arrows.
+- [x] The screenshot suite has the video error at 960 x 640, and
+      `docs/frontend.md` says what changed.
+
 ---
 
 # R5: what `kage-api` asks of the recorder

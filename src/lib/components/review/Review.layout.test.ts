@@ -106,6 +106,8 @@ function problemsAt(host: HTMLElement, theatre: boolean): string[] {
 
   if (box(host, ".timeline-ruler").bottom > bottom) out.push("the ruler is below the window");
   if (keys.bottom > bottom) out.push("the key hint is below the window");
+  // One line of `text-xs`, the arrow icons included: `--below-player` counts it.
+  if (Math.abs(keys.height - REM) > 0.5) out.push(`the key hint is ${keys.height}px tall`);
   // The time labels sit in the middle of their strip, give or take where a digit
   // sits in its own line.
   const strip = box(host, ".timeline-ruler");
@@ -266,5 +268,43 @@ describe("the review page at every window shape", () => {
     (host.querySelector(".rail-toggle") as HTMLButtonElement).click();
     flushSync();
     expect(failures, failures.slice(0, 40).join("\n")).toEqual([]);
+  });
+
+  // The video error at the smallest window: its panel is the player, which is
+  // too short for a long path, so it has to scroll from its first line.
+  it.each([
+    ["a long path", 200, "mp4"],
+    ["a path too long for the panel", 2400, "mp4"],
+    ["an .mkv", 200, "mkv"],
+  ])("shows the whole video error with %s", async (_name, length, extension) => {
+    await page.viewport(960, 640);
+    const file = `C:/Users/Summoner/${"A folder of recordings/".repeat(Math.ceil(length / 23))}game.${extension}`;
+    const path = `http://asset.localhost/${encodeURIComponent(file)}`;
+    const store = await import("../../stores/review.svelte");
+    await store.openRecording({ ...row, id: length + extension.length, path } as never);
+    await vi.waitFor(() =>
+      expect(host.querySelector(".video-error code")?.textContent).toContain(path),
+    );
+    flushSync();
+
+    const panel = host.querySelector(".video-error") as HTMLElement;
+    const message = panel.querySelector("p") as HTMLElement;
+    const detail = panel.querySelector("code") as HTMLElement;
+    expect(host.querySelector(".player-overlay")).toBeNull();
+    if (length > 1000) expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+
+    panel.scrollTop = 0;
+    const top = panel.getBoundingClientRect().top;
+    expect(message.getBoundingClientRect().top).toBeGreaterThanOrEqual(top - 0.5);
+    panel.scrollTop = panel.scrollHeight;
+    const end = panel.getBoundingClientRect().bottom;
+    expect(detail.getBoundingClientRect().bottom).toBeLessThanOrEqual(end + 0.5);
+
+    expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+    const box = panel.getBoundingClientRect();
+    for (const el of [message, detail]) {
+      expect(el.getBoundingClientRect().left).toBeGreaterThanOrEqual(box.left - 0.5);
+      expect(el.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 0.5);
+    }
   });
 });

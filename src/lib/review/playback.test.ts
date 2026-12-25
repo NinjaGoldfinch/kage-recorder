@@ -53,31 +53,43 @@ describe("videoErrorReport", () => {
     }
   });
 
-  it("does not suspect HEVC for a network failure", () => {
+  it("does not suspect HEVC for a file that couldn't be read", () => {
     const report = videoErrorReport(2, null, "x", "C:/vods/a.mp4");
     expect(report.message).not.toContain("HEVC");
-    expect(report.message).toContain("Network error");
+    expect(report.message).toContain("Check the drive");
   });
 
-  it("names the code it does not recognise rather than staying silent", () => {
-    expect(videoErrorReport(99, null, "x", "C:/vods/a.mp4").message).toContain("error code 99");
-  });
-
-  it("falls back when there is no error object at all", () => {
-    expect(videoErrorReport(null, null, "x", null).message).toBe(
-      "This recording's video couldn't be played.",
+  it("says when loading was stopped, and what to do", () => {
+    expect(videoErrorReport(1, null, "x", "C:/vods/a.mp4").message).toBe(
+      "Loading the video was stopped before it finished. Open the recording again.",
     );
   });
 
-  it("puts the technical half in the detail, with the source", () => {
-    // What someone reporting it needs, kept out of the sentence they read.
-    const report = videoErrorReport(3, "PIPELINE_ERROR_DECODE", "file:///a.mp4", "C:/a.mp4");
-    expect(report.detail).toContain("PIPELINE_ERROR_DECODE");
-    expect(report.detail).toContain("src: file:///a.mp4");
+  it.each([99, null])("says the player gave no reason for code %s", (code) => {
+    expect(videoErrorReport(code, null, "x", null).message).toBe(
+      "The video couldn't be played, and the player gave no reason. Open the recording again.",
+    );
   });
 
-  it("still reports the source when the error carries no message", () => {
-    expect(videoErrorReport(4, null, "file:///a.mp4", null).detail).toBe("src: file:///a.mp4");
+  it("keeps em dashes out of every message", () => {
+    for (const code of [1, 2, 3, 4, 99, null]) {
+      for (const path of ["C:/vods/a.mp4", "C:/vods/a.mkv"]) {
+        expect(videoErrorReport(code, null, "x", path).message).not.toContain("\u2014");
+      }
+    }
+  });
+
+  it("puts the technical half in the detail, with the code and the source", () => {
+    // What someone reporting it needs, kept out of the sentence they read.
+    const report = videoErrorReport(3, "PIPELINE_ERROR_DECODE", "file:///a.mp4", "C:/a.mp4");
+    expect(report.detail).toBe("code 3 \u2014 PIPELINE_ERROR_DECODE \u2014 src: file:///a.mp4");
+  });
+
+  it("leaves out of the detail what is not known", () => {
+    expect(videoErrorReport(4, null, "file:///a.mp4", null).detail).toBe(
+      "code 4 \u2014 src: file:///a.mp4",
+    );
+    expect(videoErrorReport(null, null, "x", null).detail).toBe("src: x");
   });
 });
 

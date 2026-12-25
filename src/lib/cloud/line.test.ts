@@ -295,7 +295,18 @@ describe("uploadLine, the edges", () => {
       tone: "text-warn",
       detail: "Ahri vs Sylas · Too large for your plan",
     });
-    expect(line([big, row(2, "failed")])?.tone).toBe("text-loss");
+    const gaveUp = row(2, "failed", { lastError: "gave up after 6 failed attempts: nope" });
+    const both = line([big, gaveUp]);
+    expect(both).toMatchObject({
+      lead: "2 uploads failed",
+      tone: "text-loss",
+      detail: "Viktor vs Azir · Gave up after 6 tries",
+    });
+    expect(both?.title).toContain("gave up after 6 failed attempts");
+    // Every row too large: the first queued is named.
+    expect(line([big, row(2, "over_quota", { sourceBytes: 3 * GB })])?.detail).toBe(
+      "Ahri vs Sylas · Too large for your plan",
+    );
   });
 
   it("leaves 'used of quota' out of storage full when the server was not reached", () => {

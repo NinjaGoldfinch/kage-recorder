@@ -767,4 +767,69 @@ describe("hiding the controls", () => {
     vi.advanceTimersByTime(2100);
     expect(player.controlsShown).toBe(false);
   });
+
+  describe("with a video error", () => {
+    const row = { path: "C:/vods/2.mp4", audio_tracks_json: null };
+
+    function fail() {
+      setProp(video, "error", { code: 4, message: "bad" });
+      player.onVideoError();
+    }
+
+    it("hides them at once while paused, and keeps them hidden", () => {
+      fail();
+      expect(player.controlsShown).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(player.controlsShown).toBe(false);
+    });
+
+    it("closes the menu and hides them with the help open or the pointer on them", () => {
+      play();
+      player.menuOpen = true;
+      player.onControlsPointer(true);
+      player.toggleHelp();
+      fail();
+      expect(player.menuOpen).toBe(false);
+      expect(player.controlsShown).toBe(false);
+      player.closeHelp();
+      player.toggleHelp();
+      expect(player.controlsShown).toBe(false);
+    });
+
+    it("does not bring them back for a hotkey or a moved pointer", () => {
+      fail();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      player.onPointerMove(moved(7));
+      expect(player.controlsShown).toBe(false);
+    });
+
+    it("does not bring them back when a held scrub is let go", () => {
+      const bar = track();
+      player.startScrub(bar, pointer(150));
+      fail();
+      player.endScrub(pointer(150));
+      expect(player.controlsShown).toBe(false);
+    });
+
+    it("brings them back when another recording is loaded", () => {
+      fail();
+      player.load(row as never);
+      expect(player.controlsShown).toBe(true);
+    });
+
+    it("brings them back when the player is reset", () => {
+      fail();
+      player.reset();
+      expect(player.controlsShown).toBe(true);
+    });
+
+    it("forgets the pointer was on them, so the next video hides them again", () => {
+      player.onControlsPointer(true);
+      fail();
+      player.load(row as never);
+      play();
+      vi.advanceTimersByTime(2100);
+      expect(player.controlsShown).toBe(false);
+    });
+  });
 });

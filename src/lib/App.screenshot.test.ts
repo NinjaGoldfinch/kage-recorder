@@ -34,7 +34,10 @@ import "./styles/main.css";
  * missing file": `db::reconcile` removes a row whose file is gone and no row
  * field marks one. The window shows an unreachable file only as the review
  * page's `.video-error` panel, and the browser has no recording to play, so
- * that panel is in both `review-*` images. "The setup state": there is no setup
+ * that panel is in every image of an open review whose file the page loads, and
+ * `review-video-error` draws it with a path like a real one. The panel takes the
+ * player's controls away, so `review-controls` opens the recording still being
+ * finished, which loads no file, to draw them. "The setup state": there is no setup
  * view. Its nearest state is a first launch, which `library-empty` captures.
  *
  * **The review's duration is set here.** No file plays, so the store's duration

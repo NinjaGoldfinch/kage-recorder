@@ -133,7 +133,10 @@ export function uploadLine(input: LineInput): UploadLine | null {
     e.state === "over_quota" && plan !== null && e.sourceBytes > plan.max_vod_bytes;
   const failed = rows.filter((e) => e.state === "failed" || tooLarge(e));
   if (failed.length > 0) {
-    const first = failed[0];
+    // One that gave up is named before one that is only too large, so the
+    // reason shown is the one the colour is for. The first of each in queue
+    // order.
+    const first = failed.find((e) => e.state === "failed") ?? failed[0];
     const why = failureWords(first, plan);
     return {
       ...base,

@@ -3,6 +3,14 @@
   The two folder actions, rescan and refresh, are in the library's heading
   line, so this row fits one line on a wide window.
 
+  Where the toolbar itself is narrower than 66rem, "Pinned only" becomes an
+  icon (its words stay for a screen reader, and as the tooltip) and the selects
+  and result buttons lose some padding. With ranked, draft and ARAM games the
+  full row needs about 1029px, more than the smallest window has. The width is
+  the toolbar's own, so a scrollbar is counted. The search box is never under
+  11.5rem, which its placeholder needs beside the room Chromium keeps for the
+  clear button. A longer queue name can still wrap the row.
+
   The result filter is DESIGN.md's segmented control, with one departure: its
   items are buttons with `aria-pressed`, not links with `aria-current`, because
   the window has no URLs. "Pinned only" is a toggle button on the same
@@ -32,8 +40,8 @@ const RESULTS = [
 ] as const;
 </script>
 
-<div class="toolbar mb-4 flex flex-wrap items-center gap-2">
-  <div class="search-field relative min-w-44 flex-1">
+<div class="toolbar @container mb-4 flex flex-wrap items-center gap-2">
+  <div class="search-field relative min-w-46 flex-1">
     <Search
       size={16}
       strokeWidth={1.5}
@@ -52,7 +60,7 @@ const RESULTS = [
   {#each library.facets as facet (facet.id)}
     <span class="relative inline-flex">
       <select
-        class="h-8 appearance-none control pr-8 pl-3 [font-family:inherit] text-sm disabled:cursor-not-allowed disabled:opacity-50"
+        class="h-8 appearance-none control pr-8 pl-3 [font-family:inherit] text-sm @max-[66rem]:pr-7 @max-[66rem]:pl-2 disabled:cursor-not-allowed disabled:opacity-50"
         aria-label={facet.ariaLabel}
         disabled={facet.disabled}
         bind:value={controls[facet.id]}
@@ -82,7 +90,7 @@ const RESULTS = [
       <button
         type="button"
         aria-pressed={pressed}
-        class="btn h-7 px-3 font-normal {pressed ? 'btn-secondary' : 'btn-ghost'}"
+        class="btn h-7 px-3 font-normal @max-[66rem]:px-2 {pressed ? 'btn-secondary' : 'btn-ghost'}"
         onclick={() => (controls.outcome = result.value)}
       >
         {result.label}
@@ -93,16 +101,17 @@ const RESULTS = [
   <button
     type="button"
     aria-pressed={controls.pinnedOnly}
-    class="btn h-8 px-3 {controls.pinnedOnly ? 'btn-secondary' : 'btn-ghost'}"
+    title="Pinned only"
+    class="pinned-only btn relative h-8 px-3 @max-[66rem]:w-8 @max-[66rem]:px-0 {controls.pinnedOnly ? 'btn-secondary' : 'btn-ghost'}"
     onclick={() => (controls.pinnedOnly = !controls.pinnedOnly)}
   >
     <Pin size={16} strokeWidth={1.5} aria-hidden="true" />
-    Pinned only
+    <span class="@max-[66rem]:sr-only">Pinned only</span>
   </button>
 
   <span class="relative inline-flex">
     <select
-      class="h-8 appearance-none control pr-8 pl-3 [font-family:inherit] text-sm"
+      class="h-8 appearance-none control pr-8 pl-3 [font-family:inherit] text-sm @max-[66rem]:pr-7 @max-[66rem]:pl-2"
       aria-label="Sort order"
       bind:value={controls.sort}
     >

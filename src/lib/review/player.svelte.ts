@@ -28,7 +28,7 @@ import { PlayerAudio } from "./audio.svelte";
 import { gameClockAt } from "./clock";
 import { NoteComposer } from "./composer.svelte";
 import { listenForHotkeys, SEEK_STEP_S } from "./hotkeys";
-import { controlsShow, HIDE_AFTER_MS } from "./idle";
+import { type ControlsUse, controlsShow, HIDE_AFTER_MS } from "./idle";
 import { parseAudioLayout, playerRatio, videoErrorReport } from "./playback";
 import { railOpenSaved, saveRailOpen } from "./rail";
 
@@ -128,27 +128,31 @@ export class Player {
 
   // --- Hiding the controls ------------------------------------------------
 
-  /** Something happened that shows the controls, for `HIDE_AFTER_MS` more. */
+  /** Something happened that shows the controls, for `HIDE_AFTER_MS` more,
+   *  unless a video error rules them out. */
   active = () => {
     this.lastActivity = performance.now();
-    this.controlsShown = true;
     clearTimeout(this.hideTimer);
-    this.hideTimer = setTimeout(this.checkIdle, HIDE_AFTER_MS);
+    this.controlsShown = controlsShow(this.controlsUse(), 0);
+    if (this.controlsShown) this.hideTimer = setTimeout(this.checkIdle, HIDE_AFTER_MS);
   };
 
-  private checkIdle = () => {
-    // Focus is read here rather than kept from events: a focused control that
-    // stops being drawn loses focus without saying so.
-    const focused = this.controls?.contains(document.activeElement) ?? false;
-    const use = {
+  private controlsUse(): ControlsUse {
+    return {
       paused: this.paused,
       scrubbing: this.scrubbing !== null,
       menuOpen: this.menuOpen,
       helpOpen: this.helpOpen,
       pointerOver: this.pointerOverControls,
-      focusInside: focused,
+      // Focus is read here rather than kept from events: a focused control
+      // that stops being drawn loses focus without saying so.
+      focusInside: this.controls?.contains(document.activeElement) ?? false,
+      failed: this.videoError !== null,
     };
-    this.controlsShown = controlsShow(use, performance.now() - this.lastActivity);
+  }
+
+  private checkIdle = () => {
+    this.controlsShown = controlsShow(this.controlsUse(), performance.now() - this.lastActivity);
     // Something is holding them up. A pause needs no clock, because playing
     // again is activity; the rest is looked at again.
     if (this.controlsShown && !this.paused) {
@@ -344,6 +348,11 @@ export class Player {
       video.currentSrc || video.src,
       review.recording?.path ?? null,
     );
+    // The controls leave the page, so no `pointerleave` will come from them,
+    // and an open menu would be back with the next recording's.
+    this.menuOpen = false;
+    this.pointerOverControls = false;
+    this.active();
   };
 
   /**
@@ -371,6 +380,7 @@ export class Player {
     if (!video) return;
     this.startApplied = false;
     this.videoError = null;
+    this.active();
     this.audio.reset(video, parseAudioLayout(row.audio_tracks_json));
     video.src = assetUrl(row.path);
     video.playbackRate = this.rate;
@@ -386,6 +396,9 @@ export class Player {
     this.composer.cancel();
     this.audio.reset(this.video);
     this.videoError = null;
+    // Assigned, not asked for: this runs from a view change, which must not
+    // come to depend on what the player is doing.
+    this.controlsShown = true;
     this.playhead = 0;
     this.startApplied = false;
     if (this.video) {

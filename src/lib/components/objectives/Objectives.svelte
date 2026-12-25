@@ -9,8 +9,6 @@
 -->
 
 <script lang="ts">
-import ArrowLeft from "@lucide/svelte/icons/arrow-left";
-import { showView } from "../../../router";
 import type { ObjectiveCategory, ObjectiveStatus } from "../../contract/types";
 import { whenDaemonReachable } from "../../stores/daemon.svelte";
 import {
@@ -59,16 +57,10 @@ async function submit(event: SubmitEvent) {
 }
 </script>
 
-<div class="mb-4 flex items-center gap-4">
-  <button type="button" class="btn btn-secondary" onclick={() => showView("library")}>
-    <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-    Back
-  </button>
-  <h2 class="m-0 text-2xl font-medium">Objectives</h2>
-</div>
+<h2 class="m-0 mb-6 text-32 font-medium">Objectives</h2>
 
 <section class="card mb-6 px-6 py-4">
-  <h3 class="m-0 mb-3 text-xs tracking-wider text-muted uppercase">New objective</h3>
+  <h3 class="m-0 mb-3 text-base font-medium">New objective</h3>
   <form class="objective-add mt-3 flex items-start gap-3" onsubmit={submit}>
     <input
       type="text"
@@ -133,7 +125,7 @@ async function submit(event: SubmitEvent) {
 </section>
 
 <section class="card mb-6 px-6 py-4">
-  <h3 class="m-0 mb-3 text-xs tracking-wider text-muted uppercase">Import from the spreadsheet</h3>
+  <h3 class="m-0 mb-3 text-base font-medium">Import from the spreadsheet</h3>
   <p class="m-0 mb-3 text-13 text-muted">
     A CSV export with the columns date, time, block, game no, playing, matchup, game, lane,
     mental, clear time, smites, deaths, learning objectives, key takeaways and block takeaways.

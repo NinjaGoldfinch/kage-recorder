@@ -511,7 +511,17 @@ column that already exists.
 | Role | `role` | the rows in the library |
 | Result | `win` | fixed: all / wins / losses, as a segmented control of buttons with `aria-pressed` |
 | Patch | `patchLabel(row.patch)` | the rows in the library |
-| Pinned only | `pinned` | a toggle button with a pin icon |
+| Pinned only | `pinned` | a toggle button with a pin icon; an icon alone when the toolbar is narrow |
+
+**The bar is one row at the smallest window.** With ranked, draft and ARAM games
+the full row needs about 1029px. Where the toolbar itself is under 66rem (a
+container query, so a scrollbar is counted), "Pinned only" gives way: it becomes
+a 32px icon, its words kept for a screen reader and as its tooltip, and the four
+selects and the result buttons lose some padding. The search box is never under
+11.5rem at any width: Chromium keeps 14px for the clear button even when the
+box is empty, and a narrower box cuts the placeholder. A longer queue name can
+still wrap the row. `Toolbar.layout.test.ts` measures every width from 960px
+(less a scrollbar) to 1150px.
 
 **The three derived lists come from the data, not from a vocabulary.** Patch
 is open-ended and could not be enumerated ahead of time at all. Queue ids are
@@ -812,7 +822,8 @@ Details that are load-bearing rather than tidy:
   silently whenever anything above the player did.
 - **The key hint never wraps.** A second line would be a line the estimate does
   not know about. It is `text-xs` at every size, one line, and cut with an
-  ellipsis when the page is narrower than its text.
+  ellipsis when the page is narrower than its text. Its two arrows are lucide
+  icons, as in the key help, because the bundled fonts have none.
 - **The fitted layout's rules are in `review/layout.css`,** which `Review.svelte`
   imports, so the app, the screenshot suite and the layout harness all get it.
   It is plain CSS in `rem` (the `@property`, `:has()` and container query rules
@@ -1556,8 +1567,9 @@ A row's wait is read before its state, with the Uploads view's words
    window cannot tell "never linked" from "unlinked", so rows are what tell them apart.
 2. Not linked: "This PC is not linked", "N uploads wait", **Link in Settings**.
 3. Failed: "N uploads failed" (`loss`; `warn` when every one is a recording too
-   large for the plan, as its badge is), the first one's name and short reason,
-   **Open Uploads**.
+   large for the plan, as its badge is), the name and short reason of the first
+   that gave up, or of the first too large when none did ("first" in queue
+   order), **Open Uploads**.
 4. Storage full: "Cloud storage full" (`warn`), "N uploads wait for space · 4.9
    GB of 5.0 GB used" (the figures only when the plan and usage are known),
    **Manage**.
@@ -1769,8 +1781,8 @@ with a PNG in `screenshots/`. It runs under `vitest.screenshots.config.ts`, so
 `just test-screenshots`, part of `just check` on Linux, compares them with
 `--update=none`, so a missing image fails instead of being written.
 
-**What is captured**, each at 960×640 and 1920×1080 (110 images, 55 states): the library
-empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers, with notes, with the scoreboard and with the key help open, each settings
+**What is captured**, each at 960×640 and 1920×1080 (114 images, 57 states): the library
+empty and with rows, a row with no upload under the pointer (the Upload button), the uploads view with every kind of row, paused, and empty on a PC that is not linked, the review page with markers, with notes, with the scoreboard, with the key help open, with the player's controls (the recording still being finished, given a length) and with the video error under a path like a real one, each settings
 section (the About one with the update notice; Cloud linked, linked with no plan, unlimited (the owner plan), with the Automatic upload card, the Audio card and the Network card in view, not linked, and with a code waiting, waiting while the server cannot be reached, expired, refused for too many devices and offline at the start; each image shows one section,
 chosen through the list as a person would), the objectives, the client card
 closed, in champion select and recording (each with the Kage account linked and named), linked without a name and not linked, the status bar's upload line in each of its states (`status-bar-*`: done, uploading, paused for a game, retrying, failed, storage full, not linked, paused by the user, paused on a metered connection and hidden) and with its popover open,, the Close button's list open (`settings-close-button-open`), and an info and an error toast. Every other image shows the bar too, on its own view. The
@@ -1782,7 +1794,9 @@ size. There is one theme, so each state is recorded once.
 **Two states the task names do not exist as such.** "A library row with a missing
 file": `db::reconcile` removes a row whose file is gone and no row field marks
 one, so the window shows an unreachable file only as the review page's "couldn't
-be played" panel, which is in every image of an open review. "The setup state": the window
+be played" panel, which is in every image of an open review whose file the page
+loads. That panel takes the player's controls away, so `review-controls` is the
+image with the bar and its event dots. "The setup state": the window
 has no setup view. The empty library with League closed is the first launch.
 
 **Linux, x86_64 only.** Fonts and rasterisation differ between systems, so the
@@ -1802,7 +1816,8 @@ except through the DOM, and only `library-row-upload-hover` moves it, then moves
 placeholder tiles: the mock has no `resolve_icons`, so the suite answers it with
 a flat colour per key. The review's duration is set by the suite
 (`setDuration`, with the row's own length), because no file plays and the timeline would draw
-nothing. `.video-error code`, which holds the test server's port, is masked.
+nothing. `.video-error code`, which holds the test server's port, is masked,
+except in `review-video-error`, whose address has none.
 
 **The tolerance** is pixelmatch's: `threshold: 0.1` per pixel, anti-aliased
 pixels ignored, and no mismatched pixel allowed. If a run differs from the
@@ -1952,8 +1967,9 @@ the Tag (the review's "auto"). **New, and not in `DESIGN.md`:**
   A lit Neutral and every lit Mental answer is the current item, so `win` and
   `loss` only ever mean a result. `data-tone` stays as a hook.
 
-Objectives keeps its layout and its small upper-case label, which `DESIGN.md`
-forbids; it waits for a redesign.
+Objectives keeps its layout, which waits for a redesign. It has the page heading
+of Uploads and Settings, no Back button (it is a tab in the app bar), and section
+headings in sentence case.
 
 **The old sheet is gone.** Every field carries `control` (or is a checkbox, the
 hidden file input, the volume range or the Select wrapper), so the old global
@@ -2071,6 +2087,12 @@ and migration 23 deleted the `theme` row from `settings_kv`.
   or one click would hold them up for good. Hidden, they are transparent rather
   than gone, so Tab still reaches them and shows them again. Fullscreen follows
   the same rules.
+- **A video error takes the controls away**, whatever else would keep them up.
+  It is an input to `review/idle.ts`, and the page does not mount them, so Tab
+  does not reach them either; they are back when another recording is loaded.
+  The error panel then has the whole player, and scrolls from its first line
+  when the message and the technical line (the error code, the browser's words
+  and the address) are taller than it.
 - **`?` lists every key** (`KeyHelp.svelte`, from `hotkeys.ts`'s `KEY_HELP`). It is
   a modal `<dialog>` inside `.player-wrap`, so it opens in fullscreen too, and
   the player's keys do nothing while it is up. The one-line hint under the

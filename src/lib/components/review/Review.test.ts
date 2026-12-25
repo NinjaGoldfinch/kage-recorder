@@ -1319,3 +1319,57 @@ describe("the scoreboard tab", () => {
     expect(panel.querySelector(".board-name")?.textContent).toBe("<b>x</b>");
   });
 });
+
+describe("a video that will not play", () => {
+  /** What the element does for a file it cannot play. */
+  function fail(el: HTMLElement) {
+    Object.defineProperty(video(el), "error", {
+      value: { code: 4, message: "bad" },
+      configurable: true,
+    });
+    video(el).dispatchEvent(new Event("error"));
+    svelte.flushSync();
+  }
+
+  it("takes the controls out of the page, so Tab cannot reach them", async () => {
+    const el = render();
+    await open([marker(30)]);
+    await Promise.resolve();
+    svelte.flushSync();
+    const owned = [...el.querySelectorAll(".player-overlay :is(button, input, select)")];
+    expect(owned.length).toBeGreaterThan(0);
+
+    fail(el);
+
+    expect(el.querySelector(".video-error")).not.toBeNull();
+    expect(el.querySelector(".player-overlay")).toBeNull();
+    expect(owned.filter((control) => control.isConnected)).toEqual([]);
+    expect(el.querySelector(".player-wrap")?.classList.contains("cursor-none")).toBe(false);
+  });
+
+  it("brings the controls back with another recording", async () => {
+    const el = render();
+    await open();
+    await Promise.resolve();
+    fail(el);
+
+    await store.openRecording({ ...row, id: 2, path: "C:/vods/2.mp4" } as never);
+    svelte.flushSync();
+
+    expect(el.querySelector(".video-error")).toBeNull();
+    expect(el.querySelector(".player-overlay")).not.toBeNull();
+  });
+});
+
+describe("the key hint", () => {
+  it("draws its arrows as labelled icons", async () => {
+    const el = render();
+    await open();
+    const keys = el.querySelector(".review-keys") as HTMLElement;
+    expect([...keys.querySelectorAll("svg")].map((s) => s.getAttribute("aria-label"))).toEqual([
+      "Left arrow",
+      "Right arrow",
+    ]);
+    expect(keys.textContent).not.toMatch(/[\u2190-\u2193]/);
+  });
+});
