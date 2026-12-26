@@ -541,7 +541,7 @@ R0-01, R1-07. Checked by: Windows CI, then the owner's PC.
 - [x] The setting applies from the next recording, never to one in progress.
 - [x] Settings shows it, with the size for each level.
 - [x] The recording's diagnostics record the bitrate it was made with.
-- [ ] The pull request lists what the owner should record: one game at each
+- [x] The pull request lists what the owner should record: one game at each
       level, with the file sizes.
 
 ## R2-06 A frame from the test recording
@@ -678,7 +678,7 @@ Windows CI, the owner's PC.
 - [x] A microphone found again at the start is saved as the microphone.
 - [x] Settings shows a saved microphone that is not connected, and the log
       names the device that opened or failed.
-- [ ] The owner has tried the checks in the pull request on their PC.
+- [x] The owner has tried the checks in the pull request on their PC.
 
 ## R2-12 A microphone clock off by more than the slips can hold
 
@@ -706,7 +706,7 @@ Windows CI, the owner's PC.
       flagged packet, and the longest; the open line names the engine's mix
       format; `docs/capture.md` says what the corrector holds and what the
       figures mean.
-- [ ] The owner has tried the checks in the pull request on their PC.
+- [x] The owner has tried the checks in the pull request on their PC.
 
 ---
 
@@ -981,7 +981,7 @@ Read: `src-tauri/src/daemon/notify.rs`, `src-tauri/src/core/mod.rs`
 
 - [x] One notification when the first upload finishes, and none for later
       ones. The plan proposes what "first" counts from and where that is kept.
-- [ ] One "storage is full" notification when an upload is refused for quota,
+- [x] One "storage is full" notification when an upload is refused for quota,
       and not again until an upload has finished since.
 - [x] When to raise each is decided by a pure function with tests, and each
       follows the notification settings.
@@ -1522,7 +1522,7 @@ CI (`session.rs`, `capture.rs`, `convert.rs`), the owner's PC.
       that the delivered rate is a floor on the game's own rate, how to tell
       "the game sent fewer" from "the recorder dropped them" in the log, and
       how the pool grows and where it stops.
-- [ ] The owner has tried the checks in the pull request on their PC.
+- [x] The owner has tried the checks in the pull request on their PC.
 
 ## R4-09 The review page shares the web app's parts
 

@@ -148,7 +148,7 @@ use super::audio::{self, Selection, StopOnDrop, UploadCopy};
 use super::auto;
 use super::pace::Pace;
 use super::plan::{self, Action, Answer, WaitReason};
-use super::report::Report;
+use super::report::{Notice, Report};
 use super::review::{self, Sent};
 use super::skin;
 use super::sync::{self, Fetched};
@@ -1548,10 +1548,17 @@ impl Queue {
             .done_keys
             .remove(&id)
             .filter(|k| self.account.linked_key().as_ref() == Some(k));
-        if let Err(e) = self.db.upload_mark_done(id, (self.now)(), key.as_ref()) {
-            warn!("cloud", "upload {id}: could not write done: {e}");
-        }
+        let marked = match self.db.upload_mark_done(id, (self.now)(), key.as_ref()) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("cloud", "upload {id}: could not write done: {e}");
+                false
+            }
+        };
         self.row_written(id);
+        if marked {
+            self.report.notice(Notice::UploadFinished);
+        }
         self.drop_copy(id);
         if let Some(visibility) = self.visibility_pending.remove(&id) {
             self.write_visibility(id, visibility);
@@ -2173,10 +2180,15 @@ impl Queue {
                 self.copy_needed.insert(id, bytes);
             }
             Outcome::ClientTooOld => self.client_too_old = true,
+            Outcome::OverQuota { storage_full } => {
+                if storage_full {
+                    self.report.notice(Notice::StorageFull);
+                }
+            }
             // Transfer wrote what these need: the attempt and the wait, or the
             // refusal. An unlinked account marked itself, and the next pass
             // reads the link.
-            Outcome::Retry | Outcome::Failed(_) | Outcome::OverQuota | Outcome::Unlinked => {}
+            Outcome::Retry | Outcome::Failed(_) | Outcome::Unlinked => {}
         }
         self.pass();
     }

@@ -863,34 +863,51 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
                     .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
             }),
             crate::cloud::queue::Timing::default(),
-            Arc::new(crate::cloud::report::Report::new({
-                let events = events.clone();
-                // A `Weak`, not an `Arc`: `Ctx` holds the queue's `Handle` and
-                // the queue task holds this `Report`, so an `Arc` here would
-                // be a cycle and the task would never end.
-                //
-                // This relies on every `done` row passing through
-                // `Queue::mark_done` and then `row_written`, which publishes
-                // this event. A repeated `Done` is expected (the wait clears
-                // on the next pass) and harmless: the key is set by then.
-                let weak = Arc::downgrade(&ctx);
-                Arc::new(move |event| {
-                    let done = match &event {
-                        Event::UploadStateChanged {
-                            recording_id,
-                            state: Some(db::UploadState::Done),
-                            ..
-                        } => Some(*recording_id),
-                        _ => None,
-                    };
-                    events.publish(event);
-                    if let Some(id) = done
-                        && let Some(ctx) = weak.upgrade()
-                    {
-                        notify::on_upload_done(&ctx, id);
-                    }
+            Arc::new(
+                crate::cloud::report::Report::new({
+                    let events = events.clone();
+                    // A `Weak`, not an `Arc`: `Ctx` holds the queue's `Handle` and
+                    // the queue task holds this `Report`, so an `Arc` here would
+                    // be a cycle and the task would never end.
+                    //
+                    // This relies on every `done` row passing through
+                    // `Queue::mark_done` and then `row_written`, which publishes
+                    // this event. A repeated `Done` is expected (the wait clears
+                    // on the next pass) and harmless: the key is set by then.
+                    let weak = Arc::downgrade(&ctx);
+                    Arc::new(move |event| {
+                        let done = match &event {
+                            Event::UploadStateChanged {
+                                recording_id,
+                                state: Some(db::UploadState::Done),
+                                ..
+                            } => Some(*recording_id),
+                            _ => None,
+                        };
+                        events.publish(event);
+                        if let Some(id) = done
+                            && let Some(ctx) = weak.upgrade()
+                        {
+                            notify::on_upload_done(&ctx, id);
+                        }
+                    })
                 })
-            })),
+                .on_notice({
+                    let weak = Arc::downgrade(&ctx);
+                    Arc::new(move |notice| {
+                        if let Some(ctx) = weak.upgrade() {
+                            match notice {
+                                crate::cloud::report::Notice::UploadFinished => {
+                                    notify::on_upload_finished(&ctx);
+                                }
+                                crate::cloud::report::Notice::StorageFull => {
+                                    notify::on_storage_full(&ctx);
+                                }
+                            }
+                        }
+                    })
+                }),
+            ),
             Arc::new(crate::cloud::metered::connection_is_metered),
             Arc::new(crate::cloud::audio::FfmpegCopy {
                 ffmpeg: paths.ffmpeg.clone(),

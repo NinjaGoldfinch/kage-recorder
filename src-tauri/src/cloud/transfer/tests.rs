@@ -1003,8 +1003,9 @@ async fn an_upload_that_already_finished_is_finished() {
 async fn create_refusals_each_have_their_consequence() {
     within(async {
         let cases: Vec<(u16, &str, &str)> = vec![
-            (409, "QUOTA_EXCEEDED", "over"),
-            (413, "VOD_TOO_LARGE", "over"),
+            (409, "QUOTA_EXCEEDED", "over_full"),
+            (409, "OTHER_CONFLICT", "over_other"),
+            (413, "VOD_TOO_LARGE", "over_other"),
             (403, "ACCOUNT_READ_ONLY", "read_only"),
             (426, "CLIENT_TOO_OLD", "old"),
             (403, "FORBIDDEN", "retry"),
@@ -1018,8 +1019,22 @@ async fn create_refusals_each_have_their_consequence() {
             let outcome = env.prepare().await;
             let row = env.row();
             match what {
-                "over" => {
-                    assert_eq!(outcome, Outcome::OverQuota, "{status}");
+                "over_full" => {
+                    assert_eq!(
+                        outcome,
+                        Outcome::OverQuota { storage_full: true },
+                        "{status} {code}"
+                    );
+                    assert_eq!(row.state, UploadState::OverQuota);
+                }
+                "over_other" => {
+                    assert_eq!(
+                        outcome,
+                        Outcome::OverQuota {
+                            storage_full: false
+                        },
+                        "{status} {code}"
+                    );
                     assert_eq!(row.state, UploadState::OverQuota);
                 }
                 "read_only" | "old" => {

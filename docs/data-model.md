@@ -735,6 +735,7 @@ agree**, because either can be the one reading a key the other never wrote.
 | `cloud.min_duration_s` | whole seconds | `300` | `db::get_cloud_policy`, as above. Written by the daemon only, through `cloud_set_policy`, which refuses a value over 3600. Unrecognised reads as `300` |
 | `cloud.include_custom` | `true` / `false` | `false` | `db::get_cloud_policy`, as above. Written by the daemon only, through `cloud_set_policy`. Unrecognised reads as `false` |
 | `cloud.firstUpload.seen` | `1`, absent | absent | `daemon::notify::on_upload_done`, through `core::notice_seen`: an empty or absent value reads as not yet shown. Written by the daemon only; the window never reads or writes it |
+| `cloud.storageFull.said` | `1`, empty, absent | absent | `daemon::notify::on_storage_full`, through `core::notice_seen`: an empty or absent value reads as not yet said. Written by the daemon only (`on_storage_full` writes `1`, `on_upload_finished` blanks it); the window never reads or writes it. "Reset one-time notices" does not blank it |
 | `capture_backend` | whatever an earlier release stored | none | nothing. Earlier releases chose between two capture backends with it; one is left, and a row still there is ignored |
 | `closeAction` | `close-window` / `hide` / `quit` | `close-window` | `core::CloseAction` |
 | `notifications` | `on` / `off` | `on` | `core::NotificationPrefs` |
