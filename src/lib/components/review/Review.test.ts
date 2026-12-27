@@ -1393,3 +1393,89 @@ describe("the key hint", () => {
     expect(keys.textContent).not.toMatch(/[\u2190-\u2193]/);
   });
 });
+
+describe("opening another recording", () => {
+  const secondRow = { ...row, id: 2, path: "C:/vods/2.mp4" };
+
+  async function openRow(target = row) {
+    call.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await store.openRecording(target as never);
+    store.setDuration(600);
+    await Promise.resolve();
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+  });
+
+  it.each([
+    ["another recording", secondRow],
+    ["the same recording", row],
+  ])("shows Play when opening %s after leaving while playing", async (_, nextRow) => {
+    const el = render();
+    await openRow(row);
+
+    el.querySelector<HTMLButtonElement>('.player-overlay [title="Play (Space)"]')?.click();
+    await Promise.resolve();
+    expect(el.querySelector('.player-overlay [title="Pause (Space)"]')).not.toBeNull();
+
+    el.querySelector<HTMLButtonElement>(".back-btn")?.click();
+    await Promise.resolve();
+
+    await openRow(nextRow);
+    expect(el.querySelector('.player-overlay [title="Play (Space)"]')).not.toBeNull();
+    expect(el.querySelector('.player-overlay [title="Pause (Space)"]')).toBeNull();
+    expect(video(el).paused).toBe(true);
+  });
+
+  it("keeps the controls shown when opening another recording after leaving while playing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const el = render();
+    await openRow(row);
+
+    el.querySelector<HTMLButtonElement>('.player-overlay [title="Play (Space)"]')?.click();
+    await Promise.resolve();
+    expect(el.querySelector(".player-overlay")?.getAttribute("data-shown")).toBe("true");
+
+    vi.advanceTimersByTime(2100);
+    await Promise.resolve();
+    expect(el.querySelector(".player-overlay")?.getAttribute("data-shown")).toBe("false");
+
+    el.querySelector<HTMLButtonElement>(".back-btn")?.click();
+    await Promise.resolve();
+
+    await openRow(secondRow);
+    vi.advanceTimersByTime(60_000);
+    await Promise.resolve();
+    expect(el.querySelector(".player-overlay")?.getAttribute("data-shown")).toBe("true");
+  });
+
+  it("does not resume the next recording after a hidden-window pause before leaving", async () => {
+    const el = render();
+    await openRow(row);
+
+    el.querySelector<HTMLButtonElement>('.player-overlay [title="Play (Space)"]')?.click();
+    await Promise.resolve();
+    expect(video(el).paused).toBe(false);
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(video(el).paused).toBe(true);
+
+    for (const cb of viewListeners) cb("settings");
+    await Promise.resolve();
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await openRow(secondRow);
+    expect(video(el).paused).toBe(true);
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(video(el).paused).toBe(true);
+  });
+});

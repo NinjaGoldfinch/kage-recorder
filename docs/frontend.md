@@ -1764,11 +1764,17 @@ the same moment `settings.ts` used to re-apply every control by hand.
 #### What `test-setup.ts` shims, and the one that is opt-in
 
 `ResizeObserver`, `<dialog>`'s `showModal` and `close`, and an
-inert `HTMLMediaElement`. Two of those are worth knowing about:
+inert `HTMLMediaElement`. All three are worth knowing about:
 
 **`showModal` is overridden unconditionally.** jsdom *defines* it and then
 throws from it, so a `typeof` guard installs nothing and the dialog silently
 never opens.
+
+**`HTMLMediaElement` does not play, and queues `pause`.** Nothing advances
+`currentTime`; `play()` flips `paused` and fires `play` at once; `pause()`
+flips `paused` at once and queues its `pause` event in a microtask; and
+`load()` or assigning `src` drops a queued `pause` and fires none. A test
+that depends on what the `pause` event does waits a microtask.
 
 **`ResizeObserver` never fires on its own, and `resizeTo` is how a test makes
 it.** Every element in jsdom is zero pixels wide, so an observer that invented
@@ -1845,7 +1851,8 @@ except through the DOM, and only `library-row-upload-hover` moves it, then moves
 placeholder tiles: the mock has no `resolve_icons`, so the suite answers it with
 a flat colour per key. The review's duration is set by the suite
 (`setDuration`, with the row's own length), because no file plays and the timeline would draw
-nothing. `.video-error code`, which holds the test server's port, is masked,
+nothing. The version in the title bar and in Settings is `0.1.0`, set by the
+suite's config whatever `package.json` says, so a release changes no image. `.video-error code`, which holds the test server's port, is masked,
 except in `review-video-error`, whose address has none.
 
 **The tolerance** is pixelmatch's: `threshold: 0.1` per pixel, anti-aliased
@@ -2157,7 +2164,8 @@ and migration 23 deleted the `theme` row from `settings_kv`.
   which is the largest thing the app can burn while it is out of the way.
   A `visibilitychange` listener pauses it and resumes only what it paused
   (`Player.listen`, `pausedByHide`), so a video the user had already paused
-  stays paused.
+  stays paused; leaving the review or loading another file forgets that pause
+  so the next recording does not start by itself.
   Pausing cascades through the existing `play`/`pause` handlers, so the rAF
   playhead loop stops with it, and `PlayerAudio.resume` hard-resyncs the stem on the
   way back, so it cannot return drifted.

@@ -1689,6 +1689,38 @@ run.
 - [x] `docs/frontend.md` says what `player-features.ts` is, that nothing reads
       it at run time, and that a new feature on the page changes its mark.
 
+## R4-13 A recording opens showing Pause while its video is paused
+
+Leaving the review while a recording is playing and opening any recording
+leaves the play button showing Pause at `0:00` while the video is paused, and
+hides the controls after the idle delay. `Player.reset()` calls `pause()` and
+then removes `src` and calls `load()` at once, which drops the queued `pause`
+event so `onPause` never runs, and `Player.load()` leaves `paused`,
+`pausedByHide`, the rAF loop and `playhead` as they were; confirmed in
+Chromium 159, not tried in WebView2. Also carries the screenshot config fix
+that pins `__APP_VERSION__` to `"0.1.0"` so a `package.json` bump no longer
+changes every image.
+
+Read: `src/lib/review/player.svelte.ts`, `src/test-setup.ts`, `docs/frontend.md`,
+`vitest.screenshots.config.ts`. After: R4-12. Checked by: the gate, then the
+owner's PC.
+
+- [x] `src/test-setup.ts` flips `paused` at once on `pause()` and queues the
+      `pause` event in a microtask, and drops any queued `pause` without firing
+      one on `load()` or `src` assignment; `src/test-setup.test.ts` pins that
+      contract.
+- [x] `Player.reset()` assigns `paused = true` and `pausedByHide = false`, and
+      `Player.load()` stops the loop and assigns `paused = true`,
+      `pausedByHide = false` and `playhead = 0` before calling `active()`.
+- [x] Unit tests in `player.svelte.test.ts` and page tests in `Review.test.ts`
+      cover the play button (for another recording and the same recording), the
+      controls staying shown, the stopped loop and playhead, and forgetting a
+      hidden-window pause.
+- [x] `docs/frontend.md` documents the media shim's queued `pause` and that
+      leaving or loading forgets `pausedByHide`.
+- [x] `vitest.screenshots.config.ts` fixes `__APP_VERSION__` to `"0.1.0"`,
+      `docs/frontend.md` notes it, and no image in `screenshots/` changed.
+
 ---
 
 # R5: what `kage-api` asks of the recorder
