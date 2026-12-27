@@ -795,7 +795,7 @@ proposed here, from the server's advice to clients.
 | `NOT_FOUND` | 404 | Any call | `failed`, no retry. During resume, the upload is gone: treat as `410` |
 | `VALIDATION` | 400 | Complete, message starting "parts:" | The store refused the part list. `GET` the upload, send what is missing, complete again |
 | `VALIDATION` | 400 | Anything else | `failed`, no retry. A recorder bug: log the message |
-| `QUOTA_EXCEEDED` | 409 | Create | `over_quota`. The figures in the error are not kept, because no column holds them; `GET /v1/me` has them |
+| `QUOTA_EXCEEDED` | 409 | Create | `over_quota`, and one "Cloud storage is full" notification until an upload finishes. The figures in the error are not kept, because no column holds them; `GET /v1/me` has them |
 | `VOD_TOO_LARGE` | 413 | Create | `over_quota`. The body carries no figures: the reason is the plan's `maxVodBytes` from `/v1/me`, or more than 10,000 parts |
 | `UPLOAD_EXPIRED` | 410 | Get, parts, complete | Clear the part list; a new `POST /v1/uploads` under the same `clientVodId`. If that also fails, `failed` |
 | `UPLOAD_MISMATCH` | 422 | Complete | Start again once, as for `410`; `failed` if it repeats |
@@ -1584,8 +1584,15 @@ usage bar, `warn` when full).
 
 - **Notifications, from the daemon:** the first upload finishing is raised, once
   per install and never again after a restart, a relink or a deleted cloud
-  copy. "This PC was unlinked" is raised. "Storage is full" is specified but
-  not built yet. Not one per upload.
+  copy. "This PC was unlinked" is raised. "Cloud storage is full" is raised once
+  when creating an upload (`POST /v1/uploads`) is refused with `409
+  QUOTA_EXCEEDED`, and not again until an upload has finished since: the
+  `settings_kv` key `cloud.storageFull.said` holds `"1"` across restarts and is
+  blanked when an upload finishes. It follows the master switch and "Recording
+  problems" (`notifyRecordingFailed`); a refusal silenced by settings does not
+  set the key. A `413 VOD_TOO_LARGE` refusal also sets `over_quota` on the row,
+  because one file exceeds the plan's limit, and raises no notification. Not
+  one per upload.
 - **Copy link.** A done row with a `vodId` offers "Copy link", in the library
   row's menu (after Upload, before Pin) and on each "Finished" row (before
   "Delete cloud copy"), whatever its visibility: the owner can always open it,

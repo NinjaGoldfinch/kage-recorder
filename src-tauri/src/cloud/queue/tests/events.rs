@@ -487,3 +487,98 @@ async fn another_rows_write_does_not_restart_the_meter_from_zero() {
     })
     .await;
 }
+
+// ------------------------------------------------------------------ notices
+
+#[tokio::test]
+async fn a_quota_refusal_sends_storage_full_and_a_retry_that_finishes_sends_upload_finished() {
+    within(async {
+        let env = Env::new(2000, 1000).await;
+        env.tweak(|k| k.create = Some((409, envelope("QUOTA_EXCEEDED"))));
+        env.enqueue().await;
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::OverQuota).await;
+        env.barrier().await;
+        assert_eq!(env.notices(), vec![Notice::StorageFull]);
+
+        env.tweak(|k| k.create = None);
+        assert!(env.handle.retry(env.id).await.unwrap());
+        env.until_state(env.id, UploadState::Done).await;
+        env.barrier().await;
+        assert_eq!(
+            env.notices(),
+            vec![Notice::StorageFull, Notice::UploadFinished]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_quota_refusals_in_a_row_both_send_storage_full() {
+    within(async {
+        let env = Env::new(2000, 1000).await;
+        let second = env.recording(2000);
+        env.tweak(|k| k.create = Some((409, envelope("QUOTA_EXCEEDED"))));
+        env.enqueue().await;
+        env.handle.enqueue(second).await.unwrap();
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::OverQuota).await;
+        env.until_state(second, UploadState::OverQuota).await;
+        env.barrier().await;
+        assert_eq!(
+            env.notices(),
+            vec![Notice::StorageFull, Notice::StorageFull]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_413_refusal_sends_no_notice() {
+    within(async {
+        let env = Env::new(2000, 1000).await;
+        env.tweak(|k| k.create = Some((413, envelope("VOD_TOO_LARGE"))));
+        env.enqueue().await;
+        env.phase(Lobby);
+        env.until_state(env.id, UploadState::OverQuota).await;
+        env.barrier().await;
+        assert!(env.notices().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_visibility_change_on_a_done_row_publishes_done_but_sends_no_upload_finished() {
+    within(async {
+        let env = Env::new(2000, 1000).await;
+        env.uploaded().await;
+        let client = env.row(env.id).client_vod_id;
+        let before_events = env.states(env.id).len();
+        assert_eq!(env.notices(), vec![Notice::UploadFinished]);
+
+        env.tweak(|k| {
+            k.me = Some(me(1000, 10, 0));
+            k.listing = Some(Pages(vec![(
+                vec![crate::cloud::transfer::fake::vod_visible(
+                    "VOD1", &client, "ready", true, "public",
+                )],
+                None,
+            )]));
+        });
+        env.clock.fetch_add(10_000, Ordering::SeqCst);
+        env.handle.sync_soon();
+        until(|| {
+            env.db
+                .upload_row(env.id)
+                .unwrap()
+                .and_then(|r| r.visibility)
+                == Some(crate::db::VodVisibility::Public)
+        })
+        .await;
+        env.barrier().await;
+        assert!(env.states(env.id).len() > before_events);
+        assert_eq!(env.states(env.id).last(), Some(&Some(UploadState::Done)));
+        assert_eq!(env.notices(), vec![Notice::UploadFinished]);
+    })
+    .await;
+}

@@ -827,12 +827,14 @@ async fn a_row_with_no_account_is_kept_through_another_accounts_sync_and_claimed
         assert_eq!(env.state(env.id), UploadState::Done, "never removed");
         assert_eq!(env.row_account(), None);
 
+        let notices_before = env.notices().len();
         env.serve_as(
             "a",
             vec![vod_visible("VOD1", &client, "ready", true, "private")],
         );
         env.sync_again().await;
         assert_eq!(env.row_account(), Some(account_of(&env, "a")));
+        assert_eq!(env.notices().len(), notices_before);
     })
     .await;
 }
@@ -899,6 +901,7 @@ async fn a_ready_vod_of_a_recording_with_no_row_is_adopted_by_its_id() {
             .unwrap();
         assert!(env.db.upload_row(env.id).unwrap().is_none());
 
+        let notices_before = env.notices().len();
         env.serve_as(
             "u",
             vec![vod_visible("VODX", &client, "ready", false, "public")],
@@ -910,6 +913,7 @@ async fn a_ready_vod_of_a_recording_with_no_row_is_adopted_by_its_id() {
         assert_eq!(row.client_vod_id, client);
         assert_eq!(row.account, Some(account_of(&env, "u")));
         assert_eq!(env.fake.calls("POST", "/v1/uploads").len(), 1, "no create");
+        assert_eq!(env.notices().len(), notices_before);
     })
     .await;
 }

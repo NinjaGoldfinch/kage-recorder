@@ -219,9 +219,23 @@ master switch and "Recording finished", which therefore also governs this one.
 It is set quietly, with nothing shown, when notifications are off at the first
 upload, or when an earlier build had already finished an upload.
 
-"Reset one-time notices" **blanks** the key rather than deleting it: `set_ui_pref`
+A seventh, **storage full**, is raised when creating an upload is refused with
+`409 QUOTA_EXCEEDED`: "Cloud storage is full" ("There is not enough room left
+to upload a recording. Kage tries again when there is room."). It is raised once
+until an upload finishes since, kept per install in the `settings_kv` key
+`cloud.storageFull.said` across restarts and blanked when an upload finishes
+(not by adoption, claim or a repeated `done` event). A `413 VOD_TOO_LARGE`
+refusal means one file exceeds the plan's limit and raises nothing. It follows
+the master switch and "Recording problems" (`notifyRecordingFailed`), which
+therefore also governs this one (its hint in Settings does not mention cloud
+storage yet). A refusal silenced by the settings does not set the key, so the
+next refusal after the setting is turned on is still announced.
+
+"Reset one-time notices" **blanks** the close-to-tray key
+(`notice.closeToTray.seen`) rather than deleting it: `set_ui_pref`
 only writes, and adding a delete command would mean editing the dispatch table
-and the dev registry for one button. So an empty value counts as unseen. There
+and the dev registry for one button. So an empty value counts as unseen. It
+does not blank `cloud.firstUpload.seen` or `cloud.storageFull.said`. There
 is a test pinning that, because getting it backwards makes the reset button do
 nothing.
 
@@ -229,7 +243,8 @@ The notice is marked seen *before* it is shown, not after; otherwise a broken
 notification backend would retry on every close forever.
 
 **Where this actually works.** The daemon raises the recording notifications
-(started, saved or problem, failed) and the cloud ones (unlinked, first upload) itself, through `notify-rust`
+(started, saved or problem, failed) and the cloud ones (unlinked, first upload,
+storage full) itself, through `notify-rust`
 (`src-tauri/src/daemon/notify.rs`): `tauri-plugin-notification` needs an
 `AppHandle`, and the daemon builds no Tauri app. On Windows,
 `daemon::notify::app_id` sets the toast's AppUserModelID to

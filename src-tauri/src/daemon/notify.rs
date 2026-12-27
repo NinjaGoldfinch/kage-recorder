@@ -5,8 +5,9 @@
 //! window to look at. The notifier is built on `notify-rust` directly, because
 //! `tauri-plugin-notification` needs an `AppHandle` and the daemon has none.
 //!
-//! `on_supervisor_event` says what happened to a game, and `on_upload_done`
-//! raises the one-time notification for the first finished upload.
+//! `on_supervisor_event` says what happened to a game, `on_upload_done` raises
+//! the one-time notification for the first finished upload, and
+//! `on_storage_full` / `on_upload_finished` manage the storage-full notice.
 //!
 //! ## Everything here is best-effort and must stay that way
 //!
@@ -29,11 +30,12 @@
 //!
 //! ## Tests
 //!
-//! The decision half of the notifications is `core::notification_prefs`, and
-//! the first-upload decision is `core::first_upload_notice`, both pure and
-//! tested in `core::dispatch`, where the test for `on_upload_done`'s quiet path
-//! also lives. What is left here is a call into the OS, which has nothing to
-//! assert about that would not be asserting that `notify-rust` works.
+//! The decision halves are `core::notification_prefs`,
+//! `core::first_upload_notice` and `core::storage_full_notice`, all pure and
+//! tested in `core::dispatch`, where the tests for `on_upload_done`,
+//! `take_storage_full`, `on_storage_full` and `on_upload_finished` also live.
+//! What is left here is a call into the OS, which has nothing to assert about
+//! that would not be asserting that `notify-rust` works.
 
 use crate::core::{self, Ctx, NotifyKind};
 use crate::state_machine::SupervisorEvent;
@@ -105,6 +107,49 @@ pub fn on_upload_done(ctx: &Ctx, recording_id: i64) {
             "First upload finished",
             "Your first recording is in the cloud. Later ones upload without a notification.",
         );
+    }
+}
+
+/// Decides and records whether to show the "cloud storage is full" notice.
+///
+/// Separated from [`on_storage_full`] so tests can verify the read-decide-write
+/// cycle without showing a desktop toast. A refusal silenced by settings does
+/// not write the key, so turning the setting on announces the next refusal.
+pub fn take_storage_full(ctx: &Ctx) -> bool {
+    let said = core::notice_seen(ctx, core::STORAGE_FULL_KEY);
+    if !core::storage_full_notice(said, core::notification_prefs(ctx)) {
+        return false;
+    }
+    // Written before showing, so a database that cannot be written never
+    // raises this on every attempt.
+    if let Err(e) = ctx.db.set_ui_pref(core::STORAGE_FULL_KEY, "1") {
+        warn!("notify", "could not record storage-full notice: {e}");
+        return false;
+    }
+    true
+}
+
+/// Raises the "cloud storage is full" notification once until an upload
+/// finishes.
+pub fn on_storage_full(ctx: &Ctx) {
+    if take_storage_full(ctx) {
+        notify(
+            ctx,
+            NotifyKind::CloudStorageFull,
+            "Cloud storage is full",
+            "There is not enough room left to upload a recording. Kage tries again when there is room.",
+        );
+    }
+}
+
+/// Clears the storage-full marker when an upload finishes so a later quota
+/// refusal is announced again.
+pub fn on_upload_finished(ctx: &Ctx) {
+    if !core::notice_seen(ctx, core::STORAGE_FULL_KEY) {
+        return;
+    }
+    if let Err(e) = ctx.db.set_ui_pref(core::STORAGE_FULL_KEY, "") {
+        warn!("notify", "could not clear storage-full notice: {e}");
     }
 }
 

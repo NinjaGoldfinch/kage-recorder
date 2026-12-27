@@ -236,6 +236,8 @@ struct Env {
     describe: Arc<dyn Describe>,
     /// Every event the queue and transfer published, in order.
     events: Arc<Mutex<Vec<Event>>>,
+    /// Every daemon-internal notice the queue sent, in order.
+    notices: Arc<Mutex<Vec<Notice>>>,
     report: Arc<Report>,
 }
 
@@ -319,12 +321,17 @@ impl Env {
         let account = Arc::new(account);
 
         let events: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let notices: Arc<Mutex<Vec<Notice>>> = Arc::default();
         let sink = Arc::clone(&events);
-        let report = Arc::new(Report::new(Arc::new(move |event| {
-            sink.lock().unwrap().push(event)
-        })));
+        let notice_sink = Arc::clone(&notices);
+        let report = Arc::new(
+            Report::new(Arc::new(move |event| sink.lock().unwrap().push(event))).on_notice(
+                Arc::new(move |notice| notice_sink.lock().unwrap().push(notice)),
+            ),
+        );
         let mut env = Env {
             events,
+            notices,
             report,
             db,
             account,
@@ -446,6 +453,10 @@ impl Env {
     /// Everything sent before this has been handled when it returns.
     async fn barrier(&self) -> Vec<UploadEntry> {
         self.handle.list().await.unwrap()
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.notices.lock().unwrap().clone()
     }
 
     fn creates(&self) -> usize {

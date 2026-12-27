@@ -1485,6 +1485,7 @@ mod tests {
             NotifyKind::CloseToTray,
             NotifyKind::CloudUnlinked,
             NotifyKind::CloudFirstUpload,
+            NotifyKind::CloudStorageFull,
         ] {
             assert!(!p.allows(kind), "{kind:?} should be silenced");
         }
@@ -1582,6 +1583,69 @@ mod tests {
         let before = ctx.db.get_ui_prefs().unwrap();
         crate::daemon::notify::on_upload_done(&ctx, 2);
         assert_eq!(ctx.db.get_ui_prefs().unwrap(), before);
+    }
+
+    #[test]
+    fn the_storage_full_notice_follows_the_recording_problems_setting() {
+        use super::super::{NOTIFY_FAILED_KEY, NotificationPrefs, NotifyKind};
+        assert!(NotificationPrefs::default().allows(NotifyKind::CloudStorageFull));
+        let mut prefs = std::collections::HashMap::new();
+        prefs.insert(NOTIFY_FAILED_KEY.to_string(), "off".to_string());
+        let p = NotificationPrefs::from_prefs(&prefs);
+        assert!(!p.allows(NotifyKind::CloudStorageFull));
+    }
+
+    #[test]
+    fn storage_full_notice_decisions() {
+        use super::super::{
+            NOTIFY_FAILED_KEY, NOTIFY_MASTER_KEY, NotificationPrefs, storage_full_notice,
+        };
+        let allowed = NotificationPrefs::default();
+        let with = |key: &str| {
+            let mut prefs = std::collections::HashMap::new();
+            prefs.insert(key.to_string(), "off".to_string());
+            NotificationPrefs::from_prefs(&prefs)
+        };
+        assert!(storage_full_notice(false, allowed));
+        assert!(!storage_full_notice(true, allowed));
+        for prefs in [with(NOTIFY_FAILED_KEY), with(NOTIFY_MASTER_KEY)] {
+            assert!(!storage_full_notice(false, prefs));
+            assert!(!storage_full_notice(true, prefs));
+        }
+    }
+
+    #[test]
+    fn storage_full_with_notifications_off_leaves_key_unset_and_already_set_changes_nothing() {
+        use super::super::{NOTIFY_MASTER_KEY, STORAGE_FULL_KEY, notice_seen};
+        let ctx = ctx();
+        ctx.db.set_ui_pref(NOTIFY_MASTER_KEY, "off").unwrap();
+        crate::daemon::notify::on_storage_full(&ctx);
+        assert!(!notice_seen(&ctx, STORAGE_FULL_KEY));
+        assert!(
+            !ctx.db
+                .get_ui_prefs()
+                .unwrap()
+                .contains_key(STORAGE_FULL_KEY)
+        );
+
+        ctx.db.set_ui_pref(NOTIFY_MASTER_KEY, "on").unwrap();
+        ctx.db.set_ui_pref(STORAGE_FULL_KEY, "1").unwrap();
+        let before = ctx.db.get_ui_prefs().unwrap();
+        crate::daemon::notify::on_storage_full(&ctx);
+        assert_eq!(ctx.db.get_ui_prefs().unwrap(), before);
+    }
+
+    #[test]
+    fn storage_full_fires_once_until_an_upload_finishes() {
+        use super::super::{STORAGE_FULL_KEY, notice_seen};
+        let ctx = ctx();
+        assert!(crate::daemon::notify::take_storage_full(&ctx));
+        assert!(notice_seen(&ctx, STORAGE_FULL_KEY));
+        assert!(!crate::daemon::notify::take_storage_full(&ctx));
+
+        crate::daemon::notify::on_upload_finished(&ctx);
+        assert!(!notice_seen(&ctx, STORAGE_FULL_KEY));
+        assert!(crate::daemon::notify::take_storage_full(&ctx));
     }
 
     #[tokio::test]

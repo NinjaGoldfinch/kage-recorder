@@ -1,5 +1,7 @@
 //! What the queue and transfer tell the rest of the daemon about the upload
-//! rows and the account, as events. docs/cloud.md ("Contract additions").
+//! rows and the account, as contract events, plus the two daemon-internal
+//! notices (`UploadFinished` and `StorageFull`) that are not contract events.
+//! docs/cloud.md ("Contract additions").
 //!
 //! One `Report` is shared by the queue and every transfer call. It reads the
 //! row after a write, so what is published is what the row now says. It holds
@@ -19,6 +21,19 @@ use tokio::sync::Notify;
 
 pub type Publisher = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// Daemon-internal notices from the queue, not contract events.
+///
+/// `uploadStateChanged` with `done` repeats when a wait clears, a visibility
+/// changes, a row is claimed or a VOD is adopted, so it cannot mean that an
+/// upload has just finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    UploadFinished,
+    StorageFull,
+}
+
+pub type Notifier = Arc<dyn Fn(Notice) + Send + Sync>;
+
 #[derive(Default)]
 struct Metering {
     /// The upload the samples belong to.
@@ -28,6 +43,7 @@ struct Metering {
 
 pub struct Report {
     publish: Option<Publisher>,
+    on_notice: Option<Notifier>,
     metering: Mutex<Metering>,
     /// A figure is being held, so [`Report::flush`] has something to wait for.
     held: Notify,
@@ -37,6 +53,7 @@ impl Report {
     pub fn new(publish: Publisher) -> Self {
         Self {
             publish: Some(publish),
+            on_notice: None,
             metering: Mutex::new(Metering::default()),
             held: Notify::new(),
         }
@@ -47,8 +64,22 @@ impl Report {
     pub fn silent() -> Self {
         Self {
             publish: None,
+            on_notice: None,
             metering: Mutex::new(Metering::default()),
             held: Notify::new(),
+        }
+    }
+
+    /// Sets the callback for daemon-internal notices.
+    pub fn on_notice(mut self, notify: Notifier) -> Self {
+        self.on_notice = Some(notify);
+        self
+    }
+
+    /// Sends a daemon-internal notice, doing nothing when no callback is set.
+    pub fn notice(&self, notice: Notice) {
+        if let Some(on_notice) = &self.on_notice {
+            on_notice(notice);
         }
     }
 

@@ -316,10 +316,14 @@ pub const NOTICE_CLOSE_TO_TRAY_KEY: &str = "notice.closeToTray.seen";
 /// daemon only, and not blanked by "Reset one-time notices", which clears
 /// the close-to-tray key alone.
 pub const FIRST_UPLOAD_KEY: &str = "cloud.firstUpload.seen";
+/// Set once the "cloud storage is full" notice has been shown, and blanked
+/// when an upload finishes. Written by the daemon only, and not blanked by
+/// "Reset one-time notices".
+pub const STORAGE_FULL_KEY: &str = "cloud.storageFull.said";
 
 /// What a notification is about.
 ///
-/// Four of these are raised by the **daemon** (`daemon::notify`), because a
+/// Six of these are raised by the **daemon** (`daemon::notify`), because a
 /// notification exists to say what happened while nobody was looking at a
 /// window. `CloseToTray` is the exception and stays in the UI: it is about the
 /// window, so it belongs to the process that has one.
@@ -342,6 +346,9 @@ pub enum NotifyKind {
     /// The first upload on this install reached `done`. Raised once, by the
     /// daemon.
     CloudFirstUpload,
+    /// Creating an upload was refused with `QUOTA_EXCEEDED`. Raised once
+    /// until an upload finishes, by the daemon.
+    CloudStorageFull,
 }
 
 /// Which notifications the user wants.
@@ -403,6 +410,9 @@ impl NotificationPrefs {
             // someone who turned that off does not want this either. Unlike
             // `CloudUnlinked`, it is not news they cannot learn another way.
             NotifyKind::CloudFirstUpload => self.finished,
+            // Governed by "Recording problems", whose hint already covers a
+            // disk too full to record.
+            NotifyKind::CloudStorageFull => self.failed,
         }
     }
 }
@@ -433,6 +443,16 @@ pub fn first_upload_notice(seen: bool, done_before: bool, prefs: NotificationPre
     } else {
         FirstUpload::MarkAndShow
     }
+}
+
+/// Decides whether to raise the "cloud storage is full" notice. Pure: no I/O
+/// and no clock.
+///
+/// Raised once per quota refusal until an upload finishes (`said` is cleared).
+/// Unlike the first-upload notice, a refusal silenced by settings is not
+/// recorded as said, so turning the setting back on announces the next refusal.
+pub fn storage_full_notice(said: bool, prefs: NotificationPrefs) -> bool {
+    !said && prefs.allows(NotifyKind::CloudStorageFull)
 }
 
 /// The user's notification preferences, or the defaults if unreadable.

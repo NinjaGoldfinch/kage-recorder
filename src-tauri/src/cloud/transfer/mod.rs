@@ -151,8 +151,9 @@ pub enum Outcome {
     Retry,
     /// Written as `failed`. Not retried.
     Failed(String),
-    /// Written as `over_quota`.
-    OverQuota,
+    /// Written as `over_quota`. `storage_full` is set only when creating an
+    /// upload is refused with `QUOTA_EXCEEDED`, not for `413 VOD_TOO_LARGE`.
+    OverQuota { storage_full: bool },
     /// `403 ACCOUNT_READ_ONLY` on create. The row is untouched.
     ReadOnly,
     /// No link, or the server's `401` unlinked it. The row is untouched.
@@ -192,7 +193,11 @@ enum Fail {
         retry_after_s: Option<u64>,
     },
     /// Never retried: `failed` or `over_quota` is written.
-    Refuse { state: UploadState, why: String },
+    Refuse {
+        state: UploadState,
+        why: String,
+        storage_full: bool,
+    },
     /// `complete` said the store refused the part list. The row goes back to
     /// `uploading` and is retried, so the next run asks the server what it holds.
     PartsRefused(String),
@@ -209,6 +214,7 @@ fn refuse_failed(why: impl Into<String>) -> Fail {
     Fail::Refuse {
         state: UploadState::Failed,
         why: why.into(),
+        storage_full: false,
     }
 }
 
@@ -262,6 +268,7 @@ fn classify(error: ApiError, call: Call, run: Run) -> Fail {
             409 | 413 if call == Call::Create => Fail::Refuse {
                 state: UploadState::OverQuota,
                 why,
+                storage_full: code == "QUOTA_EXCEEDED",
             },
             400 if call == Call::Complete && message.starts_with("parts:") => {
                 Fail::PartsRefused(why)
@@ -282,7 +289,11 @@ fn classify(error: ApiError, call: Call, run: Run) -> Fail {
 fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
     let outcome = match result {
         Ok(outcome) | Err(Fail::Stop(outcome)) => outcome,
-        Err(Fail::Refuse { state, why }) => {
+        Err(Fail::Refuse {
+            state,
+            why,
+            storage_full,
+        }) => {
             if let Err(e) = ctx.db.upload_refused(id, state, &why) {
                 warn!(
                     "cloud",
@@ -292,7 +303,7 @@ fn settle(ctx: &Ctx<'_>, id: i64, result: Result<Outcome, Fail>) -> Outcome {
             }
             ctx.report.state(ctx.db, id, ctx.now);
             match state {
-                UploadState::OverQuota => Outcome::OverQuota,
+                UploadState::OverQuota => Outcome::OverQuota { storage_full },
                 _ => Outcome::Failed(why),
             }
         }
