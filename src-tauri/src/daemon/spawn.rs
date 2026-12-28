@@ -306,6 +306,14 @@ where
     ))
 }
 
+/// What a started daemon is given: `--daemon`, and what the person has already
+/// been told, so that it does not notify about the same thing again.
+fn daemon_args(told: Option<LibraryProblem>) -> Vec<String> {
+    let mut args = vec![DAEMON_FLAG.to_string()];
+    args.extend(told.map(|problem| format!("{LIBRARY_TOLD_FLAG}{}", problem.exit_code())));
+    args
+}
+
 /// Launches this same executable with `--daemon`, detached.
 ///
 /// One binary in two roles, so the path is our own
@@ -317,7 +325,7 @@ fn start_daemon(told: Option<LibraryProblem>) -> io::Result<Option<Child>> {
     let exe = std::env::current_exe()?;
     let mut command = std::process::Command::new(exe);
     command
-        .arg(DAEMON_FLAG)
+        .args(daemon_args(told))
         // All three, because the child outlives us. A daemon holding the UI's
         // stdout keeps that pipe open after the UI is gone, and a daemon
         // writing to a console the UI owned writes into a window that is about
@@ -325,9 +333,6 @@ fn start_daemon(told: Option<LibraryProblem>) -> io::Result<Option<Child>> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    if let Some(problem) = told {
-        command.arg(format!("{LIBRARY_TOLD_FLAG}{}", problem.exit_code()));
-    }
 
     #[cfg(target_os = "windows")]
     {
@@ -590,6 +595,10 @@ mod tests {
             let mut held = lock(&held);
             held.since = Some(Instant::now());
             held.child = exits_with(5).unwrap();
+            // `cmd` on a loaded Windows machine can take longer than
+            // `EXIT_WAIT` to end. Elsewhere the wait is left to the code.
+            #[cfg(windows)]
+            held.child.as_mut().unwrap().wait().unwrap();
         }
 
         let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |_| {
@@ -601,6 +610,18 @@ mod tests {
             result.err().as_ref().and_then(LibraryProblem::carried),
             Some(LibraryProblem::MigrationFailed)
         );
+    }
+
+    #[test]
+    fn a_retry_tells_the_next_daemon_what_was_already_said() {
+        assert_eq!(daemon_args(None), ["--daemon"]);
+        assert_eq!(
+            daemon_args(Some(LibraryProblem::CopyFailed)),
+            ["--daemon", "--library-told=4"]
+        );
+        for told in [None].into_iter().chain(LibraryProblem::ALL.map(Some)) {
+            assert_eq!(crate::launch::library_told(daemon_args(told)), told);
+        }
     }
 
     /// Otherwise a later start would pass on a problem that is over, and a new

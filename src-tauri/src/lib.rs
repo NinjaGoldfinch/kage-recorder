@@ -838,7 +838,7 @@ pub fn run() {
             ui::link::attach(
                 app.handle(),
                 daemon::rpc::endpoint(&paths.data),
-                ui::link::Places {
+                ui::client::Places {
                     copies: db::backup::folder(&paths.db),
                     daemon_log: paths.logs.join(log::Process::Daemon.file_name()),
                 },

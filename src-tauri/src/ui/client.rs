@@ -113,6 +113,37 @@ pub enum Health {
     },
 }
 
+/// Where a message about the library sends a person.
+#[derive(Debug, Clone)]
+pub struct Places {
+    pub copies: std::path::PathBuf,
+    pub daemon_log: std::path::PathBuf,
+}
+
+/// `Health` as the frontend reads it.
+///
+/// Rendered here rather than derived on the enum because `Health` is the
+/// client's internal vocabulary and this is a wire shape: giving it serde
+/// derives would make a refactor of one a silent change to the other.
+pub fn health_payload(health: &Health, places: &Places) -> Value {
+    match health {
+        Health::Library(problem) => {
+            let message = problem.message(&places.copies, &places.daemon_log);
+            serde_json::json!({
+                "state": "library",
+                "message": format!("{}. {}", message.title, message.body),
+            })
+        }
+        Health::Connected => serde_json::json!({ "state": "connected" }),
+        Health::Reconnecting => serde_json::json!({ "state": "reconnecting" }),
+        Health::Skewed { ours, theirs } => serde_json::json!({
+            "state": "skewed",
+            "ours": ours,
+            "theirs": theirs,
+        }),
+    }
+}
+
 /// One request, and where to put the answer.
 #[cfg_attr(not(test), allow(dead_code))]
 struct Pending {
@@ -734,6 +765,24 @@ mod tests {
         assert_eq!(
             client.call("list_recordings", serde_json::json!({})).await,
             Err(ClientError::Disconnected)
+        );
+    }
+
+    /// The shape `transport/pipe.ts` declares for a library problem.
+    #[test]
+    fn a_library_problem_reaches_the_frontend_with_its_words() {
+        let places = Places {
+            copies: "the-copies".into(),
+            daemon_log: "the-log".into(),
+        };
+        let problem = LibraryProblem::CopyFailed;
+        let words = problem.message(&places.copies, &places.daemon_log);
+        assert_eq!(
+            health_payload(&Health::Library(problem), &places),
+            serde_json::json!({
+                "state": "library",
+                "message": format!("Kage is not recording. {}", words.body),
+            })
         );
     }
 

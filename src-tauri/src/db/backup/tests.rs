@@ -214,6 +214,119 @@ fn a_copy_that_fails_migrates_nothing_and_the_next_start_tries_again() {
     assert_eq!(holds(&scratch.copy(OLD)), (OLD, ROWS));
 }
 
+/// Overwrites the first page of `table` in the closed library at `path`.
+fn damage(path: &Path, table: &str) {
+    let (page, size): (i64, i64) = {
+        let conn = Connection::open(path).unwrap();
+        let page = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let size = conn
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .unwrap();
+        (page, size)
+    };
+    let mut bytes = std::fs::read(path).unwrap();
+    let (page, size) = (page as usize, size as usize);
+    bytes[(page - 1) * size..page * size].fill(0xAB);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_copy_that_differs_from_the_library_is_refused() {
+    let scratch = Scratch::new();
+    let db = scratch.db();
+    old_library(&db);
+    let library = Connection::open(&db).unwrap();
+    let copy = scratch.0.join("copy.sqlite3");
+    let text = copy.to_str().unwrap();
+    let fresh = || {
+        let _ = std::fs::remove_file(&copy);
+        library.execute("VACUUM INTO ?1", [text]).unwrap();
+    };
+    let refusal = || check(&library, text, OLD).unwrap_err();
+    let change = |sql: &str| Connection::open(&copy).unwrap().execute_batch(sql).unwrap();
+
+    fresh();
+    check(&library, text, OLD).unwrap();
+
+    change("DELETE FROM settings_kv WHERE key = 'test.0'");
+    assert!(refusal().contains("same rows"), "{}", refusal());
+
+    fresh();
+    change("PRAGMA user_version = 22");
+    assert!(refusal().contains("schema v22"), "{}", refusal());
+
+    fresh();
+    damage(&copy, "settings_kv");
+    refusal();
+}
+
+#[test]
+fn a_copy_the_check_refuses_never_takes_the_final_name() {
+    let scratch = Scratch::new();
+    let db = scratch.db();
+    old_library(&db);
+    std::fs::create_dir_all(folder(&db)).unwrap();
+    std::fs::write(scratch.copy(OLD), "an earlier copy").unwrap();
+    let daemon = Connection::open(&db).unwrap();
+    // A temporary table hides the real one from this connection's row count,
+    // and `VACUUM INTO` does not copy it: the two counts differ.
+    daemon
+        .execute_batch("CREATE TEMP TABLE settings_kv (key TEXT, value TEXT)")
+        .unwrap();
+
+    let error = before_migrating(&daemon, &db).unwrap_err();
+
+    assert!(
+        matches!(&error, DbError::Copy { folder: f, reason }
+            if *f == folder(&db) && reason.contains("same rows")),
+        "{error}"
+    );
+    assert_eq!(names(&folder(&db)), [file_name(OLD)]);
+    assert_eq!(
+        std::fs::read_to_string(scratch.copy(OLD)).unwrap(),
+        "an earlier copy"
+    );
+}
+
+/// Freeing space would not help, so it is not reported as a failed copy.
+#[test]
+fn a_damaged_library_is_not_reported_as_a_failed_copy() {
+    let scratch = Scratch::new();
+    let db = scratch.db();
+    old_library(&db);
+    damage(&db, "settings_kv");
+
+    let daemon = Connection::open(&db).unwrap();
+    let error = before_migrating(&daemon, &db).unwrap_err();
+
+    assert!(matches!(error, DbError::Sqlite(_)), "{error}");
+    assert!(names(&folder(&db)).is_empty());
+}
+
+#[test]
+fn a_part_that_will_not_go_fails_the_copy() {
+    let scratch = Scratch::new();
+    let db = scratch.db();
+    old_library(&db);
+    // A directory cannot be removed as a file.
+    let part = folder(&db).join(format!("{}{PART}", file_name(OLD)));
+    std::fs::create_dir_all(&part).unwrap();
+
+    let daemon = Connection::open(&db).unwrap();
+    let error = before_migrating(&daemon, &db).unwrap_err();
+
+    assert!(
+        matches!(&error, DbError::Copy { reason, .. } if reason.starts_with("cannot remove")),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_cut_off_copy_is_replaced_and_so_is_an_earlier_one_of_its_version() {
     let scratch = Scratch::new();

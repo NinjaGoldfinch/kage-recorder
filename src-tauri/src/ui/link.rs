@@ -57,7 +57,7 @@ use tauri::{Emitter, Manager};
 
 use crate::contract::snapshot::Snapshot;
 use crate::daemon::spawn;
-use crate::ui::client::{self, Client, FromDaemon, Health};
+use crate::ui::client::{self, Client, FromDaemon, Health, Places, health_payload};
 use crate::{info, warn};
 
 /// How many events can be queued for the webview before the reader is
@@ -69,13 +69,6 @@ use crate::{info, warn};
 /// behind gets a `Lagged` frame and re-`hello`s, which is the same recovery the
 /// daemon's subscribers use.
 const EVENT_QUEUE: usize = 256;
-
-/// Where a message about the library sends a person.
-#[derive(Debug, Clone)]
-pub struct Places {
-    pub copies: std::path::PathBuf,
-    pub daemon_log: std::path::PathBuf,
-}
 
 /// Managed state: the handle the commands below call through.
 pub struct DaemonLink {
@@ -282,30 +275,6 @@ pub(crate) const SNAPSHOT_EVENT: &str = "snapshot";
 /// required". Its own channel for the same reason: it is not something that
 /// happened in the recorder, it is something that happened to the wire.
 pub(crate) const HEALTH_EVENT: &str = "daemon-health";
-
-/// `Health` as the frontend reads it.
-///
-/// Rendered here rather than derived on the enum because `Health` is the
-/// client's internal vocabulary and this is a wire shape: giving it serde
-/// derives would make a refactor of one a silent change to the other.
-fn health_payload(health: &Health, places: &Places) -> Value {
-    match health {
-        Health::Library(problem) => {
-            let message = problem.message(&places.copies, &places.daemon_log);
-            serde_json::json!({
-                "state": "library",
-                "message": format!("{}. {}", message.title, message.body),
-            })
-        }
-        Health::Connected => serde_json::json!({ "state": "connected" }),
-        Health::Reconnecting => serde_json::json!({ "state": "reconnecting" }),
-        Health::Skewed { ours, theirs } => serde_json::json!({
-            "state": "skewed",
-            "ours": ours,
-            "theirs": theirs,
-        }),
-    }
-}
 
 impl DaemonLink {
     /// Runs one command on the daemon, with the error already rendered.
