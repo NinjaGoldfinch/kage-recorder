@@ -327,6 +327,37 @@ R4-13. Checked by: Windows CI.
 - [x] `docs/ci-and-releases.md` describes the step, and `docs/frontend.md` says
       which player tests run in WebView2.
 
+## R0-11 A rule for migrations, and tests that hold it
+
+A shipped migration is never edited, and only a sentence says so: nothing fails
+when one is changed, removed or moved. An upgrade is tested from four older
+versions with a few rows each. Two more tests start at "the latest version less
+one", which has moved past the migration each was written for.
+
+The release before a migration refuses the database after it (`Db::init`,
+`SchemaTooNew`), so going back means restoring a copy.
+
+Read: `src-tauri/src/db/migrations.rs`, `src-tauri/src/db/mod.rs` (`init`),
+`src-tauri/src/db/tests.rs`, `src-tauri/src/db/cloud.rs` (its upgrade tests),
+`docs/data-model.md`. After: R0-05. Checked by: the gate.
+
+- [x] `CLAUDE.md` has a "Database migrations" section, which replaces its line
+      on appending migrations.
+- [x] `docs/REVIEW_RULES.md` holds the reviewers' rule for a migration, and
+      `docs/README.md` lists the file.
+- [x] A test compares every migration with a checksum saved in the repository,
+      and fails when one is changed, removed or reordered. A migration with no
+      saved checksum fails too, and the message gives the exact line to add. For
+      a changed one it says to restore it and append another.
+- [x] A test builds databases at versions 1, 7, 13 and 23, with made-up rows in
+      every table each version has, and opens them as the app does. Every old
+      value is unchanged, except those a migration changes on purpose, which are
+      checked by name.
+- [x] The two tests that start at the latest version less one start at 18 and
+      12, the versions before the migrations they test.
+- [x] `docs/data-model.md`'s steps for a new migration include the checksum, and
+      no longer give a count of migrations.
+
 ---
 
 # R1: the window, restyled

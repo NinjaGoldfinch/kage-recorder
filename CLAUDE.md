@@ -107,7 +107,6 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
   `state_machine::finalize::decide`, `db::reconcile` and
   `retention::select_for_deletion` are pure and directly
   tested. Adding I/O or a clock read to a pure function removes its coverage.
-- **Append migrations, never edit them.** Shipped builds have already run them.
 - **A `Db` method reads or it writes**, and the connection pool enforces which.
 - **No `{@html}` on any recording-derived string or on release notes.** A file
   name is untrusted input. Interpolate it.
@@ -131,6 +130,20 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
   to it.** Existing comments are not rewritten for this; trim one when a task
   touches its file. An old "DEVELOPMENT.md §N" is looked up in
   [`docs/section-map.md`](docs/section-map.md).
+
+## Database migrations
+
+**Any old backup must still upgrade, and going back means restoring the copy
+made before the migration.** Kage does not make that copy: quit it from the
+tray, then copy `library.sqlite3` and any `-wal` file beside it. So:
+
+- Only append migrations. Never change one that has shipped.
+- Only add in the release that introduces a change. When a new column replaces
+  an old one, keep writing the old one in that release too. A column that
+  replaces nothing can be added and used in the same release.
+- Switch to writing only the new column in a later release. Remove the old one
+  in a release after that, once nothing reads or writes it.
+- If a change can't follow this, say why in the plan and stop for approval.
 
 ## Commits and pull requests
 

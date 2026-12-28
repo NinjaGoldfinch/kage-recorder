@@ -1477,15 +1477,15 @@ mod tests {
         }
     }
 
+    /// The migration that added the review tables was the 13th.
+    const BEFORE_WS9: usize = 12;
+
     /// A library from the build before WS9 keeps its recordings and gains
     /// empty review tables.
     #[test]
     fn a_library_from_before_ws9_migrates_forward() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        let (migrations, latest) = &*MIGRATIONS;
-        migrations
-            .to_version(&mut conn, (*latest - 1) as usize)
-            .unwrap();
+        MIGRATIONS.0.to_version(&mut conn, BEFORE_WS9).unwrap();
         conn.execute(
             "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)",
             [],
