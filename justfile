@@ -62,6 +62,8 @@ rust-crates:
 #   CI runs it.
 # - `scripts/smoke-daemon.ps1` and `scripts/smoke-ui.ps1` start the Windows
 #   binary under Windows PowerShell.
+# - `scripts/player-webview2.ps1` drives the Windows app's WebView2 window, and
+#   needs a build of its own. CI runs it.
 # - `scripts/measure.ps1` needs Windows PowerShell 5.1.
 # - The layout gate, `npm run test:layout`, is not a step of `check`. It would
 #   need no network now, because `just setup` downloads its Chromium. CI runs it.

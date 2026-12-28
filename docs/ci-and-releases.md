@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · cargo fmt --check · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · cargo fmt --check · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>the player in WebView2<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / tag push / manual run"]
@@ -57,12 +57,14 @@ smoke scripts need everything already compiled.
 | `scripts/smoke-ui.ps1` | | the UI starts and finds it |
 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
 | `npx playwright install chromium`, then `npm run test:layout` | | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 |
+| `npm run tauri build -- --debug --no-bundle --features devtools`, with the devtools config and `KAGE_DEVTOOLS=1` | the app with its own frontend and the devtools identifier, as `kage-dev.exe`; a 10-minute step timeout | none |
+| `scripts/player-webview2.ps1` | | [the player plays, leaves and reopens in WebView2](#the-player-is-checked-in-webview2) |
 | `scripts/test-recording-frame.ps1` | | a frame and the stream listing can be extracted from the four-track test's file |
 | Upload the test recording and its frame | `actions/upload-artifact` | none |
 
 The last two rows run when an earlier step failed. A failure of the window
-step skips the smoke steps, the `measure.ps1` check and the layout gate in that
-run; the frame step and the upload still run.
+step skips the smoke steps, the `measure.ps1` check, the layout gate and the
+player check in that run; the frame step and the upload still run.
 
 **ffmpeg is staged before the gate and is on `PATH` for two steps only**: the
 gate and the window step. `PATH` is set inside each step, not in
@@ -413,14 +415,55 @@ and closed. A redirected stderr and an exit code are precisely what a CI step
 can keep and a desktop cannot.
 
 **Neither replaces [windows-verification.md](windows-verification.md).** A
-headless runner is not a desktop: nothing here asserts that anything is *drawn*.
-The tray's menu, the notifications and the capture backend need a person in
+headless runner is not a desktop, and neither smoke script asserts that anything
+is *drawn*; [the player check](#the-player-is-checked-in-webview2) is the one that
+looks inside the window. The tray's menu, the notifications and the capture backend need a person in
 front of a screen. What these cover is everything that does not.
 
 The step runs under `powershell` rather than the default `pwsh`, because
 `PipeStream.GetAccessControl` is an instance method in Windows PowerShell and
 moved to a static helper in .NET Core. The script handles both; the shell that
 needs no fallback is the one to use.
+
+### The player is checked in WebView2
+
+Every other player test runs in jsdom or in Playwright's Chromium. This step
+drives the window that ships, on the runner's WebView2.
+`scripts/player-webview2.ps1` starts a devtools build with
+`KAGE_WEBVIEW2_DEBUG_PORT` set to a free port, and
+`scripts/player-webview2.mjs` connects to it with `chromium.connectOverCDP`. It
+connects with `noDefaults: true`, because Playwright otherwise turns on focus
+emulation, which holds a page visible. It seeds two recordings from
+`fixtures/sample.mp4` through `dev_seed_library`, and deletes those two at the
+end. The step is required.
+
+**Asserted:** the page is the app's own (`tauri.localhost`); a recording opens
+and plays with no video error; leaving while it plays, then opening the other
+recording, and the same one, shows Play on a paused video with the controls
+still drawn after the idle delay; and the window really was minimised and
+restored, with the file not run out meanwhile.
+
+**Recorded, not asserted**, one `recorded:` line each in the job log: whether
+the controls hid while playing; whether the `pause` event arrives when the file
+is unloaded straight after `pause()`; and, for a minimised window, whether the
+page is hidden and hears `visibilitychange`, whether playback stops and who
+stopped it, whether it resumes on restore, and the raw samples. `sample.mp4`
+has no sound, and Chromium can pause a silent video by itself when its page is
+hidden, so "who" tells the player's own listener from the browser. A recording
+with sound may behave differently in the browser's part. The playback rate is
+lowered so that six seconds of file last long enough, and the log says to what.
+The log also names the WebView2 version, and the step prints the seconds it
+took, so the job log has the current figure.
+
+The artifact's `player/` folder holds `page-console.log`, `diagnosis.json`,
+`ui-devtools.log`, `daemon-devtools.log` and the app's stdout and stderr, and,
+after a failure, `page.png` (the page) and `desktop.png` where they could be
+taken. A failure prints its diagnosis last in the job log.
+
+To run it by hand on Windows, build as the step does and run
+`pwsh scripts/player-webview2.ps1` from the repository root; its header has the
+commands. **It stops every running `kage` and `kage-dev` process**, an
+installed Kage included.
 
 ### `measure.ps1` runs the measurement script in the shell the box has
 

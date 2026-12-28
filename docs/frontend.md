@@ -1787,6 +1787,17 @@ also what makes the marker glyphs reachable at all: `clusterMarkers` measures
 in pixels and correctly returns nothing at zero width, so before it there was
 no way to test the cluster tooltip through the component.
 
+### Player tests that run in WebView2
+
+The player's unit and component tests run in jsdom (`player.svelte.test.ts` and
+the other `review/` tests), whose `HTMLMediaElement` plays nothing (above).
+`scripts/player-webview2.mjs` is the only check that plays a file in WebView2,
+in Windows CI only: a recording plays, leaving and reopening shows Play on a
+paused video with the controls drawn, and what WebView2 does with the queued
+`pause` event and a minimised window is recorded in the job log
+([ci-and-releases.md](ci-and-releases.md#the-player-is-checked-in-webview2)).
+`scripts/player-report.mjs`, which words those records, is tested by vitest.
+
 ### Two type gates, not one
 
 `tsc` does not look inside `.svelte` files at all. `npm run check:svelte` is

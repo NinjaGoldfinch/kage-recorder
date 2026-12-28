@@ -200,6 +200,18 @@ The portal's Overview shows `app_data_dir`, `db_path` and `recordings_dir` as
 the running build resolved them, which is the quickest way to confirm which
 library you are looking at.
 
+## Driving the window from a test
+
+A devtools build started with `KAGE_WEBVIEW2_DEBUG_PORT` set to a port opens
+WebView2's remote debugging port there, on the main window only, keeping the
+arguments wry passes by default (`dev/webview.rs`). Unset, empty or not a port,
+nothing changes, and a release build has none of this code. It is Windows only
+in effect. While the port is open, any local program can drive the window, and
+a devtools build can run raw SQL. The portal is not expected to open while the
+variable is set, because WebView2 windows sharing a data folder need the same
+browser arguments; this has not been tried. The
+[player check](ci-and-releases.md#the-player-is-checked-in-webview2) uses it.
+
 ## Cutting the loading screen off a file
 
 `dev_trim_lead_in` rewrites one recording's video in place, cutting the loading
