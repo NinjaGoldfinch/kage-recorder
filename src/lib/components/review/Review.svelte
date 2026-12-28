@@ -27,7 +27,12 @@ import { reviewFacts } from "../../review/facts";
 import { placeNotes } from "../../review/notes";
 import { Player } from "../../review/player.svelte";
 import { fileReady, settledRow } from "../../review/settling";
-import { closeReview, gameReview, openReviewForRecording } from "../../stores/gameReview.svelte";
+import {
+  closeReview,
+  flushReview,
+  gameReview,
+  openReviewForRecording,
+} from "../../stores/gameReview.svelte";
 import { library } from "../../stores/library.svelte";
 import { closeRecording, openRecording, review } from "../../stores/review.svelte";
 import { ourSide } from "../../timeline/rows";
@@ -155,6 +160,15 @@ $effect(() => {
 });
 
 $effect(() => player.listen(document));
+
+// A hidden page's timers are slowed, so an unsaved review is written as it goes
+// away rather than when the autosave's delay runs out. Coming back retries a
+// save that failed while nobody could see it say so.
+$effect(() => {
+  const flush = () => void flushReview();
+  document.addEventListener("visibilitychange", flush);
+  return () => document.removeEventListener("visibilitychange", flush);
+});
 </script>
 
 <svelte:window onpointerup={player.endScrub} onpointercancel={player.endScrub} />

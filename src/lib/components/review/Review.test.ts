@@ -540,6 +540,48 @@ describe("the review rail", () => {
   });
 });
 
+describe("the page going away and coming back", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** Types an answer with the autosave's delay under a fake clock. */
+  async function typeAnswer() {
+    const el = render();
+    await open();
+    const field = await vi.waitFor(() => {
+      const found = el.querySelector<HTMLInputElement>("#review-clear");
+      if (!found) throw new Error("form not loaded");
+      return found;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    field.value = "2:58";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(client.save_game_review).not.toHaveBeenCalled();
+  }
+
+  const visibilityChange = async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  it("saves a typed answer as the page hides, without waiting for the delay", async () => {
+    await typeAnswer();
+    await visibilityChange();
+    expect(client.save_game_review).toHaveBeenCalledWith(
+      70,
+      expect.objectContaining({ first_clear_ms: 178_000 }),
+    );
+  });
+
+  it("retries a failed save when the page comes back", async () => {
+    client.save_game_review.mockRejectedValueOnce(new Error("daemon away"));
+    await typeAnswer();
+    await visibilityChange();
+    expect(client.save_game_review).toHaveBeenCalledTimes(1);
+    await visibilityChange();
+    expect(client.save_game_review).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("theatre mode", () => {
   afterEach(() => localStorage.clear());
 

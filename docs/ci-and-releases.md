@@ -440,20 +440,36 @@ end. The step is required.
 **Asserted:** the page is the app's own (`tauri.localhost`); a recording opens
 and plays with no video error; leaving while it plays, then opening the other
 recording, and the same one, shows Play on a paused video with the controls
-still drawn after the idle delay; and the window really was minimised and
-restored, with the file not run out meanwhile.
+still drawn after the idle delay; and what happens when the window is out of
+sight, once for a window minimised with the app's button and once for one
+hidden by the close button (`closeAction` set to `hide` for that leg, and put
+back afterwards):
+
+- the window really was minimised or hidden, and came back, with the file not
+  run out meanwhile;
+- while it was away the page was `hidden` and heard `visibilitychange`, and the
+  **player** stopped the video: a listener that runs before the player's saw it
+  playing and one that runs after saw it paused. `sample.mp4` has no sound, and
+  Chromium can pause a silent video by itself when its page is hidden, so "it
+  paused" alone would prove nothing;
+- afterwards the page was `visible` at the size it had, the video played on, a
+  frame was drawn, and the pressed window button no longer had the focus. The
+  page's focus is checked only if Windows gave the window the foreground, and
+  the log says when it did not.
+
+The minimised window is restored by `scripts/window-state.ps1`, since the page
+has no permission to. The hidden one is brought back by `dev_show_window`, which
+calls `tray::show_window` as the tray's Open does: showing a hidden window sends
+no resize, so restoring it from outside would skip the code under test. The
+click on the tray icon and its hop over the pipe are not covered.
 
 **Recorded, not asserted**, one `recorded:` line each in the job log: whether
-the controls hid while playing; whether the `pause` event arrives when the file
-is unloaded straight after `pause()`; and, for a minimised window, whether the
-page is hidden and hears `visibilitychange`, whether playback stops and who
-stopped it, whether it resumes on restore, and the raw samples. `sample.mp4`
-has no sound, and Chromium can pause a silent video by itself when its page is
-hidden, so "who" tells the player's own listener from the browser. A recording
-with sound may behave differently in the browser's part. The playback rate is
-lowered so that six seconds of file last long enough, and the log says to what.
-The log also names the WebView2 version, and the step prints the seconds it
-took, so the job log has the current figure.
+the controls hid while playing, and if not, whether the pointer or the focus was
+on them (the script moves the pointer to the screen's corner first); whether the
+`pause` event arrives when the file is unloaded straight after `pause()`; and
+the raw samples. The playback rate is lowered so that six seconds of file last
+long enough, and the log says to what. The log also names the WebView2 version,
+and the step prints the seconds it took, so the job log has the current figure.
 
 The artifact's `player/` folder holds `page-console.log`, `diagnosis.json`,
 `ui-devtools.log`, `daemon-devtools.log` and the app's stdout and stderr, and,

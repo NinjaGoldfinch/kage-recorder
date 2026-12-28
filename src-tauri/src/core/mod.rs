@@ -286,6 +286,17 @@ impl CloseAction {
     }
 }
 
+/// Whether the main window's page has to change between shown and hidden:
+/// `Some` with what it should be, or `None` when it already is.
+///
+/// `shown` is what the page is now. It should be shown exactly while the window
+/// is visible and not minimised. A resize arrives for every step of a drag, so
+/// an unchanged answer asks for no call.
+pub fn page_change(shown: bool, window_visible: bool, minimised: bool) -> Option<bool> {
+    let wanted = window_visible && !minimised;
+    (wanted != shown).then_some(wanted)
+}
+
 /// The user's close-button preference, or the default if unset or unreadable.
 ///
 /// A database error is treated as "unset": this is read on the window-close

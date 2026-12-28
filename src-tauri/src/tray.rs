@@ -18,7 +18,7 @@
 //! belongs in the window that asked (#136).
 //!
 //! **No tests live in this file, and none should.** It is reachable only from
-//! `lib.rs`'s `run()` and `ui::link`, which are dead code in a `cargo test`
+//! `lib.rs`'s `run()`, `ui::link` and a devtools command, which are dead code in a `cargo test`
 //! build and get stripped — that is what keeps Tauri's Wry window machinery,
 //! and with it the whole Win32 GUI import stack, out of the test binary. A
 //! `cargo test` binary carries no application manifest, so Windows resolves
@@ -52,6 +52,8 @@ pub(crate) fn show_window(app: &AppHandle, view: Option<&str>) {
     if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.unminimize();
+        // Showing a hidden window sends no resize.
+        crate::ui::page::follow_window(app);
         let _ = window.set_focus();
         if let Some(view) = view {
             // Already loaded, so ask it to navigate.

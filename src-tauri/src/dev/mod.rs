@@ -75,6 +75,14 @@ pub(crate) fn dev_state() -> &'static DevState {
 /// `capabilities/devtools.json`.
 const PORTAL_LABEL: &str = "devtools";
 
+/// `tray::show_window`, for the player check: a window the close button hid has
+/// no other way back that a test can reach. `async`, so that it is called off
+/// the main thread, as the tray's Open is.
+#[tauri::command]
+pub async fn dev_show_window(app: tauri::AppHandle) {
+    crate::tray::show_window(&app, None);
+}
+
 /// Opens the dev portal, or focuses it if it is already open. Created
 /// from Rust rather than JS so the main window doesn't need
 /// `core:webview:allow-create-webview-window` in its capability set.

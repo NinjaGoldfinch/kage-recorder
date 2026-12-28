@@ -1331,6 +1331,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn page_change_hides_on_minimise_and_shows_on_restore() {
+        use super::super::page_change;
+        assert_eq!(page_change(true, true, true), Some(false));
+        assert_eq!(page_change(false, true, false), Some(true));
+    }
+
+    #[test]
+    fn page_change_hides_with_the_window_and_shows_with_it() {
+        use super::super::page_change;
+        assert_eq!(page_change(true, false, false), Some(false));
+        assert_eq!(page_change(false, true, false), Some(true));
+    }
+
+    #[test]
+    fn page_change_keeps_a_window_hidden_and_minimised_hidden() {
+        use super::super::page_change;
+        assert_eq!(page_change(true, false, true), Some(false));
+        assert_eq!(page_change(false, false, true), None);
+        // Shown again while still minimised, or restored while still hidden.
+        assert_eq!(page_change(false, true, true), None);
+        assert_eq!(page_change(false, false, false), None);
+    }
+
+    #[test]
+    fn page_change_asks_for_nothing_on_a_resize() {
+        use super::super::page_change;
+        assert_eq!(page_change(true, true, false), None);
+    }
+
     #[tokio::test]
     async fn close_action_reads_back_what_set_ui_pref_wrote() {
         let ctx = ctx();

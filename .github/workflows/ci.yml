@@ -463,8 +463,9 @@ jobs:
         run: npm run tauri build -- --debug --no-bundle --features devtools --config src-tauri/tauri.devtools.conf.json
 
       # Drives the real WebView2 window with Playwright: two seeded recordings
-      # are played, left and reopened, and what WebView2 does with the queued
-      # `pause` event and a minimised window is printed. Required: no
+      # are played, left and reopened, and a window that is minimised or hidden
+      # must have its player pause and resume. What WebView2 does with the
+      # queued `pause` event is printed. Required: no
       # `continue-on-error`, no `if:`. Its folder is inside the one the upload
       # step takes.
       - name: The player in WebView2
