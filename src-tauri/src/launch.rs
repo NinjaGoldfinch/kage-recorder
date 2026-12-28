@@ -22,6 +22,8 @@
 //! not every login. The constant below is what both sides read, so the flag
 //! that replaced it can't be changed on one side only.
 
+use crate::daemon::library_problem::LibraryProblem;
+
 /// Run headless. What `daemon::run` answers to, and what `daemon::spawn` hands
 /// the executable when the UI finds nobody listening.
 ///
@@ -33,6 +35,28 @@ pub const DAEMON_FLAG: &str = "--daemon";
 /// anywhere a later build could be handed it back, so unlike `--daemon` it is
 /// not an on-disk contract. See `recorder::own::worker`.
 pub const CAPTURE_WORKER_FLAG: &str = "--capture-worker";
+
+/// Followed by the exit code of the daemon before this one, when a window
+/// starts another after the library would not open. The window already says
+/// why, so the new daemon does not notify about the same thing again. Never
+/// written to the registry.
+pub const LIBRARY_TOLD_FLAG: &str = "--library-told=";
+
+/// What a person has already been told about the library, out of an argument
+/// list. Anything but the exit codes themselves is ignored, and none of it
+/// changes the [`Launch`] mode.
+pub fn library_told<I, S>(args: I) -> Option<LibraryProblem>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().find_map(|arg| {
+        let code = arg.as_ref().strip_prefix(LIBRARY_TOLD_FLAG)?;
+        LibraryProblem::ALL
+            .into_iter()
+            .find(|problem| problem.exit_code().to_string() == code)
+    })
+}
 
 /// The arguments written into `HKCU\...\Run` when the user ticks start-on-login.
 ///
@@ -291,6 +315,25 @@ mod tests {
     #[test]
     fn an_entry_written_by_an_older_build_is_an_ordinary_start() {
         assert_eq!(Launch::from_args(["--hidden"]), Launch::Ui);
+    }
+
+    #[test]
+    fn only_the_four_exit_codes_say_what_was_told() {
+        for code in 4..=7 {
+            let arg = format!("--library-told={code}");
+            assert_eq!(
+                library_told(["--daemon", &arg]).map(LibraryProblem::exit_code),
+                Some(code)
+            );
+            assert_eq!(Launch::from_args(["--daemon", &arg]), Launch::Daemon);
+            assert_eq!(Launch::from_args([&arg]), Launch::Ui);
+        }
+        for arg in ["0", "2", "3", "8", "04", "+4", "four", ""] {
+            let arg = format!("--library-told={arg}");
+            assert_eq!(library_told([&arg]), None, "{arg}");
+        }
+        assert_eq!(library_told(["--library-told", "4"]), None);
+        assert_eq!(library_told(["--daemon"]), None);
     }
 
     #[test]

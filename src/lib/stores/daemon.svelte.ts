@@ -15,13 +15,14 @@
  * on its own while the daemon was still missing would be worse than saying
  * nothing.
  *
- * ## Three states, and one of them is terminal
+ * ## Four states, and one of them is terminal
  *
  * `reconnecting` is the ordinary one and resolves itself: `ui::client` retries
  * with a bounded backoff and `daemon::spawn` starts a daemon if none answers.
  * `skewed` does not resolve, because a UI and a daemon from different builds
  * cannot be made to agree by waiting, so it says restart and offers nothing
- * else. `connected` hides the strip.
+ * else. `library` means the recorder could not open the library: it is still
+ * retried, and says what to do meanwhile. `connected` hides the strip.
  *
  * ## It is also where "is the recorder reachable" is answered
  *
@@ -65,6 +66,9 @@ export const daemon = {
           kind: "warn",
           text: "The recorder is not running. Reconnecting… recordings in progress are unaffected.",
         };
+      case "library":
+        // Worded by the recorder's side, which also puts it in a notification.
+        return { kind: "error", text: current.message };
       case "skewed":
         // **Deliberately not offering a button.** The two builds cannot agree,
         // and the one thing the UI must not do is tell the daemon to quit: it

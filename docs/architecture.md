@@ -112,6 +112,7 @@ flowchart TB
 | `db/migrations.rs` | The schema as an ordered list of migrations, appended to and never edited | `MIGRATIONS` |
 | `db/recordings.rs` | Recordings: the row and input types, and the queries that insert, finish, patch, read and delete them | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` |
 | `db/markers_samples.rs` | Markers and the 1 Hz samples: the types and their queries | `NewMarker`, `NewSample`, `MarkerRow`, `SampleRow` |
+| `db/backup.rs` | The copy made before a migration: whether to make one, which to delete, and making it | `before_migrating`, `prune`, `folder` |
 | `db/settings.rs` | The `settings_kv` store: UI preferences and the audio preset | `get_ui_prefs`, `set_ui_pref`, `get_audio_preset` |
 | `db/retention.rs` | The retention policy and the disk-usage total, over the single-row `settings` table | `RetentionPolicy` |
 | `db/settle_states.rs` | The settle step states of a recording and the rule for a summary that has not fully landed | `SettleRow`, `settle_row`, `recordings_awaiting_summary` |
@@ -143,6 +144,7 @@ flowchart TB
 | `launch.rs` | Which mode argv asked for (`--daemon`, or nothing), and the flag constant autostart registers | `Launch::from_env`, `DAEMON_FLAG` |
 | `daemon/mod.rs` | The headless process: paths without an `AppHandle`, the startup and shutdown order, and everything the UI's `setup` does minus the window | `run`, `Paths`, `IDENTIFIER` |
 | `daemon/rpc.rs` | The wire protocol, the endpoint's name, the listener that owns it, and the client's way in | `serve`, `endpoint`, `Listener`, `connect` |
+| `daemon/library_problem.rs` | Why the library would not open: the exit code for each reason and the words a person reads | `LibraryProblem` |
 | `daemon/snapshot.rs` | The event stream's position and the state a `hello` is answered with, and the one tap that shows every published event to a listener that must not be a subscriber (the upload queue) | `Stream`, `Stream::source`, `Stream::set_tap` |
 | `daemon/spawn.rs` | Connecting to the daemon, and starting one when nothing answers; and the reverse, the daemon starting a UI | `connect_or_start`, `start_ui` |
 | `daemon/pump.rs` | The tray and the Win32 message loop it needs | `run`, `should_confirm_quit` |
@@ -601,7 +603,10 @@ a second `--daemon` finds it owned and exits 0 without having touched the log
 or the database. Only then does the daemon open `daemon.log`, adopt a
 ninja-recorder library if this is the first start and there is one to adopt
 ([data-model.md](data-model.md#adopting-a-ninja-recorder-library)), open the
-library, run the startup reconcile and retention passes, start the supervisor, and begin
+library, copying it first if it has migrations to run
+([data-model.md](data-model.md#the-copy-made-before-a-migration)) and exiting if
+that or the open fails ([daemon.md](daemon.md#a-library-that-cannot-be-opened)),
+run the startup reconcile and retention passes, start the supervisor, and begin
 accepting. Shutdown reverses it: stop accepting, publish `DaemonShuttingDown`,
 then finalize whatever recording is in flight, because a game is worth more
 than a fast exit, then release the capture backend. The release is what sends
@@ -640,6 +645,7 @@ under the folder is per build:
 | Path, under `%APPDATA%\<identifier>\` | What |
 |---|---|
 | `library.sqlite3` | the database, and with it the resume sweep's rows |
+| `backups/` | the copies of the database made before it was migrated |
 | `recordings/` | every recording, and `recordings/audio-tracks/` |
 | `fixtures/` | captured LCU / Live Client responses |
 | `ddragon/` | the Data Dragon art cache |

@@ -134,8 +134,9 @@ little, and the `Test (windows-latest)` job on the pull request is the check.
 ## Database migrations
 
 **Any old backup must still upgrade, and going back means restoring the copy
-made before the migration.** Kage does not make that copy: quit it from the
-tray, then copy `library.sqlite3` and any `-wal` file beside it. So:
+made before the migration.** Kage makes that copy when an update has migrations
+to run, and keeps the last two; `docs/data-model.md` says how to restore one.
+So:
 
 - Only append migrations. Never change one that has shipped.
 - Only add in the release that introduces a change. When a new column replaces

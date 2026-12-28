@@ -12,6 +12,7 @@
 //! | `snapshot.rs` | 3.2 | The event stream's position and the state a `hello` answers with |
 //! | `pump.rs` | 3.3 | Win32 message loop + tray, moved off Tauri's event loop |
 //! | `spawn.rs` | 3.5 | UI-side helper: start the daemon if no pipe answers |
+//! | `library_problem.rs` | | Why the library would not open: exit codes and words |
 //!
 //! ## No Tauri, and what that costs
 //!
@@ -37,6 +38,7 @@
 //! same game, which is exactly the state 3.5 exists to end.
 
 pub mod autostart;
+pub mod library_problem;
 mod log_bridge;
 pub mod notify;
 #[cfg(windows)]
@@ -51,6 +53,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::contract::events::{Event, LibraryChangeReason, ShutdownReason};
+use crate::daemon::library_problem::LibraryProblem;
 use crate::recorder::Recorder;
 use crate::{core, db, fixtures, log, retention, state_machine, trim};
 use crate::{error, info, warn};
@@ -145,6 +148,17 @@ pub enum DaemonError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl DaemonError {
+    /// What `kage --daemon` exits with. A library that cannot be opened has a
+    /// code for each reason, which is how a window learns it.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Self::Db { source, .. } => LibraryProblem::of(source).exit_code(),
+            _ => 2,
+        }
+    }
 }
 
 /// How long the daemon waits, after saying it is going away, for its sessions
@@ -467,6 +481,22 @@ fn show_ui(events: &snapshot::Stream, view: Option<String>) {
     }
 }
 
+/// A notification about a library that would not open, unless the window that
+/// started this daemon already says so or notifications are off.
+fn tell_library_problem(paths: &Paths, problem: LibraryProblem) {
+    let told = crate::launch::library_told(std::env::args().skip(1));
+    let prefs = db::read_ui_prefs(&paths.db)
+        .map(|prefs| core::NotificationPrefs::from_prefs(&prefs))
+        .unwrap_or_default();
+    if problem.should_notify(told, prefs) {
+        let message = problem.message(
+            &db::backup::folder(&paths.db),
+            &paths.logs.join(log::Process::Daemon.file_name()),
+        );
+        notify::show_before_exit(message.title.to_string(), message.body);
+    }
+}
+
 async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
     // Before the endpoint, because on a dev box the endpoint is a socket
     // *inside* this directory and `bind` fails with a bare `No such file or
@@ -597,6 +627,8 @@ async fn start(paths: Paths) -> Result<Option<Started>, DaemonError> {
             "cannot open the VOD library at {}: {source}",
             paths.db.display()
         );
+        // Still holding the listener, so no second daemon starts meanwhile.
+        tell_library_problem(&paths, LibraryProblem::of(&source));
         DaemonError::Db {
             path: paths.db.clone(),
             source,

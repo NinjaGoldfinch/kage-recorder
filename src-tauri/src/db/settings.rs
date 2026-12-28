@@ -100,6 +100,25 @@ pub(crate) fn cloud_policy_from(
     (policy, warnings)
 }
 
+/// The preferences in the library at `path`, for a daemon that could not open
+/// it. `None` when they cannot be read.
+///
+/// Its own connection, which can neither create the file nor write to it, and
+/// waits only briefly for a lock.
+pub fn read_ui_prefs(path: &std::path::Path) -> Option<HashMap<String, String>> {
+    let read = || -> rusqlite::Result<HashMap<String, String>> {
+        let conn = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(500))?;
+        let mut stmt = conn.prepare("SELECT key, value FROM settings_kv")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    };
+    read().ok()
+}
+
 impl Db {
     /// Every UI preference in one round trip — the frontend reads the whole
     /// set once at boot, so N separate `get_ui_pref` calls would just be

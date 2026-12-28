@@ -835,7 +835,14 @@ pub fn run() {
             // The link to the daemon, and with it everything this process used
             // to do for itself. Starts connecting immediately and starts a
             // daemon if none answers; `rpc` below is a forward across it.
-            ui::link::attach(app.handle(), daemon::rpc::endpoint(&paths.data));
+            ui::link::attach(
+                app.handle(),
+                daemon::rpc::endpoint(&paths.data),
+                ui::link::Places {
+                    copies: db::backup::folder(&paths.db),
+                    daemon_log: paths.logs.join(log::Process::Daemon.file_name()),
+                },
+            );
 
             // **No tray here.** The daemon owns it (§3.1, WS3.3), and this
             // process building a second one meant two identical icons in the
@@ -964,9 +971,9 @@ pub fn run() {
         // looked identical from outside: an app that closed as soon as it was
         // opened. The log is open by this point, so now they do not.
         //
-        // Exit code 3, beside `daemon::run`'s 2 and the library's 1, so the
-        // three fatal starts are still told apart by a caller that can only
-        // see a number.
+        // Exit code 3, beside `daemon::run`'s 2 and 4 to 7 and the library's
+        // 1, so the fatal starts are still told apart by a caller that can
+        // only see a number.
         .unwrap_or_else(|e| {
             error!("launch", "could not build the application: {e}");
             eprintln!("[launch] could not build the application: {e}");

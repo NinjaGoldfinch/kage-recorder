@@ -7,6 +7,7 @@
 //! user touches the recordings folder directly.
 
 pub mod adopt;
+pub mod backup;
 mod cloud;
 pub mod documents;
 pub mod finalize;
@@ -32,6 +33,7 @@ pub use cloud::{
 pub use markers_samples::{MarkerRow, NewMarker, NewSample, SampleRow};
 pub use recordings::{LiveMatch, MatchMetadata, NewRecording, RecordingRow};
 pub use retention::RetentionPolicy;
+pub use settings::read_ui_prefs;
 pub use settle_states::SettleRow;
 
 use migrations::MIGRATIONS;
@@ -57,6 +59,13 @@ pub enum DbError {
         "database schema is v{found}, but this build only knows v{expected} —          it was created by a newer build of the app"
     )]
     SchemaTooNew { found: i64, expected: i64 },
+    /// The library could not be copied before migrating it, so nothing was
+    /// migrated. See [`backup`].
+    #[error("cannot copy the library into {}: {reason}", folder.display())]
+    Copy {
+        folder: std::path::PathBuf,
+        reason: String,
+    },
     /// A value we were asked to persist couldn't be turned into JSON. Only
     /// reachable for the audio preset, and only if `serde_json` fails on a
     /// type that derives `Serialize` — i.e. effectively never, but it isn't
@@ -77,7 +86,16 @@ pub struct Db {
 impl Db {
     pub fn open(path: &Path) -> Result<Self, DbError> {
         Ok(Self {
-            pool: pool::Pool::open(path, Self::init)?,
+            pool: pool::Pool::open(path, |conn| {
+                // Here and not in `init`, which adoption runs on a temporary
+                // file and many tests run on a throwaway one.
+                let copy = backup::before_migrating(conn, path)?;
+                Self::init(conn)?;
+                if let Some(copy) = copy {
+                    backup::prune(path, copy);
+                }
+                Ok(())
+            })?,
         })
     }
 

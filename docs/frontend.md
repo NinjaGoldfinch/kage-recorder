@@ -214,7 +214,11 @@ because that is a *state* rather than an event: a toast that vanished while the
 recorder was still missing would be worse than saying nothing. Version skew gets
 its own message and no button, since a UI and a daemon from different builds
 cannot be made to agree by waiting, and the one thing the window must not do is
-tell the daemon to quit while it may be recording.
+tell the daemon to quit while it may be recording. A library the recorder could
+not open also gets its own message, worded by the Rust side so that the
+notification says the same
+([daemon.md](daemon.md#a-library-that-cannot-be-opened)); the window goes on
+retrying.
 
 **A capture failure gets a strip of its own** (#10, [decision 0011](decisions/0011-failure-shown-absence-not.md)).
 `stores/capture.svelte.ts` subscribes to the `captureProblems` event and

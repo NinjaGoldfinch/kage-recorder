@@ -49,6 +49,8 @@ const DIRECT_COMMANDS = new Set([
 export type DaemonHealth =
   | { state: "connected" }
   | { state: "reconnecting" }
+  /** The recorder could not open the library. `message` says why and what to do. */
+  | { state: "library"; message: string }
   /** Terminal: this UI and that daemon are from different builds. */
   | { state: "skewed"; ours: number; theirs: number };
 

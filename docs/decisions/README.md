@@ -67,3 +67,4 @@ Optional.
 | [0031](0031-capture-check-records-its-own-window.md) | The capture check records a window of its own, in the capture worker, with no game | accepted | R2-08 |
 | [0032](0032-status-bar.md) | The window has a status bar along the bottom of every view | accepted | R3-05 |
 | [0033](0033-alpha-channel-names-the-newest-release.md) | The alpha channel's manifest names the newest release, stable or alpha | accepted | R0-08 |
+| [0034](0034-failed-copy-stops-the-daemon.md) | A library that cannot be copied is not migrated, and the daemon does not start | accepted | R0-12 |
