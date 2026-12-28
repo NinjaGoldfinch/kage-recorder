@@ -380,6 +380,12 @@ export class Player {
     if (!video) return;
     this.startApplied = false;
     this.videoError = null;
+    // Assigned, not asked for: assigning `src` drops a queued pause event and
+    // fires none, so `onPause` does not run.
+    this.stopLoop();
+    this.paused = true;
+    this.pausedByHide = false;
+    this.playhead = 0;
     this.active();
     this.audio.reset(video, parseAudioLayout(row.audio_tracks_json));
     video.src = assetUrl(row.path);
@@ -397,8 +403,11 @@ export class Player {
     this.audio.reset(this.video);
     this.videoError = null;
     // Assigned, not asked for: this runs from a view change, which must not
-    // come to depend on what the player is doing.
+    // come to depend on what the player is doing, and loading drops the queued
+    // pause event so `onPause` does not run.
     this.controlsShown = true;
+    this.paused = true;
+    this.pausedByHide = false;
     this.playhead = 0;
     this.startApplied = false;
     if (this.video) {

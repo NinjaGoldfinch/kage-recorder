@@ -67,18 +67,31 @@ export function resizeTo(target: Element, width: number, height = 100): void {
  * jsdom parses `<video>` but implements none of its playback: `play`, `pause`
  * and `load` throw "Not implemented", and `duration` is always `NaN`.
  *
- * These make the element inert rather than pretending it plays. `play`
- * resolves and flips `paused`, because the component listens for the events
- * the real element fires and a rejected promise would be a different test.
- * Nothing here simulates time passing; a test that needs a position sets
- * `currentTime` itself.
+ * These make the element inert rather than pretending it plays, while keeping
+ * the event contract that `Player` depends on: `play` resolves and flips
+ * `paused` at once; `pause` flips `paused` at once and queues its `pause`
+ * event in a microtask (firing nothing when already paused); `load` and
+ * assigning the `src` property each drop any queued `pause` event and leave
+ * the element paused without firing `pause`. A `play` straight after `pause`
+ * delivers the older queued `pause` before `play` so the late event never
+ * arrives last. `setAttribute("src")` is not covered, and nothing here
+ * simulates time or moves `currentTime`.
  */
 if (typeof window !== "undefined" && typeof HTMLMediaElement !== "undefined") {
   // **Per element, not per module.** A shared flag leaks between elements and
   // between tests: a component that played in one test would start the next
   // one already playing, and the play button would render as pause.
   const playing = new WeakSet<HTMLMediaElement>();
+  const pausing = new WeakSet<HTMLMediaElement>();
   const media = HTMLMediaElement.prototype as unknown as Record<string, unknown>;
+
+  const deliverPause = (el: HTMLMediaElement) => {
+    if (pausing.delete(el)) el.dispatchEvent(new Event("pause"));
+  };
+  const reset = (el: HTMLMediaElement) => {
+    playing.delete(el);
+    pausing.delete(el);
+  };
 
   Object.defineProperty(media, "paused", {
     get(this: HTMLMediaElement) {
@@ -88,14 +101,30 @@ if (typeof window !== "undefined" && typeof HTMLMediaElement !== "undefined") {
   });
   media.play = function play(this: HTMLMediaElement) {
     playing.add(this);
+    deliverPause(this);
     this.dispatchEvent(new Event("play"));
     return Promise.resolve();
   };
   media.pause = function pause(this: HTMLMediaElement) {
+    if (!playing.has(this)) return;
     playing.delete(this);
-    this.dispatchEvent(new Event("pause"));
+    pausing.add(this);
+    queueMicrotask(() => deliverPause(this));
   };
-  media.load = () => {};
+  media.load = function load(this: HTMLMediaElement) {
+    reset(this);
+  };
+
+  const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+  if (src) {
+    Object.defineProperty(HTMLMediaElement.prototype, "src", {
+      ...src,
+      set(this: HTMLMediaElement, value: string) {
+        src.set?.call(this, value);
+        reset(this);
+      },
+    });
+  }
 }
 
 /**

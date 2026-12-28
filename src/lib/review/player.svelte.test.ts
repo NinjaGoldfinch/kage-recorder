@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The review player, driven against a real `<video>` that jsdom makes inert
- * (`test-setup.ts`): `play` and `pause` flip `paused` and fire their events,
- * and nothing advances time. A test that needs a duration or a position sets
- * it on the element itself.
+ * (`test-setup.ts`): `play` flips `paused` and fires `play` at once, `pause`
+ * flips `paused` at once and queues `pause` in a microtask, `load` and
+ * assigning `src` drop any queued `pause` and fire nothing, and nothing
+ * advances time. A test that needs a duration or a position sets it on the
+ * element itself.
  */
 
 vi.mock("../../bridge", () => ({ call: vi.fn(), assetUrl: (p: string) => `asset:${p}` }));
@@ -226,6 +228,7 @@ describe("the loop", () => {
     await video.play();
     video.currentTime = 20;
     video.pause();
+    await Promise.resolve();
     expect(player.paused).toBe(true);
     expect(player.playhead).toBe(20);
     expect(cancelled.length).toBeGreaterThan(0);
@@ -485,6 +488,48 @@ describe("loading and resetting", () => {
     player.video = undefined;
     expect(() => player.reset()).not.toThrow();
   });
+
+  it("marks the player paused when reset while playing", async () => {
+    await video.play();
+    player.reset();
+    await Promise.resolve();
+    expect(player.paused).toBe(true);
+  });
+
+  it("forgets a pause made for a hidden window on reset", async () => {
+    stops.push(player.listen(document));
+    await video.play();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    player.reset();
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(video.paused).toBe(true);
+  });
+
+  it("resets playback state when loading over a playing file", async () => {
+    await video.play();
+    video.currentTime = 33;
+    expect(step()).toBe(true);
+    expect(player.playhead).toBe(33);
+
+    player.load(row as never);
+    await Promise.resolve();
+    expect(player.paused).toBe(true);
+    expect(step()).toBe(false);
+    expect(player.playhead).toBe(0);
+  });
+
+  it("forgets a pause made for a hidden window on load", async () => {
+    stops.push(player.listen(document));
+    await video.play();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    player.load(row as never);
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(video.paused).toBe(true);
+  });
 });
 
 describe("the rail and the clock", () => {
@@ -691,14 +736,25 @@ describe("hiding the controls", () => {
     expect(player.controlsShown).toBe(true);
   }
 
-  it("hides them two seconds after the last activity, and shows them on a pause", () => {
+  it("hides them two seconds after the last activity, and shows them on a pause", async () => {
     play();
     vi.advanceTimersByTime(1900);
     expect(player.controlsShown).toBe(true);
     vi.advanceTimersByTime(200);
     expect(player.controlsShown).toBe(false);
     video.pause();
+    await Promise.resolve();
     expect(player.controlsShown).toBe(true);
+    vi.advanceTimersByTime(60_000);
+    expect(player.controlsShown).toBe(true);
+  });
+
+  it("keeps them shown when loading another recording over a playing one", () => {
+    const row = { path: "C:/vods/2.mp4", audio_tracks_json: null };
+    play();
+    vi.advanceTimersByTime(2100);
+    expect(player.controlsShown).toBe(false);
+    player.load(row as never);
     vi.advanceTimersByTime(60_000);
     expect(player.controlsShown).toBe(true);
   });

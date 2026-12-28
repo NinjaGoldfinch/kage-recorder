@@ -3,7 +3,6 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
-import pkg from "./package.json";
 
 /**
  * The screenshot suite: every view of the window, compared with the PNGs in
@@ -28,7 +27,9 @@ export default defineConfig({
   plugins: [svelte(), tailwindcss()],
 
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    // Fixed, not the package's version: the title bar draws it in every image,
+    // so a release would otherwise change them all.
+    __APP_VERSION__: JSON.stringify("0.1.0"),
   },
 
   // Found on the first run otherwise, and Vite then reloads the test.
