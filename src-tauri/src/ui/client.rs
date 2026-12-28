@@ -925,4 +925,64 @@ mod tests {
             command = commands.recv() => assert_eq!(command.as_deref(), Some("list_recordings")),
         }
     }
+
+    /// Queued as the session dies, so no session ever sends it or drains it.
+    #[tokio::test]
+    async fn a_call_still_queued_ends_when_the_connection_is_lost() {
+        // Held and never read.
+        let (tx, mut queued) = mpsc::channel(8);
+        let (health, watched) = watch::channel(Health::Connected);
+        let client = Client {
+            tx,
+            health: watched,
+        };
+
+        let call = client.call_while_connected("quit_recorder", serde_json::json!({}));
+        let lose_it = async {
+            let pending = queued.recv().await.unwrap();
+            health.send(Health::Reconnecting).unwrap();
+            // Kept, or dropping its reply would answer the call.
+            pending
+        };
+        let (answer, _pending) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(call, lose_it)
+        })
+        .await
+        .expect("the call was left waiting");
+        assert_eq!(answer, Err(ClientError::Disconnected));
+    }
+
+    /// Each failed start is passed on, though the health stays as it is, and a
+    /// connect that failed for another reason is not.
+    #[tokio::test]
+    async fn every_failed_start_is_passed_on() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&attempts);
+        let connect = move || {
+            let attempt = counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async move {
+                Err::<TcpStream, _>(match attempt {
+                    0 | 2 => StartFailed::error(std::io::ErrorKind::Other, "gone".into()),
+                    _ => std::io::ErrorKind::NotConnected.into(),
+                })
+            }
+        };
+        let (tx, mut rx) = mpsc::channel(64);
+        let _client = spawn(connect, vec![], tx);
+
+        let mut failures = 0;
+        let mut others = 0;
+        // Long enough for the third attempt and some that are not failures.
+        let _ = tokio::time::timeout(Duration::from_millis(1200), async {
+            while let Some(message) = rx.recv().await {
+                match message {
+                    FromDaemon::StartFailed => failures += 1,
+                    _ => others += 1,
+                }
+            }
+        })
+        .await;
+        assert!(attempts.load(std::sync::atomic::Ordering::Relaxed) > 3);
+        assert_eq!((failures, others), (2, 0));
+    }
 }

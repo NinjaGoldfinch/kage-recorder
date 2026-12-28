@@ -292,13 +292,17 @@ mod tests {
         asks
     }
 
-    /// A client that reaches `addr` only from its `after`th attempt.
-    fn client(addr: std::net::SocketAddr, after: usize) -> Client {
+    /// A client that reaches `addr` except on the attempts, counted from 0,
+    /// that `fails` picks.
+    fn client(
+        addr: std::net::SocketAddr,
+        fails: impl Fn(usize) -> bool + Send + Sync + 'static,
+    ) -> Client {
         let attempts = AtomicUsize::new(0);
         let connect = move || {
-            let early = attempts.fetch_add(1, Ordering::Relaxed) < after;
+            let failing = fails(attempts.fetch_add(1, Ordering::Relaxed));
             async move {
-                if early {
+                if failing {
                     Err(std::io::ErrorKind::NotConnected.into())
                 } else {
                     TcpStream::connect(addr).await
@@ -316,18 +320,12 @@ mod tests {
         (addr, serve(listener, quits))
     }
 
-    async fn connected(client: &Client) {
-        while client.health() != Health::Connected {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
     const LONG: Duration = Duration::from_secs(10);
 
     #[tokio::test]
     async fn with_no_recorder_there_is_nothing_to_stop() {
         let (addr, _asks) = daemon(Quits::Answers).await;
-        let client = client(addr, usize::MAX);
+        let client = client(addr, |_| true);
         let outcome = run(&client, false, LONG, || false, || async { false }).await;
         assert_eq!(outcome, Ok(Outcome::NoRecorder));
     }
@@ -335,7 +333,7 @@ mod tests {
     #[tokio::test]
     async fn a_recorder_that_connects_late_is_waited_for_and_asked() {
         let (addr, mut asks) = daemon(Quits::Answers).await;
-        let client = client(addr, 3);
+        let client = client(addr, |attempt| attempt < 3);
         let outcome = run(&client, false, LONG, || true, || async { true }).await;
         assert_eq!(outcome, Ok(Outcome::RecordingInFlight));
         assert_eq!(asks.recv().await, Some(false));
@@ -346,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn a_recorder_that_ends_while_waited_for_leaves_nothing_to_stop() {
         let (addr, _asks) = daemon(Quits::Answers).await;
-        let client = client(addr, usize::MAX);
+        let client = client(addr, |_| true);
         let looks = AtomicUsize::new(0);
         let running = || looks.fetch_add(1, Ordering::Relaxed) < 2;
         let outcome = run(&client, false, LONG, running, || async { false }).await;
@@ -356,7 +354,7 @@ mod tests {
     #[tokio::test]
     async fn the_wait_runs_out_and_the_endpoint_is_not_probed_every_round() {
         let (addr, _asks) = daemon(Quits::Answers).await;
-        let client = client(addr, usize::MAX);
+        let client = client(addr, |_| true);
         let probes = AtomicUsize::new(0);
         let probe = || {
             probes.fetch_add(1, Ordering::Relaxed);
@@ -368,16 +366,18 @@ mod tests {
         assert_eq!(probes.load(Ordering::Relaxed), 1);
     }
 
-    /// The recorder asked with `force` goes, and the wait for the next one
-    /// starts then: the slow call does not count against it, and the question
-    /// is asked again.
+    /// Waited for first, so that the wait has begun. The recorder asked with
+    /// `force` then goes, after longer than the whole limit, and the next one
+    /// takes a while: that wait is counted afresh, and the question is asked
+    /// again.
     #[tokio::test]
     async fn a_connection_lost_during_the_quit_starts_the_wait_again() {
-        let within = Duration::from_millis(500);
-        let slow = Duration::from_millis(700);
+        let within = Duration::from_millis(1500);
+        let slow = Duration::from_millis(1600);
         let (addr, mut asks) = daemon(Quits::DropsFirst(slow)).await;
-        let client = client(addr, 0);
-        connected(&client).await;
+        // Three failures before the first session and three after it, each run
+        // about 700 ms of backoff.
+        let client = client(addr, |attempt| attempt != 3 && attempt < 7);
 
         let outcome = run(&client, true, within, || true, || async { true }).await;
         assert_eq!(outcome, Ok(Outcome::RecordingInFlight));

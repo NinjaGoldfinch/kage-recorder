@@ -142,6 +142,7 @@ function Start-Staying {
 }
 
 function Confirm-Ended($Ui, [string]$Check, [string]$Line) {
+    $before = $script:failures.Count
     if (-not $Ui.HasExited) {
         Fail "${Check}: the window process is still running"
         return
@@ -153,7 +154,7 @@ function Confirm-Ended($Ui, [string]$Check, [string]$Line) {
     if (-not (Wait-Until { -not (Get-Process kage -EA SilentlyContinue) } 5)) {
         Fail "${Check}: a kage process is left"
     }
-    Note "${Check}: the process ended and nothing is left"
+    if ($script:failures.Count -eq $before) { Note "${Check}: the process ended and nothing is left" }
 }
 
 function Test-Answering {

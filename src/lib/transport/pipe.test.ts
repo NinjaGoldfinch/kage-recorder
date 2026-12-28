@@ -60,26 +60,23 @@ describe("the pipe transport", () => {
     expect(invoke).toHaveBeenCalledWith("open_recordings_folder", {});
   });
 
-  /**
-   * **Routing this one wrong quits the wrong process.** `exit_ui` ends the
-   * window; `quit_recorder` ends the recorder, and the quit flow calls both,
-   * in that order. Sent down the pipe, `exit_ui` would either be refused as an
-   * unknown command, leaving a window that will not close, or worse, reach
-   * something that acted on it.
-   */
   it("opens the link page from the window process", async () => {
     await pipeTransport.invoke("open_link_page", {});
     expect(invoke).toHaveBeenCalledWith("open_link_page", {});
   });
 
-  it("keeps exit_ui in the process it is supposed to exit", async () => {
-    await pipeTransport.invoke("exit_ui", {});
+  /**
+   * **Quit has to work with no recorder.** Sent down the pipe, `quit_app` would
+   * fail whenever there is nothing to send it to.
+   */
+  it("keeps quit_app in the process it is supposed to exit", async () => {
+    await pipeTransport.invoke("quit_app", { force: false });
 
-    expect(invoke).toHaveBeenCalledWith("exit_ui", {});
+    expect(invoke).toHaveBeenCalledWith("quit_app", { force: false });
     expect(invoke).not.toHaveBeenCalledWith("rpc_call", expect.anything());
   });
 
-  /** And its other half goes to the daemon, which is the process that records. */
+  /** `quit_recorder` itself goes to the daemon, which is the process that records. */
   it("sends quit_recorder to the recorder", async () => {
     await pipeTransport.invoke("quit_recorder", { force: false });
 

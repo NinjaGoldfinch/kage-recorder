@@ -37,10 +37,9 @@ import type { Transport } from "./index";
 const DIRECT_COMMANDS = new Set([
   "open_recordings_folder",
   "open_link_page",
-  // Ends *this* process. Sending it to the daemon would ask the recorder to
-  // exit, which is `quit_recorder`'s job and the opposite of what the window
-  // wants when it is only closing itself.
-  "exit_ui",
+  // Quit. It has to work with no recorder to send anything to, and it ends
+  // *this* process.
+  "quit_app",
   "dev_open_portal",
   "dev_registered_commands",
 ]);

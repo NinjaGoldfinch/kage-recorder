@@ -86,6 +86,23 @@ describe("the toast", () => {
   });
 });
 
+describe("a toast that stays", () => {
+  it("outlives the timers, and is cleared only while it is showing", async () => {
+    vi.useFakeTimers();
+    const { toast, clearToast, toastState } = await import("../../stores/toast.svelte");
+
+    toast("Waiting", "info", { stay: true });
+    vi.advanceTimersByTime(60_000);
+    expect(toastState.message).toBe("Waiting");
+
+    toast("Something else", "error");
+    clearToast("Waiting");
+    expect(toastState.message).toBe("Something else");
+    clearToast("Something else");
+    expect(toastState.message).toBeNull();
+  });
+});
+
 describe("the daemon strip", () => {
   it("says nothing while nothing has answered", async () => {
     // "Not known yet" is not "not connected".

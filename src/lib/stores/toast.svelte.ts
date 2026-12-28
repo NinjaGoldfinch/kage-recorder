@@ -27,10 +27,12 @@ export const toastState = {
   },
 };
 
-export function toast(next: string, nextKind: ToastKind = "info") {
+/** `stay` keeps it up until it is replaced or cleared. */
+export function toast(next: string, nextKind: ToastKind = "info", { stay = false } = {}) {
   message = next;
   kind = nextKind;
   clearTimeout(timer);
+  if (stay) return;
   // **Errors stay up longer**: they are usually a sentence, and they are the
   // ones worth reading twice.
   timer = setTimeout(
@@ -41,8 +43,9 @@ export function toast(next: string, nextKind: ToastKind = "info") {
   );
 }
 
-/** Dismisses whatever is showing. For teardown, and for tests. */
-export function clearToast() {
+/** Dismisses whatever is showing, or only `shown` if that still is. */
+export function clearToast(shown?: string) {
+  if (shown !== undefined && message !== shown) return;
   clearTimeout(timer);
   message = null;
 }

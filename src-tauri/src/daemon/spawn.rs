@@ -111,7 +111,7 @@ pub fn session_connected() {
 pub struct StartFailed(String);
 
 impl StartFailed {
-    fn error(kind: io::ErrorKind, why: String) -> io::Error {
+    pub(crate) fn error(kind: io::ErrorKind, why: String) -> io::Error {
         io::Error::new(kind, Self(why))
     }
 
