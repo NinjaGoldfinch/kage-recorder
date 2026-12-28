@@ -217,29 +217,6 @@ async fn rpc(
 /// plain call with no ACL involved. The folder is only created on the first
 /// recording, so create it first — `open_path` stats the path and fails on a
 /// fresh install otherwise.
-/// Ends this process, and only this one.
-///
-/// The recorder is stopped separately, by `quit_recorder` over the pipe, and
-/// the frontend calls them in that order. Split in two because they are two
-/// processes and the answer for each is different: the window always goes, the
-/// recorder only goes if the person said so.
-///
-/// No finalize here, deliberately. `tray::request_quit` used to run one
-/// through this process's supervisor, which since WS3.4 is never started and
-/// holds a `FailedRecorder`, so it protected nothing while reading as though
-/// it did. What finalizes a recording is the daemon, on its own way out.
-#[tauri::command]
-fn exit_ui(app: tauri::AppHandle) {
-    info!(
-        "launch",
-        "the window process is exiting; the recorder was handled separately"
-    );
-    // `exit` rather than closing the last window: `RunEvent::ExitRequested`
-    // vetoes `code: None`, which is what keeps a closed window from ending the
-    // process, and an explicit exit arrives as `Some(_)` and is let through.
-    app.exit(0);
-}
-
 #[tauri::command]
 fn open_recordings_folder(state: tauri::State<AppState>) -> Result<(), String> {
     std::fs::create_dir_all(&state.recordings_dir).map_err(|e| e.to_string())?;
@@ -875,7 +852,7 @@ pub fn run() {
         ui::link::rpc_health,
         open_recordings_folder,
         open_link_page,
-        exit_ui
+        ui::link::quit_app
     ]);
 
     // The list lives in `contract::portal`, and this is the callback that turns
@@ -900,7 +877,7 @@ pub fn run() {
                     ui::link::rpc_health,
                     open_recordings_folder,
                     open_link_page,
-                    exit_ui,
+                    ui::link::quit_app,
                     $( dev::$name, )*
                 ]
             };
@@ -924,10 +901,24 @@ pub fn run() {
         let ctx = window.state::<AppState>().clone_ctx();
         let action = core::close_action(&ctx);
 
-        // Both surviving actions leave the app running with no window, which
-        // is exactly when it looks like it has quit. Say so once.
-        if !matches!(action, core::CloseAction::Quit) {
-            notify::close_to_tray_notice(&window.app_handle().clone(), &ctx);
+        let health = window.state::<ui::link::DaemonLink>().health();
+        match ui::quit::on_close(action, &health) {
+            ui::quit::OnClose::End => {
+                info!(
+                    "launch",
+                    "the window was closed ({action:?}) after a library problem; \
+                     the window process is exiting"
+                );
+                api.prevent_close();
+                ui::link::end_process(window.app_handle());
+                return;
+            }
+            // The app is left running with no window, which is exactly when it
+            // looks like it has quit. Say so once.
+            ui::quit::OnClose::KeepRunning { tell: true } => {
+                notify::close_to_tray_notice(window.app_handle(), ctx);
+            }
+            ui::quit::OnClose::KeepRunning { tell: false } | ui::quit::OnClose::AskThePage => {}
         }
 
         match action {
@@ -948,9 +939,8 @@ pub fn run() {
             // still sitting there. Quit closed the window and the app went on
             // running, which is the opposite of what the setting says (#136).
             //
-            // What replaces it is two calls in the right order, made from the
-            // frontend: stop the recorder over the pipe, ask the person first
-            // if a game is in flight, then end this process.
+            // What replaces it is `quit_app`, called from the frontend, which
+            // asks the person first if a game is in flight.
             core::CloseAction::Quit => {
                 api.prevent_close();
                 use tauri::Emitter;

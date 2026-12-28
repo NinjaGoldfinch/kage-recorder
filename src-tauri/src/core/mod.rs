@@ -502,13 +502,6 @@ pub fn notice_seen(ctx: &Ctx, key: &str) -> bool {
     }
 }
 
-/// Records that a one-time notice has been shown.
-pub fn mark_notice_seen(ctx: &Ctx, key: &str) {
-    if let Err(e) = ctx.db.set_ui_pref(key, "1") {
-        warn!("core", "could not record notice {key} as seen: {e}");
-    }
-}
-
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct DiskUsage {
     pub total_bytes: i64,

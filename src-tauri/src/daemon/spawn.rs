@@ -23,11 +23,12 @@
 //! written a third time, into the registry, by whichever build the user had
 //! when they ticked the box.
 //!
-//! ## Nothing calls this yet
+//! ## Starting can be held back
 //!
-//! The UI has no transport wired to its webview until the rest of WS3.4 lands,
-//! so the only caller today is the tests, which drive it against a real
-//! listener. Same treatment, and the same reason, as `ui::client`.
+//! A Quit with no recorder ends the window's process, and must not leave behind
+//! one that process was starting. [`hold_starts`] stops further starts, and
+//! the check, the start and the stored child share one lock, so none slips
+//! through between them.
 
 use std::io;
 use std::path::Path;
@@ -95,22 +96,127 @@ pub async fn connect_or_start(endpoint: &Path) -> io::Result<impl ClientStream +
 }
 
 /// A session with a daemon got as far as `hello`, so whatever was wrong with
-/// the library is over.
+/// the library is over, and no daemon started so far failed to start.
 pub fn session_connected() {
-    lock(&STARTER).forget_problem();
+    lock(&STARTER).greeted();
+}
+
+/// A start that did not work: the daemon could not be launched, or one ended
+/// with an error before anything had said `hello`.
+///
+/// Carried by the `io::Error` from [`connect_or_start`], once per failure.
+/// Waiting for the next allowed start, or for a slow daemon, is not one.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct StartFailed(String);
+
+impl StartFailed {
+    fn error(kind: io::ErrorKind, why: String) -> io::Error {
+        io::Error::new(kind, Self(why))
+    }
+
+    pub fn carried(error: &io::Error) -> bool {
+        error.get_ref().is_some_and(|inner| inner.is::<Self>())
+    }
+}
+
+/// Stops this process starting daemons until it is dropped.
+///
+/// Taking one waits for a start that is under way, so it takes the lock that is
+/// held for a whole process launch: never call this on the main thread.
+#[must_use]
+pub struct StartHold<'a> {
+    held: &'a Mutex<Starter>,
+}
+
+impl StartHold<'_> {
+    /// Holds for the rest of the process's life, for one that is about to end.
+    pub fn keep(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for StartHold<'_> {
+    fn drop(&mut self) {
+        let mut held = lock(self.held);
+        held.holds = held.holds.saturating_sub(1);
+    }
+}
+
+pub fn hold_starts() -> StartHold<'static> {
+    hold_starts_on(&STARTER)
+}
+
+fn hold_starts_on(held: &Mutex<Starter>) -> StartHold<'_> {
+    lock(held).holds += 1;
+    StartHold { held }
+}
+
+/// Whether a daemon this process started is still running. Takes no exit status
+/// away from the connect loop.
+pub fn running() -> bool {
+    lock(&STARTER).running()
+}
+
+/// Whether there may be a recorder: one this process started that has not
+/// ended, or anything at all on the endpoint.
+pub async fn recorder_about(endpoint: &Path) -> bool {
+    recorder_about_in(&STARTER, endpoint).await
+}
+
+async fn recorder_about_in(held: &Mutex<Starter>, endpoint: &Path) -> bool {
+    if lock(held).running() {
+        return true;
+    }
+    match rpc::connect(endpoint).await {
+        Ok(_) => true,
+        Err(e) => !nothing_answers(&e),
+    }
+}
+
+/// Whether a failed connect shows that no recorder of this user is there.
+/// Anything not understood, a busy pipe included, counts as something there.
+fn nothing_answers(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::ConnectionRefused
+            // Another Windows user's pipe.
+            | io::ErrorKind::PermissionDenied
+    )
+}
+
+/// A daemon this process started and has not yet seen end.
+struct Started {
+    child: Child,
+    /// A session said `hello` while it was held.
+    greeted: bool,
+}
+
+/// What taking in the ended daemons found.
+#[derive(Default)]
+struct Reaped {
+    /// The status of the last one to be taken in.
+    last: Option<ExitStatus>,
+    /// One that ended with an error, not about the library, before `hello`.
+    failed: Option<ExitStatus>,
 }
 
 /// What this process remembers of the daemons it has started.
 struct Starter {
-    /// Kept after a connection succeeds: the endpoint is bound before the
-    /// library is opened, so a daemon that cannot open it exits afterwards.
-    child: Option<Child>,
+    /// Oldest first. Kept after a connection succeeds: the endpoint is bound
+    /// before the library is opened, so a daemon that cannot open it exits
+    /// afterwards. More than one, because a second start does not end a first
+    /// daemon that is slow.
+    children: Vec<Started>,
     /// Why the last started daemon to end could not open the library.
     problem: Option<LibraryProblem>,
     /// How many in a row have ended that way.
     failures: u32,
     /// The last start, or the last library failure if that came later.
     since: Option<Instant>,
+    /// How many [`StartHold`]s there are. No start while there is one.
+    holds: u32,
 }
 
 static STARTER: Mutex<Starter> = Mutex::new(Starter::new());
@@ -135,10 +241,11 @@ fn restart_gap(failures: u32) -> Duration {
 impl Starter {
     const fn new() -> Self {
         Self {
-            child: None,
+            children: Vec::new(),
             problem: None,
             failures: 0,
             since: None,
+            holds: 0,
         }
     }
 
@@ -156,31 +263,58 @@ impl Starter {
         due
     }
 
-    /// Takes in the exit of the held daemon, if it has ended.
-    fn reap(&mut self, now: Instant) -> Option<ExitStatus> {
-        let status = match self.child.as_mut()?.try_wait() {
-            Ok(None) => return None,
-            Ok(Some(status)) => status,
-            Err(e) => {
-                warn!(
-                    "daemon",
-                    "cannot ask after the daemon that was started: {e}"
-                );
-                self.child = None;
-                return None;
+    /// Takes in the exit of every held daemon that has ended, oldest first.
+    fn reap(&mut self, now: Instant) -> Reaped {
+        let mut reaped = Reaped::default();
+        let mut index = 0;
+        while index < self.children.len() {
+            let status = match self.children[index].child.try_wait() {
+                Ok(None) => {
+                    index += 1;
+                    continue;
+                }
+                Ok(Some(status)) => status,
+                Err(e) => {
+                    warn!(
+                        "daemon",
+                        "cannot ask after the daemon that was started: {e}"
+                    );
+                    self.children.remove(index);
+                    continue;
+                }
+            };
+            let greeted = self.children.remove(index).greeted;
+            reaped.last = Some(status);
+            match status.code().and_then(LibraryProblem::from_exit_code) {
+                Some(problem) => {
+                    warn!("daemon", "the daemon exited ({status}): {problem}");
+                    self.problem = Some(problem);
+                    self.failures = self.failures.saturating_add(1);
+                    self.since = Some(now);
+                }
+                None => {
+                    self.forget_problem();
+                    if !greeted && status.code() != Some(0) {
+                        reaped.failed = Some(status);
+                    }
+                }
             }
-        };
-        self.child = None;
-        match status.code().and_then(LibraryProblem::from_exit_code) {
-            Some(problem) => {
-                warn!("daemon", "the daemon exited ({status}): {problem}");
-                self.problem = Some(problem);
-                self.failures = self.failures.saturating_add(1);
-                self.since = Some(now);
-            }
-            None => self.forget_problem(),
         }
-        Some(status)
+        reaped
+    }
+
+    /// A daemon whose state cannot be read counts as running.
+    fn running(&mut self) -> bool {
+        self.children
+            .iter_mut()
+            .any(|started| !matches!(started.child.try_wait(), Ok(Some(_))))
+    }
+
+    fn greeted(&mut self) {
+        self.forget_problem();
+        for started in &mut self.children {
+            started.greeted = true;
+        }
     }
 
     fn forget_problem(&mut self) {
@@ -214,11 +348,13 @@ where
     // A daemon this process started may be on its way out, and its exit code
     // decides how long to wait before the next one.
     let patience = Instant::now() + EXIT_WAIT;
+    let mut failed: Option<ExitStatus> = None;
     loop {
         let running = {
             let mut held = lock(held);
-            held.reap(Instant::now());
-            held.child.is_some()
+            let reaped = held.reap(Instant::now());
+            failed = reaped.failed.or(failed);
+            !held.children.is_empty()
         };
         if !running || Instant::now() >= patience {
             break;
@@ -226,30 +362,48 @@ where
         tokio::time::sleep(RETRY_EVERY).await;
     }
 
-    // Nothing answered, but something was started recently enough that another
-    // would just be a second process racing the first to the same endpoint.
-    // Report why and let the caller's backoff come round again.
-    let (due, told) = {
+    // One lock for the check, the start and the stored child, so that a hold
+    // never finds a daemon this process does not know about. Nothing is awaited
+    // under it.
+    {
         let mut held = lock(held);
-        (held.may_start(Instant::now()), held.problem)
-    };
-    if !due {
-        return Err(match told {
-            Some(problem) => io::Error::other(problem),
-            None => io::Error::new(
-                io::ErrorKind::NotConnected,
-                "no daemon is listening, and one was started too recently to start another",
-            ),
-        });
-    }
-
-    info!(
-        "daemon",
-        "no daemon is listening on {}; starting one",
-        endpoint.display()
-    );
-    if let Some(child) = start(told)? {
-        lock(held).child = Some(child);
+        let hold = held.holds > 0;
+        // Said before asking whether a start is due: a daemon that accepted a
+        // connection and then died is only found now, and the cooldown's error
+        // would hide it.
+        if !hold
+            && held.problem.is_none()
+            && let Some(status) = failed
+        {
+            return Err(exited_at_once(status));
+        }
+        // Nothing answered, but either this process is quitting, or something
+        // was started recently enough that another would just be a second
+        // process racing the first to the same endpoint. Report why and let
+        // the caller's backoff come round again. `hold` is tested first,
+        // because `may_start` records an attempt.
+        if hold || !held.may_start(Instant::now()) {
+            return Err(match held.problem {
+                Some(problem) => io::Error::other(problem),
+                None => io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "no daemon is listening, and none is being started yet",
+                ),
+            });
+        }
+        info!(
+            "daemon",
+            "no daemon is listening on {}; starting one",
+            endpoint.display()
+        );
+        let child = start(held.problem)
+            .map_err(|e| StartFailed::error(e.kind(), format!("could not start: {e}")))?;
+        if let Some(child) = child {
+            held.children.push(Started {
+                child,
+                greeted: false,
+            });
+        }
     }
 
     // `Instant` rather than a fixed attempt count: what matters is how long a
@@ -258,6 +412,7 @@ where
     let deadline = Instant::now() + within;
     let mut last: Option<io::Error> = None;
     let mut exited: Option<ExitStatus> = None;
+    let mut failed: Option<ExitStatus> = None;
     while Instant::now() < deadline {
         match rpc::connect(endpoint).await {
             Ok(stream) => return Ok(stream),
@@ -265,7 +420,9 @@ where
         }
         {
             let mut held = lock(held);
-            if let Some(status) = held.reap(Instant::now()) {
+            let reaped = held.reap(Instant::now());
+            failed = reaped.failed.or(failed);
+            if let Some(status) = reaped.last {
                 if let Some(problem) = held.problem {
                     return Err(io::Error::other(problem));
                 }
@@ -283,16 +440,13 @@ where
     // and nothing anywhere saying what happened. With it there is a line naming
     // the code, which points at the daemon's log and the reason it recorded.
     // Named through `log`, because the file is per build (#202).
+    if let Some(status) = failed {
+        return Err(exited_at_once(status));
+    }
+    // Ended cleanly, which is a daemon that found another one, and yet nothing
+    // answered.
     if let Some(status) = exited {
-        let log_name = crate::log::Process::Daemon.file_name();
-        warn!(
-            "daemon",
-            "the daemon exited immediately ({status}); see {log_name}"
-        );
-        return Err(io::Error::other(format!(
-            "the recorder exited straight away ({status}). Its log is in \
-             app_data_dir()/logs/{log_name}"
-        )));
+        return Err(io::Error::other(said_exited(status)));
     }
 
     // Still running, but not answering. Reported rather than retried forever:
@@ -304,6 +458,23 @@ where
         io::ErrorKind::TimedOut,
         format!("started a daemon but it did not answer within {within:?}: {why}"),
     ))
+}
+
+/// Logs that a started daemon ended, and says it for the caller.
+fn said_exited(status: ExitStatus) -> String {
+    let log_name = crate::log::Process::Daemon.file_name();
+    warn!(
+        "daemon",
+        "the daemon exited immediately ({status}); see {log_name}"
+    );
+    format!(
+        "the recorder exited straight away ({status}). Its log is in \
+         app_data_dir()/logs/{log_name}"
+    )
+}
+
+fn exited_at_once(status: ExitStatus) -> io::Error {
+    StartFailed::error(io::ErrorKind::Other, said_exited(status))
 }
 
 /// What a started daemon is given: `--daemon`, and what the person has already
@@ -594,11 +765,11 @@ mod tests {
         {
             let mut held = lock(&held);
             held.since = Some(Instant::now());
-            held.child = exits_with(5).unwrap();
+            held.children = started(exits_with(5));
             // `cmd` on a loaded Windows machine can take longer than
             // `EXIT_WAIT` to end. Elsewhere the wait is left to the code.
             #[cfg(windows)]
-            held.child.as_mut().unwrap().wait().unwrap();
+            held.children[0].child.wait().unwrap();
         }
 
         let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |_| {
@@ -638,9 +809,9 @@ mod tests {
         assert_eq!((connected.problem, connected.failures), (None, 0));
 
         let mut other = failed();
-        other.child = exits_with(2).unwrap();
-        other.child.as_mut().unwrap().wait().unwrap();
-        assert!(other.reap(Instant::now()).is_some());
+        other.children = started(exits_with(2));
+        other.children[0].child.wait().unwrap();
+        assert!(other.reap(Instant::now()).last.is_some());
         assert_eq!((other.problem, other.failures), (None, 0));
     }
 
@@ -704,5 +875,217 @@ mod tests {
             error.to_string().contains("did not answer"),
             "the error should say what happened: {error}"
         );
+    }
+
+    fn started(child: io::Result<Option<Child>>) -> Vec<Started> {
+        vec![Started {
+            child: child.unwrap().expect("a child"),
+            greeted: false,
+        }]
+    }
+
+    /// A process that outlives the test unless [`end_all`] is called.
+    fn stays() -> io::Result<Option<Child>> {
+        #[cfg(windows)]
+        let child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        #[cfg(unix)]
+        let child = std::process::Command::new("sleep").arg("30").spawn()?;
+        Ok(Some(child))
+    }
+
+    fn end_all(held: &Mutex<Starter>) {
+        for mut started in lock(held).children.drain(..) {
+            let _ = started.child.kill();
+            let _ = started.child.wait();
+        }
+    }
+
+    async fn attempt<F>(endpoint: &Path, held: &Mutex<Starter>, start: F) -> io::Error
+    where
+        F: FnOnce(Option<LibraryProblem>) -> io::Result<Option<Child>>,
+    {
+        connect_or_start_with(endpoint, Duration::from_millis(200), held, start)
+            .await
+            .err()
+            .expect("nothing listens")
+    }
+
+    /// A Quit that arrives while a daemon is being started.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hold_waits_for_a_start_under_way_and_then_sees_it() {
+        let endpoint = test_endpoint();
+        let held = Arc::new(fresh());
+        let (entered, was_entered) = std::sync::mpsc::channel();
+        let connecting = {
+            let (endpoint, held) = (endpoint.clone(), Arc::clone(&held));
+            tokio::spawn(async move {
+                attempt(&endpoint, &held, move |_| {
+                    entered.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                    stays()
+                })
+                .await;
+            })
+        };
+        was_entered.recv().unwrap();
+
+        let hold = hold_starts_on(&held);
+        let running = lock(&held).running();
+
+        connecting.await.unwrap();
+        end_all(&held);
+        drop(hold);
+        assert!(running, "the started daemon must be known to the hold");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_started_while_held_and_a_release_allows_it_at_once() {
+        let endpoint = test_endpoint();
+        let held = fresh();
+        let hold = hold_starts_on(&held);
+
+        let error = attempt(&endpoint, &held, |_| panic!("starts are held")).await;
+        assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+        assert!(!StartFailed::carried(&error));
+
+        drop(hold);
+        let mut called = false;
+        attempt(&endpoint, &held, |_| {
+            called = true;
+            Ok(None)
+        })
+        .await;
+        assert!(called, "a held round must not count as an attempt");
+    }
+
+    #[tokio::test]
+    async fn a_held_round_still_connects() {
+        let endpoint = test_endpoint();
+        let _listener = Listener::bind(&endpoint).unwrap().expect("free");
+        let held = fresh();
+        let _hold = hold_starts_on(&held);
+
+        let stream = connect_or_start_with(&endpoint, Duration::from_secs(1), &held, |_| {
+            panic!("starts are held")
+        })
+        .await;
+        assert!(stream.is_ok());
+    }
+
+    /// A daemon that has ended with an error and has not been taken in yet, with
+    /// no start due.
+    fn one_that_failed() -> Mutex<Starter> {
+        let held = fresh();
+        {
+            let mut state = lock(&held);
+            state.since = Some(Instant::now());
+            state.children = started(exits_with(2));
+            state.children[0].child.wait().unwrap();
+        }
+        held
+    }
+
+    /// Found before the cooldown is looked at, as for a daemon that accepted a
+    /// connection and then died.
+    #[tokio::test]
+    async fn an_error_exit_before_hello_is_reported_once() {
+        let endpoint = test_endpoint();
+        let held = one_that_failed();
+
+        let error = attempt(&endpoint, &held, |_| panic!("no start is due")).await;
+        assert!(StartFailed::carried(&error), "{error}");
+        assert!(
+            error.to_string().contains("exited straight away"),
+            "{error}"
+        );
+        let error = attempt(&endpoint, &held, |_| panic!("no start is due")).await;
+        assert!(!StartFailed::carried(&error), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_held_round_reports_no_failed_start() {
+        let endpoint = test_endpoint();
+        let held = one_that_failed();
+        let _hold = hold_starts_on(&held);
+
+        let error = attempt(&endpoint, &held, |_| panic!("held")).await;
+        assert!(!StartFailed::carried(&error), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_start_that_fails_or_ends_in_error_is_a_failed_start() {
+        let endpoint = test_endpoint();
+        let error = attempt(&endpoint, &fresh(), |_| Err(io::Error::other("gone"))).await;
+        assert!(StartFailed::carried(&error));
+
+        let error = connect_or_start_with(&endpoint, Duration::from_secs(3), &fresh(), |_| {
+            exits_with(2)
+        })
+        .await
+        .err()
+        .expect("nothing listened");
+        assert!(StartFailed::carried(&error));
+    }
+
+    #[tokio::test]
+    async fn a_clean_exit_a_slow_daemon_and_a_crash_after_hello_are_not() {
+        let endpoint = test_endpoint();
+
+        let error = connect_or_start_with(&endpoint, Duration::from_secs(3), &fresh(), |_| {
+            exits_with(0)
+        })
+        .await
+        .err()
+        .expect("nothing listened");
+        assert!(!StartFailed::carried(&error), "{error}");
+
+        let held = fresh();
+        let error = attempt(&endpoint, &held, |_| stays()).await;
+        end_all(&held);
+        assert!(!StartFailed::carried(&error), "{error}");
+
+        let held = one_that_failed();
+        lock(&held).greeted();
+        let error = attempt(&endpoint, &held, |_| panic!("no start is due")).await;
+        assert!(!StartFailed::carried(&error), "{error}");
+    }
+
+    #[test]
+    fn a_first_daemon_is_not_forgotten_after_a_second_start() {
+        let held = fresh();
+        lock(&held).children = started(stays());
+        lock(&held).children.extend(started(exits_with(0)));
+        lock(&held).children[1].child.wait().unwrap();
+
+        lock(&held).reap(Instant::now());
+        let running = lock(&held).running();
+        end_all(&held);
+        assert!(running);
+    }
+
+    /// Against a real listener, because what an operating system answers is
+    /// the thing in question.
+    #[tokio::test]
+    async fn a_bound_endpoint_is_a_recorder_and_an_unbound_one_is_not() {
+        let endpoint = test_endpoint();
+        assert!(!recorder_about_in(&fresh(), &endpoint).await);
+
+        let _listener = Listener::bind(&endpoint).unwrap().expect("free");
+        let _first = rpc::connect(&endpoint).await.unwrap();
+        assert!(recorder_about_in(&fresh(), &endpoint).await);
+    }
+
+    #[test]
+    fn only_an_understood_error_means_nothing_answers() {
+        use io::ErrorKind::{ConnectionRefused, NotFound, PermissionDenied, TimedOut};
+        for kind in [NotFound, ConnectionRefused, PermissionDenied] {
+            assert!(nothing_answers(&kind.into()), "{kind}");
+        }
+        assert!(!nothing_answers(&TimedOut.into()));
+        // `ERROR_PIPE_BUSY`, as a raw number.
+        assert!(!nothing_answers(&io::Error::from_raw_os_error(231)));
     }
 }

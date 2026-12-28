@@ -44,17 +44,17 @@
 //! drive it against the real server.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::contract::events::{Event, Topic};
 use crate::contract::snapshot::Snapshot;
 use crate::daemon::library_problem::LibraryProblem;
 use crate::daemon::rpc::PROTOCOL;
+use crate::daemon::spawn::StartFailed;
 
 /// How long to wait before retrying a connection, and the ceiling.
 ///
@@ -157,7 +157,7 @@ struct Pending {
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct Client {
     tx: mpsc::Sender<Pending>,
-    health: Arc<Mutex<Health>>,
+    health: watch::Receiver<Health>,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -172,7 +172,7 @@ impl Client {
         // put on it while nothing is attached would sit there until something
         // was. That is indistinguishable from a hang at the call site, which is
         // exactly what a window opened during a daemon restart would do.
-        match self.health().await {
+        match self.health() {
             Health::Connected => {}
             Health::Skewed { ours, theirs } => {
                 return Err(ClientError::ProtocolSkew { ours, theirs });
@@ -191,8 +191,28 @@ impl Client {
         answer.await.unwrap_or(Err(ClientError::Disconnected))
     }
 
-    pub async fn health(&self) -> Health {
-        self.health.lock().await.clone()
+    /// `call`, but it ends with `Disconnected` once the connection is lost. A
+    /// request queued just as a connection dies would otherwise wait for the
+    /// next one, which may never come.
+    pub async fn call_while_connected(
+        &self,
+        command: &str,
+        args: Value,
+    ) -> Result<Value, ClientError> {
+        let mut health = self.health.clone();
+        health.mark_unchanged();
+        tokio::select! {
+            // The call first, so that an answer that came before the
+            // connection went is the one returned.
+            biased;
+            answer = self.call(command, args) => answer,
+            _ = health.changed() => Err(ClientError::Disconnected),
+        }
+    }
+
+    /// Never waits, so the main thread may ask.
+    pub fn health(&self) -> Health {
+        self.health.borrow().clone()
     }
 }
 
@@ -203,6 +223,9 @@ pub enum FromDaemon {
     Snapshot(Box<Snapshot>),
     Event(Event),
     Health(Health),
+    /// A recorder could not be started. Sent for every such failure, whether
+    /// or not the health changed.
+    StartFailed,
 }
 
 /// Connects, and keeps connecting.
@@ -228,10 +251,10 @@ where
     S: tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (tx, rx) = mpsc::channel::<Pending>(64);
-    let health = Arc::new(Mutex::new(Health::Reconnecting));
+    let (health, watched) = watch::channel(Health::Reconnecting);
     let client = Client {
         tx,
-        health: Arc::clone(&health),
+        health: watched,
     };
     tokio::spawn(run(connect, topics, rx, out, health));
     client
@@ -243,7 +266,7 @@ async fn run<C, S, F>(
     topics: Vec<Topic>,
     mut rx: mpsc::Receiver<Pending>,
     out: mpsc::Sender<FromDaemon>,
-    health: Arc<Mutex<Health>>,
+    health: watch::Sender<Health>,
 ) where
     C: Fn() -> F + Send + Sync + 'static,
     F: std::future::Future<Output = std::io::Result<S>> + Send + 'static,
@@ -259,6 +282,9 @@ async fn run<C, S, F>(
                     None => Health::Reconnecting,
                 };
                 set(&health, &out, next).await;
+                if StartFailed::carried(&e) {
+                    let _ = out.send(FromDaemon::StartFailed).await;
+                }
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(BACKOFF_MAX);
                 continue;
@@ -284,7 +310,8 @@ async fn run<C, S, F>(
             // that accepts and then exits over the library does not make a
             // window flicker back to "Reconnecting".
             _ => {
-                if *health.lock().await == Health::Connected {
+                let connected = *health.borrow() == Health::Connected;
+                if connected {
                     set(&health, &out, Health::Reconnecting).await;
                 }
             }
@@ -294,10 +321,16 @@ async fn run<C, S, F>(
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-async fn set(health: &Arc<Mutex<Health>>, out: &mpsc::Sender<FromDaemon>, next: Health) {
-    let mut h = health.lock().await;
-    if *h != next {
-        *h = next.clone();
+async fn set(health: &watch::Sender<Health>, out: &mpsc::Sender<FromDaemon>, next: Health) {
+    // The health before the event: whoever acts on the event reads it.
+    let changed = health.send_if_modified(|held| {
+        let changed = *held != next;
+        if changed {
+            held.clone_from(&next);
+        }
+        changed
+    });
+    if changed {
         let _ = out.send(FromDaemon::Health(next)).await;
     }
 }
@@ -309,7 +342,7 @@ async fn session<S>(
     topics: &[Topic],
     rx: &mut mpsc::Receiver<Pending>,
     out: &mpsc::Sender<FromDaemon>,
-    health: &Arc<Mutex<Health>>,
+    health: &watch::Sender<Health>,
 ) -> Result<(), ClientError>
 where
     S: tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -387,6 +420,11 @@ where
         tokio::select! {
             pending = rx.recv() => {
                 let Some(p) = pending else { return Ok(()) };
+                // Nobody is waiting any more, so it must not be run: an
+                // abandoned quit would stop a later recorder.
+                if p.reply.is_closed() {
+                    continue;
+                }
                 let id = next_id;
                 next_id += 1;
                 let frame = serde_json::json!({
@@ -471,6 +509,7 @@ mod tests {
     use crate::recorder::Recorder;
     use crate::recorder::stub::StubRecorder;
     use crate::state_machine;
+    use std::sync::Arc;
     use std::sync::Mutex as StdMutex;
     use tokio::net::{TcpListener, TcpStream};
 
@@ -539,7 +578,7 @@ mod tests {
 
         let snapshot = wait_for_snapshot(&mut rx).await;
         assert!(snapshot.prefs.is_empty() || !snapshot.prefs.is_empty());
-        assert_eq!(client.health().await, Health::Connected);
+        assert_eq!(client.health(), Health::Connected);
 
         let rows = client
             .call("list_recordings", serde_json::json!({}))
@@ -641,7 +680,7 @@ mod tests {
         let client = spawn(connect_to(addr), vec![Topic::Library], tx);
 
         wait_for_snapshot(&mut rx).await;
-        assert_eq!(client.health().await, Health::Connected);
+        assert_eq!(client.health(), Health::Connected);
 
         // Kill the connection the client is using. The daemon is still there;
         // the pipe is not.
@@ -653,7 +692,7 @@ mod tests {
 
         // A second snapshot, which nothing asked for, is the whole point.
         wait_for_snapshot(&mut rx).await;
-        assert_eq!(client.health().await, Health::Connected);
+        assert_eq!(client.health(), Health::Connected);
         let rows = client
             .call("list_recordings", serde_json::json!({}))
             .await
@@ -758,10 +797,7 @@ mod tests {
         ));
         let more = tokio::time::timeout(Duration::from_millis(600), rx.recv()).await;
         assert!(more.is_err(), "nothing changed");
-        assert_eq!(
-            client.health().await,
-            Health::Library(LibraryProblem::CopyFailed)
-        );
+        assert_eq!(client.health(), Health::Library(LibraryProblem::CopyFailed));
         assert_eq!(
             client.call("list_recordings", serde_json::json!({})).await,
             Err(ClientError::Disconnected)
@@ -803,5 +839,90 @@ mod tests {
         )
         .await;
         assert!(answered.is_ok(), "a call with no daemon must not hang");
+    }
+
+    /// A daemon that says `hello`, reports each command it is sent, answers
+    /// none, and hangs up when told to.
+    async fn silent_daemon(
+        heard: mpsc::Sender<String>,
+        hang_up: Arc<tokio::sync::Notify>,
+    ) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (r, mut w) = tokio::io::split(stream);
+                let mut lines = BufReader::new(r).lines();
+                loop {
+                    let line = tokio::select! {
+                        line = lines.next_line() => line,
+                        () = hang_up.notified() => break,
+                    };
+                    let Ok(Some(line)) = line else { break };
+                    let frame: Value = serde_json::from_str(&line).unwrap();
+                    if frame["method"] == "hello" {
+                        let reply = serde_json::json!({
+                            "type": "hello", "id": frame["id"],
+                            "protocol": PROTOCOL, "snapshot": {},
+                        });
+                        let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+                    } else if let Some(command) = frame["command"].as_str() {
+                        let _ = heard.send(command.to_string()).await;
+                    }
+                }
+            }
+        });
+        addr
+    }
+
+    async fn until(client: &Client, wanted: Health) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while client.health() != wanted {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the health never arrived");
+    }
+
+    #[tokio::test]
+    async fn a_call_ends_when_its_connection_is_lost() {
+        let (heard, mut commands) = mpsc::channel(8);
+        let hang_up = Arc::new(tokio::sync::Notify::new());
+        let addr = silent_daemon(heard, Arc::clone(&hang_up)).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let client = spawn(connect_to(addr), vec![], tx);
+        until(&client, Health::Connected).await;
+
+        let call = client.call_while_connected("quit_recorder", serde_json::json!({}));
+        let drop_it = async {
+            commands.recv().await.unwrap();
+            hang_up.notify_one();
+        };
+        let (answer, ()) = tokio::join!(call, drop_it);
+        assert_eq!(answer, Err(ClientError::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_request_is_not_sent() {
+        let (heard, mut commands) = mpsc::channel(8);
+        let addr = silent_daemon(heard, Arc::default()).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let client = spawn(connect_to(addr), vec![], tx);
+        until(&client, Health::Connected).await;
+
+        let (reply, answer) = oneshot::channel();
+        drop(answer);
+        let abandoned = Pending {
+            command: "quit_recorder".into(),
+            args: serde_json::json!({}),
+            reply,
+        };
+        client.tx.send(abandoned).await.ok().unwrap();
+        let next = client.call("list_recordings", serde_json::json!({}));
+        tokio::select! {
+            _ = next => panic!("nothing answers"),
+            command = commands.recv() => assert_eq!(command.as_deref(), Some("list_recordings")),
+        }
     }
 }

@@ -996,9 +996,8 @@ art cache, and nothing that changed after it was made.
 Going back is done by hand:
 
 1. Quit Kage from the tray. If there is no tray icon, the recorder is not
-   running, but a window that was closed still has a process holding the library
-   open, and its Quit fails because it asks the recorder first: end every Kage
-   process in Task Manager.
+   running: close Kage's window if one is open, which ends Kage. Look in Task
+   Manager only if a Kage process is still there, and end it.
 2. In the data folder, delete `library.sqlite3-wal` and `library.sqlite3-shm` if
    they are there. **This must come first.** SQLite replays an old `-wal` over
    the file put beside it, which undoes the restore without an error.

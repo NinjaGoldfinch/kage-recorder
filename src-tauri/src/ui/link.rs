@@ -5,6 +5,9 @@
 //! This is what hangs it off a Tauri app, so the frontend can reach the daemon
 //! without knowing a pipe exists.
 //!
+//! `quit_app` is the third command: Quit, which only this process can run,
+//! because it has to work when there is no recorder to ask.
+//!
 //! ## Two commands, not thirty
 //!
 //! `rpc_call` forwards a name and a JSON blob, exactly as `rpc` did when the
@@ -58,6 +61,7 @@ use tauri::{Emitter, Manager};
 use crate::contract::snapshot::Snapshot;
 use crate::daemon::spawn;
 use crate::ui::client::{self, Client, FromDaemon, Health, Places, health_payload};
+use crate::ui::quit;
 use crate::{info, warn};
 
 /// How many events can be queued for the webview before the reader is
@@ -73,6 +77,7 @@ const EVENT_QUEUE: usize = 256;
 /// Managed state: the handle the commands below call through.
 pub struct DaemonLink {
     client: Client,
+    endpoint: std::path::PathBuf,
     places: Places,
     /// The last snapshot the daemon sent, kept for windows that open later.
     ///
@@ -127,6 +132,7 @@ impl DaemonLink {
         // caller doing its half.
         let runtime = tauri::async_runtime::handle();
         let _entered = runtime.inner().enter();
+        let probed = endpoint.clone();
         let client = client::spawn(
             move || {
                 let endpoint = endpoint.clone();
@@ -145,6 +151,9 @@ impl DaemonLink {
         let shown = places.clone();
         tauri::async_runtime::spawn(async move {
             while let Some(message) = rx.recv().await {
+                if quit::is_failure(&message) {
+                    end_if_unseen(&app);
+                }
                 match message {
                     FromDaemon::Snapshot(snapshot) => {
                         // A fresh handshake replaces the frontend's world, so
@@ -197,7 +206,10 @@ impl DaemonLink {
                                     "ui",
                                     "the recorder is stopping ({reason:?}); closing this window too"
                                 );
-                                app.exit(0);
+                                // Or the connect loop could start a recorder
+                                // before the process has ended.
+                                spawn::hold_starts().keep();
+                                end_process(&app);
                                 continue;
                             }
                         }
@@ -208,6 +220,8 @@ impl DaemonLink {
                             warn!("ui", "failed to emit a contract event: {e}");
                         }
                     }
+                    // Already judged above.
+                    FromDaemon::StartFailed => {}
                     FromDaemon::Health(health) => {
                         info!("ui", "daemon connection: {health:?}");
                         if health == Health::Connected {
@@ -224,9 +238,48 @@ impl DaemonLink {
 
         DaemonLink {
             client,
+            endpoint: probed,
             places,
             latest,
         }
+    }
+}
+
+/// Ends this process, and only this one.
+///
+/// Called on the main thread too, so it must not touch the `Starter` lock
+/// (`hold_starts`, `running`, `recorder_about`, `session_connected`): that is
+/// held for a whole process launch. Only async code takes a hold.
+pub(crate) fn end_process(app: &tauri::AppHandle) {
+    // `exit` rather than closing the last window: `RunEvent::ExitRequested`
+    // vetoes `code: None`, and an explicit exit arrives as `Some(_)`.
+    app.exit(0);
+}
+
+/// Ends a process with no visible window when the recorder has failed, because
+/// with no recorder there is no tray icon either.
+///
+/// Decided on the main thread, so that it is ordered against the close handler.
+fn end_if_unseen(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        // The window's own visibility, not the page's: a minimised window can
+        // be reached from the taskbar. One that cannot be read counts as
+        // visible.
+        let visible = handle
+            .webview_windows()
+            .values()
+            .any(|window| window.is_visible().unwrap_or(true));
+        if quit::ends_unseen(visible, &handle.state::<DaemonLink>().health()) {
+            info!(
+                "ui",
+                "no window is visible and the recorder failed; the window process is exiting"
+            );
+            end_process(&handle);
+        }
+    });
+    if let Err(e) = queued {
+        warn!("ui", "could not look for a window: {e}");
     }
 }
 
@@ -277,6 +330,11 @@ pub(crate) const SNAPSHOT_EVENT: &str = "snapshot";
 pub(crate) const HEALTH_EVENT: &str = "daemon-health";
 
 impl DaemonLink {
+    /// What the connection is doing now. Never waits.
+    pub fn health(&self) -> Health {
+        self.client.health()
+    }
+
     /// Runs one command on the daemon, with the error already rendered.
     ///
     /// The one path a command takes out of this process. `lib.rs`'s `rpc`
@@ -325,7 +383,50 @@ pub async fn rpc_subscribe(
 /// Whether the UI is talking to a daemon right now, for the connection strip.
 #[tauri::command]
 pub async fn rpc_health(state: tauri::State<'_, DaemonLink>) -> Result<Value, String> {
-    Ok(health_payload(&state.client.health().await, &state.places))
+    Ok(health_payload(&state.health(), &state.places))
+}
+
+/// Quit: stops the recorder, if there is one, then ends this process.
+///
+/// Ended from here rather than by the page, so that a page that has gone cannot
+/// leave behind a process that starts no recorder.
+#[tauri::command]
+pub async fn quit_app(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonLink>,
+    force: bool,
+) -> Result<Value, String> {
+    // Before anything is looked at, and released on every answer but the one
+    // that ends the process.
+    let hold = spawn::hold_starts();
+    let outcome = quit::run(&state.client, force, quit::WAIT, spawn::running, || {
+        spawn::recorder_about(&state.endpoint)
+    })
+    .await
+    .inspect_err(|e| warn!("ui", "could not quit: {e}"))?;
+    match outcome {
+        quit::Outcome::NoRecorder => info!(
+            "ui",
+            "no recorder is running, so there is nothing to stop; the window process is exiting"
+        ),
+        quit::Outcome::Stopped => {
+            info!(
+                "ui",
+                "the recorder is stopping; the window process is exiting"
+            );
+        }
+        quit::Outcome::RecordingInFlight => {
+            info!("ui", "a game is being recorded; asking before quitting");
+        }
+        quit::Outcome::StillStarting => {
+            warn!("ui", "the recorder is still starting, so nothing was quit");
+        }
+    }
+    if matches!(outcome, quit::Outcome::NoRecorder | quit::Outcome::Stopped) {
+        hold.keep();
+        end_process(&app);
+    }
+    Ok(outcome.payload())
 }
 
 /// Attaches the link to the app.

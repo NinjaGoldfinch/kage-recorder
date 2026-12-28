@@ -12,10 +12,9 @@
 //! **`request_quit` used to live here and is gone.** It finalized through this
 //! process's supervisor, which has not been started since WS3.4 and holds a
 //! `FailedRecorder`, and then exited the window and nothing else: the daemon
-//! carried on recording with its tray icon still there. Quitting is two calls
-//! in order now, `quit_recorder` over the pipe and then `exit_ui`, made by the
-//! frontend because the question "a game is being recorded, quit anyway?"
-//! belongs in the window that asked (#136).
+//! carried on recording with its tray icon still there. Quit is `ui::link`'s
+//! `quit_app` now, called by the frontend, because the question "a game is
+//! being recorded, quit anyway?" belongs in the window that asked (#136).
 //!
 //! **No tests live in this file, and none should.** It is reachable only from
 //! `lib.rs`'s `run()`, `ui::link` and a devtools command, which are dead code in a `cargo test`

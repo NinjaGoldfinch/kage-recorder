@@ -54,7 +54,7 @@ smoke scripts need everything already compiled.
 | `scripts/window-capture-runs.ps1 -Runs 1`, with the staged ffmpeg on `PATH` and `KAGE_FORCE_SOFTWARE_ENCODER=1` | one `cargo test --ignored` process of `own_backend_records_a_window`, in a devtools build, with a 10-minute step timeout | a real window is recorded through a capture worker and passes the test's assertions |
 | Build the binary to smoke test | `cargo build --bin kage --features devtools`, then prints whether `target/debug/ffmpeg/ffmpeg.exe` exists | none |
 | `scripts/smoke-daemon.ps1` | | the daemon actually runs |
-| `scripts/smoke-ui.ps1` | | the UI starts and finds it |
+| `scripts/smoke-ui.ps1` | | the UI starts and finds it, and ends when there is none |
 | `scripts/measure.ps1 -SelfTest`, then a short `-Cpu -Role` run | | the measurement script parses and computes right in Windows PowerShell 5.1 |
 | `npx playwright install chromium`, then `npm run test:layout` | | the layout gate: library rows draw nothing outside their card, cut no number short and keep their columns aligned, at every window width from 960 to 2560, in Chromium; and the review page fits the window, with the player unletterboxed and no space left that the rail or the timeline should have taken, at every window shape from 960×640 to 3440×1440 |
 | `npm run tauri build -- --debug --no-bundle --features devtools`, with the devtools config and `KAGE_DEVTOOLS=1` | the app with its own frontend and the devtools identifier, as `kage-dev.exe`; a 10-minute step timeout | none |
@@ -413,6 +413,14 @@ It was added because of the failure it is shaped around. A UI that dies before
 would have said why, so the only symptom in the field was a window that flashed
 and closed. A redirected stderr and an exit code are precisely what a CI step
 can keep and a desktop cannot.
+
+After its own checks, a devtools run of `smoke-ui.ps1` runs
+`scripts/smoke-quit.ps1` in PowerShell 7. It gives the library a `user_version`
+from a future build, so that no daemon stays up, serves the page with vite
+(the smoke binary loads it from `http://localhost:1420`), and requires that
+Quit, and closing the window with each of the other two settings, end the
+process and leave no `kage` behind. It puts `user_version` and `closeAction`
+back, for the player check that uses the same library later.
 
 **Neither replaces [windows-verification.md](windows-verification.md).** A
 headless runner is not a desktop, and neither smoke script asserts that anything

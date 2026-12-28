@@ -146,13 +146,14 @@ flowchart TB
 | `daemon/rpc.rs` | The wire protocol, the endpoint's name, the listener that owns it, and the client's way in | `serve`, `endpoint`, `Listener`, `connect` |
 | `daemon/library_problem.rs` | Why the library would not open: the exit code for each reason and the words a person reads | `LibraryProblem` |
 | `daemon/snapshot.rs` | The event stream's position and the state a `hello` is answered with, and the one tap that shows every published event to a listener that must not be a subscriber (the upload queue) | `Stream`, `Stream::source`, `Stream::set_tap` |
-| `daemon/spawn.rs` | Connecting to the daemon, and starting one when nothing answers; and the reverse, the daemon starting a UI | `connect_or_start`, `start_ui` |
+| `daemon/spawn.rs` | Connecting to the daemon, and starting one when nothing answers; and the reverse, the daemon starting a UI | `connect_or_start`, `hold_starts`, `recorder_about`, `start_ui` |
 | `daemon/pump.rs` | The tray and the Win32 message loop it needs | `run`, `should_confirm_quit` |
 | `daemon/notify.rs` | Desktop notifications, from the process that noticed | `notify`, `on_supervisor_event`, `on_upload_done`, `on_storage_full`, `on_upload_finished` |
 | `daemon/log_bridge.rs` | The receiver for the `log` facade our dependencies write through: their warnings and errors go to `daemon.log`, tagged with the crate, and anything quieter is dropped | `install`, `route` |
 | `daemon/update.rs` | The update check, and the download-verify-install path | `spawn_checks`, `install` |
 | `ui/client.rs` | The UI's side of the pipe: reply routing, reconnect, version-skew refusal | `spawn`, `Client` |
-| `ui/link.rs` | That client hung off a Tauri app: the `rpc_call` proxy, and the daemon's pushes re-emitted to the webview | `attach`, `rpc_call`, `rpc_subscribe` |
+| `ui/link.rs` | That client hung off a Tauri app: the `rpc_call` proxy, and the daemon's pushes re-emitted to the webview | `attach`, `rpc_call`, `rpc_subscribe`, `quit_app` |
+| `ui/quit.rs` | What Quit and the close button do, given what the recorder is doing: pure decisions and the Quit loop | `run`, `on_close`, `ends_unseen` |
 | `tray.rs` | The tray icon and its Open / Settings / Quit menu. No tests, deliberately | `build`, `request_quit` |
 | `notify.rs` | Desktop notifications, best-effort. No tests, deliberately | `notify`, `close_to_tray_notice` |
 | `lib.rs` | Tauri setup, app state, the `rpc` command, and main-window creation | `run` |

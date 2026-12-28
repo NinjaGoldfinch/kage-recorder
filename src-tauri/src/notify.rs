@@ -46,8 +46,10 @@
 //! DEVELOPMENT.md's "Notifications" section.
 
 use crate::core::{self, Ctx, NotifyKind};
+use crate::ui::link::DaemonLink;
 use crate::warn;
-use tauri::AppHandle;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 /// Shows a notification if the user's preferences allow that kind.
@@ -67,20 +69,29 @@ pub(crate) fn notify(app: &AppHandle, ctx: &Ctx, kind: NotifyKind, title: &str, 
 /// The first time the window is closed the app appears to have quit while it
 /// is in fact still recording. Saying so once is the difference between a
 /// feature and a bug report.
-pub(crate) fn close_to_tray_notice(app: &AppHandle, ctx: &Ctx) {
-    if core::notice_seen(ctx, core::NOTICE_CLOSE_TO_TRAY_KEY) {
+///
+/// The mark goes through the recorder, because this process's connection to
+/// the library is read-only. Call it only while one is connected.
+pub(crate) fn close_to_tray_notice(app: &AppHandle, ctx: Arc<Ctx>) {
+    if core::notice_seen(&ctx, core::NOTICE_CLOSE_TO_TRAY_KEY) {
         return;
     }
     // Marked before showing, not after: if the notification backend is broken
     // we would otherwise retry on every single close forever.
-    core::mark_notice_seen(ctx, core::NOTICE_CLOSE_TO_TRAY_KEY);
-    notify(
-        app,
-        ctx,
-        NotifyKind::CloseToTray,
-        "Kage is still running",
-        "It stays in the tray and keeps recording your games. Quit from the tray icon to stop it.",
-    );
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let args = serde_json::json!({ "key": core::NOTICE_CLOSE_TO_TRAY_KEY, "value": "1" });
+        if let Err(e) = app.state::<DaemonLink>().call("set_ui_pref", args).await {
+            warn!("notify", "could not record the notice as seen: {e}");
+        }
+        notify(
+            &app,
+            &ctx,
+            NotifyKind::CloseToTray,
+            "Kage is still running",
+            "It stays in the tray and keeps recording your games. Quit from the tray icon to stop it.",
+        );
+    });
 }
 
 fn show(app: &AppHandle, title: &str, body: &str) {
