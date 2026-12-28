@@ -1,24 +1,27 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Says whether an app's main window is minimised, and can restore it.
+  Says whether an app's main window is hidden or minimised, and can restore it.
 
 .DESCRIPTION
-  For scripts/player-webview2.mjs, which minimises the window from its own page
-  but may not restore it: the page has no permission to, and is given none.
+  For scripts/player-webview2.mjs, which minimises and closes the window from its
+  own page but may not restore it: the page has no permission to, and is given
+  none.
 
   The window is found among all the process's top-level windows by its title,
   `Kage`, and by not being a tool window. `Process.MainWindowHandle` will not do:
   the windowing library gives the same process an invisible helper window that
   is visible by style and has no owner, and that one is never minimised.
 
-  Prints `minimised` or `normal`.
+  Prints two words: `hidden`, `minimised` or `normal`, then `foreground` or
+  `background`.
 
 .PARAMETER ProcessId
   The window process.
 
 .PARAMETER Restore
-  Restore the window before saying what state it is in.
+  Restore the window, and ask for it to be in the foreground, before saying what
+  state it is in. Windows may refuse the foreground.
 #>
 [CmdletBinding()]
 param(
@@ -46,7 +49,10 @@ public static class KageWindows
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 
     public class Window
     {
@@ -90,5 +96,13 @@ if ($main.Count -ne 1) {
     throw "expected one 'Kage' window in process $ProcessId, found $($main.Count). Its windows: $list"
 }
 
-if ($Restore) { [void][KageWindows]::ShowWindow($main[0].Handle, $SW_RESTORE) }
-if ([KageWindows]::IsIconic($main[0].Handle)) { 'minimised' } else { 'normal' }
+$handle = $main[0].Handle
+if ($Restore) {
+    [void][KageWindows]::ShowWindow($handle, $SW_RESTORE)
+    [void][KageWindows]::SetForegroundWindow($handle)
+}
+$state = if (-not [KageWindows]::IsWindowVisible($handle)) { 'hidden' }
+    elseif ([KageWindows]::IsIconic($handle)) { 'minimised' }
+    else { 'normal' }
+$front = if ([KageWindows]::GetForegroundWindow() -eq $handle) { 'foreground' } else { 'background' }
+"$state $front"

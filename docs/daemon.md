@@ -118,6 +118,11 @@ footprint down, and the recording is unaffected either way. `hide` stays
 available for instant reopening. Measured on macOS: a window costs 4 WebKit
 handles, and a start that builds none costs 0.
 
+On Windows a window that is hidden, or minimised, also has its page hidden
+(`ui/page.rs`), so that playback pauses and the page's timers slow
+([frontend.md](frontend.md)). Nothing here has measured what that does to
+memory.
+
 Keeping the process alive after its last window closes is
 `RunEvent::ExitRequested`. The discriminator is the exit code: `None` means
 user interaction, which here is the last window closing, and gets vetoed with

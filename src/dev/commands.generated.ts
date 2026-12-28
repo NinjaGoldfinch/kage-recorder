@@ -744,6 +744,15 @@ export const COMMANDS: PortalCommand[] = [
     args: [],
   },
   {
+    name: "dev_show_window",
+    group: "Dev · Diagnostics",
+    dev: true,
+    overRpc: false,
+    danger: false,
+    description: "Brings the main window back as the tray's Open does, including one the close button hid.",
+    args: [],
+  },
+  {
     name: "dev_env_info",
     group: "Dev · Diagnostics",
     dev: true,

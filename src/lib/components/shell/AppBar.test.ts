@@ -384,6 +384,24 @@ describe("the window controls", () => {
     expect(win.close).toHaveBeenCalled();
   });
 
+  it.each(["Minimise", "Close"])("%s lets go of focus after a pointer press", async (label) => {
+    // The window comes back with the same element focused, and Space would
+    // press the button again.
+    const el = await render();
+    const button = el.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    button?.focus();
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    expect(document.activeElement).not.toBe(button);
+  });
+
+  it.each(["Minimise", "Close"])("%s keeps focus when pressed from the keyboard", async (label) => {
+    const el = await render();
+    const button = el.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    button?.focus();
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    expect(document.activeElement).toBe(button);
+  });
+
   it("offers Restore when the window is maximised", async () => {
     win.isMaximized.mockResolvedValue(true);
     const el = await render();

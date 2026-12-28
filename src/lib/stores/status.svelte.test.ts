@@ -131,6 +131,62 @@ describe("the cadence", () => {
   });
 });
 
+describe("hiding and coming back", () => {
+  const setHidden = (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const polls = () => call.mock.calls.filter((c) => c[0] === "game_state_status").length;
+
+  afterEach(() => setHidden(false));
+
+  it("polls every 10 s while hidden and at once on return", async () => {
+    backend(supervisor("Recording"));
+    status.initStatus();
+    await settle();
+    setHidden(true);
+    // The timer already set still fires, and picks the hidden interval.
+    vi.advanceTimersByTime(1500);
+    await settle();
+    const before = polls();
+
+    vi.advanceTimersByTime(9999);
+    await settle();
+    expect(polls()).toBe(before);
+    vi.advanceTimersByTime(1);
+    await settle();
+    expect(polls()).toBe(before + 1);
+
+    setHidden(false);
+    await settle();
+    expect(polls()).toBe(before + 2);
+  });
+
+  it("keeps one chain when the page returns during a slow poll", async () => {
+    let answer: (value: unknown) => void = () => {};
+    call.mockImplementation((name: string) =>
+      name === "lcu_status"
+        ? Promise.resolve(lcu())
+        : new Promise((resolve) => {
+            answer = resolve;
+          }),
+    );
+    status.initStatus();
+    await settle();
+    setHidden(true);
+    setHidden(false);
+    await settle();
+    expect(polls()).toBe(1);
+
+    answer(supervisor("Idle"));
+    await settle();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(5000);
+    await settle();
+    expect(polls()).toBe(2);
+  });
+});
+
 describe("what it refreshes, and when", () => {
   it("re-reads the update status on a state change and not otherwise", async () => {
     // Whether an offered update can be installed depends on this exact value,

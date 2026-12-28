@@ -29,52 +29,76 @@ const sampleLine = (label, s) =>
 const ranOut = (s) => s.ended || s.currentTime >= s.duration - END_MARGIN_S;
 
 /**
- * The lines for the minimise check, and why it proves nothing if it does.
- *
- * `before` is the sample taken just before minimising; `minimised` and
- * `restored` are two samples each, some time apart. `changes` is what a
- * `visibilitychange` listener added after the player's saw: the player pauses
- * in its own listener, so `paused` is already true there if it was the player,
- * and still false if the browser pauses the video afterwards.
+ * Who stopped the video as the page hid. The player pauses in its own
+ * `visibilitychange` listener, so it was the player if a listener that runs
+ * before it saw the video playing and one that runs after it saw it paused.
+ * Anything else is the browser, which pauses a silent video by itself later.
  */
-export function minimiseReport({ before, minimised, restored, changes }) {
+function stoppedBy(changes) {
+  const saw = (at, paused) =>
+    changes.some((c) => c.at === at && c.visibility === "hidden" && c.paused === paused);
+  return saw("first", false) && saw("last", true) ? "the player" : "the browser";
+}
+
+/**
+ * The lines for one trip of the window out of sight and back, and why the check
+ * failed if it did. `label` says how it went: `minimised`, or `hidden by the
+ * close button`.
+ *
+ * `before` is the sample taken just before it went; `away` and `back` are two
+ * samples each, some time apart. `changes` is what the two `visibilitychange`
+ * listeners saw, `at` being `first` or `last`. `sizes` is the page's size before
+ * and after.
+ */
+export function awayReport(label, { before, away, back, changes, sizes }) {
   const all = [
-    ["before minimising", before],
-    ["minimised 1", minimised[0]],
-    ["minimised 2", minimised[1]],
-    ["restored 1", restored[0]],
-    ["restored 2", restored[1]],
+    [`before being ${label}`, before],
+    [`${label} 1`, away[0]],
+    [`${label} 2`, away[1]],
+    ["back 1", back[0]],
+    ["back 2", back[1]],
   ];
-  const lines = all.map(([label, sample]) => sampleLine(label, sample));
-  const failed = (failure) => ({ lines, failure });
+  const lines = all.map(([name, sample]) => sampleLine(name, sample));
+  const failed = (failure) => ({ lines, failure: `${label}: ${failure}` });
 
   const over = all.find(([, sample]) => ranOut(sample));
-  if (over) return failed(`the recording ran out during the minimise check (sample ${over[0]})`);
-  if (before.paused) return failed("the video was not playing just before minimising");
+  if (over) return failed(`the recording ran out during the check (sample ${over[0]})`);
+  if (before.paused) return failed("the video was not playing just before");
   if (before.visibility !== "visible") {
-    return failed(`the page was ${before.visibility}, not visible, just before minimising`);
+    return failed(`the page was ${before.visibility}, not visible, just before`);
   }
 
   const heard = changes.some((change) => change.visibility === "hidden");
-  const hidden = minimised.some((sample) => sample.visibility === "hidden");
+  const hidden = away.every((sample) => sample.visibility === "hidden");
   lines.push(
-    `recorded: page hidden while minimised: ${yesNo(hidden)} ` +
+    `recorded: page hidden while ${label}: ${yesNo(hidden)} ` +
       `(visibilitychange heard: ${yesNo(heard)})`,
   );
 
-  const stopped = !moving(minimised[0], minimised[1]);
-  let who = "nothing";
-  if (stopped) {
-    const byPlayer = changes.some((change) => change.visibility === "hidden" && change.paused);
-    who = byPlayer ? "the player" : "the browser";
-  }
+  const stopped = !moving(away[0], away[1]);
+  const who = stopped ? stoppedBy(changes) : "nothing";
   lines.push(
-    `recorded: playback stopped while minimised: ${yesNo(stopped)}, ` +
+    `recorded: playback stopped while ${label}: ${yesNo(stopped)}, ` +
       `stopped by: ${who} (the file has no sound)`,
   );
 
-  let resumed = "it never stopped";
-  if (stopped) resumed = yesNo(moving(restored[0], restored[1]));
-  lines.push(`recorded: playback resumed on restore: ${resumed}`);
+  const resumed = stopped && moving(back[0], back[1]);
+  lines.push(
+    `recorded: playback resumed afterwards: ${stopped ? yesNo(resumed) : "it never stopped"}`,
+  );
+
+  if (!hidden) return failed("the page was not hidden");
+  if (!heard) return failed("the page heard no visibilitychange");
+  if (who !== "the player") return failed(`playback was stopped by ${who}, not the player`);
+  if (back.some((sample) => sample.visibility !== "visible")) {
+    return failed("the page was not visible again");
+  }
+  if (!resumed) return failed("playback did not resume");
+  const { before: was, after: is } = sizes;
+  if (was.width !== is.width || was.height !== is.height) {
+    return failed(
+      `the page came back ${is.width}x${is.height}, having been ${was.width}x${was.height}`,
+    );
+  }
   return { lines, failure: null };
 }

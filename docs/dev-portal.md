@@ -251,7 +251,7 @@ between them by what they need to reach.
 | | Runs in | Reached by | Why |
 |---|---|---|---|
 | 47 `dev_*` commands | the daemon | `rpc` → `dev::dispatch` | They read the database, drive the state machine, ask the recorder, or read the log, and the daemon owns all four |
-| `dev_open_portal`, `dev_open_data_dir`, `dev_reveal_recording`, `dev_open_fixture` | the UI | a Tauri command | A window, or the OS file manager. An Explorer window opened by a background daemon can land behind the foreground app |
+| `dev_open_portal`, `dev_show_window`, `dev_open_data_dir`, `dev_reveal_recording`, `dev_open_fixture` | the UI | a Tauri command | A window, or the OS file manager. An Explorer window opened by a background daemon can land behind the foreground app |
 | `dev_env_info` | the UI | a Tauri command | It reports *this* process's paths and build, which is a different answer in each and is meant to be. It says nothing about the recorder, because the UI's records nothing: the daemon's is in `dev_health` (#282) |
 | `dev_registered_commands` | the UI | a Tauri command | Its rejection in a shipped build is how the portal decides it exists |
 
@@ -272,7 +272,7 @@ same list through the directory scan, and so do a release build's `daemon.log`
 and `ui.log` when one is installed beside it, and any file an earlier release
 left there: they share the directory, but no longer a file.
 
-The six UI-table commands are the exception and are meant to be: they report or
+The seven UI-table commands are the exception and are meant to be: they report or
 act on *this* process, which is the one with a window.
 
 ## Known limits
@@ -299,8 +299,8 @@ act on *this* process, which is the one with a window.
 
   Which way a command goes is not a list in TypeScript: `COMMANDS` is generated
   from the two Rust tables and each entry carries `overRpc`, so `ipc.ts` reads
-  the answer rather than deciding it. Six `dev_*` commands are still registered
-  directly, and `dev_ui_command_table!`'s header says why for each: four drive
+  the answer rather than deciding it. Seven `dev_*` commands are still registered
+  directly, and `dev_ui_command_table!`'s header says why for each: five drive
   the desktop shell or a window, `dev_env_info` reports the process it runs in,
   and `dev_registered_commands` has to keep rejecting in a shipped build
   because that rejection is how `devportal.ts` decides the portal exists.

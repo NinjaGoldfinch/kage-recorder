@@ -1144,7 +1144,9 @@ stack calls on top of each other. The interval scales with game state, and
 stretches to 10 s while the window is hidden.
 
 Because that delay is only chosen when the *next* timer is armed, a
-`visibilitychange` listener re-polls immediately when the window comes back.
+`visibilitychange` listener re-polls immediately when the window comes back,
+unless a poll is still waiting for its answer: that one picks the visible
+interval when it ends, and a second call would start a second chain.
 Otherwise the header could show up to 10 s of stale state while the in-flight
 timer ran out. The 60 s safety refresh is skipped entirely while hidden: it
 rebuilds the whole grid with `innerHTML`, and `library-changed` already covers
@@ -1793,10 +1795,12 @@ The player's unit and component tests run in jsdom (`player.svelte.test.ts` and
 the other `review/` tests), whose `HTMLMediaElement` plays nothing (above).
 `scripts/player-webview2.mjs` is the only check that plays a file in WebView2,
 in Windows CI only: a recording plays, leaving and reopening shows Play on a
-paused video with the controls drawn, and what WebView2 does with the queued
-`pause` event and a minimised window is recorded in the job log
+paused video with the controls drawn, and a minimised window, and one hidden by
+the close button, hides its page and has the player pause the video and resume
+it. What WebView2 does with the queued `pause` event is recorded in the job log
 ([ci-and-releases.md](ci-and-releases.md#the-player-is-checked-in-webview2)).
-`scripts/player-report.mjs`, which words those records, is tested by vitest.
+`scripts/player-report.mjs`, which words those records and judges the two
+trips out of sight, is tested by vitest.
 
 ### Two type gates, not one
 
@@ -2180,6 +2184,23 @@ and migration 23 deleted the `theme` row from `settings_kv`.
   Pausing cascades through the existing `play`/`pause` handlers, so the rAF
   playhead loop stops with it, and `PlayerAudio.resume` hard-resyncs the stem on the
   way back, so it cannot return drifted.
+
+- **How the page learns that its window is away.** WebView2 does not work it
+  out: a minimised window's page stays `visible` until the host clears the
+  controller's `IsVisible`. So on Windows the window process hides the webview,
+  not the window, while the main window is minimised or hidden, and shows it
+  when the window is back (`ui/page.rs`; the decision is `core::page_change`).
+  Minimising and restoring reach it as `Resized`; the close button set to hide
+  and the tray's Open and Settings call it themselves, since no event is known
+  for those. It reads the window and the controller each time and remembers
+  nothing, so a failed call is tried again at the next event and cannot leave a
+  page that is believed to be shown. A page shown again is given the keyboard
+  focus only if its window is in the foreground. Minimise and Close let go of
+  focus after a pointer press, or Space would press them again on return;
+  pressed from the keyboard they keep it, as `hotkeys.ts` rules for a button.
+- **An unsaved review is written as the page hides**, and again as it comes
+  back (`Review.svelte`). A hidden page's timers are slowed, and a save that
+  failed while nobody could see its message is retried.
 
 ## Escaping, and why there is nothing left to call
 

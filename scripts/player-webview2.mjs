@@ -1,9 +1,10 @@
 // Drives the player in the app's own WebView2 window, over its debugging port.
 //
 // Started by scripts/player-webview2.ps1, which starts the app with
-// KAGE_WEBVIEW2_DEBUG_PORT set and stops it afterwards. Playing, leaving and
-// reopening are asserted. What WebView2 does with a queued `pause` event and
-// with a minimised window is recorded and printed, never asserted.
+// KAGE_WEBVIEW2_DEBUG_PORT set and stops it afterwards. Playing, leaving,
+// reopening, and pausing while the window is minimised or hidden are asserted.
+// What WebView2 does with a queued `pause` event, and whether the controls hide
+// while playing, are recorded and printed, never asserted.
 //
 //   node scripts/player-webview2.mjs <port> <app process id> <output folder>
 
@@ -12,7 +13,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { minimiseReport, moving, pauseLine } from "./player-report.mjs";
+import { awayReport, moving, pauseLine } from "./player-report.mjs";
 
 const [port, appPid, folder] = process.argv.slice(2);
 if (!port || !appPid || !folder) {
@@ -73,7 +74,9 @@ async function until(what, check, ms = 30_000) {
 let page;
 const inPage = (what, fn, arg) => bounded(page.evaluate(fn, arg), what);
 
-const rpc = (command, args) =>
+// `args` defaults to an empty object: `rpc_call` requires the key, and one that
+// is undefined is dropped from the call.
+const rpc = (command, args = {}) =>
   inPage(
     command,
     ([name, value]) => window.__TAURI__.core.invoke("rpc_call", { command: name, args: value }),
@@ -112,7 +115,12 @@ const controls = () =>
   inPage("reading the controls", () => {
     const overlay = document.querySelector(".player-overlay");
     return overlay
-      ? { shown: overlay.dataset.shown, opacity: getComputedStyle(overlay).opacity }
+      ? {
+          shown: overlay.dataset.shown,
+          opacity: getComputedStyle(overlay).opacity,
+          pointerOver: overlay.matches(":hover"),
+          focusInside: overlay.contains(document.activeElement),
+        }
       : null;
   });
 
@@ -178,7 +186,8 @@ const windowState = async (restore) => {
   const args = ["-NoProfile", "-File", "scripts/window-state.ps1", "-ProcessId", appPid];
   if (restore) args.push("-Restore");
   const { stdout } = await promisify(execFile)("pwsh", args, { timeout: 30_000 });
-  return stdout.trim();
+  const [state, front] = stdout.trim().split(" ");
+  return { state, foreground: front === "foreground" };
 };
 
 async function connect() {
@@ -196,7 +205,7 @@ async function connect() {
   console.log(`WebView2 ${version} on port ${port}`);
 
   // `noDefaults`: Playwright otherwise turns on focus emulation, which holds a
-  // page visible, and the minimise result would be false.
+  // page visible, and the checks of a window that is away would be false.
   const browser = await bounded(
     chromium.connectOverCDP(url, { noDefaults: true }),
     "connecting over CDP",
@@ -253,7 +262,8 @@ async function seed() {
   assert(seeded.length === 2, `seeded ${seeded.length} recordings, not 2`);
   assert(report.used_sample_mp4, "the seed did not use fixtures/sample.mp4");
 
-  // Seeding announces nothing, so the window is asked to read the library again.
+  // Seeding sends `library-changed`, which the window may not be listening for
+  // yet, so it is loaded again rather than relied on to have heard it.
   await bounded(page.reload(), "reloading the page", 30_000);
   await until("both seeded rows", () =>
     inPage(
@@ -291,6 +301,7 @@ async function playAndLeave([a, b]) {
     // Recorded below: it says whether the later idle checks could have failed.
   }
   console.log(`recorded: controls hid while playing: ${hid ? "yes" : "no"}`);
+  if (!hid) console.log(`recorded: controls while playing: ${JSON.stringify(await controls())}`);
 
   console.log(pauseLine(await leaveWhilePlaying()));
 
@@ -303,45 +314,151 @@ async function playAndLeave([a, b]) {
   await assertReopened(`recording ${b} after leaving ${b}`);
 }
 
-async function minimise() {
-  await inPage("preparing the minimise check", () => {
+// One listener that runs before the player's and one that runs after it, so
+// that `awayReport` can tell who paused the video.
+const listenForChanges = () =>
+  inPage("listening for visibilitychange", () => {
+    const note = (at) => () => {
+      const { paused } = document.querySelector("#review-video");
+      window.__kageChanges.push({ at, visibility: document.visibilityState, paused });
+    };
+    window.__kageChanges = [];
+    window.addEventListener("visibilitychange", note("first"), true);
+    document.addEventListener("visibilitychange", note("last"));
+  });
+
+// Focused and then clicked as a pointer would (`detail` 1), which is what leaves
+// a window button holding the focus unless it lets go.
+const pressWindowButton = (label) =>
+  inPage(
+    `pressing ${label}`,
+    (name) => {
+      const button = document.querySelector(`.window-controls [aria-label="${name}"]`);
+      if (!button) throw new Error(`no ${name} button`);
+      button.focus();
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    },
+    label,
+  );
+
+const showWindow = () =>
+  inPage("dev_show_window", () => window.__TAURI__.core.invoke("dev_show_window"));
+
+const pageSize = () =>
+  inPage("reading the page size", () => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+
+const twice = async () => {
+  await sleep(2000);
+  const first = await sample();
+  await sleep(2000);
+  return [first, await sample()];
+};
+
+const waitForWindow = (wanted) =>
+  until(`the window to be ${wanted}`, async () => {
+    const now = await windowState();
+    return now.state === wanted ? now : null;
+  });
+
+/** Sends the window away by `leave`, brings it back by `comeBack`, and checks
+ *  what the page and the video did. */
+async function awayAndBack({ label, button, state, leave, comeBack }) {
+  await inPage("starting the video again", () => {
     const v = document.querySelector("#review-video");
+    // The trip before this one leaves it playing, and `play` needs the Play
+    // button, which is drawn again only once the `pause` event has arrived.
+    v.pause();
     v.currentTime = 0;
     v.playbackRate = 0.1;
     window.__kageChanges = [];
-    // Added after the player's own listener, so it runs after it.
-    document.addEventListener("visibilitychange", () => {
-      window.__kageChanges.push({ visibility: document.visibilityState, paused: v.paused });
-    });
   });
-  console.log("recorded: playback rate set to 0.1 for the minimise check");
-  await play("the recording, before minimising");
-
-  const twice = async () => {
-    await sleep(2000);
-    const first = await sample();
-    await sleep(2000);
-    return [first, await sample()];
-  };
+  console.log(`recorded: playback rate set to 0.1 for the check of a window ${label}`);
+  await until("the Play button", () =>
+    inPage("finding Play", (sel) => !!document.querySelector(sel), PLAY),
+  );
+  await play(`the recording, before being ${label}`);
 
   const before = await sample();
-  await inPage("minimising", () => window.__TAURI__.window.getCurrentWindow().minimize());
-  await until("the window to be minimised", async () => (await windowState()) === "minimised");
-  const minimised = await twice();
-  assert((await windowState()) === "minimised", "the window did not stay minimised");
-  assert((await windowState(true)) === "normal", "the window was not restored");
-  const restored = await twice();
-  const changes = await inPage("reading the changes", () => window.__kageChanges);
+  const sizeBefore = await pageSize();
+  await leave();
+  await waitForWindow(state);
+  const away = await twice();
+  assert((await windowState()).state === state, `the window did not stay ${state}`);
 
-  const report = minimiseReport({ before, minimised, restored, changes });
+  await comeBack();
+  await waitForWindow("normal");
+  const back = await twice();
+  const changes = await inPage("reading the changes", () => window.__kageChanges);
+  const sizes = { before: sizeBefore, after: await pageSize() };
+
+  const report = awayReport(label, { before, away, back, changes, sizes });
   for (const line of report.lines) console.log(line);
   assert(!report.failure, report.failure);
+
+  await inPage(
+    "drawing a frame",
+    () => new Promise((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  assert(
+    await inPage(
+      "reading the focus",
+      (name) => document.activeElement?.getAttribute("aria-label") !== name,
+      button,
+    ),
+    `${label}: the ${button} button still has the focus, so Space would press it`,
+  );
+  if ((await windowState()).foreground) {
+    await until("the page to have the focus", () =>
+      inPage("asking for the focus", () => document.hasFocus()),
+    );
+    ok(`${label}: the page has the focus again`);
+  } else {
+    console.log(`recorded: ${label}: the window is not in the foreground, focus not checked`);
+  }
+  ok(`${label}: the page hid, the player paused, and it resumed on return`);
+}
+
+/** The close action as it was before this run changed it. */
+let closeActionBefore;
+
+async function minimiseAndClose() {
+  await listenForChanges();
+
+  await awayAndBack({
+    label: "minimised",
+    button: "Minimise",
+    state: "minimised",
+    leave: () => pressWindowButton("Minimise"),
+    comeBack: () => windowState(true),
+  });
+
+  closeActionBefore = (await rpc("get_ui_prefs")).closeAction ?? "";
+  await rpc("set_ui_pref", { key: "closeAction", value: "hide" });
+  await awayAndBack({
+    label: "hidden by the close button",
+    button: "Close",
+    state: "hidden",
+    leave: () => pressWindowButton("Close"),
+    comeBack: showWindow,
+  });
 }
 
 const seeded = [];
 
-/** Deletes only what this run seeded, so a run by hand keeps the rest. */
+/** Puts the close action back, and deletes only what this run seeded, so a run
+ *  by hand keeps the rest. */
 async function cleanUp() {
+  if (closeActionBefore !== undefined) {
+    try {
+      // An empty value reads as the default, as an unset one does.
+      await rpc("set_ui_pref", { key: "closeAction", value: closeActionBefore });
+    } catch (err) {
+      console.log(`could not put the close action back: ${err.message}`);
+    }
+  }
   if (!seeded.length) return;
   try {
     await inPage("leaving the review", () => {
@@ -361,14 +478,15 @@ try {
   ok(`the page is the app's own (${page.url()})`);
   await seed();
   await playAndLeave(seeded);
-  await minimise();
+  await minimiseAndClose();
   await cleanUp();
 } catch (err) {
   diagnosis.failed = err.message;
   console.log(`FAIL: ${err.message}`);
   if (page) {
     try {
-      // A minimised window draws nothing to photograph.
+      // A hidden or minimised window draws nothing to photograph.
+      await showWindow();
       await windowState(true);
     } catch (restoreError) {
       console.log(`could not restore the window: ${restoreError.message}`);

@@ -1772,6 +1772,49 @@ owner's PC.
 - [x] `vitest.screenshots.config.ts` fixes `__APP_VERSION__` to `"0.1.0"`,
       `docs/frontend.md` notes it, and no image in `screenshots/` changed.
 
+## R4-15 A recording pauses while the window is minimised
+
+R0-10's first Windows run (WebView2 158) showed that a minimised window's page
+stays `visible`, hears no `visibilitychange`, and plays on. So the pause in
+`Player.listen` never happens there, and `docs/frontend.md` ("Playback stops
+while the window is hidden") describes something the app does not do. The status
+poll's slower rate while hidden depends on the same signal.
+
+WebView2 leaves this to its host, which has to set `IsVisible` on the
+controller. wry 0.55.1 sets it only when a webview is shown or hidden, and
+nothing here does either when the window is minimised.
+
+Not known: whether the page is told when the close button hides the window
+(`CloseAction::Hide`). It is the same signal, so it is covered here too.
+
+Read: `src-tauri/src/lib.rs` (`create_main_window`, `on_window_event`),
+`src-tauri/src/tray.rs` (`show_window` and the note on `comctl32.dll`),
+`src/lib/review/player.svelte.ts` (`listen`), `src/lib/stores/status.svelte.ts`,
+`scripts/player-webview2.mjs`, `scripts/player-report.mjs`. After: R0-10.
+Checked by: Windows CI, then the owner's PC.
+
+- [x] The page is hidden while the main window is minimised or hidden, and
+      visible again when it is back, however it got there: the app's own
+      buttons, the taskbar, a keyboard shortcut, or the tray's Open and
+      Settings. Whether it should be visible is a pure function with tests.
+- [x] `player.svelte.ts` does not change: a playing recording pauses when the
+      window goes and resumes when it is back, and one the person had paused
+      stays paused.
+- [x] A window that comes back draws at the right size, and the player's keys
+      work without a click.
+- [x] The player check asserts what it only recorded: while minimised the page
+      is hidden and the player, not the browser, stopped the video, and it
+      resumes on restore. It asserts the same for a window hidden by the close
+      button and brought back.
+- [x] The player check moves the pointer off the window first and, when the
+      controls do not hide while playing, prints whether the pointer or the focus
+      is on them.
+- [x] `docs/frontend.md` and `docs/ci-and-releases.md` say how the page learns
+      that its window is away, and what the check asserts.
+- [x] The pull request lists what the owner should try: a recording with sound,
+      minimised and restored, from the app's button and from the taskbar, then
+      Space.
+
 ---
 
 # R5: what `kage-api` asks of the recorder

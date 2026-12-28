@@ -61,6 +61,11 @@ $listener.Stop()
 
 $failure = $null
 try {
+    # In the corner, because a pointer over the player's controls keeps them drawn
+    # and the idle check would then prove nothing.
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(0, 0)
+
     $env:KAGE_WEBVIEW2_DEBUG_PORT = "$port"
     $app = Start-Process -FilePath $Exe -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $Folder 'app-stdout.txt') `

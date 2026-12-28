@@ -34,6 +34,7 @@ const SAFETY_REFRESH_MS = 60_000;
 
 let timer: number | undefined;
 let stopped = false;
+let polling = false;
 
 let lcuCountdown = 0;
 let lastLcu: LcuStatus | null = null;
@@ -46,8 +47,11 @@ let lastSafetyRefresh = 0;
 /// 10s of staleness on the way back, and one more full-rate poll on the way
 /// out. Re-polling immediately on becoming visible fixes the first; the second
 /// costs one tick and isn't worth cancelling a timer over.
+///
+/// A poll still waiting for its answer is left to it: it picks the visible
+/// interval when it ends, and a second `tick` would start a second chain.
 function onVisibilityChange() {
-  if (stopped || document.hidden) return;
+  if (stopped || document.hidden || polling) return;
   window.clearTimeout(timer);
   void tick();
 }
@@ -67,10 +71,13 @@ export function stopStatusPolling() {
 async function tick() {
   if (stopped) return;
   let state: GameState = prevState ?? "Idle";
+  polling = true;
   try {
     state = await pollOnce();
   } catch {
     renderError();
+  } finally {
+    polling = false;
   }
   if (stopped) return;
   const delay = document.hidden ? HIDDEN_INTERVAL : INTERVALS[state];

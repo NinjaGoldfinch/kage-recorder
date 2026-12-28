@@ -592,6 +592,9 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle, view: Option<&str>) -> 
     #[cfg(feature = "devtools")]
     let window = dev::webview::with_debug_port(window);
     window.build()?;
+    // It may have come up minimised, or had its first size events before it
+    // was visible.
+    ui::page::follow_window(app);
     Ok(())
 }
 
@@ -899,12 +902,17 @@ pub fn run() {
     };
 
     let builder = builder.on_window_event(|window, event| {
-        let tauri::WindowEvent::CloseRequested { api, .. } = event else {
-            return;
-        };
         if window.label() != MAIN_WINDOW_LABEL {
             return;
         }
+        // Minimising and restoring have no event of their own: both arrive as
+        // a resize, whichever button, key or taskbar click caused them.
+        if let tauri::WindowEvent::Resized(_) = event {
+            ui::page::follow_window(window.app_handle());
+        }
+        let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
 
         let ctx = window.state::<AppState>().clone_ctx();
         let action = core::close_action(&ctx);
@@ -923,6 +931,8 @@ pub fn run() {
             core::CloseAction::Hide => {
                 api.prevent_close();
                 let _ = window.hide();
+                // Hiding sends no resize.
+                ui::page::follow_window(window.app_handle());
             }
             // **Handed to the frontend, which owns the rest of it.** This
             // used to call `tray::request_quit`, which finalized through a

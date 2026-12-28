@@ -86,6 +86,7 @@ pub struct DevCommandSpec {
 /// them.
 ///
 /// - `dev_open_portal` creates a window.
+/// - `dev_show_window` shows the main window.
 /// - `dev_open_data_dir`, `dev_reveal_recording` and `dev_open_fixture` drive
 ///   the OS file manager. An Explorer window opened by a background daemon can
 ///   land behind the foreground app, which is the same reason
@@ -102,6 +103,12 @@ macro_rules! dev_ui_command_table {
         $m! {
     /// Opens the dev portal window, creating it if it is not already open.
     dev_open_portal {
+        group: "Dev · Diagnostics",
+        danger: false,
+        args: [],
+    }
+    /// Brings the main window back as the tray's Open does, including one the close button hid.
+    dev_show_window {
         group: "Dev · Diagnostics",
         danger: false,
         args: [],

@@ -13,6 +13,7 @@
 
 <script lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { pressedByPointer } from "../../review/hotkeys";
 import { IN_TAURI } from "../../transport/invoke";
 
 // Square, full height, `text-2` at rest. The focus ring is drawn inside the
@@ -22,6 +23,14 @@ const WC =
 
 const win = IN_TAURI ? getCurrentWindow() : null;
 let maximized = $state(false);
+
+// Minimise and Close let go of focus after a pointer press. The window comes
+// back with the same element focused, and Space would press it again instead of
+// playing. One pressed from the keyboard keeps focus (`review/hotkeys.ts`).
+function press(e: MouseEvent, action: () => Promise<void>) {
+  if (pressedByPointer(e)) (e.currentTarget as HTMLElement).blur();
+  void action();
+}
 
 // Resizing is the one signal that covers every way the window can change
 // state: these buttons, a double-click on the bar, Win+Up, and snapping.
@@ -41,7 +50,7 @@ $effect(() => {
       class="wc-btn {WC} hover:bg-raised hover:text-text"
       aria-label="Minimise"
       title="Minimise"
-      onclick={() => void win.minimize()}
+      onclick={(e) => press(e, () => win.minimize())}
     >
       <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
         <path d="M0 5.5h10" stroke="currentColor" stroke-width="1" />
@@ -70,7 +79,7 @@ $effect(() => {
       class="wc-btn wc-close {WC} hover:bg-loss hover:text-bg"
       aria-label="Close"
       title="Close"
-      onclick={() => void win.close()}
+      onclick={(e) => press(e, () => win.close())}
     >
       <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
         <path d="M0 0l10 10M10 0 0 10" stroke="currentColor" stroke-width="1" />
