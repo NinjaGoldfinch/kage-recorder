@@ -74,7 +74,9 @@ async function until(what, check, ms = 30_000) {
 let page;
 const inPage = (what, fn, arg) => bounded(page.evaluate(fn, arg), what);
 
-const rpc = (command, args) =>
+// `args` defaults to an empty object: `rpc_call` requires the key, and one that
+// is undefined is dropped from the call.
+const rpc = (command, args = {}) =>
   inPage(
     command,
     ([name, value]) => window.__TAURI__.core.invoke("rpc_call", { command: name, args: value }),
