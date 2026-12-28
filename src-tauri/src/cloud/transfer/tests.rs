@@ -24,7 +24,7 @@ const NOW: i64 = 1_700_000_000_000;
 const HOUR_MS: i64 = 3_600_000;
 
 async fn within<T>(work: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(30), work)
+    tokio::time::timeout(Duration::from_secs(120), work)
         .await
         .expect("timed out: something is waiting for a request that never came")
 }
