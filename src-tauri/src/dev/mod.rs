@@ -24,6 +24,7 @@ mod seed;
 mod simulate;
 mod sql;
 mod trim;
+pub(crate) mod webview;
 
 pub(crate) use dispatch::{dispatch_dev, dispatch_dev_blocking, is_async_dev_command};
 

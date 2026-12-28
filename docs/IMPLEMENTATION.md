@@ -278,6 +278,57 @@ because no pull request runs the `release` job.
 
 ---
 
+## R0-10 The player, tested in WebView2
+
+Every player test runs in jsdom, or in Playwright's Chromium with no file that
+plays. R4-13's fix was confirmed in Chromium only. Nothing in CI draws the
+window: the UI smoke test starts it from a plain `cargo build`, which has no
+`custom-protocol` feature, so it asks for the Vite dev server, which CI does not
+run, and its log warns that it "cannot load recordings" because the binary's
+identifier is not the devtools one.
+
+Playwright drives a WebView2 window over its remote debugging port. The usual
+way to open that port, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, is ignored by
+an elevated process, and GitHub's Windows runners run as administrator with UAC
+off. So a devtools build has to pass the argument itself.
+
+Not known: whether the page hears `visibilitychange` when its window is
+minimised. Microsoft asks the host to set `IsVisible` when that happens, and
+from reading wry 0.55.1 and tauri-runtime-wry 2.11.4, neither does.
+
+Read: `src-tauri/src/lib.rs` (`create_main_window`), `src-tauri/src/dev/seed.rs`,
+`src/lib/review/player.svelte.ts`, `scripts/smoke-ui.ps1`,
+`.github/workflows/ci.yml` (the `test` job), `docs/ci-and-releases.md`. After:
+R4-13. Checked by: Windows CI.
+
+- [x] A devtools build opens WebView2's debugging port when an environment
+      variable names one, on the main window only, and keeps the arguments wry
+      passes by default. Without the variable nothing changes, and a release
+      build has none of this code.
+- [x] `Test (windows-latest)` builds the app with its own frontend and the
+      devtools identifier, starts it, seeds two recordings from
+      `fixtures/sample.mp4`, and drives the window with the Playwright already in
+      the lock file. The log names the WebView2 version. A window that cannot be
+      reached fails the job.
+- [x] A seeded recording opens and plays: its time moves and there is no video
+      error.
+- [x] Leaving while it plays, then opening the other recording and the same one,
+      shows Play on a paused video, and the controls are still drawn after the
+      idle delay.
+- [x] The run records whether WebView2 drops the queued `pause` event when a file
+      is unloaded straight after `pause()`, which is the cause R4-13 found in
+      Chromium.
+- [x] The run records whether the page becomes hidden when the window is
+      minimised, whether playback stops, and whether it resumes on restore. What
+      it finds is reported and changes no code here: a player that keeps playing
+      while minimised is a task of its own.
+- [x] A failure leaves a screenshot, the page's console and both logs in the
+      job's artifact, and the app and its daemon are stopped either way.
+- [x] `docs/ci-and-releases.md` describes the step, and `docs/frontend.md` says
+      which player tests run in WebView2.
+
+---
+
 # R1: the window, restyled
 
 The window's logic is kept. Its look is replaced: `src/lib/styles/app.css` is one

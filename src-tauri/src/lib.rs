@@ -563,28 +563,35 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle, view: Option<&str>) -> 
         Some(view) => format!("index.html#{view}"),
         None => "index.html".to_string(),
     };
-    tauri::WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, tauri::WebviewUrl::App(url.into()))
-        .title("Kage")
-        // Wider than the frontend's `--content-max: 1120px` plus the
-        // container's padding and a scrollbar, so the content column opens at
-        // its full width with a margin of background either side rather than
-        // running edge to edge.
-        //
-        // The height leaves room for the taskbar and the title bar on a 1080p
-        // desktop; the marker list below the review view's player and
-        // timeline is deliberately left to scroll.
-        .inner_size(1340.0, 850.0)
-        .min_inner_size(960.0, 640.0)
-        // **No native title bar.** The app bar is the title bar: it carries
-        // the drag region and its own minimise, maximise and close buttons
-        // (`WindowControls.svelte`), and those ask for exactly the window
-        // permissions `capabilities/default.json` grants. Close goes through
-        // `CloseRequested` like the native one did, so close-to-tray and the
-        // quit prompt behave the same. Tauri keeps the resize border and,
-        // on Windows 11, the shadow and rounded corners of an undecorated
-        // window (DEVELOPMENT.md §5.5).
-        .decorations(false)
-        .build()?;
+    let window = tauri::WebviewWindowBuilder::new(
+        app,
+        MAIN_WINDOW_LABEL,
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title("Kage")
+    // Wider than the frontend's `--content-max: 1120px` plus the
+    // container's padding and a scrollbar, so the content column opens at
+    // its full width with a margin of background either side rather than
+    // running edge to edge.
+    //
+    // The height leaves room for the taskbar and the title bar on a 1080p
+    // desktop; the marker list below the review view's player and
+    // timeline is deliberately left to scroll.
+    .inner_size(1340.0, 850.0)
+    .min_inner_size(960.0, 640.0)
+    // **No native title bar.** The app bar is the title bar: it carries
+    // the drag region and its own minimise, maximise and close buttons
+    // (`WindowControls.svelte`), and those ask for exactly the window
+    // permissions `capabilities/default.json` grants. Close goes through
+    // `CloseRequested` like the native one did, so close-to-tray and the
+    // quit prompt behave the same. Tauri keeps the resize border and,
+    // on Windows 11, the shadow and rounded corners of an undecorated
+    // window (DEVELOPMENT.md §5.5).
+    .decorations(false);
+    // A devtools build can be driven by a test; a release build has no such code.
+    #[cfg(feature = "devtools")]
+    let window = dev::webview::with_debug_port(window);
+    window.build()?;
     Ok(())
 }
 

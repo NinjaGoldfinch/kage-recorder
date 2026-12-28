@@ -79,7 +79,8 @@ single step runs by its recipe name (`just --list`). A change that fails it
 fails.
 
 Windows CI adds what only Windows can run: `cargo deny check`, the two smoke
-scripts that start the binary, and the layout gate. **Code behind
+scripts that start the binary, the layout gate, and the player check in
+WebView2. **Code behind
 `cfg(target_os = "windows")` is not compiled by `just check` on
 Linux.** For a task marked "Checked by: Windows CI", the gate passing means
 little, and the `Test (windows-latest)` job on the pull request is the check.
