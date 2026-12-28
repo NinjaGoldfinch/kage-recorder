@@ -21,7 +21,11 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | File | Holds |
 |---|---|
 | `mod.rs` | The front door: the `mod` declarations, the re-exports of the row and input types, `Db`, `DbError`, `init` and the pool wiring |
-| `migrations.rs` | The migration list, paired with its length. `migrations/checksums.txt` holds a saved checksum for each entry, and `migrations/tests.rs` compares them and upgrades databases from older versions |
+| `migrations.rs` | The migration list, paired with its length |
+| `migrations/records.rs` | Lists each migration's checksum and every column with its type, and compares them with `checksums.txt` and `schema.txt`. The migration guard runs `main`'s copy of it |
+| `migrations/written.rs` | Saves made-up rows through `Db`'s own functions, and compares which columns they fill with `written.txt` |
+| `migrations/tests.rs` | Upgrades databases from older versions |
+| `migrations/exceptions.txt` | The only way past the migration guard ("The migration guard") |
 | `recordings.rs` | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` and the queries that write and read recordings |
 | `markers_samples.rs` | `NewMarker`, `NewSample`, `MarkerRow`, `SampleRow` and their queries |
 | `settings.rs` | The `settings_kv` store: UI preferences and the audio preset |
@@ -36,12 +40,19 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 Adding to the database follows one recipe:
 
 1. **A new migration** is the last `M::up` in `list()` in `db/migrations.rs`,
-   and nowhere else. Its checksum line is added to
-   `db/migrations/checksums.txt`; the failing test prints it. `user_version`
-   follows from the list's length, so there is no number to update. An existing
-   entry is never edited ([the rule](../CLAUDE.md#database-migrations)). The
-   checksum covers a migration's text as `rusqlite_migration` prints it. For a
-   Rust hook that shows only that there is one, not what it does.
+   and nowhere else. `user_version` follows from the list's length, so there is
+   no number to update. An existing entry is never edited
+   ([the rule](../CLAUDE.md#database-migrations)). It changes these files too,
+   and the failing tests print the lines:
+   - `src-tauri/src/db/migrations/checksums.txt`: its checksum. The checksum
+     covers a migration's text as `rusqlite_migration` prints it. For a Rust
+     hook that shows only that there is one, not what it does.
+   - `src-tauri/src/db/migrations/schema.txt`: a line for each new column.
+   - `src-tauri/src/db/migrations/written.txt`: a line for each new column,
+     `filled` or `unfilled` with the reason.
+   - `src-tauri/src/db/migrations/written.rs`: the save that fills it.
+   - `src-tauri/src/db/migrations/exceptions.txt`: only when a column goes,
+     changes type or is no longer filled ("The migration guard").
 2. **A new group of queries** is a new file `db/<name>.rs` holding its types and
    an `impl Db` block, as `documents.rs` does. It is declared in `mod.rs` as a
    private `mod`, and its public types are re-exported there with `pub use`, so
@@ -49,6 +60,61 @@ Adding to the database follows one recipe:
 3. **Its tests** go in that module's own `#[cfg(test)] mod tests`, as
    `documents.rs` and `review.rs` have, not in `db/tests.rs`. Tests under `db/`
    can reach `Db::init`, `db.pool` and `crate::db::MIGRATIONS`.
+
+---
+
+## The migration guard
+
+The tests compare the code with files in the same change, so a change that edits
+both passes them. `.factory/stages/migration_guard/guard.mjs` compares a change
+with its base commit instead: `main` in CI, which runs it
+([ci-and-releases.md](ci-and-releases.md#migrations-compared-with-main)). Every
+migration on `main` counts as shipped. It fails when:
+
+- a checksum on the base is changed, moved or gone;
+- a column on the base is missing or has another type;
+- a column that was filled on the base no longer is;
+- a line of the base's `exceptions.txt` is edited or removed, or a new line is
+  malformed or excuses nothing.
+
+A new migration, column or table passes. The script, and the `records.rs` that
+lists checksums and columns, come from the base. `written.rs` and `list()` come
+from the change, so it guards against mistakes and not against deception.
+
+**Filled** means a save in `written.rs` has put a value in the column that is
+not NULL, not the column's default and not there in a fresh database. The test
+looks after every save, because a later one can clear a column.
+
+### Exceptions
+
+Only a line that the change itself adds to `exceptions.txt` excuses anything.
+
+```text
+unwritten samples.our_level replaced-by samples.our_rank since v0.2.0
+dropped samples.our_level since v0.3.0
+owner samples.our_level the reason, in the owner's words
+```
+
+- `unwritten`: `written.txt` at that release shows both columns filled, and the
+  new one is still filled.
+- `dropped`: `written.txt` at that release lists the column as unfilled.
+- `owner`: not checked. The subject is a column, `migration.<n>` for one
+  migration, or `migrations` when every checksum differs, as a
+  `rusqlite_migration` bump can make them. It is the only way to change a type.
+
+A release is a stable tag, `vX.Y.Z` with no suffix. A tag from before these
+files existed fails, so `unwritten` and `dropped` can name only a release cut
+after they did. An agent-factory stage has no tags: it passes such a line and
+says that Windows CI checks its release.
+
+### What it cannot see
+
+- A caller that stops passing a value. The test calls the save functions itself.
+- One of two places that write a column, when the other still does.
+- A key in `settings_kv` or a field inside a JSON column.
+- A column that keeps its type but changes meaning, or gains a stricter `CHECK`
+  or `NOT NULL`.
+- Whether anything still reads a column that is dropped.
 
 ---
 

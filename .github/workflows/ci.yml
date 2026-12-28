@@ -205,7 +205,11 @@ jobs:
         platform: [windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
+      # Two commits: on a pull request this is GitHub's merge commit, and its
+      # first parent is the main that "Migrations compared with main" reads.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       # 22, not 20. Vitest 5 refuses to run on anything below 22.12
       # (`engines: ^22.12.0 || ^24 || >=26`), and Node 20 went out of
@@ -313,6 +317,35 @@ jobs:
           (& ffmpeg -version)[0]
           just check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The migration guard, run from the base side of the merge, so a change
+      # cannot edit the check it is held to. See docs/ci-and-releases.md.
+      # Every way it can go wrong fails the step. The one exception, a base
+      # from before the script existed, is printed as a warning: a mistake
+      # that always took that path would otherwise pass unseen.
+      - name: Migrations compared with main
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          set -euo pipefail
+          script=.factory/stages/migration_guard/guard.mjs
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          probe=$(git ls-tree "$base" -- package.json)
+          if [ -z "$probe" ]; then
+            echo "::error::cannot list the files of the base commit $base"
+            exit 1
+          fi
+          found=$(git ls-tree "$base" -- "$script")
+          if [ -z "$found" ]; then
+            echo "::warning::Migrations were NOT compared: the base commit $base has no $script"
+            exit 0
+          fi
+          git show "$base:$script" > "$RUNNER_TEMP/migration_guard.mjs"
+          node "$RUNNER_TEMP/migration_guard.mjs" "$base" | tee "$RUNNER_TEMP/migration_guard.log"
+          [ "$(tail -n 1 "$RUNNER_TEMP/migration_guard.log")" = "migration guard: pass" ]
 
       # Licences and advisories. This is the licence exit's instrument, not
       # hygiene: `deny.toml` allows GPL for exactly one named thing, this

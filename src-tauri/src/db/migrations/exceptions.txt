@@ -1,0 +1,13 @@
+# The only way past the migration guard, which compares a change with main.
+# One line each, in one of three forms. Append only: a line is never edited or
+# removed, and only a line the change itself adds excuses anything.
+#
+#   unwritten <table.column> replaced-by <table.column> since vX.Y.Z
+#       The first is no longer filled. That stable release filled both.
+#   dropped <table.column> since vX.Y.Z
+#       The column is gone. That stable release had stopped filling it.
+#   owner <table.column | migration.N | migrations> <reason>
+#       The owner's decision, in the owner's words. Not checked. `migrations`
+#       is for a change to every checksum at once.
+#
+# See docs/data-model.md, "The migration guard".

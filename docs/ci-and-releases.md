@@ -14,7 +14,7 @@ below them is skipped until a commit reaches `main`.
 ```mermaid
 flowchart TB
     subgraph PR["Pull request"]
-        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · cargo fmt --check · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>the player in WebView2<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
+        T1["<b>Test</b> (windows-latest)<br/>just setup · stage ffmpeg (cache) · just check, ffmpeg on PATH<br/>(biome ci · cargo fmt --check · typecheck ×2 · vitest · gen-contract --check · cargo test ×2 · cargo clippy ×2)<br/>migrations compared with main<br/>cargo deny check<br/>the window test ×1 (software encoder, ffmpeg on PATH)<br/>smoke-daemon.ps1 · smoke-ui.ps1<br/>measure.ps1 -SelfTest (PS 5.1)<br/>layout gate (Chromium)<br/>the player in WebView2<br/>a frame from the test recording (artifact)<br/><small>±devtools, no --all-targets</small>"]
         N1["<b>Notices</b> (ubuntu)<br/>notices.mjs --check<br/><small>cargo-about + the Vite bundle</small>"]
     end
     subgraph MAIN["Push to main / tag push / manual run"]
@@ -50,6 +50,7 @@ smoke scripts need everything already compiled.
 | `just setup` | `npm ci`, `npx playwright install chromium`, `rustup toolchain install --no-self-update` and `cargo fetch --locked` | none |
 | Restore, stage, save and verify ffmpeg | `actions/cache/restore`, then `scripts/stage-ffmpeg.ps1` on a miss, `actions/cache/save`, then `stage-ffmpeg.ps1 -Verify` | the pinned ffmpeg is the one in the folder |
 | `just check`, with the staged ffmpeg on `PATH` | Biome, `cargo fmt --check`, both type checkers, the frontend tests, the screenshot comparison (Linux only), the contract check, `cargo test` and `cargo clippy` each with and without `devtools`; the [justfile](../justfile) lists them in order, each as a recipe of its own, and says what it leaves out and why | lint and format, types, frontend and Rust tests, contract drift, Rust lints; and every stream of each encoder test's file decodes with no error |
+| `node guard.mjs <base>`, from the base commit, with a 10-minute step timeout | on a pull request only: [the migration guard](#migrations-compared-with-main) | no shipped migration is edited, and no column goes, changes type or stops being filled without an exception |
 | `cargo deny check` | | licences + advisories |
 | `scripts/window-capture-runs.ps1 -Runs 1`, with the staged ffmpeg on `PATH` and `KAGE_FORCE_SOFTWARE_ENCODER=1` | one `cargo test --ignored` process of `own_backend_records_a_window`, in a devtools build, with a 10-minute step timeout | a real window is recorded through a capture worker and passes the test's assertions |
 | Build the binary to smoke test | `cargo build --bin kage --features devtools`, then prints whether `target/debug/ffmpeg/ffmpeg.exe` exists | none |
@@ -105,6 +106,38 @@ recipe prints that it is skipped, because fonts differ between systems. CI runs
 on Windows only, so it never compares them: a pull request that changes a view
 without running `just screenshots` passes CI and is caught by a Linux check or
 by a reviewer.
+
+#### Migrations compared with main
+
+The step straight after the gate runs
+[the migration guard](data-model.md#the-migration-guard). The job checks out
+with `fetch-depth: 2`: on a pull request the commit is GitHub's merge commit,
+and `HEAD^1` is `main` as it is now. The step takes the script from that commit
+with `git show`, and the script takes `records.rs` and the saved lists from it.
+It fetches the one tag an exception names, and fails if it cannot.
+
+It passes only when the script exits 0 and its last line is
+`migration guard: pass`. When the base has no script, which is true only of the
+pull request that added it, the step passes with a warning annotation saying
+that nothing was compared. A later pull request that shows that warning is a
+fault.
+
+The same check by hand, with `main`'s copy of the script:
+
+```sh
+git fetch origin main
+copy=$(mktemp -d)/guard.mjs
+git show origin/main:.factory/stages/migration_guard/guard.mjs > "$copy"
+node "$copy" "$(git merge-base origin/main HEAD)"
+```
+
+It builds and runs the branch's code. Running the working copy's script instead
+runs the branch's own version of the check, and is not the check that counts.
+
+A `rusqlite`, `rusqlite_migration` or `md-5` bump can stop `main`'s
+`records.rs` compiling. The check then fails, and no exception line clears it.
+Either change `records.rs` first, in a change of its own, so that it compiles
+with both versions, or the owner merges over the failure.
 
 #### A frame from the test recording
 

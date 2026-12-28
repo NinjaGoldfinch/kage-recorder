@@ -145,6 +145,11 @@ So:
 - Switch to writing only the new column in a later release. Remove the old one
   in a release after that, once nothing reads or writes it.
 - If a change can't follow this, say why in the plan and stop for approval.
+- A check compares each change with `main`. A column that goes, changes type or
+  is no longer filled needs a line in `src-tauri/src/db/migrations/exceptions.txt`.
+  Never add one the approved plan does not name.
+- A plan with a migration lists every file it changes in
+  `src-tauri/src/db/migrations/` by its full path.
 
 ## Commits and pull requests
 
