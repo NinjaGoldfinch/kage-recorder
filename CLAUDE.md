@@ -138,8 +138,11 @@ made before the migration.** Kage does not make that copy: quit it from the
 tray, then copy `library.sqlite3` and any `-wal` file beside it. So:
 
 - Only append migrations. Never change one that has shipped.
-- Only add in the release that introduces a change. Remove the old column in a
-  later release, once nothing reads or writes it.
+- Only add in the release that introduces a change. When a new column replaces
+  an old one, keep writing the old one in that release too. A column that
+  replaces nothing can be added and used in the same release.
+- Switch to writing only the new column in a later release. Remove the old one
+  in a release after that, once nothing reads or writes it.
 - If a change can't follow this, say why in the plan and stop for approval.
 
 ## Commits and pull requests
