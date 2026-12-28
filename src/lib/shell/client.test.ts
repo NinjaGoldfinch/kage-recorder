@@ -108,6 +108,16 @@ describe("recorderStatus", () => {
     ).toMatchObject({ tone: "warn", label: "Can't record", title: "no worker" });
   });
 
+  it("says the recorder is not running over a library problem, failed poll or not", () => {
+    for (const failed of [true, false]) {
+      expect(recorderStatus("Idle", null, "library", failed, fine)).toMatchObject({
+        tone: "warn",
+        label: "Not running",
+        title: "The library could not be opened",
+      });
+    }
+  });
+
   it("puts a failed poll and a lost daemon before everything", () => {
     expect(recorderStatus("Recording", 5, "connected", true, fine)).toMatchObject({
       tone: "warn",

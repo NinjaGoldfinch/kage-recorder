@@ -161,6 +161,17 @@ describe("what the strip says", () => {
     expect(daemon.strip).toBeNull();
   });
 
+  it("says why the library will not open, and stops when a session is back", async () => {
+    const { daemon } = await load();
+    const message = "Kage is not recording. <b>Free some space.</b>";
+
+    push?.({ state: "library", message });
+    expect(daemon.strip).toEqual({ kind: "error", text: message });
+
+    push?.({ state: "connected" });
+    expect(daemon.strip).toBeNull();
+  });
+
   /** Terminal, so it says restart rather than implying waiting will help. */
   it("tells a skewed build to restart, and names both protocols", async () => {
     const { daemon } = await load();

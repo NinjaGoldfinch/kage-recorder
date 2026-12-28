@@ -57,7 +57,7 @@ use tauri::{Emitter, Manager};
 
 use crate::contract::snapshot::Snapshot;
 use crate::daemon::spawn;
-use crate::ui::client::{self, Client, FromDaemon, Health};
+use crate::ui::client::{self, Client, FromDaemon, Health, Places, health_payload};
 use crate::{info, warn};
 
 /// How many events can be queued for the webview before the reader is
@@ -73,6 +73,7 @@ const EVENT_QUEUE: usize = 256;
 /// Managed state: the handle the commands below call through.
 pub struct DaemonLink {
     client: Client,
+    places: Places,
     /// The last snapshot the daemon sent, kept for windows that open later.
     ///
     /// The daemon answers `hello` with one, so the connection has a snapshot
@@ -91,7 +92,11 @@ impl DaemonLink {
     /// connection is still being made, which is why `Client::call` answers
     /// `Disconnected` rather than blocking: a window opening during a daemon
     /// restart should render its empty state and recover on the next event.
-    pub fn connect(app: &tauri::AppHandle, endpoint: std::path::PathBuf) -> DaemonLink {
+    pub fn connect(
+        app: &tauri::AppHandle,
+        endpoint: std::path::PathBuf,
+        places: Places,
+    ) -> DaemonLink {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<FromDaemon>(EVENT_QUEUE);
         let latest: Arc<tokio::sync::Mutex<Option<Snapshot>>> = Arc::default();
 
@@ -137,6 +142,7 @@ impl DaemonLink {
         // working after it.
         let app = app.clone();
         let store = Arc::clone(&latest);
+        let shown = places.clone();
         tauri::async_runtime::spawn(async move {
             while let Some(message) = rx.recv().await {
                 match message {
@@ -204,7 +210,11 @@ impl DaemonLink {
                     }
                     FromDaemon::Health(health) => {
                         info!("ui", "daemon connection: {health:?}");
-                        if let Err(e) = app.emit(HEALTH_EVENT, health_payload(&health)) {
+                        if health == Health::Connected {
+                            spawn::session_connected();
+                        }
+                        let payload = health_payload(&health, &shown);
+                        if let Err(e) = app.emit(HEALTH_EVENT, payload) {
                             warn!("ui", "failed to emit connection health: {e}");
                         }
                     }
@@ -212,7 +222,11 @@ impl DaemonLink {
             }
         });
 
-        DaemonLink { client, latest }
+        DaemonLink {
+            client,
+            places,
+            latest,
+        }
     }
 }
 
@@ -261,23 +275,6 @@ pub(crate) const SNAPSHOT_EVENT: &str = "snapshot";
 /// required". Its own channel for the same reason: it is not something that
 /// happened in the recorder, it is something that happened to the wire.
 pub(crate) const HEALTH_EVENT: &str = "daemon-health";
-
-/// `Health` as the frontend reads it.
-///
-/// Rendered here rather than derived on the enum because `Health` is the
-/// client's internal vocabulary and this is a wire shape: giving it serde
-/// derives would make a refactor of one a silent change to the other.
-fn health_payload(health: &Health) -> Value {
-    match health {
-        Health::Connected => serde_json::json!({ "state": "connected" }),
-        Health::Reconnecting => serde_json::json!({ "state": "reconnecting" }),
-        Health::Skewed { ours, theirs } => serde_json::json!({
-            "state": "skewed",
-            "ours": ours,
-            "theirs": theirs,
-        }),
-    }
-}
 
 impl DaemonLink {
     /// Runs one command on the daemon, with the error already rendered.
@@ -328,13 +325,13 @@ pub async fn rpc_subscribe(
 /// Whether the UI is talking to a daemon right now, for the connection strip.
 #[tauri::command]
 pub async fn rpc_health(state: tauri::State<'_, DaemonLink>) -> Result<Value, String> {
-    Ok(health_payload(&state.client.health().await))
+    Ok(health_payload(&state.client.health().await, &state.places))
 }
 
 /// Attaches the link to the app.
 ///
 /// Called once from `setup`, after the app is built, because `connect` needs an
 /// `AppHandle` to emit through.
-pub fn attach(app: &tauri::AppHandle, endpoint: std::path::PathBuf) {
-    app.manage(DaemonLink::connect(app, endpoint));
+pub fn attach(app: &tauri::AppHandle, endpoint: std::path::PathBuf, places: Places) {
+    app.manage(DaemonLink::connect(app, endpoint, places));
 }

@@ -50,7 +50,29 @@ pub fn notify(ctx: &Ctx, kind: NotifyKind, title: &str, body: &str) {
     if !core::notification_prefs(ctx).allows(kind) {
         return;
     }
+    show(title, body);
+}
 
+/// How long a daemon that is giving up waits for its notification.
+const SHOW_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Shows a notification for a daemon that is about to exit and has no `Ctx`.
+/// The caller has already asked the preferences.
+///
+/// On a thread of its own, so a notification backend that does not answer
+/// cannot keep the daemon, and the endpoint it holds, alive.
+pub fn show_before_exit(title: String, body: String) {
+    let (done, shown) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        show(&title, &body);
+        let _ = done.send(());
+    });
+    if shown.recv_timeout(SHOW_WAIT).is_err() {
+        warn!("notify", "the notification was not shown in time");
+    }
+}
+
+fn show(title: &str, body: &str) {
     let mut notification = notify_rust::Notification::new();
     notification.summary(title).body(body);
 

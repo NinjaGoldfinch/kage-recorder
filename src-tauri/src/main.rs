@@ -26,13 +26,14 @@ fn main() {
                 // a second launch leaves quietly rather than reporting a
                 // failure that did not happen.
                 //
-                // Exit code 2, unchanged from v1. `windows_subsystem =
-                // "windows"` means a release build has no console and this
-                // text goes nowhere, which is why
+                // Exit code 4 to 7 when the library cannot be opened, one for
+                // each reason a window can name, and 2 for everything else.
+                // `windows_subsystem = "windows"` means a release build has no
+                // console and this text goes nowhere, which is why
                 // `docs/windows-verification.md` §5.0 checks the code and not
                 // the message.
                 eprintln!("[launch] {why}");
-                std::process::exit(2);
+                std::process::exit(why.exit_code());
             }
         }
         // The own backend's capture worker (#241), spawned by a daemon when

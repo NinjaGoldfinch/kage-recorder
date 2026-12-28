@@ -53,6 +53,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::contract::events::{Event, Topic};
 use crate::contract::snapshot::Snapshot;
+use crate::daemon::library_problem::LibraryProblem;
 use crate::daemon::rpc::PROTOCOL;
 
 /// How long to wait before retrying a connection, and the ceiling.
@@ -102,11 +103,45 @@ impl std::fmt::Display for ClientError {
 pub enum Health {
     Connected,
     Reconnecting,
+    /// The daemon could not open the library, and exited saying why. Retried
+    /// like `Reconnecting`.
+    Library(LibraryProblem),
     /// Terminal. Nothing will retry.
     Skewed {
         ours: u32,
         theirs: u32,
     },
+}
+
+/// Where a message about the library sends a person.
+#[derive(Debug, Clone)]
+pub struct Places {
+    pub copies: std::path::PathBuf,
+    pub daemon_log: std::path::PathBuf,
+}
+
+/// `Health` as the frontend reads it.
+///
+/// Rendered here rather than derived on the enum because `Health` is the
+/// client's internal vocabulary and this is a wire shape: giving it serde
+/// derives would make a refactor of one a silent change to the other.
+pub fn health_payload(health: &Health, places: &Places) -> Value {
+    match health {
+        Health::Library(problem) => {
+            let message = problem.message(&places.copies, &places.daemon_log);
+            serde_json::json!({
+                "state": "library",
+                "message": format!("{}. {}", message.title, message.body),
+            })
+        }
+        Health::Connected => serde_json::json!({ "state": "connected" }),
+        Health::Reconnecting => serde_json::json!({ "state": "reconnecting" }),
+        Health::Skewed { ours, theirs } => serde_json::json!({
+            "state": "skewed",
+            "ours": ours,
+            "theirs": theirs,
+        }),
+    }
 }
 
 /// One request, and where to put the answer.
@@ -142,7 +177,7 @@ impl Client {
             Health::Skewed { ours, theirs } => {
                 return Err(ClientError::ProtocolSkew { ours, theirs });
             }
-            Health::Reconnecting => return Err(ClientError::Disconnected),
+            Health::Reconnecting | Health::Library(_) => return Err(ClientError::Disconnected),
         }
         let (reply, answer) = oneshot::channel();
         let pending = Pending {
@@ -218,8 +253,12 @@ async fn run<C, S, F>(
     loop {
         let stream = match connect().await {
             Ok(s) => s,
-            Err(_) => {
-                set(&health, &out, Health::Reconnecting).await;
+            Err(e) => {
+                let next = match LibraryProblem::carried(&e) {
+                    Some(problem) => Health::Library(problem),
+                    None => Health::Reconnecting,
+                };
+                set(&health, &out, next).await;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(BACKOFF_MAX);
                 continue;
@@ -240,8 +279,15 @@ async fn run<C, S, F>(
                 }
                 return;
             }
-            // Anything else is an ordinary disconnect: go round again.
-            _ => set(&health, &out, Health::Reconnecting).await,
+            // Anything else is an ordinary disconnect: go round again. A
+            // session that never said hello changes nothing, so a daemon
+            // that accepts and then exits over the library does not make a
+            // window flicker back to "Reconnecting".
+            _ => {
+                if *health.lock().await == Health::Connected {
+                    set(&health, &out, Health::Reconnecting).await;
+                }
+            }
         }
         tokio::time::sleep(backoff).await;
     }
@@ -673,6 +719,71 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ClientError::ProtocolSkew { .. }), "{err:?}");
         assert!(err.to_string().contains("different builds"), "{err}");
+    }
+
+    /// The reason a daemon gave becomes the health, and a retry whose session
+    /// ends before `hello` leaves it standing.
+    #[tokio::test]
+    async fn a_library_problem_is_the_health_until_a_session_says_hello() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // Accepts and hangs up, as a daemon that then exits does.
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let connect = move || {
+            let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let connected: futures_util::future::BoxFuture<'static, std::io::Result<TcpStream>> =
+                match attempt {
+                    0 => Box::pin(async { Err(std::io::Error::other(LibraryProblem::CopyFailed)) }),
+                    _ => Box::pin(TcpStream::connect(addr)),
+                };
+            connected
+        };
+
+        let (tx, mut rx) = mpsc::channel(64);
+        let client = spawn(connect, vec![], tx);
+
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap();
+        assert!(matches!(
+            first,
+            Some(FromDaemon::Health(Health::Library(
+                LibraryProblem::CopyFailed
+            )))
+        ));
+        let more = tokio::time::timeout(Duration::from_millis(600), rx.recv()).await;
+        assert!(more.is_err(), "nothing changed");
+        assert_eq!(
+            client.health().await,
+            Health::Library(LibraryProblem::CopyFailed)
+        );
+        assert_eq!(
+            client.call("list_recordings", serde_json::json!({})).await,
+            Err(ClientError::Disconnected)
+        );
+    }
+
+    /// The shape `transport/pipe.ts` declares for a library problem.
+    #[test]
+    fn a_library_problem_reaches_the_frontend_with_its_words() {
+        let places = Places {
+            copies: "the-copies".into(),
+            daemon_log: "the-log".into(),
+        };
+        let problem = LibraryProblem::CopyFailed;
+        let words = problem.message(&places.copies, &places.daemon_log);
+        assert_eq!(
+            health_payload(&Health::Library(problem), &places),
+            serde_json::json!({
+                "state": "library",
+                "message": format!("Kage is not recording. {}", words.body),
+            })
+        );
     }
 
     /// A caller gets an error rather than hanging when nothing is listening.

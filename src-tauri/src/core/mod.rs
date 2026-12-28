@@ -334,7 +334,7 @@ pub const STORAGE_FULL_KEY: &str = "cloud.storageFull.said";
 
 /// What a notification is about.
 ///
-/// Six of these are raised by the **daemon** (`daemon::notify`), because a
+/// Seven of these are raised by the **daemon** (`daemon::notify`), because a
 /// notification exists to say what happened while nobody was looking at a
 /// window. `CloseToTray` is the exception and stays in the UI: it is about the
 /// window, so it belongs to the process that has one.
@@ -360,6 +360,9 @@ pub enum NotifyKind {
     /// Creating an upload was refused with `QUOTA_EXCEEDED`. Raised once
     /// until an upload finishes, by the daemon.
     CloudStorageFull,
+    /// The library could not be opened, so Kage is not recording. Raised by
+    /// the daemon as it gives up starting.
+    LibraryClosed,
 }
 
 /// Which notifications the user wants.
@@ -424,6 +427,9 @@ impl NotificationPrefs {
             // Governed by "Recording problems", whose hint already covers a
             // disk too full to record.
             NotifyKind::CloudStorageFull => self.failed,
+            // Not separately configurable: nothing is being recorded, and a
+            // person with no window open has no other way to find out.
+            NotifyKind::LibraryClosed => true,
         }
     }
 }

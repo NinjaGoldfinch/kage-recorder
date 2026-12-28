@@ -1516,6 +1516,7 @@ mod tests {
             NotifyKind::CloudUnlinked,
             NotifyKind::CloudFirstUpload,
             NotifyKind::CloudStorageFull,
+            NotifyKind::LibraryClosed,
         ] {
             assert!(!p.allows(kind), "{kind:?} should be silenced");
         }

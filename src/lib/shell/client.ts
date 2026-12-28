@@ -147,6 +147,9 @@ export function recorderLine(
   if (daemon === "reconnecting") {
     return { tone: "warn", text: "Not running", title: "Reconnecting to the recorder" };
   }
+  if (daemon === "library") {
+    return { tone: "warn", text: "Not running", title: "The library could not be opened" };
+  }
   if (daemon === "skewed") {
     return { tone: "warn", text: "Restart needed", title: "This window and the recorder differ" };
   }
@@ -184,11 +187,15 @@ export function recorderStatus(
   capture: { problem: string | null; software: string | null } | null,
 ): RecorderStatus {
   const none = { glyph: "dot", clock: null, title: null } as const;
-  if (failed) return { ...none, tone: "warn", label: "Status unavailable" };
-  if (daemon === "reconnecting" || daemon === "skewed") {
+  const lost = () => {
     const line = recorderLine(game, elapsedS, daemon, capture);
-    return { ...none, tone: "warn", label: line.text, title: line.title };
-  }
+    return { ...none, tone: "warn" as const, label: line.text, title: line.title };
+  };
+  // Before `failed`: the status poll goes over the same pipe, so it fails
+  // while no recorder runs.
+  if (daemon === "library") return lost();
+  if (failed) return { ...none, tone: "warn", label: "Status unavailable" };
+  if (daemon === "reconnecting" || daemon === "skewed") return lost();
   if (game === "Recording") {
     return {
       ...none,

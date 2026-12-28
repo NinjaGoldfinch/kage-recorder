@@ -358,6 +358,53 @@ Read: `src-tauri/src/db/migrations.rs`, `src-tauri/src/db/mod.rs` (`init`),
 - [x] `docs/data-model.md`'s steps for a new migration include the checksum, and
       no longer give a count of migrations.
 
+## R0-12 A copy of the library before an update migrates it
+
+An update brings its migrations with it, and the daemon runs them the first time
+it opens the library. The version before then refuses that library, so going back
+needs a copy from before, and nobody knows to make one.
+
+Migrating without a copy is worse than not starting, so a copy that fails stops
+the daemon. Nothing shows a person that today: the daemon logs why it cannot open
+the library and exits, no tray icon appears, and the window says "Reconnecting…"
+while it starts another daemon every 15 seconds or so.
+
+Read: `src-tauri/src/db/mod.rs`, `src-tauri/src/db/adopt.rs`,
+`src-tauri/src/daemon/mod.rs` (`start`), `src-tauri/src/daemon/spawn.rs`,
+`src-tauri/src/daemon/notify.rs`, `src-tauri/src/ui/link.rs`,
+`src/lib/stores/daemon.svelte.ts`, `docs/data-model.md`, `docs/daemon.md`. After:
+R0-11. Checked by: the gate, Windows CI, then the owner's PC.
+
+- [x] When the library has migrations to run, the daemon copies it first,
+      including what is still in the `-wal` file, and checks the copy. One update
+      makes one copy, however many migrations it runs. A new library, one that is
+      up to date and one from a newer version are not copied.
+- [x] Whether to copy, and which copies to delete, are pure functions with tests.
+- [x] A copy is named by the schema version it holds. A second one of the same
+      version replaces the first only once it is complete, and a copy that was cut
+      off is never taken for a finished one.
+- [x] Two copies are kept: the one just made and the newest other, by when they
+      were made. Older ones go only after the migrations have succeeded. One that
+      cannot be deleted is logged and stops nothing.
+- [x] If the copy fails, no migration runs, the library is unchanged and the
+      daemon does not start. The next start tries again.
+- [x] A person is told when the library cannot be opened, whether or not a window
+      is open: what went wrong, that Kage is not recording, and what to do. That
+      covers a failed copy, a failed migration and a library from a newer version.
+      The retries do not repeat a notification.
+- [x] Tests cover a copy taken while the window holds the library open with rows
+      still in the `-wal` file, a failed copy, and a restored copy that upgrades
+      again with its rows intact.
+- [x] `docs/data-model.md` says where the copies are, what they leave out and how
+      to restore one, including removing the `-wal` and `-shm` files first.
+      `docs/daemon.md` describes the start and the message, and a decision record
+      says why a failed copy stops the daemon.
+- [x] `CLAUDE.md` and `docs/REVIEW_RULES.md` no longer say to make the copy by
+      hand.
+- [x] The pull request lists what the owner should try: an update that has a
+      migration, going back with the copy it made, and a copy that cannot be
+      written.
+
 ---
 
 # R1: the window, restyled

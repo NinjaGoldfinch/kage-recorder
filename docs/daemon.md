@@ -236,6 +236,14 @@ therefore also governs this one (its hint in Settings does not mention cloud
 storage yet). A refusal silenced by the settings does not set the key, so the
 next refusal after the setting is turned on is still announced.
 
+An eighth, **library closed**, is raised when the daemon cannot open the library
+and is about to exit ([a library that cannot be
+opened](#a-library-that-cannot-be-opened)). It is gated by the master switch
+only. The daemon has no `Ctx` then, so it reads the preferences from the library
+on a connection of its own (`db::read_ui_prefs`); if they cannot be read, the
+defaults apply and it is shown. It is shown from a thread of its own that the
+daemon waits on for at most three seconds.
+
 "Reset one-time notices" **blanks** the close-to-tray key
 (`notice.closeToTray.seen`) rather than deleting it: `set_ui_pref`
 only writes, and adding a delete command would mean editing the dispatch table
@@ -249,7 +257,7 @@ notification backend would retry on every close forever.
 
 **Where this actually works.** The daemon raises the recording notifications
 (started, saved or problem, failed) and the cloud ones (unlinked, first upload,
-storage full) itself, through `notify-rust`
+storage full) itself, and the library one, through `notify-rust`
 (`src-tauri/src/daemon/notify.rs`): `tauri-plugin-notification` needs an
 `AppHandle`, and the daemon builds no Tauri app. On Windows,
 `daemon::notify::app_id` sets the toast's AppUserModelID to
@@ -357,7 +365,25 @@ task ends that watch, and nothing restarts it.
 
 The daemon runs, serves clients, and owns the recording ([The pipe](#the-pipe)). The window is a client: `invoke('rpc', ...)` forwards over the pipe rather than dispatching in the window's process, and the window builds no capture backend, starts no supervisor, and runs no startup reconcile or retention pass. Killing it stops nothing.
 
-The window starts a daemon when none answers (`daemon::spawn`), so a first launch on a machine where start-on-login was never enabled still works. `connect_or_start` is the connect factory the reconnect loop calls again on every backoff round, so it is rate limited: at most one daemon is started every fifteen seconds, so a daemon that cannot start is one console flash and not a strobe, and a daemon killed mid-game still comes back quickly. The spawned child's handle is kept long enough to ask `try_wait()` when nothing ever answers, because a daemon that *exited* is a different problem from one that is slow; the error names the exit code and points at `daemon.log`, where the reason is.
+The window starts a daemon when none answers (`daemon::spawn`), so a first launch on a machine where start-on-login was never enabled still works. `connect_or_start` is the connect factory the reconnect loop calls again on every backoff round, so it is rate limited: at most one daemon is started every fifteen seconds, so a daemon that cannot start is one console flash and not a strobe, and a daemon killed mid-game still comes back quickly. The spawned child's handle is kept, after the connection succeeds too, because the endpoint is bound before the library is opened. A daemon that *exited* is a different problem from one that is slow: when a connection fails the window gives a held child up to a second to end and reads its exit code.
+
+### A library that cannot be opened
+
+The daemon binds its endpoint, then opens the library. If that fails it logs why, raises the notification while it still holds the endpoint, so that no second daemon starts meanwhile, and exits with a code naming the reason (`daemon::library_problem`):
+
+| Exit code | Reason |
+|---|---|
+| 4 | the copy made before a migration failed ([data-model.md](data-model.md#the-copy-made-before-a-migration)) |
+| 5 | a migration failed |
+| 6 | the library is from a newer version |
+| 7 | it could not be opened for another reason |
+| 2 | every other failure to start, not the library |
+
+An open window that started that daemon shows the same words in its strip, "Kage is not recording" followed by what went wrong and what to do, and the status bar says the recorder is not running.
+
+**The retries.** After a library problem the window waits one minute before starting another daemon, then doubles the wait each time up to 30 minutes: a failed migration copies the whole library on every try, and the window's process outlives its window. Any other case keeps fifteen seconds. The problem and the longer wait are forgotten when a session reaches `hello`, and when a started daemon ends with any other exit code. A newly opened Kage starts a daemon at once.
+
+**One notification.** A window that retries passes `--library-told=<exit code>`, and the daemon stays quiet if its problem is that one. A different problem notifies again. The argument is never written to the registry. Only a window's own retries are quiet: opening Kage after a failed start at login may notify a second time. With notifications off nothing is raised, and the window and `daemon.log` still say it.
 
 ### The seams the daemon has to set
 
@@ -1076,7 +1102,9 @@ exits. The "logging to ..." line is emitted after the bind succeeds rather than
 at `init`, which is what keeps the second daemon silent.
 
 The endpoint is still bound before the database, because binding it is the
-single-instance check.
+single-instance check. Opening the database copies it first if there are
+migrations to run, and a failure there ends the start
+([A library that cannot be opened](#a-library-that-cannot-be-opened)).
 
 Shutdown runs the other way: stop accepting, publish `DaemonShuttingDown` so a
 connected UI can say why it is about to lose its connection instead of showing a

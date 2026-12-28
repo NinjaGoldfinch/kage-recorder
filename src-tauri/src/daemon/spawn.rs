@@ -31,10 +31,13 @@
 
 use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::process::{Child, ExitStatus};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
+use crate::daemon::library_problem::LibraryProblem;
 use crate::daemon::rpc::{self, ClientStream};
-use crate::launch::DAEMON_FLAG;
+use crate::launch::{DAEMON_FLAG, LIBRARY_TOLD_FLAG};
 use crate::{info, warn};
 
 /// How long to keep trying after asking for a daemon.
@@ -61,6 +64,18 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// to *connect*, which is what recovers when the daemon is merely slow.
 const RESTART_COOLDOWN: Duration = Duration::from_secs(15);
 
+/// The gap after a daemon first fails on the library, doubling each time it
+/// fails again, and where it stops.
+///
+/// Every retry after a failed migration copies the whole library again, and the
+/// process retrying outlives its window.
+const LIBRARY_COOLDOWN: Duration = Duration::from_secs(60);
+const LIBRARY_COOLDOWN_MAX: Duration = Duration::from_secs(30 * 60);
+
+/// How long a daemon whose connection failed is given to exit, so that its exit
+/// code can be read. The endpoint closes a moment before the process ends.
+const EXIT_WAIT: Duration = Duration::from_secs(1);
+
 /// The gap between attempts while waiting for it to come up.
 ///
 /// Flat rather than exponential, unlike `ui::client`'s reconnect backoff, and
@@ -71,24 +86,124 @@ const RESTART_COOLDOWN: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_millis(100);
 
 /// Connects to the daemon, starting one if nothing answers.
+///
+/// A daemon that could not open the library comes back as an `io::Error` that
+/// carries its [`LibraryProblem`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn connect_or_start(endpoint: &Path) -> io::Result<impl ClientStream + use<>> {
-    connect_or_start_with(endpoint, START_TIMEOUT, may_start_daemon(), start_daemon).await
+    connect_or_start_with(endpoint, START_TIMEOUT, &STARTER, start_daemon).await
 }
 
-/// The testable half: the same logic, with the spawn and the deadline supplied.
+/// A session with a daemon got as far as `hello`, so whatever was wrong with
+/// the library is over.
+pub fn session_connected() {
+    lock(&STARTER).forget_problem();
+}
+
+/// What this process remembers of the daemons it has started.
+struct Starter {
+    /// Kept after a connection succeeds: the endpoint is bound before the
+    /// library is opened, so a daemon that cannot open it exits afterwards.
+    child: Option<Child>,
+    /// Why the last started daemon to end could not open the library.
+    problem: Option<LibraryProblem>,
+    /// How many in a row have ended that way.
+    failures: u32,
+    /// The last start, or the last library failure if that came later.
+    since: Option<Instant>,
+}
+
+static STARTER: Mutex<Starter> = Mutex::new(Starter::new());
+
+/// A poisoned lock means a panic while holding it, which nothing on this path
+/// can do. The state is plain values, so it is used as it is.
+fn lock(held: &Mutex<Starter>) -> MutexGuard<'_, Starter> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How long to wait before another start, after `failures` library problems
+/// in a row.
+fn restart_gap(failures: u32) -> Duration {
+    match failures.checked_sub(1) {
+        None => RESTART_COOLDOWN,
+        Some(doublings) => LIBRARY_COOLDOWN
+            .saturating_mul(2u32.saturating_pow(doublings))
+            .min(LIBRARY_COOLDOWN_MAX),
+    }
+}
+
+impl Starter {
+    const fn new() -> Self {
+        Self {
+            child: None,
+            problem: None,
+            failures: 0,
+            since: None,
+        }
+    }
+
+    /// Whether enough time has passed to start another daemon.
+    ///
+    /// Records the attempt as a side effect, so two callers racing cannot both
+    /// get `true`. See `RESTART_COOLDOWN` for the failure this prevents.
+    fn may_start(&mut self, now: Instant) -> bool {
+        let due = self
+            .since
+            .is_none_or(|since| now.duration_since(since) >= restart_gap(self.failures));
+        if due {
+            self.since = Some(now);
+        }
+        due
+    }
+
+    /// Takes in the exit of the held daemon, if it has ended.
+    fn reap(&mut self, now: Instant) -> Option<ExitStatus> {
+        let status = match self.child.as_mut()?.try_wait() {
+            Ok(None) => return None,
+            Ok(Some(status)) => status,
+            Err(e) => {
+                warn!(
+                    "daemon",
+                    "cannot ask after the daemon that was started: {e}"
+                );
+                self.child = None;
+                return None;
+            }
+        };
+        self.child = None;
+        match status.code().and_then(LibraryProblem::from_exit_code) {
+            Some(problem) => {
+                warn!("daemon", "the daemon exited ({status}): {problem}");
+                self.problem = Some(problem);
+                self.failures = self.failures.saturating_add(1);
+                self.since = Some(now);
+            }
+            None => self.forget_problem(),
+        }
+        Some(status)
+    }
+
+    fn forget_problem(&mut self) {
+        self.problem = None;
+        self.failures = 0;
+    }
+}
+
+/// The testable half: the same logic, with the deadline, the state and the
+/// spawn supplied.
 ///
 /// A test cannot launch the real executable, because the thing running it is
 /// `cargo test` rather than `kage`. Injecting the spawn is what lets
 /// the decision — probe, start, wait, give up — be exercised without one.
+/// `start` is given what the person has already been told.
 async fn connect_or_start_with<F>(
     endpoint: &Path,
     within: Duration,
-    may_start: bool,
+    held: &Mutex<Starter>,
     start: F,
 ) -> io::Result<impl ClientStream + use<F>>
 where
-    F: FnOnce() -> io::Result<Option<std::process::Child>>,
+    F: FnOnce(Option<LibraryProblem>) -> io::Result<Option<Child>>,
 {
     // The common case, and the only one that costs nothing: a daemon started at
     // login is already listening.
@@ -96,18 +211,36 @@ where
         return Ok(stream);
     }
 
+    // A daemon this process started may be on its way out, and its exit code
+    // decides how long to wait before the next one.
+    let patience = Instant::now() + EXIT_WAIT;
+    loop {
+        let running = {
+            let mut held = lock(held);
+            held.reap(Instant::now());
+            held.child.is_some()
+        };
+        if !running || Instant::now() >= patience {
+            break;
+        }
+        tokio::time::sleep(RETRY_EVERY).await;
+    }
+
     // Nothing answered, but something was started recently enough that another
     // would just be a second process racing the first to the same endpoint.
-    // Report the failure and let the caller's backoff come round again.
-    //
-    // Passed in rather than read here, because the cooldown is process-global
-    // state and this function is the part with tests: a global consulted inside
-    // it would make every test depend on which ran first.
-    if !may_start {
-        return Err(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "no daemon is listening, and one was started too recently to start another",
-        ));
+    // Report why and let the caller's backoff come round again.
+    let (due, told) = {
+        let mut held = lock(held);
+        (held.may_start(Instant::now()), held.problem)
+    };
+    if !due {
+        return Err(match told {
+            Some(problem) => io::Error::other(problem),
+            None => io::Error::new(
+                io::ErrorKind::NotConnected,
+                "no daemon is listening, and one was started too recently to start another",
+            ),
+        });
     }
 
     info!(
@@ -115,33 +248,42 @@ where
         "no daemon is listening on {}; starting one",
         endpoint.display()
     );
-    let mut child = start()?;
+    if let Some(child) = start(told)? {
+        lock(held).child = Some(child);
+    }
 
     // `Instant` rather than a fixed attempt count: what matters is how long a
     // person has been waiting, and an attempt that takes a moment to fail
     // should not buy extra tries.
-    let deadline = std::time::Instant::now() + within;
+    let deadline = Instant::now() + within;
     let mut last: Option<io::Error> = None;
-    while std::time::Instant::now() < deadline {
+    let mut exited: Option<ExitStatus> = None;
+    while Instant::now() < deadline {
         match rpc::connect(endpoint).await {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
         }
+        {
+            let mut held = lock(held);
+            if let Some(status) = held.reap(Instant::now()) {
+                if let Some(problem) = held.problem {
+                    return Err(io::Error::other(problem));
+                }
+                exited = Some(status);
+            }
+        }
         tokio::time::sleep(RETRY_EVERY).await;
     }
 
-    // The daemon was asked for and never answered. Before reporting a timeout,
-    // ask the process itself: a daemon that *exited* is a different problem
-    // from one that is slow, and its exit code is the only thing this side can
-    // learn about why.
+    // The daemon was asked for and never answered. A daemon that *exited* is a
+    // different problem from one that is slow, and its exit code is the only
+    // thing this side can learn about why.
     //
     // Without this the symptom is a console window that flashes and closes,
     // and nothing anywhere saying what happened. With it there is a line naming
     // the code, which points at the daemon's log and the reason it recorded.
     // Named through `log`, because the file is per build (#202).
-    if let Some(child) = child.as_mut()
-        && let Ok(Some(status)) = child.try_wait()
-    {
+    if let Some(status) = exited {
         let log_name = crate::log::Process::Daemon.file_name();
         warn!(
             "daemon",
@@ -164,28 +306,12 @@ where
     ))
 }
 
-/// Whether enough time has passed to start another daemon.
-///
-/// Records the attempt as a side effect, so two callers racing cannot both get
-/// `true`. See `RESTART_COOLDOWN` for the failure this prevents.
-fn may_start_daemon() -> bool {
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-
-    let mut last = match LAST.lock() {
-        Ok(last) => last,
-        // A poisoned lock means a panic while holding it, which nothing on this
-        // path can do. Refusing to start is the safe side of the trade: the
-        // alternative is the spawn loop this exists to stop.
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let now = std::time::Instant::now();
-    match *last {
-        Some(when) if now.duration_since(when) < RESTART_COOLDOWN => false,
-        _ => {
-            *last = Some(now);
-            true
-        }
-    }
+/// What a started daemon is given: `--daemon`, and what the person has already
+/// been told, so that it does not notify about the same thing again.
+fn daemon_args(told: Option<LibraryProblem>) -> Vec<String> {
+    let mut args = vec![DAEMON_FLAG.to_string()];
+    args.extend(told.map(|problem| format!("{LIBRARY_TOLD_FLAG}{}", problem.exit_code())));
+    args
 }
 
 /// Launches this same executable with `--daemon`, detached.
@@ -195,11 +321,11 @@ fn may_start_daemon() -> bool {
 /// and the UI can never be different builds by accident, which is the failure
 /// `hello`'s protocol check exists to catch and would rather not have to.
 #[cfg_attr(not(test), allow(dead_code))]
-fn start_daemon() -> io::Result<Option<std::process::Child>> {
+fn start_daemon(told: Option<LibraryProblem>) -> io::Result<Option<Child>> {
     let exe = std::env::current_exe()?;
     let mut command = std::process::Command::new(exe);
     command
-        .arg(DAEMON_FLAG)
+        .args(daemon_args(told))
         // All three, because the child outlives us. A daemon holding the UI's
         // stdout keeps that pipe open after the UI is gone, and a daemon
         // writing to a console the UI owned writes into a window that is about
@@ -225,11 +351,9 @@ fn start_daemon() -> io::Result<Option<std::process::Child>> {
         command.creation_flags(DETACHED_PROCESS);
     }
 
-    // The handle is **kept**, so that a daemon which exits immediately can be
-    // asked what its exit code was rather than leaving a console flash as the
-    // only evidence. It is dropped once this call is done either way: nothing
-    // here waits on the daemon and nothing should. On Unix dropping it leaves a
-    // zombie entry until the UI exits, which is a dev-box concern only.
+    // The handle is **kept**, so that a daemon which exits can be asked what
+    // its exit code was rather than leaving a console flash as the only
+    // evidence. Nothing here waits on the daemon and nothing should.
     Ok(Some(command.spawn()?))
 }
 
@@ -299,6 +423,23 @@ mod tests {
         }
     }
 
+    fn fresh() -> Mutex<Starter> {
+        Mutex::new(Starter::new())
+    }
+
+    /// A process that ends at once with `code`, standing in for a daemon.
+    fn exits_with(code: i32) -> io::Result<Option<Child>> {
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "exit", &code.to_string()])
+            .spawn()?;
+        #[cfg(unix)]
+        let child = std::process::Command::new("sh")
+            .args(["-c", &format!("exit {code}")])
+            .spawn()?;
+        Ok(Some(child))
+    }
+
     /// The path taken at every login after the first: a daemon is already up,
     /// and starting a second would mean two processes racing for one recorder
     /// before the single-instance check sent one of them away.
@@ -311,11 +452,12 @@ mod tests {
 
         let started = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&started);
-        let stream = connect_or_start_with(&endpoint, Duration::from_secs(5), true, move || {
-            counter.fetch_add(1, Ordering::Relaxed);
-            Ok(None)
-        })
-        .await;
+        let stream =
+            connect_or_start_with(&endpoint, Duration::from_secs(5), &fresh(), move |_| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            })
+            .await;
 
         assert!(
             stream.is_ok(),
@@ -338,13 +480,14 @@ mod tests {
         let held = Arc::new(std::sync::Mutex::new(None));
         let keep = Arc::clone(&held);
 
-        let stream = connect_or_start_with(&endpoint, Duration::from_secs(5), true, move || {
-            // Held for the length of the test: a listener dropped here would
-            // take the endpoint away again before the retry could reach it.
-            *keep.lock().unwrap() = Listener::bind(&bound)?;
-            Ok(None)
-        })
-        .await;
+        let stream =
+            connect_or_start_with(&endpoint, Duration::from_secs(5), &fresh(), move |_| {
+                // Held for the length of the test: a listener dropped here would
+                // take the endpoint away again before the retry could reach it.
+                *keep.lock().unwrap() = Listener::bind(&bound)?;
+                Ok(None)
+            })
+            .await;
 
         assert!(
             stream.is_ok(),
@@ -364,7 +507,7 @@ mod tests {
         let endpoint = test_endpoint();
         let started = std::time::Instant::now();
 
-        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), true, || {
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &fresh(), |_| {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "no such executable",
@@ -386,15 +529,137 @@ mod tests {
 
     /// The gate itself, which is what stops the UI spawning a daemon every
     /// backoff round when one cannot start.
-    ///
-    /// The only test that touches the process-global cooldown, deliberately:
-    /// a second one would depend on which ran first, which is the property the
-    /// gate was made a parameter to avoid everywhere else.
     #[test]
     fn a_second_start_is_refused_until_the_cooldown_passes() {
-        assert!(may_start_daemon(), "the first attempt is allowed");
-        assert!(!may_start_daemon(), "a second straight away is not");
-        assert!(!may_start_daemon(), "and still is not");
+        let mut starter = Starter::new();
+        let now = Instant::now();
+        assert!(starter.may_start(now), "the first attempt is allowed");
+        assert!(!starter.may_start(now), "a second straight away is not");
+        assert!(!starter.may_start(now + Duration::from_secs(14)));
+        assert!(starter.may_start(now + Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn the_gap_grows_after_a_library_problem_and_stops_growing() {
+        assert_eq!(restart_gap(0), Duration::from_secs(15));
+        for (failures, minutes) in [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16), (6, 30), (99, 30)] {
+            assert_eq!(restart_gap(failures), Duration::from_secs(minutes * 60));
+        }
+    }
+
+    /// A daemon that exits over the library is reported at once, the reason is
+    /// kept while no start is due, and the next start is told of it.
+    #[tokio::test]
+    async fn a_library_problem_is_returned_kept_and_passed_on() {
+        let endpoint = test_endpoint();
+        let held = fresh();
+        let began = Instant::now();
+
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |told| {
+            assert_eq!(told, None, "the first start has nothing to pass on");
+            exits_with(4)
+        })
+        .await;
+        assert_eq!(
+            result.err().as_ref().and_then(LibraryProblem::carried),
+            Some(LibraryProblem::CopyFailed)
+        );
+        assert!(began.elapsed() < Duration::from_secs(10));
+
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |_| {
+            panic!("no start is due")
+        })
+        .await;
+        assert_eq!(
+            result.err().as_ref().and_then(LibraryProblem::carried),
+            Some(LibraryProblem::CopyFailed)
+        );
+
+        lock(&held).since = None;
+        let mut passed = None;
+        let _ = connect_or_start_with(&endpoint, Duration::from_millis(100), &held, |told| {
+            passed = told;
+            Ok(None)
+        })
+        .await;
+        assert_eq!(passed, Some(LibraryProblem::CopyFailed));
+    }
+
+    /// The connection succeeds first, because the endpoint is bound before the
+    /// library is opened, and the daemon exits afterwards.
+    #[tokio::test]
+    async fn a_daemon_that_answered_and_then_exited_still_says_why() {
+        let endpoint = test_endpoint();
+        let held = fresh();
+        {
+            let mut held = lock(&held);
+            held.since = Some(Instant::now());
+            held.child = exits_with(5).unwrap();
+            // `cmd` on a loaded Windows machine can take longer than
+            // `EXIT_WAIT` to end. Elsewhere the wait is left to the code.
+            #[cfg(windows)]
+            held.child.as_mut().unwrap().wait().unwrap();
+        }
+
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |_| {
+            panic!("no start is due")
+        })
+        .await;
+
+        assert_eq!(
+            result.err().as_ref().and_then(LibraryProblem::carried),
+            Some(LibraryProblem::MigrationFailed)
+        );
+    }
+
+    #[test]
+    fn a_retry_tells_the_next_daemon_what_was_already_said() {
+        assert_eq!(daemon_args(None), ["--daemon"]);
+        assert_eq!(
+            daemon_args(Some(LibraryProblem::CopyFailed)),
+            ["--daemon", "--library-told=4"]
+        );
+        for told in [None].into_iter().chain(LibraryProblem::ALL.map(Some)) {
+            assert_eq!(crate::launch::library_told(daemon_args(told)), told);
+        }
+    }
+
+    /// Otherwise a later start would pass on a problem that is over, and a new
+    /// failure would be silent.
+    #[test]
+    fn a_problem_that_is_over_is_forgotten() {
+        let failed = || Starter {
+            problem: Some(LibraryProblem::CopyFailed),
+            failures: 3,
+            ..Starter::new()
+        };
+        let mut connected = failed();
+        connected.forget_problem();
+        assert_eq!((connected.problem, connected.failures), (None, 0));
+
+        let mut other = failed();
+        other.child = exits_with(2).unwrap();
+        other.child.as_mut().unwrap().wait().unwrap();
+        assert!(other.reap(Instant::now()).is_some());
+        assert_eq!((other.problem, other.failures), (None, 0));
+    }
+
+    /// Any other exit is reported as it always was.
+    #[tokio::test]
+    async fn another_exit_code_is_not_a_library_problem() {
+        let endpoint = test_endpoint();
+
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(3), &fresh(), |_| {
+            exits_with(2)
+        })
+        .await;
+
+        let error = result.err().expect("nothing listened");
+        assert_eq!(LibraryProblem::carried(&error), None);
+        assert!(
+            error.to_string().contains("exited straight away"),
+            "{error}"
+        );
     }
 
     /// Asking, and being refused, still refuses rather than waiting out the
@@ -405,7 +670,9 @@ mod tests {
         let endpoint = test_endpoint();
         let started = std::time::Instant::now();
 
-        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), false, || {
+        let held = fresh();
+        lock(&held).since = Some(Instant::now());
+        let result = connect_or_start_with(&endpoint, Duration::from_secs(30), &held, |_| {
             panic!("nothing should be started while the cooldown holds")
         })
         .await;
@@ -426,8 +693,10 @@ mod tests {
     async fn a_daemon_that_never_answers_gives_up_and_says_so() {
         let endpoint = test_endpoint();
 
-        let result =
-            connect_or_start_with(&endpoint, Duration::from_millis(300), true, || Ok(None)).await;
+        let result = connect_or_start_with(&endpoint, Duration::from_millis(300), &fresh(), |_| {
+            Ok(None)
+        })
+        .await;
 
         let error = result.err().expect("nothing ever listened");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);

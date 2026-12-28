@@ -28,6 +28,7 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | `retention.rs` | `RetentionPolicy` and the queries over the single-row `settings` table, which is not `settings_kv` |
 | `settle_states.rs` | `SettleRow`, the settle step states, and the rule for a summary that has not fully landed |
 | `cloud.rs` | `UploadState` and `UploadReason`: the spellings the `cloud_uploads` CHECKs hold, and the tests that keep them equal; and the queries the upload queue makes, including a pre-flight refusal and the file stamp it keeps (`upload_preflight_refused`, `upload_refused_stamp`) |
+| `backup.rs` | The copy of the library made before it is migrated ("The copy made before a migration") |
 | `start_repair.rs` | The repair, once for each recording, of rows stored with a wrong start ("The start repair") |
 | `documents.rs`, `review.rs`, `review_import.rs`, `adopt.rs`, `finalize.rs`, `reconcile.rs`, `pool.rs`, `in_use.rs` | Their own subjects, as before |
 | `tests.rs` | The tests written before the split, kept whole |
@@ -955,6 +956,56 @@ import they are ordinary rows, and act as any other:
 **Adopting again by hand after a failure.** With Kage closed, remove Kage's
 `library.sqlite3`, `-wal` and `-shm`. Kage's own recordings stay on disk and the
 folder scan imports them again, without their markers.
+
+## The copy made before a migration
+
+An update brings its migrations with it, and the version before refuses a
+library they have run on. So before the daemon runs any, it copies the library
+(`db::backup`, called by `Db::open`). Why a failed copy stops the daemon is
+[decision 0034](decisions/0034-failed-copy-stops-the-daemon.md).
+
+**When.** The library has a schema and is behind this build: `user_version` is
+above 0 and below the number of migrations. A new library, one that is up to
+date and one from a newer version are not copied. One start makes one copy,
+however many migrations it runs. An adopted library is already up to date when
+`Db::open` sees it.
+
+**Where.** `backups\` in the build's data folder, named by the schema version
+the copy holds: `library-v26.sqlite3`.
+
+**How.** `VACUUM INTO` writes `library-v26.sqlite3.part`, which includes the rows
+still in the `-wal`. The copy must pass `quick_check`, hold the same schema
+version and have the same tables with the same row counts. It is flushed to
+disk and only then renamed, replacing an earlier copy of that version. A `.part`
+is never a copy; the next start that copies removes it. A rename or removal that
+another program's open handle refuses is tried again for about a second and a
+half. If anything fails, no migration runs and the daemon does not start
+([daemon.md](daemon.md#a-library-that-cannot-be-opened)). The next start tries
+again. `daemon.log` records the versions, the path, the size and the time taken.
+
+**How many.** Two: the one just made and the newest other, by the file's
+modified time. The rest are deleted only after the migrations have succeeded. One
+that cannot be deleted is logged and left.
+
+**What a copy leaves out.** It holds the library's data and nothing else: not the
+recordings, the device token (which is in Credential Manager), the logs or the
+art cache, and nothing that changed after it was made.
+
+### Restoring a copy
+
+Going back is done by hand:
+
+1. Quit Kage from the tray. If there is no tray icon, the recorder is not
+   running, but a window that was closed still has a process holding the library
+   open, and its Quit fails because it asks the recorder first: end every Kage
+   process in Task Manager.
+2. In the data folder, delete `library.sqlite3-wal` and `library.sqlite3-shm` if
+   they are there. **This must come first.** SQLite replays an old `-wal` over
+   the file put beside it, which undoes the restore without an error.
+3. Copy the chosen file from `backups\` over `library.sqlite3`. Copy it, do not
+   move it, so that it is still there for a second try.
+4. Install the version that was installed before the update, and only then open
+   Kage. The newer version would migrate the library again.
 
 ## Reconciliation
 
