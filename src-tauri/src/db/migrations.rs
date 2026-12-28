@@ -1,18 +1,16 @@
 //! The schema, as a list of migrations applied in order.
 //!
-//! A new migration is appended as the last `M::up` in `MIGRATIONS`. An
-//! existing one is never edited: shipped builds have already run it, and
-//! `user_version` follows from the list's length.
+//! A new migration goes last in `list`, and its checksum line goes in
+//! `migrations/checksums.txt`. An existing one is never edited: shipped builds
+//! have already run it, and `user_version` follows from the list's length.
 
 use rusqlite_migration::{M, Migrations};
 use std::sync::LazyLock;
 
-/// The migration list, paired with its own length. Bundled rather than
-/// kept as a separate constant so the "how many migrations does this build
-/// know about" number can't drift from the list it describes — that number
-/// is what `init` compares `PRAGMA user_version` against.
-pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::new(|| {
-    let migrations = vec![M::up(
+/// Every migration, oldest first. A function, so the tests can read the
+/// entries, which `Migrations` does not expose.
+pub(super) fn list() -> Vec<M<'static>> {
+    vec![M::up(
         "
         CREATE TABLE recordings (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -603,7 +601,18 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
         -- nothing is owed. It counts only while it equals the row's `vod_id`.
         ALTER TABLE cloud_uploads ADD COLUMN review_owed_for TEXT;
         ",
-    )];
+    )]
+}
+
+/// The migration list, paired with its own length. Bundled rather than
+/// kept as a separate constant so the "how many migrations does this build
+/// know about" number can't drift from the list it describes — that number
+/// is what `init` compares `PRAGMA user_version` against.
+pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::new(|| {
+    let migrations = list();
     let count = migrations.len() as i64;
     (Migrations::new(migrations), count)
 });
+
+#[cfg(test)]
+mod tests;

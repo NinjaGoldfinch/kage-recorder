@@ -21,7 +21,7 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 | File | Holds |
 |---|---|
 | `mod.rs` | The front door: the `mod` declarations, the re-exports of the row and input types, `Db`, `DbError`, `init` and the pool wiring |
-| `migrations.rs` | The migration list, paired with its length |
+| `migrations.rs` | The migration list, paired with its length. `migrations/checksums.txt` holds a saved checksum for each entry, and `migrations/tests.rs` compares them and upgrades databases from older versions |
 | `recordings.rs` | `NewRecording`, `RecordingRow`, `MatchMetadata`, `LiveMatch` and the queries that write and read recordings |
 | `markers_samples.rs` | `NewMarker`, `NewSample`, `MarkerRow`, `SampleRow` and their queries |
 | `settings.rs` | The `settings_kv` store: UI preferences and the audio preset |
@@ -34,9 +34,13 @@ old folder (see "Adopting a ninja-recorder library"). Schema changes go through
 
 Adding to the database follows one recipe:
 
-1. **A new migration** is the last `M::up` in `db/migrations.rs`, and nowhere
-   else. `user_version` follows from the list's length (21 entries today), so
-   there is no number to update. An existing entry is never edited.
+1. **A new migration** is the last `M::up` in `list()` in `db/migrations.rs`,
+   and nowhere else. Its checksum line is added to
+   `db/migrations/checksums.txt`; the failing test prints it. `user_version`
+   follows from the list's length, so there is no number to update. An existing
+   entry is never edited ([the rule](../CLAUDE.md#database-migrations)). The
+   checksum covers a migration's text as `rusqlite_migration` prints it. For a
+   Rust hook that shows only that there is one, not what it does.
 2. **A new group of queries** is a new file `db/<name>.rs` holding its types and
    an `impl Db` block, as `documents.rs` does. It is declared in `mod.rs` as a
    private `mod`, and its public types are re-exported there with `pub use`, so

@@ -1537,12 +1537,15 @@ fn a_failed_summary_becomes_done_only_once_the_row_is_complete() {
     );
 }
 
+/// The migration that added the settle columns was the 19th.
+const BEFORE_THE_SETTLE_COLUMNS: usize = 18;
+
 #[test]
 fn a_row_from_before_the_settle_columns_reads_as_settled() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-    let (migrations, latest) = &*MIGRATIONS;
-    migrations
-        .to_version(&mut conn, (*latest - 1) as usize)
+    MIGRATIONS
+        .0
+        .to_version(&mut conn, BEFORE_THE_SETTLE_COLUMNS)
         .unwrap();
     conn.execute(
         "INSERT INTO recordings (path, started_at, finished_at) VALUES ('a.mp4', 1, 1)",
