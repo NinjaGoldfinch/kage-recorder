@@ -366,11 +366,17 @@ const waitForWindow = (wanted) =>
 async function awayAndBack({ label, button, state, leave, comeBack }) {
   await inPage("starting the video again", () => {
     const v = document.querySelector("#review-video");
+    // The trip before this one leaves it playing, and `play` needs the Play
+    // button, which is drawn again only once the `pause` event has arrived.
+    v.pause();
     v.currentTime = 0;
     v.playbackRate = 0.1;
     window.__kageChanges = [];
   });
   console.log(`recorded: playback rate set to 0.1 for the check of a window ${label}`);
+  await until("the Play button", () =>
+    inPage("finding Play", (sel) => !!document.querySelector(sel), PLAY),
+  );
   await play(`the recording, before being ${label}`);
 
   const before = await sample();
