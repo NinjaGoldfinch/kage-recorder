@@ -3,6 +3,11 @@
 //! A new migration goes last in `list`, and its checksum line goes in
 //! `migrations/checksums.txt`. An existing one is never edited: shipped builds
 //! have already run it, and `user_version` follows from the list's length.
+//!
+//! Its columns go in `migrations/schema.txt` and `migrations/written.txt`,
+//! which `migrations/records.rs` and `migrations/written.rs` compare with the
+//! code. The migration guard compares all of them with `main`, and
+//! `migrations/exceptions.txt` is its only way through.
 
 use rusqlite_migration::{M, Migrations};
 use std::sync::LazyLock;
@@ -615,4 +620,8 @@ pub(super) static MIGRATIONS: LazyLock<(Migrations<'static>, i64)> = LazyLock::n
 });
 
 #[cfg(test)]
+mod records;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod written;

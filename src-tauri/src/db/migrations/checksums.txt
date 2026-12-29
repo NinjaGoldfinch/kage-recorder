@@ -2,7 +2,8 @@
 # order. Add a line for a new migration and never change one. The exceptions: a
 # migration not yet on `main` may be edited, replacing its own line, and a
 # `rusqlite_migration` bump that changes how a migration prints replaces the
-# lines in its own change.
+# lines in its own change, and adds `owner migrations <reason>` to
+# exceptions.txt.
 1 84e6e2d3d45422a16c341b9ee993581a
 2 a927a51fb821c79f3208d2dcb202acc7
 3 f2a2c73b1f09c6ce44f4cf134f70328d

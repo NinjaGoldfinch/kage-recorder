@@ -405,6 +405,43 @@ R0-11. Checked by: the gate, Windows CI, then the owner's PC.
       migration, going back with the copy it made, and a copy that cannot be
       written.
 
+## R0-13 Migrations compared with main
+
+R0-11's tests compare the code with files in the same change, so a change that
+edits both passes. Editing a migration and its checksum together passes today.
+So does no longer writing a column that another one replaces: no test looks.
+
+`main` is the baseline, because every migration on it counts as shipped. The
+last stable release decides only whether a planned removal is due.
+
+Read: `src-tauri/src/db/migrations.rs`, `src-tauri/src/db/migrations/tests.rs`,
+`src-tauri/src/db/mod.rs`, `docs/data-model.md`, `docs/ci-and-releases.md`,
+`.github/workflows/ci.yml` (the `test` job). After: R0-12. Checked by: the gate,
+then Windows CI.
+
+- [x] `schema.txt` lists every column with its type, and `written.txt` says for
+      each whether Kage's own save functions fill it. Both sit beside
+      `checksums.txt`. A test in the gate fails when either differs from the code,
+      and the message gives the lines to change.
+- [x] A column the test cannot fill is listed as such, with the reason. A new
+      column has to be in one list or the other.
+- [x] `.factory/stages/migration_guard/` compares a change with its base commit. It
+      fails when a checksum on the base is changed, moved or gone, when a column
+      is missing or has another type, and when a column that was filled no longer
+      is. A new migration, column or table passes.
+- [x] The script, and the Rust file that lists checksums and columns, both come from
+      the base commit, not the change.
+- [x] `exceptions.txt` is the only way through, and it is append-only. No longer
+      writing a column needs the last stable release to have filled both it and
+      its replacement. Dropping one needs that release to have stopped filling it.
+      Anything else is marked as the owner's decision, with a reason.
+- [x] The `Test (windows-latest)` job runs the script from the base side of the
+      merge, and reads the release named in an exception.
+- [x] The comparison is a pure function with tests for each case above.
+- [x] `CLAUDE.md`, `docs/REVIEW_RULES.md`, `docs/data-model.md` and
+      `docs/ci-and-releases.md` describe the check, what it cannot see, and the
+      files a migration's plan has to name.
+
 ---
 
 # R1: the window, restyled
