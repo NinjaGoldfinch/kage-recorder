@@ -1930,6 +1930,46 @@ Checked by: Windows CI, then the owner's PC.
       minimised and restored, from the app's button and from the taskbar, then
       Space.
 
+## R4-16 Quit works when the recorder is not running
+
+With the close button set to Quit, `quitEverything` asks the recorder to stop
+before it ends the window. When no recorder is running, that call fails with
+"not connected to the recorder", and the window stays open.
+
+The other two close settings leave the process running with no window. That is
+right while a recorder runs, because the tray icon is the recorder's. With no
+recorder there is no tray icon either, so only Task Manager ends Kage. R0-12
+made this easy to reach: a library that cannot be copied stops the recorder.
+
+Read: `src/lib/stores/quit.svelte.ts`, `src-tauri/src/lib.rs` (`exit_ui` and the
+close handler), `src-tauri/src/ui/client.rs`, `src-tauri/src/ui/link.rs`,
+`src-tauri/src/daemon/spawn.rs`, `src-tauri/src/notify.rs`,
+`scripts/smoke-ui.ps1`, `docs/daemon.md`. After: R0-12. Checked by: the gate,
+Windows CI, then the owner's PC.
+
+- [x] Quit ends the window's process when no recorder is running, and leaves no
+      recorder behind that this window was starting.
+- [x] Quit with a recorder that is still starting waits for it, then stops it the
+      usual way. If the wait runs out, Kage says so and stays open. A recorder is
+      never killed.
+- [x] Quit with a recorder running is unchanged, including the question while a
+      game is being recorded.
+- [x] After a library problem, closing or hiding the window ends the process.
+      A process that already has no window ends when it meets one.
+- [x] A process with no window still starts the recorder again after a crash. It
+      ends if the recorder it started fails too.
+- [x] "Kage is still running" is shown, and marked as shown, only while a recorder
+      is connected.
+- [x] What to do is decided by pure functions with tests. Tests cover a Quit that
+      arrives while a recorder is being started.
+- [x] `scripts/smoke-ui.ps1` shows on Windows that the process ends, and no
+      recorder is left, in both cases: Quit with no recorder, and a closed window
+      after a library problem.
+- [x] `docs/daemon.md`, `docs/frontend.md`, `docs/ci-and-releases.md` and the
+      restore steps in `docs/data-model.md` say what now happens.
+- [x] The pull request lists what the owner should try, for each of the three close
+      settings.
+
 ---
 
 # R5: what `kage-api` asks of the recorder

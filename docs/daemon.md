@@ -129,6 +129,45 @@ user interaction, which here is the last window closing, and gets vetoed with
 `api.prevent_exit()`; `Some(_)` means a programmatic `AppHandle::exit`, which
 is how the tray's Quit gets out. No "am I quitting?" flag is needed.
 
+**With no recorder there is no tray icon**, so the window's process must not be
+left with nothing on screen. What closing or hiding does depends on the
+connection (`ui::quit::on_close`):
+
+| The recorder | What closing or hiding does |
+|---|---|
+| Connected | closes or hides the window, and the process stays |
+| Stopped by a library problem | ends the process. This also ends the retries |
+| Reconnecting | closes or hides, and the process stays, so that a recorder that crashed during a game comes back |
+| From another build | closes or hides, and the process stays |
+
+A process with no visible window also ends by itself when it meets a library
+problem, or when a daemon it started could not be launched or ended with an
+error before `hello`. Waiting for the next allowed start, or for a slow daemon,
+is not a failure, and neither is a daemon that exits with 0, which found another
+one. A minimised window counts as visible: the taskbar reaches it. Each way of
+ending writes its own line to the UI's log.
+
+**The window's Quit is `quit_app`**, which runs in the window's process. From
+that moment the process starts no more daemons; the check, the start and the
+stored child share one lock (`daemon::spawn`), so none slips through.
+
+- Connected: the recorder is asked to stop, with the question first while a
+  game is being recorded, and then the process ends.
+- Not connected, with nothing answering on the endpoint and no daemon this
+  process started still running: the process ends.
+- Otherwise it waits for the connection, at most 30 seconds (chosen, not
+  measured), then goes on as above. After that it says that the recorder is
+  still starting, stays open and may start daemons again. **A daemon is never
+  killed**: it could be in the middle of a migration.
+
+A connection lost while the recorder is being asked goes through the same steps,
+with the wait counted afresh. A recorder from another build is not quit: it is
+running and may be recording. A second Kage window's process, or a login start,
+can still launch a recorder just after a Quit found none.
+
+The daemon's `DaemonShuttingDown` for Quit or an update also stops further
+starts before the window's process ends.
+
 **Quit finalizes first.** `Supervisor::finalize_for_shutdown` runs the same
 finalize the state machine does, so quitting mid-match writes the row and its
 markers instead of leaving a fragmented MP4 for the next startup's `reconcile`
@@ -207,7 +246,9 @@ has nowhere to show up. Four kinds, in `settings_kv`, all defaulting sensibly
 so none needs a migration: **finished** and **failed** on, **started** off (the
 user is about to be in a game and does not want a popup over it), plus a
 one-time "still running in the tray" notice the first time the window is
-closed. A master switch silences everything including that notice, because off
+closed while a recorder is connected. The window's own library connection is
+read-only, so the mark that it was shown is written by the recorder
+(`set_ui_pref`). A master switch silences everything including that notice, because off
 has to mean off.
 
 A fifth, **unlinked**, is raised when the server stops accepting this PC's

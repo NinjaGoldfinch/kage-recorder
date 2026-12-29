@@ -1681,14 +1681,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_one_time_notice_fires_once_and_can_be_reset() {
-        use super::super::{NOTICE_CLOSE_TO_TRAY_KEY, mark_notice_seen, notice_seen};
+        use super::super::{NOTICE_CLOSE_TO_TRAY_KEY, notice_seen};
         let ctx = ctx();
         assert!(
             !notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY),
             "unseen to start"
         );
 
-        mark_notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY);
+        dispatch(
+            &ctx,
+            "set_ui_pref",
+            json!({ "key": NOTICE_CLOSE_TO_TRAY_KEY, "value": "1" }),
+        )
+        .await
+        .unwrap();
         assert!(
             notice_seen(&ctx, NOTICE_CLOSE_TO_TRAY_KEY),
             "should not fire twice"

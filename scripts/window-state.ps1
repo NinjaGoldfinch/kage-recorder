@@ -1,7 +1,8 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Says whether an app's main window is hidden or minimised, and can restore it.
+  Says whether an app's main window is hidden or minimised, and can restore or
+  close it.
 
 .DESCRIPTION
   For scripts/player-webview2.mjs, which minimises and closes the window from its
@@ -22,12 +23,17 @@
 .PARAMETER Restore
   Restore the window, and ask for it to be in the foreground, before saying what
   state it is in. Windows may refuse the foreground.
+
+.PARAMETER Close
+  Ask the window to close, as its close button does, and print `closing`. For
+  scripts/smoke-quit.ps1.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
     [int]$ProcessId,
-    [switch]$Restore
+    [switch]$Restore,
+    [switch]$Close
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +59,8 @@ public static class KageWindows
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
 
     public class Window
     {
@@ -97,6 +105,11 @@ if ($main.Count -ne 1) {
 }
 
 $handle = $main[0].Handle
+if ($Close) {
+    $WM_CLOSE = 0x10
+    [void][KageWindows]::PostMessage($handle, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+    return 'closing'
+}
 if ($Restore) {
     [void][KageWindows]::ShowWindow($handle, $SW_RESTORE)
     [void][KageWindows]::SetForegroundWindow($handle)

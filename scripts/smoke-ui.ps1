@@ -187,6 +187,17 @@ if (-not $connected) {
 Show-Everything
 Get-Process kage -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
 
+# --- with no recorder, Kage can still be ended ------------------------------
+#
+# In PowerShell 7, which `window-state.ps1` needs; CI runs this file in Windows
+# PowerShell.
+if ($Build -eq 'devtools') {
+    pwsh -NoProfile -File "$PSScriptRoot/smoke-quit.ps1" -Exe $Exe -TimeoutSeconds $TimeoutSeconds
+    if ($LASTEXITCODE -ne 0) { Fail "the quit checks failed; their lines are above" }
+} else {
+    Note "skipping the quit checks: they edit the library, so they are for the devtools build"
+}
+
 if ($failures.Count -gt 0) {
     Write-Host ""
     throw "$($failures.Count) UI smoke check(s) failed: $($failures -join '; ')"

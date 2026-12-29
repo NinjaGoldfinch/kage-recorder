@@ -218,7 +218,15 @@ tell the daemon to quit while it may be recording. A library the recorder could
 not open also gets its own message, worded by the Rust side so that the
 notification says the same
 ([daemon.md](daemon.md#a-library-that-cannot-be-opened)); the window goes on
-retrying.
+retrying while it is open.
+
+**Quit is one command.** `stores/quit.svelte.ts` calls `quit_app`, which answers
+`ending`, `recordingInFlight` or `stillStarting`
+([daemon.md](daemon.md#the-tray-and-what-the-close-button-does)). On
+`recordingInFlight` it asks the person and calls again with `force`. After a
+second without an answer it says that it is waiting for the recorder, in a toast
+that stays until the answer comes. A second Quit does nothing until the first
+has finished.
 
 **A capture failure gets a strip of its own** (#10, [decision 0011](decisions/0011-failure-shown-absence-not.md)).
 `stores/capture.svelte.ts` subscribes to the `captureProblems` event and
@@ -1194,6 +1202,9 @@ dispatch table routes by name
 ([daemon.md](daemon.md#process-model)).
 Callers are unaffected: `call()` takes the same name and the same args object,
 and forwards the args untouched.
+
+The pipe transport has its own `DIRECT_COMMANDS`, in `transport/pipe.ts`, which
+also holds `quit_app`.
 
 The exceptions are in `DIRECT_COMMANDS` in `bridge.ts`:
 `open_recordings_folder`, `open_link_page` and `dev_open_portal` drive the desktop
